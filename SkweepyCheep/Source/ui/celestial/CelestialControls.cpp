@@ -346,20 +346,20 @@ void drawWaveGlyph (Graphics& g, int w, Rectangle<float> area, Colour c, float t
 class WaveGems::Gem : public Button
 {
 public:
-    explicit Gem (int waveIndex) : Button (waveName (waveIndex)), w (waveIndex)
+    Gem (int waveIndex, int oscillator) : Button (waveName (waveIndex)), w (waveIndex), osc (oscillator)
     {
         setWantsKeyboardFocus (false);
         setMouseClickGrabsKeyboardFocus (false);
     }
 
-    const int w;
+    const int w, osc;
 
     void paintButton (Graphics& g, bool highlighted, bool down) override
     {
         const auto r = getLocalBounds().toFloat();
         const float side = jmin (r.getWidth(), r.getHeight()) - 4.0f;
         const auto gem = Rectangle<float> (side, side).withCentre (r.getCentre()).translated (0.0f, down ? 0.6f : 0.0f);
-        const auto c = waveColour (w);
+        const auto c = waveColour (colourwayOf (osc, w));
         const bool lit = getToggleState();
 
         // an octagonal cut stone in a fine gold setting
@@ -408,7 +408,7 @@ WaveGems::WaveGems (UiContext& c, int osc, std::vector<int> waves)
 
     for (auto w : waves)
     {
-        auto gem = std::make_unique<Gem> (w);
+        auto gem = std::make_unique<Gem> (w, osc);
         String tip = "Oscillator " + n + " plays a " + waveName (w).toLowerCase() + " wave.";
 
         if (w == wave::custom)

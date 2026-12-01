@@ -27,6 +27,10 @@ namespace wave { enum { sine = 0, triangle, saw, square, custom, sample, count }
 juce::Colour waveColour (int wave);
 juce::String waveName (int wave);
 
+// The colourway an oscillator is drawn in. The left angel (oscillator 2, the Ophan) is always gold, whatever it plays:
+// the wave shows in its halo pattern and on its wave buttons.
+inline int colourwayOf (int oscillator, int wave) noexcept   { return oscillator == 1 ? wave::sine : wave; }
+
 //==============================================================================
 // A colour transform for premultiplied pixels: rgb' = m * rgb, alpha' = alpha * a. It is linear, so blending two
 // transforms gives exactly the crossfade of what they produce.

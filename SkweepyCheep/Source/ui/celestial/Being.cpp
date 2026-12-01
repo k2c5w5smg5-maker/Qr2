@@ -51,7 +51,7 @@ void Being::makeHalo (Halo& h, const geometry::Source& source) const
 
     h.lines.clear();
     PathStrokeType (1.3f, PathStrokeType::beveled, PathStrokeType::butt).createStrokedPath (h.lines, lines);
-    h.colour = waveColour (source.wave);
+    h.colour = waveColour (colourwayOf (artIndex, source.wave));
 }
 
 void Being::makeGlowMask()
@@ -143,7 +143,7 @@ void Being::advance (const State& s, double dt)
     if (s.wave != targetWave || s.on != targetOn)
     {
         fromMatrix = matrix;
-        toMatrix = s.on ? ColourMatrix::forWave (s.wave) : ColourMatrix::ghost();
+        toMatrix = s.on ? ColourMatrix::forWave (colourwayOf (artIndex, s.wave)) : ColourMatrix::ghost();
         targetWave = s.wave;
         targetOn = s.on;
         matrixMix = first ? 1.0f : 0.0f;
@@ -173,7 +173,7 @@ void Being::advance (const State& s, double dt)
     haloBrightness = first ? haloTarget : approach (haloBrightness, haloTarget, 8.0f, 2.5f, seconds);
     glowBrightness = first ? glowTarget : approach (glowBrightness, glowTarget, 8.0f, 2.5f, seconds);
 
-    const auto glowTargetColour = waveColour (s.wave);
+    const auto glowTargetColour = waveColour (colourwayOf (artIndex, s.wave));
     glowColour = first ? glowTargetColour : glowColour.interpolatedWith (glowTargetColour, jmin (1.0f, seconds * 6.0f));
 
     // the halo is redrawn when it has turned by a visible amount at its rim, or its brightness moved;

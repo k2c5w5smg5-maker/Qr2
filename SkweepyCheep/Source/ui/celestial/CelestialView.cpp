@@ -276,7 +276,7 @@ CelestialView::CelestialView (EditorHost& h)
             o.waveEditor = std::make_unique<WaveEditor> (p.context, i);
             WaveEditor::Look look;
             look.drawWindow = windowLook;
-            look.traceColour = [] (int w) { return waveColour (w).interpolatedWith (Colours::white, 0.15f); };
+            look.traceColour = [i] (int w) { return waveColour (colourwayOf (i, w)).interpolatedWith (Colours::white, 0.15f); };
             look.text = colour::ivory;
             look.textDim = colour::gold.withSaturation (0.35f);
             look.accent = colour::goldLight;

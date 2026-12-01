@@ -92,6 +92,7 @@ public:
         fltEnv.setSampleRate (sr);
         flanger.prepare (sr);
         delay.prepare (sr);
+        for (auto& player : players) player.prepare (osRate);
         reset();
     }
 
@@ -126,7 +127,15 @@ public:
 
     // Each oscillator's drawn wavetable and the sampler's recording are owned elsewhere and must outlive their use here.
     void setWavetable (int osc, const Wavetable* table)  { if (osc >= 0 && osc < numOscs) wavetables[osc] = table; }
-    void setSample (const SampleData* newSample)         { sample = newSample; }
+    void setSample (const SampleData* newSample)
+    {
+        if (newSample == sample)
+            return;
+        sample = newSample;
+        // a different recording while a note is held: begin it from its start marker, not at a stale position
+        if (ampEnv.isActive())
+            for (auto& player : players) player.start (false);
+    }
 
     // ---- performance input (already interpreted by the MIDI router) -------
     // legato = another note was still held: no envelope retrigger, and this is where glide happens.
@@ -142,7 +151,7 @@ public:
                 pitch = targetPitch;
             ampEnv.noteOn();
             fltEnv.noteOn();
-            for (auto& player : players) player.start();
+            for (auto& player : players) player.start (! wasSilent);
 
             const bool recentBreath = samplesSinceBreath < 0.3 * sr;
             noteUsesBreath = params.dynamics == Dynamics::breath

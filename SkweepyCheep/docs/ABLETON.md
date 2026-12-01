@@ -133,13 +133,20 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   The window shows the wave that oscillator plays. Draw on it with the mouse to reshape it: the
   oscillator switches to Custom, starting from the shape you were hearing. Of the two buttons at
   the window's right edge, the lower one smooths the drawing.
-- **Waves from samples**: drag an audio file (WAV, AIFF, FLAC, OGG or MP3; up to 30 seconds of it
+- **Waves from samples**: drag an audio file (WAV, AIFF, FLAC, OGG or MP3; up to the first minute of it
   is used) from Finder onto an oscillator's wave window, or click the upper button (the arrow)
   on that window to pick one. Skweepy Cheep finds a steady, loud part of the recording, detects
   its pitch, and makes one cycle of it that oscillator's wave. The window shows what it found, for
   example "Cello: 131 Hz cycle". The oscillator switches to Custom and plays the cycle at whatever
   note you play, and you can draw on it like any other wave. Sounds with no clear pitch (noise,
   drums) give a short slice of the sound instead.
+- **Sampler (oscillator 1)**: set oscillator 1's wave to **Sample**, or just drop a recording on it
+  (up to a minute; WAV, AIFF, FLAC, OGG or MP3). The whole recording is drawn with a **start** and
+  an **end** marker: drag them to choose the part that plays, at any time, also while a note
+  sounds. **Loop** repeats that part, otherwise it plays once. **Root** is the note at which the
+  recording sounds at its original pitch; every other note transposes it. The recording is saved
+  inside your Live set and in presets, so projects open with it in place (large recordings make
+  large projects).
 - **Macros**: press **Map** under a macro, click the knobs it should move (click again to unmap),
   then **Done**. Each macro lists its targets under its knob; click the list to set how far each
   knob moves or to unmap it. Mapped knobs also carry a coloured badge; clicking the badge unmaps it.

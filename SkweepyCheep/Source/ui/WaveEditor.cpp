@@ -36,7 +36,7 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
     addAndMakeVisible (smoothButton);
 
     loadButton.getProperties().set (props::glyph, "load");
-    loadButton.setTooltip ("Make oscillator " + n + "'s wave from a recording (WAV, AIFF, FLAC, OGG or MP3; up to 30 s is used). "
+    loadButton.setTooltip ("Make oscillator " + n + "'s wave from a recording (WAV, AIFF, FLAC, OGG or MP3; up to the first minute is used). "
                            "You can also drop the file straight onto the wave. Afterwards you can draw on it.");
     loadButton.setMouseCursor (MouseCursor::NormalCursor);
     makeUnfocusable (loadButton);

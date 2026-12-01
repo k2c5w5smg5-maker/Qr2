@@ -501,6 +501,159 @@ int main()
             t.e.noteOn (57, 1.0f, false);   t.run (2.0);
             check (allFinite (t.l) && closeTo (pitchHz (t.l, t.at (1.0), sr), 220.5f, 0.6f), "a one-minute recording plays");
         }
+
+        auto worstStep = [] (const std::vector<float>& b, size_t from, size_t to)
+        {
+            float w = 0.0f;
+            for (size_t i = from + 1; i < to; ++i)
+                w = std::max (w, std::abs (b[i] - b[i - 1]));
+            return w;
+        };
+
+        {   // the loop seam is judged on a slow sine, smooth everywhere: any seam error shows as a step
+            const auto sample = makeSine (3.0, 44100.0, 2.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.4f;  t.e.params.sampleEnd = 0.45f;
+            t.e.noteOn (57, 1.0f, false);  t.run (4.0);
+            check (worstStep (t.l, t.at (0.3), t.now()) < 0.01f, "the loop seam of a slow sine is smooth");
+        }
+
+        {   // the end of a one-shot does not click
+            const auto sample = makeSine (220.5, 44100.0, 2.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.2f;
+            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
+            check (worstStep (t.l, t.at (0.3), t.at (0.5)) < 0.03f, "a one-shot stops without a click");
+        }
+
+        {   // late in a one-minute recording the pitch is still exact (the position is a double)
+            const auto sample = makeSine (220.5, 96000.0, 60.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.90f;  t.e.params.sampleEnd = 1.0f;
+            t.e.noteOn (60, 1.0f, false);  t.run (3.0);
+            const float hz = pitchHz (t.l, t.at (1.0), sr);
+            check (closeTo (hz, 262.2f, 0.8f) && rms (t.l, t.at (1.0), t.at (2.0)) > 0.15f, "pitch is exact in the last tenth of a one-minute recording");
+        }
+
+        {   // oscillator 1's own tuning, the Octave knob, pitch bend and glide all move the sampler
+            const auto sample = makeSine (220.5, 44100.0, 2.0);
+            {   Rig t;  sampler (t, sample.get());  t.e.params.osc[0].semis = 12.0f;  t.e.noteOn (57, 1.0f, false);  t.run (0.6);
+                check (closeTo (pitchHz (t.l, t.at (0.3), sr), 441.0f, 1.5f), "oscillator 1 +12 semitones plays the recording an octave up"); }
+            {   Rig t;  sampler (t, sample.get());  t.e.params.octave = 1;  t.e.noteOn (57, 1.0f, false);  t.run (0.6);
+                check (closeTo (pitchHz (t.l, t.at (0.3), sr), 441.0f, 1.5f), "the Octave knob transposes the sampler"); }
+            {   Rig t;  sampler (t, sample.get());  t.e.setPitchBendSemitones (12.0f);  t.e.noteOn (57, 1.0f, false);  t.run (1.0);
+                check (closeTo (pitchHz (t.l, t.at (0.5), sr), 441.0f, 2.0f), "pitch bend bends the sampler"); }
+            {   Rig t;  sampler (t, sample.get());  t.e.params.glideMode = GlideMode::legato;  t.e.params.glideMs = 400.0f;
+                t.e.noteOn (57, 1.0f, false);  t.run (0.2);  t.e.noteOn (69, 1.0f, true);  t.run (0.15);
+                const float hz = instantHz (t.l, t.now() - 400, sr);
+                check (hz > 250.0f && hz < 425.0f, "a legato glide slides the sampler's pitch"); }
+        }
+
+        {   // markers pinned at the very ends of the recording
+            const auto sample = makeSine (220.5, 44100.0, 2.0);
+            const float pairs[][2] = { { 1.0f, 1.0f }, { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.999f, 1.0f } };
+            bool fine = true;
+            for (auto& pair : pairs)
+            {
+                Rig t;
+                sampler (t, sample.get());
+                t.e.params.sampleLoop = true;  t.e.params.sampleStart = pair[0];  t.e.params.sampleEnd = pair[1];
+                t.e.noteOn (57, 1.0f, false);  t.run (0.5);
+                fine = fine && allFinite (t.l) && peak (t.l, t.at (0.1), t.now()) < 1.001f;
+            }
+            check (fine, "markers pinned at either end of the recording are safe");
+
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 1.0f;  t.e.params.sampleEnd = 1.0f;
+            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
+            check (rms (t.l, t.at (0.3), t.now()) < 0.01f, "a one-shot with both markers at the end finishes (no held value)");
+        }
+
+        {   // a different recording while a note is held starts from its own start marker
+            const auto a = makeSine (220.5, 44100.0, 2.0);
+            const auto b = makeSine (330.0, 44100.0, 3.0);
+            Rig t;
+            sampler (t, a.get());
+            t.e.params.sampleLoop = true;
+            t.e.noteOn (57, 1.0f, false);   t.run (0.7);
+            const size_t swapAt = t.now();
+            t.e.setSample (b.get());        // what the audio thread does at the top of the next block
+            t.run (0.3);
+            const float head = t.e.samplePlayhead();
+            check (allFinite (t.l) && head >= 0.0f && head < 0.2f, "a new recording restarts from the start marker instead of a stale position");
+            check (worstStep (t.l, swapAt - 200, swapAt + 200) < 0.4f, "swapping the recording mid-note does not slam");
+        }
+
+        {   // a one-shot that has finished while the key is held comes back to life with a new recording
+            const auto a = makeSine (220.5, 44100.0, 2.0);
+            const auto b = makeSine (330.0, 44100.0, 3.0);
+            Rig t;
+            sampler (t, a.get());
+            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.2f;
+            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
+            t.e.setSample (b.get());        t.run (0.5);
+            check (rms (t.l, t.at (1.2), t.now()) > 0.1f, "loading a new recording while a one-shot note is held plays it");
+        }
+
+        {   // moving the end marker back past a finished one-shot's stop revives it
+            const auto sample = makeSine (220.5, 44100.0, 2.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.1f;
+            t.e.noteOn (57, 1.0f, false);   t.run (0.6);
+            const float silent = rms (t.l, t.at (0.4), t.now());
+            t.e.params.sampleEnd = 0.9f;    t.run (0.4);
+            check (silent < 1.0e-3f && rms (t.l, t.now() - 4800, t.now()) > 0.15f, "dragging the end marker on past a finished one-shot makes it play on");
+        }
+
+        {   // a fast retrigger while the last note rings fades instead of jumping
+            const auto sample = makeSine (220.5, 44100.0, 4.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
+            t.e.params.ampRelease = 1.0f;
+            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
+            t.e.noteOff();                  t.run (0.05);
+            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
+            const float steady = worstStep (t.l, t.at (0.5), t.at (0.9));
+            check (worstStep (t.l, t.at (1.0), t.at (1.2)) < steady * 3.0f + 0.01f, "re-triggering a ringing note does not click");
+        }
+
+        {   // dragging the markers while a loop plays stays free of big jumps (60 steps a second)
+            const auto sample = makeSine (220.5, 44100.0, 4.0);
+            float steady;
+            {   Rig t;  sampler (t, sample.get());  t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
+                t.e.noteOn (57, 1.0f, false);  t.run (1.0);  steady = worstStep (t.l, t.at (0.5), t.now()); }
+            {   Rig t;  sampler (t, sample.get());  t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
+                t.e.noteOn (57, 1.0f, false);  t.run (0.6);
+                const size_t from = t.now();
+                for (int i = 0; i < 60; ++i) { t.e.params.sampleEnd = 0.9f - 0.01f * (float) i;  t.run (1.0 / 60.0); }
+                check (allFinite (t.l) && worstStep (t.l, from, t.now()) < steady * 4.0f + 0.05f, "dragging the end marker while a loop plays is smooth"); }
+            {   Rig t;  sampler (t, sample.get());  t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
+                t.e.noteOn (57, 1.0f, false);  t.run (0.6);
+                const size_t from = t.now();
+                for (int i = 0; i < 60; ++i) { t.e.params.sampleStart = 0.1f + 0.0083f * (float) i;  t.run (1.0 / 60.0); }
+                check (allFinite (t.l) && worstStep (t.l, from, t.now()) < steady * 4.0f + 0.05f, "dragging the start marker while a loop plays is smooth"); }
+        }
+
+        {   // a loop that covers whole cycles of the tone keeps the tone's own pitch
+            for (int cycles = 1; cycles <= 8; cycles *= 2)
+            {
+                const auto sample = makeSine (220.5, 44100.0, 2.0);              // one period = 200 samples
+                const float len = (float) ((double) cycles * 200.0 / (2.0 * 44100.0));
+                Rig t;
+                sampler (t, sample.get());
+                t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.25f;  t.e.params.sampleEnd = 0.25f + len;
+                t.e.noteOn (57, 1.0f, false);  t.run (1.2);
+                char msg[100];
+                std::snprintf (msg, sizeof msg, "a loop of %d whole period(s) keeps the tone in tune", cycles);
+                check (closeTo (pitchHz (t.l, t.at (0.5), sr), 220.5f, 1.5f), msg);
+            }
+        }
     }
 
     {   // regressions found in review

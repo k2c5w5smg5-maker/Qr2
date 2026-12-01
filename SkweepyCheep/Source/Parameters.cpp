@@ -88,7 +88,7 @@ Layout createParameterLayout()
     addFloat  (l, id::noiseLevel, "Noise Level",   unit, 0.0f, percent);
     addFloat  (l, id::octave,     "Octave",        { -3.0f, 3.0f, 1.0f }, 0.0f, octaves);
 
-    addFloat  (l, id::sampleRoot,  "Sample Root Note", { 24.0f, 96.0f, 1.0f }, 60.0f, noteName);
+    addFloat  (l, id::sampleRoot,  "Sample Root Note", { 12.0f, 108.0f, 1.0f }, 60.0f, noteName);
     addBool   (l, id::sampleLoop,  "Sample Loop",  true);
     addFloat  (l, id::sampleStart, "Sample Start", unit, 0.0f, percent);
     addFloat  (l, id::sampleEnd,   "Sample End",   unit, 1.0f, percent);

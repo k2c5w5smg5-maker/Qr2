@@ -83,6 +83,10 @@ namespace
             }
         }
 
+        // a damaged file can decode to NaN or huge values; the synth must never see them
+        for (auto& v : out.mono)
+            v = std::isfinite (v) ? jlimit (-1.0f, 1.0f, v) : 0.0f;
+
         return Result::ok();
     }
 
@@ -913,8 +917,10 @@ void SkweepyProcessor::getStateInformation (MemoryBlock& destData)
 
 void SkweepyProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (data == nullptr || sizeInBytes <= 0 || sizeInBytes > 16 * 1024 * 1024)
-        return;                                             // our state is a few kilobytes: this is not ours
+    // A project holds the settings (a few kilobytes) and, when the sampler is used, the recording as FLAC: up to
+    // a minute at 96 kHz in 24 bit is some 10 MB, a worst case (noise) several times that. Anything bigger is not ours.
+    if (data == nullptr || sizeInBytes <= 0 || (int64) sizeInBytes > (int64) 512 * 1024 * 1024)
+        return;
 
     ValueTree state;
     try

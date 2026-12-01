@@ -6,9 +6,11 @@ bite-sensor glide and the lip sensor all work with factory settings and nothing 
 plays from a MIDI keyboard, MPE controllers, the on-screen keyboard (mouse or touch) and the
 computer keys.
 
-- **Sound**: three oscillators, each with an on/off switch and its own wave editor (sine, triangle,
-  saw, square, or a custom wave you draw yourself or make by dropping a recording of up to
-  30 seconds onto the oscillator), noise, a switchable filter
+- **Sound**: three oscillators, each with an on/off switch. Oscillators 2 and 3 have their own wave
+  editor (sine, triangle, saw, square, or a custom wave you draw yourself or make by dropping a
+  recording of up to a minute onto the oscillator). Oscillator 1 can also be a **sampler**: drop a
+  recording of up to a minute onto it, then slide its start and end markers (even while you play)
+  to choose the part that sounds; it plays at the pitch of the note, once or looped. Noise, a switchable filter
   (24 dB ladder, 12 dB low-pass, band-pass, high-pass, notch), amp and filter ADSR envelopes,
   flanger, delay, reverb, master volume.
 - **Init is a plain sine.** The classic ladder-filter bass is the factory preset **Bassist**.

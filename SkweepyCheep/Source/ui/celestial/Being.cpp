@@ -3,12 +3,6 @@
 
 using namespace juce;
 
-#include <map>
-namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
-struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
-struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
-
-
 namespace skweepy::ui::celestial
 {
 
@@ -44,7 +38,7 @@ Being::~Being() = default;
 
 size_t Being::bytesInUse() const
 {
-    return composited.isNull() ? 0 : (size_t) composited.getWidth() * (size_t) composited.getHeight() * 4;
+    return composited.isNull() ? 0 : (size_t) composited.getWidth() * (size_t) composited.getHeight() * 5;   // pixels and glow mask
 }
 
 void Being::makeHalo (Halo& h, const geometry::Source& source) const
@@ -52,16 +46,41 @@ void Being::makeHalo (Halo& h, const geometry::Source& source) const
     auto lines = geometry::pattern (source);
     lines.applyTransform (AffineTransform::scale (haloRadius));
 
-    h.thin.clear();
-    h.glow.clear();
-    PathStrokeType (1.15f, PathStrokeType::beveled, PathStrokeType::butt).createStrokedPath (h.thin, lines);
-    PathStrokeType (4.5f, PathStrokeType::beveled, PathStrokeType::butt).createStrokedPath (h.glow, lines);
+    h.lines.clear();
+    PathStrokeType (1.3f, PathStrokeType::beveled, PathStrokeType::butt).createStrokedPath (h.lines, lines);
     h.colour = waveColour (source.wave);
+}
+
+void Being::makeGlowMask()
+{
+    // a soft disc of light behind the being, as one byte per pixel of the composited image
+    glowMask.free();
+
+    if (frames == nullptr || composited.isNull())
+        return;
+
+    const int w = composited.getWidth(), h = composited.getHeight();
+    glowMask.malloc ((size_t) w * (size_t) h);
+
+    const float k = (float) frames->cell / diameter;                    // pixels per design unit
+    const float cx = (float) frames->cell * 0.5f - (float) frames->area.getX();
+    const float cy = (float) frames->cell * 0.5f - (float) frames->area.getY();
+    const float radius = diameter * 0.5f * k;
+
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            const float d = std::hypot ((float) x + 0.5f - cx, (float) y + 0.5f - cy) / radius;
+            const float v = d >= 1.0f ? 0.0f : std::pow (1.0f - d, 1.6f);
+            glowMask[(size_t) (y * w + x)] = (uint8) jlimit (0, 255, roundToInt (v * 255.0f));
+        }
+    }
 }
 
 void Being::setGeometry (const geometry::Source& source, bool crossfade)
 {
-    if (crossfade && ! halo.thin.isEmpty())
+    if (crossfade && ! halo.lines.isEmpty())
     {
         previousHalo = std::move (halo);
         halo = {};
@@ -84,6 +103,7 @@ void Being::adoptFrames (ArtLoader::FramesPtr newFrames)
 
     frames = std::move (newFrames);
     composited = {};
+    glowMask.free();
     compositeValid = false;
     updateComposite();
     repaint();
@@ -119,7 +139,7 @@ void Being::advance (const State& s, double dt)
 
     // the halo turns slowly (each being its own way), brighter with breath, dim when off
     haloMix = jmin (1.0f, haloMix + seconds / 0.45f);
-    if (haloMix >= 1.0f && ! previousHalo.thin.isEmpty())
+    if (haloMix >= 1.0f && ! previousHalo.lines.isEmpty())
         previousHalo = {};
 
     const float turnDegrees = (s.on ? 3.0f + 14.0f * s.breath : 0.8f) * (artIndex == 1 ? -1.0f : 1.0f);
@@ -134,7 +154,19 @@ void Being::advance (const State& s, double dt)
     glowColour = first ? glowTargetColour : glowColour.interpolatedWith (glowTargetColour, jmin (1.0f, seconds * 6.0f));
 
     updateComposite();
-    repaint();
+
+    // the halo is redrawn when it has turned by a visible amount (always while the oscillator plays: the frames
+    // change every tick then anyway) or its brightness moved
+    const float haloAlpha = haloBrightness * (previousHalo.lines.isEmpty() ? 1.0f : smooth01 (haloMix));
+    const float rimMovement = std::abs (haloAngle - shownHaloAngle) * haloRadius;
+
+    if (needsRepaint || rimMovement > 1.5f || std::abs (haloAlpha - shownHaloAlpha) > 0.01f || ! previousHalo.lines.isEmpty())
+    {
+        shownHaloAngle = haloAngle;
+        shownHaloAlpha = haloAlpha;
+        needsRepaint = false;
+        repaint();
+    }
 }
 
 void Being::settle()
@@ -155,24 +187,34 @@ void Being::updateComposite()
     const int n = (int) frames->frames.size();
     const int i0 = jlimit (0, n - 1, (int) phase);
     const int i1 = (i0 + 1) % n;
-    const int mix = jlimit (0, 64, roundToInt ((float) (phase - std::floor (phase)) * 64.0f));
 
-    if (compositeValid && i0 == shownFrame && mix == shownMix && matrix == shownMatrix)
+    // blended between frames while the oscillator plays; a switched-off ghost just steps (and costs almost nothing)
+    const int mix = state.on ? jlimit (0, 64, roundToInt ((float) (phase - std::floor (phase)) * 64.0f)) : 0;
+    const auto glow = glowColour.withAlpha (jlimit (0.0f, 1.0f, 0.55f * glowBrightness)).getPixelARGB();   // premultiplied
+    const uint32 glowWord = glowBrightness > 0.01f ? glow.getNativeARGB() : 0u;
+
+    if (compositeValid && i0 == shownFrame && mix == shownMix && matrix == shownMatrix && glowWord == shownGlow)
         return;
 
     const auto& area = frames->area;
 
     if (composited.isNull() || composited.getWidth() != area.getWidth() || composited.getHeight() != area.getHeight())
+    {
         composited = Image (Image::ARGB, area.getWidth(), area.getHeight(), false);
+        makeGlowMask();
+    }
 
     const auto start = Time::getMillisecondCounterHiRes();
     composite (composited, frames->frames[(size_t) i0], frames->offsets[(size_t) i0],
-               &frames->frames[(size_t) i1], frames->offsets[(size_t) i1], (float) mix / 64.0f, matrix);
+               &frames->frames[(size_t) i1], frames->offsets[(size_t) i1], (float) mix / 64.0f, matrix,
+               glowMask.get(), glowWord);
+    needsRepaint = true;
     worstCompositeMs = jmax (worstCompositeMs, Time::getMillisecondCounterHiRes() - start);
 
     shownFrame = i0;
     shownMix = mix;
     shownMatrix = matrix;
+    shownGlow = glowWord;
     compositeValid = true;
 }
 
@@ -186,35 +228,20 @@ void Being::paint (Graphics& g)
     paintedScale = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto centre = getLocalBounds().toFloat().getCentre();
 
-    // a soft glow in the being's colour
-    if (glowBrightness > 0.01f)
-    {
-        dbgprof::Scope sc ("being glow");
-        const float r = haloRadius * 0.92f;
-        ColourGradient glow (glowColour.withAlpha (jmin (1.0f, 0.40f * glowBrightness)), centre.x, centre.y,
-                             glowColour.withAlpha (0.0f), centre.x + r, centre.y, true);
-        glow.addColour (0.5, glowColour.withAlpha (jmin (1.0f, 0.14f * glowBrightness)));
-        g.setGradientFill (glow);
-        g.fillEllipse (Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (centre));
-    }
-
-    // the sacred geometry, turning
+    // the sacred geometry, turning (the glow is part of the composited image)
     const auto turn = AffineTransform::rotation (haloAngle).translated (centre);
 
     auto drawHalo = [&g, &turn] (const Halo& h, float alpha)
     {
-        if (alpha <= 0.004f || h.thin.isEmpty())
+        if (alpha <= 0.004f || h.lines.isEmpty())
             return;
 
-        g.setColour (h.colour.withAlpha (jmin (1.0f, 0.10f * alpha)));
-        g.fillPath (h.glow, turn);
-        g.setColour (h.colour.interpolatedWith (Colours::white, 0.3f).withAlpha (jmin (1.0f, 0.52f * alpha)));
-        g.fillPath (h.thin, turn);
+        g.setColour (h.colour.interpolatedWith (Colours::white, 0.3f).withAlpha (jmin (1.0f, 0.5f * alpha)));
+        g.fillPath (h.lines, turn);
     };
 
-    { dbgprof::Scope sc ("being halo");
     drawHalo (previousHalo, haloBrightness * (1.0f - smooth01 (haloMix)));
-    drawHalo (halo, haloBrightness * (previousHalo.thin.isEmpty() ? 1.0f : smooth01 (haloMix))); }
+    drawHalo (halo, haloBrightness * (previousHalo.lines.isEmpty() ? 1.0f : smooth01 (haloMix)));
 
     // the being itself
     if (frames != nullptr && composited.isValid())
@@ -226,7 +253,6 @@ void Being::paint (Graphics& g)
                                      (float) a.getWidth() / k, (float) a.getHeight() / k);
         g.setImageResamplingQuality (Graphics::highResamplingQuality);
         g.setOpacity (1.0f);                                    // images take the current colour's alpha
-        dbgprof::Scope sc ("being image");
         g.drawImage (composited, dest);
     }
 

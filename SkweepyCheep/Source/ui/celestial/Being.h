@@ -54,21 +54,26 @@ public:
 private:
     struct Halo
     {
-        juce::Path thin, glow;
+        juce::Path lines;                           // the pattern, stroked
         juce::Colour colour;
     };
 
     void updateComposite();
     void makeHalo (Halo&, const geometry::Source&) const;
+    void makeGlowMask();
 
     const int artIndex;
     const float diameter, haloRadius;
 
     ArtLoader::FramesPtr frames;
-    juce::Image composited;                         // the current blended, recoloured frame (native image)
+    juce::Image composited;                         // the current blended, recoloured frame over its glow (native image)
+    juce::HeapBlock<juce::uint8> glowMask;          // the glow's shape inside the composited area
     int shownFrame = -1, shownMix = -1;
     ColourMatrix shownMatrix;
+    juce::uint32 shownGlow = 0;
     bool compositeValid = false;
+    float shownHaloAngle = 0.0f, shownHaloAlpha = -1.0f;
+    bool needsRepaint = true;
 
     // animation
     double phase = 0.0;                             // 0..36 frames

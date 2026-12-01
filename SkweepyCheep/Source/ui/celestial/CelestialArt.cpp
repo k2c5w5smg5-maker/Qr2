@@ -355,7 +355,8 @@ Rectangle<int> opaqueBounds (const Image& image, Rectangle<int> area)
     return x1 < x0 ? Rectangle<int>() : Rectangle<int>::leftTopRightBottom (x0, y0, x1 + 1, y1 + 1);
 }
 
-void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b, Point<int> bOffset, float t, const ColourMatrix& cm)
+void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b, Point<int> bOffset, float t, const ColourMatrix& cm,
+                const uint8* glowMask, uint32 glowColour)
 {
     if (dest.isNull() || a.isNull())
         return;
@@ -373,6 +374,8 @@ void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b,
     for (int i = 0; i < 9; ++i)
         m[i] = roundToInt (cm.m[(size_t) i] * 4096.0f);
     const int k = jlimit (0, 4096, roundToInt (cm.alpha * 4096.0f));
+
+    const bool useGlow = glowMask != nullptr && (glowColour >> 24) != 0;
 
     // premultiplied ARGB pixels are 32-bit words 0xAARRGGBB; two channels are blended at a time
     auto mix = [ta, tb] (uint32 p, uint32 q) noexcept -> uint32
@@ -400,12 +403,27 @@ void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b,
         const auto* rowB = useB && isPositiveAndBelow (yb, db.height) ? reinterpret_cast<const uint32*> (db.getLinePointer (yb)) : nullptr;
         const int xa0 = aOffset.x, xa1 = aOffset.x + da.width, xb0 = bOffset.x, xb1 = bOffset.x + db.width;
 
+        const uint8* mask = useGlow ? glowMask + (size_t) y * (size_t) d.width : nullptr;
+
         for (int x = 0; x < d.width; ++x)
         {
             const uint32 pa = (rowA != nullptr && x >= xa0 && x < xa1) ? rowA[x - xa0] : 0u;
             const uint32 pb = (rowB != nullptr && x >= xb0 && x < xb1) ? rowB[x - xb0] : 0u;
-            const uint32 p = tb == 0 ? pa : mix (pa, pb);
-            out[x] = identity ? p : (p == 0 ? 0u : recolour (p));
+            const uint32 p0 = tb == 0 ? pa : mix (pa, pb);
+            uint32 p = identity ? p0 : (p0 == 0 ? 0u : recolour (p0));
+
+            if (mask != nullptr && mask[x] != 0)
+            {
+                // the glow, seen through whatever the being leaves transparent ("under" compositing)
+                const uint32 m8 = mask[x], cover = 256u - (p >> 24) - ((p >> 31) & 1u);
+                const uint32 grb = (((glowColour & 0x00ff00ffu) * m8) >> 8) & 0x00ff00ffu;
+                const uint32 gag = ((((glowColour >> 8) & 0x00ff00ffu) * m8) >> 8) & 0x00ff00ffu;
+                const uint32 urb = ((grb * cover) >> 8) & 0x00ff00ffu;
+                const uint32 uag = ((gag * cover)) & 0xff00ff00u;
+                p += urb | uag;
+            }
+
+            out[x] = p;
         }
     }
 }

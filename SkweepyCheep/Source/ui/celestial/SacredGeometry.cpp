@@ -16,7 +16,7 @@ namespace
 
     void circle (Path& p, Point<float> c, float r)
     {
-        const int segments = jlimit (24, 128, roundToInt (r * 140.0f));
+        const int segments = jlimit (20, 96, roundToInt (r * 100.0f));
 
         for (int i = 0; i <= segments; ++i)
         {

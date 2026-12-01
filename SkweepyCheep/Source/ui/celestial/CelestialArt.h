@@ -56,9 +56,11 @@ juce::Image resample (const juce::Image& source, juce::Rectangle<float> sourceAr
 // The smallest rectangle of `area` holding every pixel with any alpha.
 juce::Rectangle<int> opaqueBounds (const juce::Image&, juce::Rectangle<int> area);
 
-// dest = matrix * mix (a, b, t), with a and b placed at their offsets inside dest (outside them = transparent).
+// dest = matrix * mix (a, b, t), with a and b placed at their offsets inside dest (outside them = transparent),
+// laid over a glow: `glowColour` (premultiplied ARGB) shaped by `glowMask` (one byte per dest pixel), if given.
 void composite (juce::Image& dest, const juce::Image& a, juce::Point<int> aOffset,
-                const juce::Image* b, juce::Point<int> bOffset, float t, const ColourMatrix&);
+                const juce::Image* b, juce::Point<int> bOffset, float t, const ColourMatrix&,
+                const juce::uint8* glowMask = nullptr, juce::uint32 glowColour = 0);
 
 //==============================================================================
 // Decodes the artwork and builds the per-size images on background threads, so opening the editor and

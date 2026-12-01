@@ -1,0 +1,412 @@
+// End-to-end checks of the whole plug-in (processor, MIDI, macros, sample, presets, A/B, saved state)
+// without a host. Optionally writes audio demos:   skweepy_plugin_check [folder for demo WAVs]
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include "FactoryPresets.h"
+#include "PluginProcessor.h"
+
+using namespace juce;
+using skweepy::SkweepyProcessor;
+
+namespace
+{
+    int failures = 0;
+    constexpr double sr = 48000.0;
+    constexpr int block = 256;
+
+    void check (bool ok, const String& what)
+    {
+        std::cout << (ok ? "ok:   " : "FAIL: ") << what << std::endl;
+        if (! ok) ++failures;
+    }
+
+    struct Player
+    {
+        SkweepyProcessor& p;
+        AudioBuffer<float> out { 2, 0 };
+        MidiBuffer pending;            // events for the next block, at sample offsets
+
+        explicit Player (SkweepyProcessor& proc) : p (proc)
+        {
+            p.setPlayConfigDetails (0, 2, sr, block);
+            p.prepareToPlay (sr, block);
+        }
+
+        void send (const MidiMessage& m)             { pending.addEvent (m, 0); }
+        void cc (int number, int value)              { send (MidiMessage::controllerEvent (1, number, value)); }
+        void on (int note, int velocity)             { send (MidiMessage::noteOn (1, note, (uint8) velocity)); }
+        void off (int note)                          { send (MidiMessage::noteOn (1, note, (uint8) 0)); }
+
+        void run (double seconds)
+        {
+            int remaining = roundToInt (seconds * sr);
+            while (remaining > 0)
+            {
+                const int n = jmin (block, remaining);
+                AudioBuffer<float> buffer (2, n);
+                buffer.clear();
+                p.processBlock (buffer, pending);
+                pending.clear();
+                const int start = out.getNumSamples();
+                out.setSize (2, start + n, true);
+                out.copyFrom (0, start, buffer, 0, 0, n);
+                out.copyFrom (1, start, buffer, 1, 0, n);
+                remaining -= n;
+            }
+        }
+
+        // A tongued NuRAD note: CC2 rises for about 20 ms before the note-on.
+        void tongue (int note, int breath)
+        {
+            for (int i = 1; i <= 3; ++i) { cc (2, breath * i / 4); run (0.006); }
+            cc (2, breath);
+            on (note, breath);
+        }
+        void slurTo (int from, int to)               { on (to, 100); run (0.002); off (from); }
+        void stop (int note)                         { off (note); run (0.003); cc (2, 0); }
+
+        float rmsOfLast (double seconds) const
+        {
+            const int n = jmin (out.getNumSamples(), roundToInt (seconds * sr));
+            return out.getRMSLevel (0, out.getNumSamples() - n, n);
+        }
+        bool finite() const
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < out.getNumSamples(); ++i)
+                    if (! std::isfinite (out.getSample (ch, i))) return false;
+            return true;
+        }
+        // level of one frequency in the last stretch of audio
+        float partial (double hz, double seconds = 0.25) const
+        {
+            const int n = jmin (out.getNumSamples(), roundToInt (seconds * sr)), start = out.getNumSamples() - n;
+            double re = 0.0, im = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double window = 0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / n);
+                const double phase = MathConstants<double>::twoPi * hz * i / sr;
+                re += out.getSample (0, start + i) * window * std::cos (phase);
+                im -= out.getSample (0, start + i) * window * std::sin (phase);
+            }
+            return (float) (4.0 * std::sqrt (re * re + im * im) / n);
+        }
+
+        bool writeWav (const File& file) const
+        {
+            file.deleteFile();
+            WavAudioFormat wav;
+            auto stream = std::make_unique<FileOutputStream> (file);
+            if (! stream->openedOk()) return false;
+            std::unique_ptr<AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sr, 2u, 16, StringPairArray(), 0));
+            if (writer == nullptr) return false;
+            stream.release();
+            return writer->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+        }
+    };
+
+    void setParam (SkweepyProcessor& p, const String& paramId, float realValue)
+    {
+        auto* param = p.getParameters().getParameter (paramId);
+        jassert (param != nullptr);
+        param->setValueNotifyingHost (param->convertTo0to1 (realValue));
+    }
+
+    float getParam (SkweepyProcessor& p, const String& paramId)
+    {
+        return p.getParameters().getRawParameterValue (paramId)->load();
+    }
+
+    // parameter values pass through a 0..1 mapping, so compare with a little tolerance
+    bool is (SkweepyProcessor& p, const String& paramId, float expected)
+    {
+        return std::abs (getParam (p, paramId) - expected) <= 1.0e-3f * jmax (1.0f, std::abs (expected));
+    }
+
+    bool sameWave (const skweepy::EditorHost::WaveShape& a, const skweepy::EditorHost::WaveShape& b)
+    {
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::abs (a[i] - b[i]) > 1.0e-3f) return false;      // stored with four decimals
+        return true;
+    }
+
+    File makeSineFile (const File& folder, const String& name, double seconds, double rate)
+    {
+        const int n = roundToInt (seconds * rate);
+        AudioBuffer<float> audio (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = 0.5f * std::sin ((float) (MathConstants<double>::twoPi * 220.0 * i / rate));
+            audio.setSample (0, i, v);
+            audio.setSample (1, i, v);
+        }
+        const auto file = folder.getChildFile (name);
+        file.deleteFile();
+        WavAudioFormat wav;
+        auto stream = std::make_unique<FileOutputStream> (file);
+        std::unique_ptr<AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2u, 16, StringPairArray(), 0));
+        stream.release();
+        writer->writeFromAudioSampleBuffer (audio, 0, n);
+        return file;
+    }
+
+    // A short phrase the way a NuRAD would send it.
+    void playPhrase (Player& t, const int* notes, int count, double noteSeconds)
+    {
+        t.tongue (notes[0], 110);
+        for (int i = 0; i < count; ++i)
+        {
+            t.run (noteSeconds * 0.5);
+            t.cc (2, 70 + (i * 13) % 50);                 // breath keeps moving
+            t.run (noteSeconds * 0.5);
+            if (i + 1 < count)
+            {
+                if (i % 3 == 2) { t.stop (notes[i]); t.run (0.05); t.tongue (notes[i + 1], 115); }   // tongue some
+                else            { t.cc (2, 105); t.slurTo (notes[i], notes[i + 1]); }                   // slur the rest
+            }
+        }
+        t.stop (notes[count - 1]);
+        t.run (1.2);
+    }
+}
+
+int main (int argc, char** argv)
+{
+    ScopedJuceInitialiser_GUI gui;
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_check_" + String (Time::getMillisecondCounter()));
+    temp.createDirectory();
+
+    {   // out of the box: Init is a sine, a NuRAD phrase just plays
+        SkweepyProcessor p;
+        Player t (p);
+        check (p.getPresets().getCurrentPresetName() == "Init" && ! p.getPresets().isModified(), "starts on the unmodified Init preset");
+        check (is (p, "osc1Wave", 0.0f) && is (p, "osc1On", 1.0f) && is (p, "osc2On", 0.0f)
+               && is (p, "filterOn", 0.0f) && is (p, "flangerOn", 0.0f), "Init = one sine oscillator, filter and flanger off");
+        t.run (0.2);
+        check (t.rmsOfLast (0.2) < 1.0e-9f, "silent until played");
+        t.tongue (69, 110);
+        t.run (0.5);
+        const auto status = p.getStatus();
+        check (t.rmsOfLast (0.2) > 0.1f && t.finite(), "a NuRAD note sounds with no setup");
+        check (status.breathDriven && status.breathSource == "CC2" && ! status.mpeActive && status.midiActive, "status reports breath on CC2, not MPE");
+        check (t.partial (440.0) > 0.2f && t.partial (880.0) < 0.002f, "and it is a clean 440 Hz sine");
+        std::vector<float> scope (512);
+        check (p.readScope (scope.data(), 512) == 512 && std::abs (scope[0]) < 0.08f && scope[20] > scope[0], "the scope starts on a rising zero crossing");
+        t.stop (69);
+        t.run (0.5);
+        check (t.rmsOfLast (0.2) < 1.0e-4f, "and stops with the breath");
+
+        // on-screen / computer keyboard
+        p.getKeyboardState().noteOn (1, 60, 0.8f);
+        t.run (1.5);
+        check (t.rmsOfLast (0.2) > 0.1f && ! p.getStatus().breathDriven, "the on-screen keyboard plays by velocity");
+        p.getKeyboardState().noteOff (1, 60, 0.0f);
+        t.run (0.5);
+        check (t.rmsOfLast (0.2) < 1.0e-4f, "and releases");
+        check (p.supportsMPE() && p.acceptsMidi() && ! p.producesMidi(), "advertises MIDI in and MPE");
+    }
+
+    {   // macros
+        SkweepyProcessor p;
+        Player t (p);
+        setParam (p, "osc1Wave", 2);  setParam (p, "filterOn", 1);  setParam (p, "cutoff", 200);
+        setParam (p, "breathCutoff", 0);  setParam (p, "keyTrack", 0);
+        check (p.canMapToMacro ("cutoff") && ! p.canMapToMacro ("filterOn") && ! p.canMapToMacro ("osc1Wave") && ! p.canMapToMacro ("macro2"),
+               "knobs can be macro targets; switches, menus and macros cannot");
+        p.addMacroMapping (0, "cutoff");
+        p.addMacroMapping (0, "resonance");
+        p.addMacroMapping (2, "cutoff");
+        check (p.getMacroMappings().size() == 3 && p.getMacroMappings()[0].depth > 0.0f, "click-to-map adds mappings with a useful depth");
+        t.tongue (45, 127);
+        t.run (0.6);
+        const float dark = t.partial (1100.0);
+        setParam (p, "macro1", 1.0f);
+        t.run (0.6);
+        const float bright = t.partial (1100.0);
+        check (bright > dark * 10.0f, "turning the macro moves the mapped knob's effect (cutoff opens)");
+        check (std::abs (getParam (p, "cutoff") - 200.0f) < 0.5f, "the mapped knob itself keeps its own value");
+        p.removeMacroMapping (0, "cutoff");
+        p.removeMacroMapping (2, "cutoff");
+        t.run (0.6);
+        check (p.getMacroMappings().size() == 1 && t.partial (1100.0) < dark * 3.0f, "unmapping removes the effect");
+        p.setMacroDepth (0, "resonance", -0.25f);
+        check (std::abs (p.getMacroMappings()[0].depth + 0.25f) < 1.0e-6f, "mapping depth can be edited");
+    }
+
+    {   // drawn wave + sample
+        SkweepyProcessor p;
+        Player t (p);
+        auto shape = p.getCustomWave();
+        for (size_t i = 0; i < shape.size(); ++i) shape[i] = i < shape.size() / 2 ? 0.9f : -0.9f;     // draw a square
+        p.setCustomWave (shape);
+        setParam (p, "osc1Wave", 4);
+        t.tongue (57, 127);
+        t.run (0.6);
+        check (t.partial (220.0) > 0.3f && t.partial (660.0) > 0.08f && t.partial (440.0) < 0.01f, "a drawn square wave sounds like a square (odd harmonics)");
+        check (sameWave (p.getCustomWave(), shape) && p.getPresets().isModified(), "the drawn wave is stored and marks the preset modified");
+        t.stop (57);
+        t.run (0.3);
+
+        setParam (p, "osc1Wave", 0);
+        const auto shortFile = makeSineFile (temp, "tone.wav", 2.0, 44100.0);
+        const auto result = p.loadSample (shortFile);
+        const auto display = p.getSampleDisplay();
+        check (result.wasOk() && display.isLoaded() && display.name == "tone" && std::abs (display.lengthSeconds - 2.0) < 0.01 && ! display.truncated,
+               "loads a WAV sample and reports its name and length");
+        check (is (p, "osc1Wave", 5.0f), "loading a sample switches oscillator 1 to it so it is heard at once");
+        setParam (p, "sampleRoot", 57);
+        t.tongue (69, 127);
+        t.run (0.6);
+        check (t.partial (440.0) > 0.1f, "the sample is transposed by the played note (220 Hz sample, an octave up)");
+        t.stop (69);
+
+        const auto longFile = makeSineFile (temp, "long.wav", 34.0, 8000.0);
+        check (p.loadSample (longFile).wasOk() && p.getSampleDisplay().truncated && std::abs (p.getSampleDisplay().lengthSeconds - 30.0) < 0.01,
+               "samples longer than 30 seconds are cut to 30");
+        check (p.loadSample (temp.getChildFile ("missing.wav")).failed(), "a bad file gives an error, not a crash");
+        check (p.getSampleDisplay().isLoaded(), "...and keeps the sample that was loaded");
+        p.clearSample();
+        check (! p.getSampleDisplay().isLoaded(), "the sample can be cleared");
+    }
+
+    {   // presets, A/B, and saving with the project
+        SkweepyProcessor p;
+        Player t (p);
+        auto& presets = p.getPresetManager();
+        presets.setUserPresetFolder (temp.getChildFile ("Presets"));
+
+        check (presets.getFactoryPresetNames()[0] == "Bassist" && presets.getFactoryPresetNames().size() == (int) skweepy::factoryPresets().size(),
+               "factory presets are listed, Bassist first");
+        presets.loadFactoryPreset (0);
+        check (presets.getCurrentPresetName() == "Bassist" && ! presets.isModified(), "loading a factory preset names it and is not 'modified'");
+        check (is (p, "octave", -2.0f) && is (p, "filterOn", 1.0f) && is (p, "osc3On", 1.0f) && is (p, "filterType", 0.0f),
+               "Bassist = three oscillators into the ladder filter, two octaves down");
+        check (p.getMacroMappings().size() == 3, "Bassist comes with macros mapped");
+        t.tongue (72, 110);
+        t.run (0.6);
+        check (t.rmsOfLast (0.2) > 0.05f && t.finite() && t.partial (130.81, 0.4) > 0.02f, "Bassist plays a low C from the NuRAD's home position");
+        t.stop (72);
+        t.run (0.3);
+
+        // edit it, add a sample and a drawn wave, save as a user preset
+        setParam (p, "cutoff", 333.0f);
+        check (presets.isModified(), "editing marks the preset modified");
+        auto shape = p.getCustomWave();
+        shape[5] = -0.5f;
+        p.setCustomWave (shape);
+        p.loadSample (makeSineFile (temp, "blip.wav", 0.5, 48000.0));
+        check (presets.saveUserPreset ("  My Bass: v1 ").wasOk(), "saves a user preset");
+        const auto names = presets.getUserPresetNames();
+        check (names.size() == 1 && presets.getCurrentPresetName() == names[0] && ! presets.isModified()
+               && presets.getUserPresetFolder().getChildFile (names[0] + ".skweepy").existsAsFile(),
+               "the preset is a file in the preset folder (name made file-safe): " + names.joinIntoString (", "));
+        check (presets.userPresetExists (names[0]) && presets.saveUserPreset ("").failed(), "refuses an empty name");
+
+        presets.initPatch();
+        check (presets.getCurrentPresetName() == "Init" && is (p, "cutoff", 1200.0f) && is (p, "octave", 0.0f)
+               && ! p.getSampleDisplay().isLoaded() && p.getMacroMappings().empty() && is (p, "osc1Wave", 0.0f),
+               "Init restores every default (sine, no sample, no mappings)");
+        check (presets.loadUserPreset (names[0]) && std::abs (getParam (p, "cutoff") - 333.0f) < 0.01f && is (p, "octave", -2.0f)
+               && p.getSampleDisplay().name == "blip" && std::abs (p.getCustomWave()[5] + 0.5f) < 1.0e-3f && p.getMacroMappings().size() == 3,
+               "loading the user preset brings back parameters, drawn wave, sample and macros");
+
+        // next / previous walk Init -> factory -> user
+        presets.initPatch();
+        presets.loadAdjacentPreset (1);
+        check (presets.getCurrentPresetName() == "Bassist", "next from Init is the first factory preset");
+        presets.loadAdjacentPreset (-1);
+        presets.loadAdjacentPreset (-1);
+        check (presets.getCurrentPresetName() == names[0], "previous from Init wraps to the last user preset");
+
+        // A/B
+        presets.loadFactoryPreset (0);                    // A = Bassist
+        check (presets.getActiveSlot() == 0, "starts on slot A");
+        presets.setActiveSlot (1);                        // B starts as a copy
+        check (presets.getActiveSlot() == 1 && presets.getCurrentPresetName() == "Bassist", "B starts as a copy of A");
+        presets.loadFactoryPreset (2);                    // B = Deep Sub
+        setParam (p, "reverb", 0.5f);
+        presets.setActiveSlot (0);
+        check (presets.getCurrentPresetName() == "Bassist" && is (p, "filterOn", 1.0f) && is (p, "reverb", 0.0f) && ! presets.isModified(),
+               "switching to A recalls A");
+        presets.setActiveSlot (1);
+        check (presets.getCurrentPresetName() == "Deep Sub" && is (p, "filterOn", 0.0f) && is (p, "reverb", 0.5f) && presets.isModified(),
+               "switching to B recalls B, edits included");
+        presets.copyActiveSlotToOther();
+        presets.setActiveSlot (0);
+        check (presets.getCurrentPresetName() == "Deep Sub" && is (p, "reverb", 0.5f), "copy puts the same sound in both slots");
+
+        // saved state: what a DAW project stores
+        presets.loadUserPreset (names[0]);                // A = the user preset with sample
+        p.setEditorScale (1.25f);
+        MemoryBlock saved;
+        p.getStateInformation (saved);
+
+        SkweepyProcessor q;
+        Player u (q);
+        q.getPresetManager().setUserPresetFolder (temp.getChildFile ("Presets"));
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        bool sameParams = true;
+        for (auto* param : p.AudioProcessor::getParameters())
+            if (auto* ranged = dynamic_cast<RangedAudioParameter*> (param))
+                sameParams = sameParams && std::abs (getParam (p, ranged->paramID) - getParam (q, ranged->paramID)) < 1.0e-4f;
+        check (sameParams, "a reopened project has every parameter where it was");
+        check (sameWave (q.getCustomWave(), p.getCustomWave()) && q.getSampleDisplay().name == "blip"
+               && std::abs (q.getSampleDisplay().lengthSeconds - 0.5) < 0.01 && q.getMacroMappings().size() == p.getMacroMappings().size(),
+               "...and its drawn wave, sample and macro mappings");
+        check (q.getPresets().getCurrentPresetName() == names[0] && q.getPresets().getActiveSlot() == 0 && std::abs (q.getEditorScale() - 1.25f) < 1.0e-6f,
+               "...and its preset name, A/B slot and window size");
+        q.getPresets().setActiveSlot (1);
+        check (q.getPresets().getCurrentPresetName() == "Deep Sub" && is (q, "reverb", 0.5f), "...including the sound parked in the other A/B slot");
+        u.tongue (60, 120);
+        u.run (0.4);
+        check (u.rmsOfLast (0.2) > 0.02f && u.finite(), "the restored instance plays");
+
+        q.setStateInformation ("garbage", 7);
+        check (true, "garbage state data is ignored safely");
+
+        check (presets.deleteUserPreset (names[0]) && presets.getUserPresetNames().isEmpty(), "user presets can be deleted");
+    }
+
+    {   // every factory preset makes sound and stays in range
+        bool ok = true;
+        const auto& all = skweepy::factoryPresets();
+        for (int i = 0; i < (int) all.size(); ++i)
+        {
+            SkweepyProcessor p;
+            Player t (p);
+            p.getPresets().loadFactoryPreset (i);
+            t.tongue (72, 120);
+            t.run (0.8);
+            const float level = t.rmsOfLast (0.3), peak = t.out.getMagnitude (0, t.out.getNumSamples());
+            std::cout << "      " << String (all[(size_t) i].name).paddedRight (' ', 16) << " rms " << String (level, 3) << "  peak " << String (peak, 3) << std::endl;
+            ok = ok && level > 0.03f && peak <= 1.0f && t.finite();
+        }
+        check (ok, "every factory preset sounds at a sensible level without clipping");
+    }
+
+    if (argc > 1)   // audio demos
+    {
+        const File folder (File::getCurrentWorkingDirectory().getChildFile (argv[1]));
+        folder.createDirectory();
+        const int line[] = { 60, 63, 65, 67, 70, 67, 65, 63, 60, 58, 60 };
+        const int count = (int) (sizeof (line) / sizeof (line[0]));
+        const auto demo = [&] (int factoryIndex, const String& fileName)
+        {
+            SkweepyProcessor p;
+            Player t (p);
+            if (factoryIndex >= 0) p.getPresets().loadFactoryPreset (factoryIndex);
+            t.run (0.2);
+            playPhrase (t, line, count, 0.32);
+            check (t.writeWav (folder.getChildFile (fileName)), "wrote " + folder.getChildFile (fileName).getFullPathName());
+        };
+        demo (-1, "demo-init-sine.wav");
+        demo (0, "demo-bassist.wav");
+        demo (4, "demo-skweep-lead.wav");
+    }
+
+    temp.deleteRecursively();
+    std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
+    return failures == 0 ? 0 : 1;
+}

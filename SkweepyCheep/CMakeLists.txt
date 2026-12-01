@@ -1,0 +1,114 @@
+cmake_minimum_required(VERSION 3.22)
+project(SkweepyCheep VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
+if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)   # universal binary
+endif()
+
+# --- sound-engine and MIDI tests (plain C++, no JUCE needed) ------------------
+enable_testing()
+foreach(test_name EngineTest MidiRouterTest)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test_name}.cpp)
+        add_executable(skweepy_${test_name} Tests/${test_name}.cpp)
+        target_include_directories(skweepy_${test_name} PRIVATE Source)
+        if(MSVC)
+            target_compile_options(skweepy_${test_name} PRIVATE /W4)
+        else()
+            target_compile_options(skweepy_${test_name} PRIVATE -Wall -Wextra)
+        endif()
+        add_test(NAME ${test_name} COMMAND skweepy_${test_name})
+    endif()
+endforeach()
+
+option(SKWEEPY_BUILD_PLUGIN "Build the JUCE plug-in (downloads JUCE unless FETCHCONTENT_SOURCE_DIR_JUCE is set)" ON)
+if(NOT SKWEEPY_BUILD_PLUGIN)
+    return()
+endif()
+
+# --- JUCE -----------------------------------------------------------------------
+include(FetchContent)
+FetchContent_Declare(JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 8.0.4
+    GIT_SHALLOW ON)
+FetchContent_MakeAvailable(JUCE)
+
+set(SKWEEPY_DEFINITIONS
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+# --- the editor ---------------------------------------------------------------------
+# Source/ui only depends on the parameter table and the EditorHost interface, so it can be
+# built and rendered on its own with a stub host (skweepy_ui_preview).
+include(Source/ui/sources.cmake)
+list(TRANSFORM SKWEEPY_UI_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+add_library(skweepy_ui INTERFACE)
+target_sources(skweepy_ui INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Parameters.cpp
+    ${SKWEEPY_UI_SOURCES})
+target_include_directories(skweepy_ui INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_ui INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_ui INTERFACE
+    juce::juce_audio_utils
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+
+juce_add_console_app(skweepy_ui_preview PRODUCT_NAME "skweepy_ui_preview")
+target_sources(skweepy_ui_preview PRIVATE Tools/UiPreview.cpp)
+target_link_libraries(skweepy_ui_preview PRIVATE skweepy_ui)
+
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Source/PluginProcessor.cpp)
+    return()   # editor-only checkout
+endif()
+
+# --- the plug-in ----------------------------------------------------------------------
+add_library(skweepy_core INTERFACE)
+target_sources(skweepy_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/PluginProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/PresetManager.cpp)
+target_link_libraries(skweepy_core INTERFACE skweepy_ui)
+
+option(SKWEEPY_LTO "Link-time optimisation (slow to link; use for release builds)" OFF)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+if(APPLE)
+    set(SKWEEPY_FORMATS VST3 AU Standalone)
+else()
+    set(SKWEEPY_FORMATS VST3 Standalone)
+endif()
+
+juce_add_plugin(SkweepyCheep
+    PRODUCT_NAME "Skweepy Cheep"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.cheep"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkCh
+    FORMATS ${SKWEEPY_FORMATS}
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Synth
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(SkweepyCheep PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(SkweepyCheep PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_link_libraries(SkweepyCheep PRIVATE skweepy_core)
+
+# Tools: render the real editor to a PNG, and run the whole plug-in headlessly (checks + audio demos).
+juce_add_console_app(skweepy_snapshot PRODUCT_NAME "skweepy_snapshot")
+target_sources(skweepy_snapshot PRIVATE Tools/Snapshot.cpp)
+target_link_libraries(skweepy_snapshot PRIVATE skweepy_core)
+
+juce_add_console_app(skweepy_plugin_check PRODUCT_NAME "skweepy_plugin_check")
+target_sources(skweepy_plugin_check PRIVATE Tools/PluginCheck.cpp)
+target_link_libraries(skweepy_plugin_check PRIVATE skweepy_core)
+add_test(NAME PluginCheck COMMAND skweepy_plugin_check)

@@ -1,0 +1,367 @@
+// Offline checks of the sound engine (no JUCE needed).
+#include "dsp/SynthEngine.h"
+#include "TestUtil.h"
+
+#include <memory>
+
+using namespace skweepy;
+using namespace test;
+
+namespace
+{
+    constexpr double sr = 48000.0;
+    constexpr size_t sec = 48000;
+
+    struct Rig
+    {
+        Engine e;
+        std::vector<float> l, r;
+
+        Rig()                               { e.prepare (sr); }
+        void run (double seconds)
+        {
+            const size_t n = (size_t) (seconds * sr), start = l.size();
+            l.resize (start + n);
+            r.resize (start + n);
+            for (size_t done = 0; done < n; done += 256)         // realistic block size
+                e.render (l.data() + start + done, r.data() + start + done, (int) std::min<size_t> (256, n - done));
+        }
+        size_t at (double seconds) const    { return (size_t) (seconds * sr); }
+    };
+
+    std::vector<float> sawShape()
+    {
+        std::vector<float> s (128);
+        for (size_t i = 0; i < s.size(); ++i) s[i] = 2.0f * (float) i / 127.0f - 1.0f;
+        return s;
+    }
+}
+
+int main()
+{
+    {   // Init patch: a plain sine whose loudness follows breath
+        Rig t;
+        t.e.setBreath (0.0f);
+        t.e.noteOn (69, 1.0f, false);
+        t.run (1.0);                    // held, no air
+        t.e.setBreath (0.3f);  t.run (1.0);
+        t.e.setBreath (1.0f);  t.run (1.0);
+        const float silent = rms (t.l, t.at (0.5), t.at (1.0)), soft = rms (t.l, t.at (1.5), t.at (2.0)), loud = rms (t.l, t.at (2.5), t.at (3.0));
+        std::printf ("      init: silent=%g soft=%g loud=%g\n", silent, soft, loud);
+        check (allFinite (t.l), "init patch output is finite");
+        check (t.e.isBreathDriven(), "a note with fresh breath data is breath-driven");
+        check (silent < 1.0e-4f, "held note with zero breath is silent");
+        check (soft > 0.02f && loud > soft * 2.5f, "more breath is louder");
+        check (near (pitchHz (t.l, t.at (2.5), sr), 440.0f, 0.5f), "A4 plays at 440 Hz");
+        const float fundamental = magnitudeAt (t.l, t.at (2.5), 16384, 440.0, sr);
+        const float second = magnitudeAt (t.l, t.at (2.5), 16384, 880.0, sr), third = magnitudeAt (t.l, t.at (2.5), 16384, 1320.0, sr);
+        std::printf ("      init: fundamental=%g h2=%g h3=%g\n", fundamental, second, third);
+        check (near (fundamental, 0.5f, 0.02f), "full breath sine sits at the master volume (-6 dB)");
+        check (second < fundamental * 0.003f && third < fundamental * 0.003f, "the init sound is a clean sine");
+        check (std::abs (t.l[t.at (2.7)] - t.r[t.at (2.7)]) < 1.0e-6f, "dry signal is centred");
+        t.e.noteOff();  t.run (1.0);
+        check (rms (t.l, t.at (3.5), t.at (4.0)) < 1.0e-4f, "note-off silences the voice");
+    }
+
+    {   // keyboards: no breath data at all -> velocity plays the note
+        Rig t;
+        t.e.noteOn (60, 0.8f, false);
+        t.run (1.0);
+        check (! t.e.isBreathDriven() && rms (t.l, t.at (0.5), t.at (1.0)) > 0.1f, "without breath data, velocity drives the note");
+        Rig q;
+        q.e.noteOn (60, 0.25f, false);
+        q.run (1.0);
+        check (rms (q.l, q.at (0.5), q.at (1.0)) < rms (t.l, t.at (0.5), t.at (1.0)) * 0.5f, "softer velocity is quieter");
+        t.e.noteOff();  t.run (1.0);
+        check (rms (t.l, t.at (1.6), t.at (2.0)) < 1.0e-4f, "velocity note releases to silence");
+
+        // ...and a breath controller taking over mid-note wins
+        t.e.noteOn (60, 0.8f, false);  t.run (0.5);
+        t.e.setBreath (0.1f);          t.run (0.5);
+        check (t.e.isBreathDriven(), "breath arriving during a note takes over");
+        check (rms (t.l, t.at (2.8), t.at (3.0)) < 0.06f, "level then follows the (low) breath, not the velocity");
+    }
+
+    {   // stale breath must not silence the on-screen keyboard
+        Rig t;
+        t.e.setBreath (0.0f);
+        t.run (1.0);                    // a second passes with no breath activity
+        t.e.noteOn (60, 0.8f, false);
+        t.run (0.5);
+        check (! t.e.isBreathDriven() && rms (t.l, t.at (1.2), t.at (1.5)) > 0.1f, "after the wind controller goes quiet, keys play by velocity");
+    }
+
+    {   // every waveform: right pitch, sensible level
+        const Wave waves[] = { Wave::triangle, Wave::saw, Wave::square, Wave::custom, Wave::sample };
+        const char* names[] = { "triangle", "saw", "square", "custom (drawn)", "sample" };
+        auto table = std::make_unique<Wavetable>();
+        const auto shape = sawShape();
+        table->build (shape.data(), (int) shape.size());
+        SampleData sample;
+        sample.sampleRate = 44100.0;
+        sample.data.resize (44100);
+        for (size_t i = 0; i < sample.data.size(); ++i)
+            sample.data[i] = std::sin (2.0f * 3.14159265f * 220.5f * (float) i / 44100.0f);      // 220.5 Hz: loops seamlessly
+
+        for (int w = 0; w < 5; ++w)
+        {
+            Rig t;
+            t.e.setWavetable (table.get());
+            t.e.setSample (&sample);
+            t.e.params.osc[0].wave = waves[w];
+            t.e.params.sampleRoot = 57.0f;          // A3 = 220 Hz
+            t.e.setBreath (1.0f);
+            t.e.noteOn (69, 1.0f, false);
+            t.run (1.5);
+            const float hz = pitchHz (t.l, t.at (0.8), sr), level = rms (t.l, t.at (0.8), t.at (1.5));
+            std::printf ("      %-15s pitch=%.2f Hz rms=%.3f peak=%.3f\n", names[w], (double) hz, (double) level, (double) peak (t.l, 0, t.l.size()));
+            char msg[96];
+            std::snprintf (msg, sizeof msg, "%s wave plays A4 in tune", names[w]);
+            check (near (hz, waves[w] == Wave::sample ? 441.0f : 440.0f, 1.0f), msg);
+            std::snprintf (msg, sizeof msg, "%s wave has a healthy level and no clipping", names[w]);
+            check (level > 0.12f && peak (t.l, 0, t.l.size()) <= 1.0f && allFinite (t.l), msg);
+        }
+
+        // band-limiting: a drawn saw played high must not fold harmonics back into the bass
+        Rig t;
+        t.e.setWavetable (table.get());
+        t.e.params.osc[0].wave = Wave::custom;
+        t.e.setBreath (1.0f);
+        t.e.noteOn (103, 1.0f, false);              // G7, 3136 Hz
+        t.run (1.0);
+        const float fund = magnitudeAt (t.l, t.at (0.5), 16384, 3135.96, sr);
+        float worst = 0.0f;
+        for (double f = 200.0; f < 3000.0; f += 137.0) worst = std::max (worst, magnitudeAt (t.l, t.at (0.5), 16384, f, sr));
+        std::printf ("      high custom saw: fundamental=%g, worst alias below it=%g\n", fund, worst);
+        check (worst < fund * 0.01f, "drawn wave stays alias-free when played high (better than -40 dB)");
+
+        // an untouched (flat) drawing is silent rather than noise
+        std::vector<float> flat (128, 0.0f);
+        table->build (flat.data(), 128);
+        Rig f;
+        f.e.setWavetable (table.get());
+        f.e.params.osc[0].wave = Wave::custom;
+        f.e.setBreath (1.0f);
+        f.e.noteOn (60, 1.0f, false);
+        f.run (0.5);
+        check (allFinite (f.l) && rms (f.l, 0, f.l.size()) < 1.0e-4f, "a flat drawn wave is silent, not garbage");
+    }
+
+    {   // three oscillators, each switchable
+        Rig t;
+        t.e.setBreath (1.0f);
+        t.e.noteOn (57, 1.0f, false);
+        t.run (1.0);
+        const float one = magnitudeAt (t.l, t.at (0.5), 16384, 110.0, sr);          // osc 3 lives an octave down
+        t.e.params.osc[2].on = true;   t.run (1.0);
+        const float withSub = magnitudeAt (t.l, t.at (1.5), 16384, 110.0, sr);
+        t.e.params.osc[2].on = false;  t.run (1.0);
+        const float off = magnitudeAt (t.l, t.at (2.5), 16384, 110.0, sr);
+        std::printf ("      110 Hz component: osc3 off=%g on=%g off again=%g\n", one, withSub, off);
+        check (one < 0.005f && withSub > 0.1f && off < 0.005f, "oscillator 3 can be switched on and off");
+        t.e.params.osc[0].on = false;  t.run (1.0);
+        check (rms (t.l, t.at (3.5), t.at (4.0)) < 1.0e-4f, "all oscillators off is silent");
+    }
+
+    {   // filter: on/off and types
+        auto tenthHarmonic = [] (bool on, FilterType type, float cutoff)
+        {
+            Rig t;
+            t.e.params.osc[0].wave = Wave::saw;
+            t.e.params.filterOn = on;
+            t.e.params.filterType = type;
+            t.e.params.cutoffHz = cutoff;
+            t.e.params.keyTrack = 0.0f;
+            t.e.params.breathToCutoff = 0.0f;
+            t.e.params.resonance = 0.1f;
+            t.e.setBreath (1.0f);
+            t.e.noteOn (45, 1.0f, false);           // A2 = 110 Hz
+            t.run (1.0);
+            struct R { float fundamental, tenth; };
+            return R { magnitudeAt (t.l, 24000, 16384, 110.0, sr), magnitudeAt (t.l, 24000, 16384, 1100.0, sr) };
+        };
+        const auto open = tenthHarmonic (false, FilterType::ladder24, 300.0f);
+        const auto ladder = tenthHarmonic (true, FilterType::ladder24, 300.0f);
+        const auto lp12 = tenthHarmonic (true, FilterType::lowPass12, 300.0f);
+        const auto hp = tenthHarmonic (true, FilterType::highPass12, 2000.0f);
+        const auto bp = tenthHarmonic (true, FilterType::bandPass12, 1100.0f);
+        const auto notch = tenthHarmonic (true, FilterType::notch12, 110.0f);
+        std::printf ("      saw 110 Hz  (fundamental, 10th): off %.3f %.4f | ladder %.3f %.5f | lp12 %.3f %.5f | hp %.4f %.4f | bp %.4f %.4f | notch %.4f %.4f\n",
+                     open.fundamental, open.tenth, ladder.fundamental, ladder.tenth, lp12.fundamental, lp12.tenth,
+                     hp.fundamental, hp.tenth, bp.fundamental, bp.tenth, notch.fundamental, notch.tenth);
+        check (open.tenth > 0.02f, "filter off leaves the saw bright");
+        check (ladder.tenth < open.tenth * 0.02f && ladder.fundamental > 0.15f, "ladder low-pass removes highs steeply and keeps the bass");
+        check (lp12.tenth < open.tenth * 0.2f && lp12.tenth > ladder.tenth * 2.0f, "12 dB low-pass is gentler than the ladder");
+        check (hp.fundamental < open.fundamental * 0.05f, "high-pass removes the fundamental");
+        check (bp.fundamental < open.fundamental * 0.3f && bp.tenth > open.tenth * 0.7f, "band-pass keeps its centre and thins out the bass");
+        check (notch.fundamental < open.fundamental * 0.2f && notch.tenth > open.tenth * 0.5f, "notch removes its centre and keeps the rest");
+    }
+
+    {   // breath and the filter envelope both open the filter
+        auto brightness = [] (float breath, float envAmount, double atSeconds)
+        {
+            Rig t;
+            t.e.params.osc[0].wave = Wave::saw;
+            t.e.params.filterOn = true;
+            t.e.params.cutoffHz = 200.0f;
+            t.e.params.keyTrack = 0.0f;
+            t.e.params.breathToCutoff = 0.5f;
+            t.e.params.filterEnvAmount = envAmount;
+            t.e.params.fltDecay = 150.0f;
+            t.e.params.dynamics = Dynamics::breath;
+            t.e.setBreath (breath);
+            t.e.noteOn (45, 1.0f, false);
+            t.run (1.5);
+            return magnitudeAt (t.l, t.at (atSeconds), 2048, 1100.0, sr) / std::max (1.0e-9f, magnitudeAt (t.l, t.at (atSeconds), 2048, 110.0, sr));
+        };
+        const float softTone = brightness (0.3f, 0.0f, 1.0), loudTone = brightness (1.0f, 0.0f, 1.0);
+        const float pluckEarly = brightness (0.3f, 0.6f, 0.01), pluckLate = brightness (0.3f, 0.6f, 1.0);
+        std::printf ("      brightness (10th/1st): soft %.4f loud %.4f | env early %.4f late %.4f\n", softTone, loudTone, pluckEarly, pluckLate);
+        check (loudTone > softTone * 5.0f, "blowing harder brightens the tone");
+        check (pluckEarly > pluckLate * 5.0f, "filter envelope gives a bright pluck that decays");
+    }
+
+    {   // amp ADSR
+        Rig t;
+        t.e.params.ampAttack = 400.0f;
+        t.e.params.ampDecay = 300.0f;
+        t.e.params.ampSustain = 0.25f;
+        t.e.params.ampRelease = 500.0f;
+        t.e.noteOn (69, 1.0f, false);
+        t.run (2.0);
+        const float early = rms (t.l, t.at (0.04), t.at (0.08)), top = rms (t.l, t.at (0.38), t.at (0.44)), sustain = rms (t.l, t.at (1.8), t.at (2.0));
+        t.e.noteOff();
+        t.run (1.5);
+        const float tail = rms (t.l, t.at (2.1), t.at (2.15)), gone = rms (t.l, t.at (3.2), t.at (3.5));
+        std::printf ("      adsr: early %.3f top %.3f sustain %.3f tail %.3f gone %.5f\n", early, top, sustain, tail, gone);
+        check (early < top * 0.35f, "attack ramps up over the attack time");
+        check (near (sustain / top, 0.25f, 0.06f), "decay settles at the sustain level");
+        check (tail > sustain * 0.3f && gone < 1.0e-3f, "release fades out over the release time");
+    }
+
+    {   // glide
+        Rig t;
+        t.e.params.glideMode = GlideMode::legato;
+        t.e.params.glideMs = 600.0f;
+        t.e.setBreath (1.0f);
+        t.e.noteOn (57, 1.0f, false);   t.run (0.5);
+        t.e.noteOn (69, 1.0f, true);    t.run (0.12);
+        const size_t mid = t.l.size();
+        t.run (1.5);
+        const float during = pitchHz (t.l, mid, sr), after = pitchHz (t.l, t.at (1.8), sr);
+        std::printf ("      glide: during %.1f Hz, after %.1f Hz\n", during, after);
+        check (during > 235.0f && during < 420.0f, "legato glide passes through the pitches in between");
+        check (near (after, 440.0f, 1.0f), "glide arrives on the new note");
+
+        Rig c;                                           // controller mode: only when the bite sensor asks
+        c.e.params.glideMs = 600.0f;
+        c.e.setBreath (1.0f);
+        c.e.noteOn (57, 1.0f, false);   c.run (0.5);
+        c.e.noteOn (69, 1.0f, true);    c.run (0.3);
+        check (near (pitchHz (c.l, c.at (0.52), sr), 440.0f, 2.0f), "no glide until the controller asks for it");
+        c.e.setControllerGlide (true, 1.0f);
+        c.e.noteOn (57, 1.0f, true);    c.run (0.12);
+        const size_t cm = c.l.size();
+        c.run (0.5);
+        const float biting = pitchHz (c.l, cm, sr);
+        check (biting > 230.0f && biting < 420.0f, "bite-sensor glide slides between slurred notes");
+    }
+
+    {   // pitch bend and vibrato
+        Rig t;
+        t.e.setBreath (1.0f);
+        t.e.noteOn (69, 1.0f, false);
+        t.e.setPitchBendSemitones (2.0f);
+        t.run (1.0);
+        check (near (pitchHz (t.l, t.at (0.5), sr), 493.88f, 0.7f), "+2 semitones of bend reaches B4");
+        t.e.setPitchBendSemitones (0.0f);
+        t.e.params.octave = -2;
+        t.run (1.0);
+        check (near (pitchHz (t.l, t.at (1.5), sr), 110.0f, 0.3f), "octave -2 plays two octaves down");
+    }
+
+    {   // effects
+        Rig t;
+        t.e.params.delayOn = true;
+        t.e.params.delayTimeMs = 300.0f;
+        t.e.params.delayMix = 0.5f;
+        t.e.params.delayFeedback = 0.0f;
+        t.e.setBreath (1.0f);
+        t.e.noteOn (69, 1.0f, false);   t.run (0.1);
+        t.e.noteOff();                  t.run (1.0);
+        const float gap = rms (t.l, t.at (0.25), t.at (0.29)), echo = rms (t.l, t.at (0.32), t.at (0.39));
+        std::printf ("      delay: gap %.5f echo %.4f\n", gap, echo);
+        check (gap < 0.002f && echo > 0.02f, "delay repeats the note after the delay time");
+
+        Rig f;
+        f.e.params.osc[0].wave = Wave::saw;
+        f.e.params.flangerOn = true;
+        f.e.setBreath (1.0f);
+        f.e.noteOn (57, 1.0f, false);   f.run (2.0);
+        double diff = 0.0;
+        for (size_t i = f.at (1.0); i < f.at (2.0); ++i) diff += std::abs (f.l[i] - f.r[i]);
+        check (diff / (double) sec > 0.01, "flanger widens the sound into stereo");
+        check (allFinite (f.l) && allFinite (f.r), "flanger output is finite");
+
+        Rig o;                          // effects off must be exactly dry
+        o.e.setBreath (1.0f);
+        o.e.noteOn (57, 1.0f, false);   o.run (0.5);
+        double d2 = 0.0;
+        for (size_t i = 0; i < o.l.size(); ++i) d2 += std::abs (o.l[i] - o.r[i]);
+        check (d2 == 0.0, "with effects off, left and right are identical");
+    }
+
+    {   // sample: trim region and one-shot
+        SampleData sample;
+        sample.sampleRate = 48000.0;
+        sample.data.assign (48000, 0.0f);
+        for (size_t i = 24000; i < 48000; ++i) sample.data[i] = std::sin (2.0f * 3.14159265f * 480.0f * (float) i / 48000.0f);  // second half only
+        Rig t;
+        t.e.setSample (&sample);
+        t.e.params.osc[0].wave = Wave::sample;
+        t.e.params.sampleLoop = false;
+        t.e.params.sampleStart = 0.5f;
+        t.e.setBreath (1.0f);
+        t.e.noteOn (60, 1.0f, false);
+        t.run (1.0);
+        check (rms (t.l, t.at (0.05), t.at (0.3)) > 0.2f, "sample start trims the silent beginning");
+        check (rms (t.l, t.at (0.7), t.at (1.0)) < 1.0e-3f, "a one-shot sample stops at its end");
+        check (near (pitchHz (t.l, t.at (0.1), sr, 100.0), 480.0f, 1.0f), "sample plays at original pitch on its root note");
+
+        Rig n;                          // no sample loaded
+        n.e.params.osc[0].wave = Wave::sample;
+        n.e.setBreath (1.0f);
+        n.e.noteOn (60, 1.0f, false);
+        n.run (0.3);
+        check (allFinite (n.l) && rms (n.l, 0, n.l.size()) < 1.0e-6f, "Sample wave with nothing loaded is silent");
+    }
+
+    {   // extremes: everything maxed stays finite and inside +-1
+        Rig t;
+        auto& p = t.e.params;
+        for (auto& o : p.osc) { o.on = true; o.wave = Wave::saw; o.level = 1.0f; }
+        p.osc[1].wave = Wave::square;  p.osc[1].semis = 24.0f;  p.osc[1].detune = 50.0f;
+        p.pulseWidth = 0.05f;  p.noiseLevel = 1.0f;  p.octave = 3;
+        p.filterOn = true;  p.cutoffHz = 18000.0f;  p.resonance = 1.0f;  p.drive = 1.0f;
+        p.breathToCutoff = 1.0f;  p.filterEnvAmount = 1.0f;  p.keyTrack = 1.0f;
+        p.flangerOn = true;  p.flangerFeedback = 0.95f;  p.flangerDepth = 1.0f;  p.flangerMix = 1.0f;  p.flangerRate = 8.0f;
+        p.delayOn = true;  p.delayFeedback = 0.95f;  p.delayMix = 1.0f;  p.delayTimeMs = 20.0f;
+        p.gain = 2.0f;  p.vibratoDepth = 100.0f;
+        t.e.setBreath (1.0f);  t.e.setMod (1.0f);  t.e.setBrightness (1.0f);  t.e.setPitchBendSemitones (24.0f);
+        const FilterType types[] = { FilterType::ladder24, FilterType::lowPass12, FilterType::bandPass12, FilterType::highPass12, FilterType::notch12 };
+        bool ok = true;
+        for (auto type : types)
+        {
+            p.filterType = type;
+            t.e.noteOn (120, 1.0f, false);
+            t.run (1.0);
+            t.e.noteOn (0, 1.0f, false);
+            t.run (1.0);
+            ok = ok && allFinite (t.l) && allFinite (t.r) && peak (t.l, 0, t.l.size()) <= 1.0f && peak (t.r, 0, t.r.size()) <= 1.0f;
+        }
+        std::printf ("      extremes: peak %.3f\n", (double) peak (t.l, 0, t.l.size()));
+        check (ok, "extreme settings stay finite and never exceed full scale");
+    }
+
+    return finish();
+}

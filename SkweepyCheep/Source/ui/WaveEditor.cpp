@@ -8,27 +8,26 @@ namespace skweepy::ui
 namespace
 {
     constexpr int numPoints = EditorHost::numWavePoints;
-    constexpr int customWaveIndex = 4;
+    const char* const waveNames[] = { "SINE", "TRIANGLE", "SAW", "SQUARE", "CUSTOM", "SAMPLE" };
 }
 
-WaveEditor::WaveEditor (UiContext& c) : context (c)
+WaveEditor::WaveEditor (UiContext& c, int oscIndex)
+    : context (c), osc (oscIndex),
+      waveParam (c.params.getRawParameterValue (oscParam (oscIndex, "Wave"))),
+      onParam (c.params.getRawParameterValue (oscParam (oscIndex, "On"))),
+      pulseParam (c.params.getRawParameterValue (id::pulseWidth))
 {
-    setTooltip ("Draw one cycle of your own waveform with the mouse or a finger. Set an oscillator's wave to Custom to hear it.");
+    const String n (osc + 1);
+    setTooltip ("Oscillator " + n + "'s wave. Draw on it with the mouse or a finger to reshape it: "
+                "your drawing starts from the wave it is playing and switches oscillator " + n + " to Custom.");
     setMouseCursor (MouseCursor::CrosshairCursor);
 
-    useButton.setButtonText ("Use on Osc 1");
-    useButton.setTooltip ("No oscillator is playing this wave yet. Click to switch Oscillator 1 on and set it to Custom.");
-    useButton.setToggleState (true, dontSendNotification);   // drawn lit: it is the one thing to press
-    useButton.getProperties().set (props::insetY, 5);
-    useButton.setMouseCursor (MouseCursor::NormalCursor);
-    makeUnfocusable (useButton);
-    useButton.onClick = [this]
-    {
-        setParameterWithGesture (context.params, oscParam (0, "Wave"), (float) customWaveIndex);
-        setParameterWithGesture (context.params, oscParam (0, "On"), 1.0f);
-        refresh();
-    };
-    addChildComponent (useButton);
+    smoothButton.getProperties().set (props::glyph, "smooth");
+    smoothButton.setTooltip ("Smooth oscillator " + n + "'s wave a little. Press again to soften it further.");
+    smoothButton.setMouseCursor (MouseCursor::NormalCursor);
+    makeUnfocusable (smoothButton);
+    smoothButton.onClick = [this] { smooth(); };
+    addAndMakeVisible (smoothButton);
 
     refreshFromHost();
     refresh();
@@ -36,62 +35,83 @@ WaveEditor::WaveEditor (UiContext& c) : context (c)
 
 void WaveEditor::refreshFromHost()
 {
-    const auto fresh = context.host.getCustomWave();
-
-    if (fresh != wave)
-    {
-        wave = fresh;
-        repaint();
-    }
+    drawn = context.host.getCustomWave (osc);
+    samplePeaks = context.host.getSampleDisplay().peaks;
+    repaint();
 }
 
 void WaveEditor::refresh()
 {
-    int inUse = 0;
+    const int wave = waveParam != nullptr ? jlimit (0, (int) sample, roundToInt (waveParam->load())) : 0;
+    const int on = onParam != nullptr && onParam->load() >= 0.5f ? 1 : 0;
+    const float pulse = pulseParam != nullptr ? pulseParam->load() : 0.5f;
 
-    for (int i = 0; i < numOscillators; ++i)
-        if (auto* v = context.params.getRawParameterValue (oscParam (i, "Wave")))
-            if (roundToInt (v->load()) == customWaveIndex)
-                inUse = 1;
-
-    if (inUse != shownInUse)
+    if (wave != shownWave || on != shownOn || (wave == square && std::abs (pulse - shownPulse) > 0.002f))
     {
-        shownInUse = inUse;
-        useButton.setVisible (inUse == 0);
+        shownWave = wave;
+        shownOn = on;
+        shownPulse = pulse;
         repaint();
     }
 }
 
-void WaveEditor::loadShape (Shape shape)
+EditorHost::WaveShape WaveEditor::shapeFor (int wave) const
 {
+    if (wave == custom || wave == sample)
+        return drawn;
+
+    const float width = jlimit (0.05f, 0.95f, shownPulse < 0.0f ? 0.5f : shownPulse);
+    EditorHost::WaveShape shape {};
+
     for (int i = 0; i < numPoints; ++i)
     {
         const float p = (float) i / (float) numPoints;
         float v = 0.0f;
 
-        switch (shape)
+        switch (wave)
         {
-            case Shape::sine:      v = std::sin (p * MathConstants<float>::twoPi); break;
-            case Shape::triangle:  v = p < 0.25f ? p * 4.0f : (p < 0.75f ? 2.0f - p * 4.0f : p * 4.0f - 4.0f); break;
-            case Shape::saw:       v = p * 2.0f - 1.0f; break;
-            case Shape::square:    v = p < 0.5f ? 1.0f : -1.0f; break;
+            case sine:      v = std::sin (p * MathConstants<float>::twoPi); break;
+            case triangle:  v = p < 0.25f ? p * 4.0f : (p < 0.75f ? 2.0f - p * 4.0f : p * 4.0f - 4.0f); break;
+            case saw:       v = p * 2.0f - 1.0f; break;
+            case square:    v = p < width ? 1.0f : -1.0f; break;
+            default:        break;
         }
 
-        wave[(size_t) i] = v;
+        shape[(size_t) i] = v;
     }
 
-    commit();
+    return shape;
+}
+
+void WaveEditor::beginEditing()
+{
+    if (shownWave != custom)
+    {
+        // start from what the oscillator is playing, so the first stroke edits the sound you hear
+        if (shownWave != sample)
+            drawn = shapeFor (shownWave);
+
+        setParameterWithGesture (context.params, oscParam (osc, "Wave"), (float) custom);
+        shownWave = custom;
+    }
+
+    if (shownOn == 0)
+    {
+        setParameterWithGesture (context.params, oscParam (osc, "On"), 1.0f);
+        shownOn = 1;
+    }
 }
 
 void WaveEditor::smooth()
 {
-    const auto old = wave;
+    beginEditing();
+    const auto old = drawn;
 
     for (int i = 0; i < numPoints; ++i)
     {
         const float before = old[(size_t) ((i + numPoints - 1) % numPoints)];
         const float after = old[(size_t) ((i + 1) % numPoints)];
-        wave[(size_t) i] = jlimit (-1.0f, 1.0f, 0.25f * before + 0.5f * old[(size_t) i] + 0.25f * after);
+        drawn[(size_t) i] = jlimit (-1.0f, 1.0f, 0.25f * before + 0.5f * old[(size_t) i] + 0.25f * after);
     }
 
     commit();
@@ -99,18 +119,18 @@ void WaveEditor::smooth()
 
 void WaveEditor::commit()
 {
-    context.host.setCustomWave (wave);
+    context.host.setCustomWave (osc, drawn);
     repaint();
 }
 
 Rectangle<float> WaveEditor::plotArea() const
 {
-    return getLocalBounds().toFloat().withTrimmedTop (34.0f).withTrimmedBottom (14.0f).withTrimmedLeft (34.0f).withTrimmedRight (16.0f);
+    return getLocalBounds().toFloat().reduced (8.0f, 7.0f).withTrimmedRight (34.0f);
 }
 
 void WaveEditor::resized()
 {
-    useButton.setBounds (getWidth() - 150, 4, 136, 40);
+    smoothButton.setBounds (getWidth() - 38, (getHeight() - 34) / 2, 32, 34);
 }
 
 void WaveEditor::drawTo (Point<float> position, bool startOfStroke)
@@ -121,7 +141,7 @@ void WaveEditor::drawTo (Point<float> position, bool startOfStroke)
 
     if (startOfStroke || lastIndex < 0 || lastIndex == index)
     {
-        wave[(size_t) index] = value;
+        drawn[(size_t) index] = value;
     }
     else
     {
@@ -130,7 +150,7 @@ void WaveEditor::drawTo (Point<float> position, bool startOfStroke)
         const float span = (float) (index - lastIndex);
 
         for (int i = lastIndex + step; i != index + step; i += step)
-            wave[(size_t) i] = lastValue + (value - lastValue) * ((float) (i - lastIndex) / span);
+            drawn[(size_t) i] = lastValue + (value - lastValue) * ((float) (i - lastIndex) / span);
     }
 
     lastIndex = index;
@@ -138,115 +158,105 @@ void WaveEditor::drawTo (Point<float> position, bool startOfStroke)
     commit();
 }
 
-void WaveEditor::mouseDown (const MouseEvent& e)    { drawTo (e.position, true); }
-void WaveEditor::mouseDrag (const MouseEvent& e)    { drawTo (e.position, false); }
-void WaveEditor::mouseUp (const MouseEvent&)        { lastIndex = -1; }
+void WaveEditor::mouseDown (const MouseEvent& e)
+{
+    editing = true;
+    beginEditing();
+    drawTo (e.position, true);
+}
+
+void WaveEditor::mouseDrag (const MouseEvent& e)
+{
+    if (editing)
+        drawTo (e.position, false);
+}
+
+void WaveEditor::mouseUp (const MouseEvent&)
+{
+    editing = false;
+    lastIndex = -1;
+}
 
 void WaveEditor::paint (Graphics& g)
 {
+    const auto bounds = getLocalBounds().toFloat();
+    art::drawGlass (g, bounds, 9.0f, 2.5f);
+
     const auto plot = plotArea();
     const float midY = plot.getCentreY();
+    const bool off = shownOn == 0;
+    const float alpha = off ? 0.45f : 1.0f;
 
-    g.setColour (palette::glassTextDim);
-    g.setFont (capsFont (12.0f));
-    g.drawText ("WAVE EDITOR", 18, 10, 120, 18, Justification::centredLeft, false);
-    g.setFont (font (12.0f));
-    g.drawText (shownInUse == 0 ? "No oscillator is playing this wave yet" : "Drag to draw one cycle. Oscillators set to Custom play it.",
-                Rectangle<float> (128.0f, 10.0f, (float) getWidth() - (shownInUse == 0 ? 290.0f : 146.0f), 18.0f),
-                shownInUse == 0 ? Justification::centredRight : Justification::centredLeft, false);
-
-    // grid: eighths of the cycle, half levels, zero axis
-    for (int i = 0; i <= 8; ++i)
+    // faint grid: quarters of the cycle and the zero line
+    for (int i = 1; i < 4; ++i)
     {
-        g.setColour (palette::glassTextDim.withAlpha (i % 4 == 0 ? 0.30f : 0.13f));
-        g.fillRect (plot.getX() + plot.getWidth() * (float) i / 8.0f, plot.getY(), 1.0f, plot.getHeight());
+        g.setColour (palette::glassTextDim.withAlpha (0.14f * alpha));
+        g.fillRect (plot.getX() + plot.getWidth() * (float) i / 4.0f, plot.getY(), 1.0f, plot.getHeight());
     }
 
-    for (int i = 0; i <= 4; ++i)
+    g.setColour (palette::glassTextDim.withAlpha (0.4f * alpha));
+    g.fillRect (plot.getX(), midY, plot.getWidth(), 1.0f);
+
+    const auto colour = (shownWave == custom ? palette::teal : palette::teal.withSaturation (0.35f)).withMultipliedAlpha (alpha);
+
+    if (shownWave == sample)
     {
-        g.setColour (palette::glassTextDim.withAlpha (i == 2 ? 0.55f : (i % 4 == 0 ? 0.30f : 0.13f)));
-        g.fillRect (plot.getX(), plot.getY() + plot.getHeight() * (float) i / 4.0f, plot.getWidth(), 1.0f);
-    }
-
-    g.setColour (palette::glassTextDim);
-    g.setFont (font (11.0f));
-    g.drawText ("+1", Rectangle<float> (8.0f, plot.getY() - 7.0f, 22.0f, 14.0f), Justification::centredRight, false);
-    g.drawText ("0", Rectangle<float> (8.0f, midY - 7.0f, 22.0f, 14.0f), Justification::centredRight, false);
-    g.drawText ("-1", Rectangle<float> (8.0f, plot.getBottom() - 7.0f, 22.0f, 14.0f), Justification::centredRight, false);
-
-    // exactly what is synthesised: straight lines between the 128 points, wrapping back to the first
-    auto pointAt = [&] (int i)
-    {
-        return Point<float> (plot.getX() + plot.getWidth() * (float) i / (float) numPoints,
-                             midY - wave[(size_t) (i % numPoints)] * plot.getHeight() * 0.5f);
-    };
-
-    Path trace;
-    trace.startNewSubPath (pointAt (0));
-
-    for (int i = 1; i <= numPoints; ++i)
-        trace.lineTo (pointAt (i));
-
-    Path fill (trace);
-    fill.lineTo (plot.getRight(), midY);
-    fill.lineTo (plot.getX(), midY);
-    fill.closeSubPath();
-    g.setColour (palette::teal.withAlpha (0.10f));
-    g.fillPath (fill);
-
-    art::strokeGlow (g, trace, palette::teal, 2.0f);
-}
-
-//==============================================================================
-WaveToolbar::WaveToolbar (WaveEditor& editor)
-{
-    struct Item { const char* text; const char* tip; };
-    const Item items[] = { { "Sine",     "Replace the drawn wave with a sine: pure and flute-like." },
-                           { "Triangle", "Replace the drawn wave with a triangle: soft and hollow." },
-                           { "Saw",      "Replace the drawn wave with a sawtooth: bright and brassy." },
-                           { "Square",   "Replace the drawn wave with a square: hollow and reedy." },
-                           { "Smooth",   "Round off the drawn wave a little. Press several times to soften it further." } };
-
-    for (size_t i = 0; i < buttons.size(); ++i)
-    {
-        auto& b = buttons[i];
-        b.setButtonText (items[i].text);
-        b.setTooltip (items[i].tip);
-        b.getProperties().set (props::insetY, 3);
-        makeUnfocusable (b);
-        addAndMakeVisible (b);
-
-        if (i < 4)
-            b.onClick = [&editor, i] { editor.loadShape (static_cast<WaveEditor::Shape> ((int) i)); };
+        // the loaded sample's outline (drawing here switches to Custom)
+        if (! samplePeaks.empty())
+        {
+            Path outline;
+            const int n = (int) samplePeaks.size();
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = plot.getX() + plot.getWidth() * (float) i / (float) (n - 1);
+                const float h = jlimit (0.0f, 1.0f, samplePeaks[(size_t) i]) * plot.getHeight() * 0.5f;
+                outline.addRectangle (x, midY - h, jmax (1.0f, plot.getWidth() / (float) n), h * 2.0f);
+            }
+            g.setColour (colour.withMultipliedAlpha (0.7f));
+            g.fillPath (outline);
+        }
         else
-            b.onClick = [&editor] { editor.smooth(); };
+        {
+            g.setColour (palette::glassTextDim.withAlpha (alpha));
+            g.setFont (font (11.0f));
+            g.drawText ("no sample loaded", plot, Justification::centred, false);
+        }
     }
-}
-
-namespace
-{
-    constexpr int toolbarLabelWidth = 92, toolbarGap = 6, smoothGap = 16;
-}
-
-void WaveToolbar::paint (Graphics& g)
-{
-    art::drawStampedText (g, "START FROM", getLocalBounds().toFloat().withWidth ((float) toolbarLabelWidth - 8.0f),
-                          Justification::centredRight, capsFont (11.0f), palette::inkSoft);
-}
-
-void WaveToolbar::resized()
-{
-    const int count = (int) buttons.size();
-    const int w = (getWidth() - toolbarLabelWidth - smoothGap - toolbarGap * (count - 2)) / count;
-    int x = toolbarLabelWidth;
-
-    for (int i = 0; i < count; ++i)
+    else
     {
-        if (i == count - 1)
-            x += smoothGap - toolbarGap;   // "Smooth" changes the wave rather than replacing it, so it stands apart
+        // exactly what is synthesised: straight lines between the 128 points, wrapping back to the first
+        const auto shape = shapeFor (shownWave);
+        auto pointAt = [&] (int i)
+        {
+            return Point<float> (plot.getX() + plot.getWidth() * (float) i / (float) numPoints,
+                                 midY - shape[(size_t) (i % numPoints)] * plot.getHeight() * 0.5f);
+        };
 
-        buttons[(size_t) i].setBounds (x, 0, w, getHeight());
-        x += w + toolbarGap;
+        Path trace;
+        trace.startNewSubPath (pointAt (0));
+        for (int i = 1; i <= numPoints; ++i)
+            trace.lineTo (pointAt (i));
+
+        Path fill (trace);
+        fill.lineTo (plot.getRight(), midY);
+        fill.lineTo (plot.getX(), midY);
+        fill.closeSubPath();
+        g.setColour (colour.withMultipliedAlpha (0.12f));
+        g.fillPath (fill);
+        art::strokeGlow (g, trace, colour, 1.8f);
+    }
+
+    // which wave this is, top left; a hint while it is still a stock shape
+    g.setFont (capsFont (10.0f));
+    g.setColour (palette::glassText.withAlpha (0.85f * alpha));
+    const auto label = String (waveNames[jlimit (0, 5, shownWave < 0 ? 0 : shownWave)]) + (off ? "  -  OFF" : "");
+    g.drawText (label, plot.withHeight (12.0f).translated (2.0f, -2.0f), Justification::topLeft, false);
+
+    if (shownWave != custom)
+    {
+        g.setFont (font (10.0f));
+        g.setColour (palette::glassTextDim.withAlpha (0.9f * alpha));
+        g.drawText ("draw to edit", plot.withTop (plot.getBottom() - 12.0f).translated (-2.0f, 2.0f), Justification::bottomRight, false);
     }
 }
 

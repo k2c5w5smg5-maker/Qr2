@@ -238,14 +238,25 @@ int main (int argc, char** argv)
     {   // drawn wave + sample
         SkweepyProcessor p;
         Player t (p);
-        auto shape = p.getCustomWave();
+        auto shape = p.getCustomWave (0);
         for (size_t i = 0; i < shape.size(); ++i) shape[i] = i < shape.size() / 2 ? 0.9f : -0.9f;     // draw a square
-        p.setCustomWave (shape);
+        p.setCustomWave (0, shape);
         setParam (p, "osc1Wave", 4);
         t.tongue (57, 127);
         t.run (0.6);
         check (t.partial (220.0) > 0.3f && t.partial (660.0) > 0.08f && t.partial (440.0) < 0.01f, "a drawn square wave sounds like a square (odd harmonics)");
-        check (sameWave (p.getCustomWave(), shape) && p.getPresets().isModified(), "the drawn wave is stored and marks the preset modified");
+        check (sameWave (p.getCustomWave (0), shape) && p.getPresets().isModified(), "the drawn wave is stored and marks the preset modified");
+
+        // each oscillator has its own drawing
+        auto second = p.getCustomWave (1);
+        for (size_t i = 0; i < second.size(); ++i) second[i] = 1.0f - 2.0f * (float) i / (float) (second.size() - 1);   // falling saw
+        p.setCustomWave (1, second);
+        check (sameWave (p.getCustomWave (0), shape) && sameWave (p.getCustomWave (1), second) && ! sameWave (p.getCustomWave (2), second),
+               "each oscillator keeps its own drawn wave");
+        setParam (p, "osc1On", 0);  setParam (p, "osc2On", 1);  setParam (p, "osc2Wave", 4);  setParam (p, "osc2Semis", 0);
+        t.run (0.4);
+        check (t.partial (220.0) > 0.2f && t.partial (440.0) > 0.08f, "oscillator 2 plays its own drawing (a saw: all harmonics)");
+        setParam (p, "osc1On", 1);  setParam (p, "osc2On", 0);
         t.stop (57);
         t.run (0.3);
 
@@ -293,9 +304,9 @@ int main (int argc, char** argv)
         // edit it, add a sample and a drawn wave, save as a user preset
         setParam (p, "cutoff", 333.0f);
         check (presets.isModified(), "editing marks the preset modified");
-        auto shape = p.getCustomWave();
+        auto shape = p.getCustomWave (2);
         shape[5] = -0.5f;
-        p.setCustomWave (shape);
+        p.setCustomWave (2, shape);
         p.loadSample (makeSineFile (temp, "blip.wav", 0.5, 48000.0));
         check (presets.saveUserPreset ("  My Bass: v1 ").wasOk(), "saves a user preset");
         const auto names = presets.getUserPresetNames();
@@ -309,7 +320,7 @@ int main (int argc, char** argv)
                && ! p.getSampleDisplay().isLoaded() && p.getMacroMappings().empty() && is (p, "osc1Wave", 0.0f),
                "Init restores every default (sine, no sample, no mappings)");
         check (presets.loadUserPreset (names[0]) && std::abs (getParam (p, "cutoff") - 333.0f) < 0.01f && is (p, "octave", -2.0f)
-               && p.getSampleDisplay().name == "blip" && std::abs (p.getCustomWave()[5] + 0.5f) < 1.0e-3f && p.getMacroMappings().size() == 3,
+               && p.getSampleDisplay().name == "blip" && std::abs (p.getCustomWave (2)[5] + 0.5f) < 1.0e-3f && p.getMacroMappings().size() == 3,
                "loading the user preset brings back parameters, drawn wave, sample and macros");
 
         // next / previous walk Init -> factory -> user
@@ -352,7 +363,7 @@ int main (int argc, char** argv)
             if (auto* ranged = dynamic_cast<RangedAudioParameter*> (param))
                 sameParams = sameParams && std::abs (getParam (p, ranged->paramID) - getParam (q, ranged->paramID)) < 1.0e-4f;
         check (sameParams, "a reopened project has every parameter where it was");
-        check (sameWave (q.getCustomWave(), p.getCustomWave()) && q.getSampleDisplay().name == "blip"
+        check (sameWave (q.getCustomWave (0), p.getCustomWave (0)) && sameWave (q.getCustomWave (2), p.getCustomWave (2)) && q.getSampleDisplay().name == "blip"
                && std::abs (q.getSampleDisplay().lengthSeconds - 0.5) < 0.01 && q.getMacroMappings().size() == p.getMacroMappings().size(),
                "...and its drawn wave, sample and macro mappings");
         check (q.getPresets().getCurrentPresetName() == names[0] && q.getPresets().getActiveSlot() == 0 && std::abs (q.getEditorScale() - 1.25f) < 1.0e-6f,

@@ -83,10 +83,13 @@ if(SKWEEPY_LTO)
     target_link_libraries(skweepy_core INTERFACE juce::juce_recommended_lto_flags)
 endif()
 
-if(APPLE)
-    set(SKWEEPY_FORMATS VST3 AU Standalone)
-else()
-    set(SKWEEPY_FORMATS VST3 Standalone)
+# VST3 everywhere (plus a standalone app). An Audio Unit can be added on macOS with
+# -DSKWEEPY_AU=ON, but don't install both formats for Ableton Live: Live treats them differently
+# (it opens an AU that supports MPE in MPE mode).
+option(SKWEEPY_AU "Also build an Audio Unit (macOS)" OFF)
+set(SKWEEPY_FORMATS VST3 Standalone)
+if(APPLE AND SKWEEPY_AU)
+    list(APPEND SKWEEPY_FORMATS AU)
 endif()
 
 juce_add_plugin(SkweepyCheep

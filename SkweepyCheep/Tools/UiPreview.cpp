@@ -47,8 +47,9 @@ public:
     explicit StubHost (juce::AudioProcessor& processor)
         : params (processor, nullptr, "PARAMS", skweepy::createParameterLayout())
     {
-        for (int i = 0; i < numWavePoints; ++i)
-            wave[(size_t) i] = std::sin (juce::MathConstants<float>::twoPi * (float) i / (float) numWavePoints);
+        for (auto& wave : waves)
+            for (int i = 0; i < numWavePoints; ++i)
+                wave[(size_t) i] = std::sin (juce::MathConstants<float>::twoPi * (float) i / (float) numWavePoints);
 
         scope.assign (512, 0.0f);
     }
@@ -134,11 +135,13 @@ public:
                 if (p > 0.58f && p < 0.72f)
                     v = -0.85f;   // a hand-drawn notch
 
-                wave[(size_t) i] = juce::jlimit (-1.0f, 1.0f, v);
+                waves[0][(size_t) i] = juce::jlimit (-1.0f, 1.0f, v);
+                waves[2][(size_t) i] = juce::jlimit (-1.0f, 1.0f, p < 0.5f ? 0.9f - 3.2f * p : -0.7f + 0.3f * std::sin (twoPi * 4.0f * p));
             }
+            set ("osc3On", 1.0f);  set ("osc3Wave", 4.0f);  set ("osc3Level", 0.5f);
 
             for (size_t i = 0; i < scope.size(); ++i)
-                scope[i] = 0.7f * wave[(size_t) ((i * 3 * (size_t) numWavePoints / scope.size()) % (size_t) numWavePoints)];
+                scope[i] = 0.7f * waves[0][(size_t) ((i * 3 * (size_t) numWavePoints / scope.size()) % (size_t) numWavePoints)];
 
             status.level = 0.35f;
             status.mpeActive = true;
@@ -159,8 +162,8 @@ public:
     skweepy::PresetController& getPresets() override               { return *this; }
     Status getStatus() const override                              { return status; }
 
-    WaveShape getCustomWave() const override                       { return wave; }
-    void setCustomWave (const WaveShape& w) override               { wave = w; }
+    WaveShape getCustomWave (int osc) const override                { return waves[(size_t) juce::jlimit (0, 2, osc)]; }
+    void setCustomWave (int osc, const WaveShape& w) override      { waves[(size_t) juce::jlimit (0, 2, osc)] = w; }
 
     juce::Result loadSample (const juce::File& file) override
     {
@@ -264,7 +267,7 @@ private:
     juce::ChangeBroadcaster broadcaster;
 
     Status status;
-    WaveShape wave {};
+    std::array<WaveShape, 3> waves {};
     SampleDisplay sample;
     std::vector<MacroMapping> mappings;
     std::vector<float> scope;

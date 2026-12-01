@@ -10,13 +10,14 @@ namespace skweepy::ui
 namespace design
 {
     inline constexpr int width  = 1240;
-    inline constexpr int height = 880;
+    inline constexpr int height = 976;
 
     // the trailer shell
-    inline constexpr float bodyL = 56.0f, bodyR = 1222.0f, bodyT = 12.0f, bodyB = 745.0f;
+    inline constexpr float lowerShift = 96.0f;     // extra height given to the oscillator rows; everything below moves down
+    inline constexpr float bodyL = 56.0f, bodyR = 1222.0f, bodyT = 12.0f, bodyB = 745.0f + lowerShift;
     inline constexpr float capTopRadius = 170.0f, capFrontBottomRadius = 100.0f, capRearBottomRadius = 80.0f;
-    inline constexpr float wheelX = 700.0f, wheelY = 750.0f, wheelRadius = 42.0f, archRadius = 51.0f;
-    inline constexpr float groundY = 792.0f;
+    inline constexpr float wheelX = 700.0f, wheelY = 750.0f + lowerShift, wheelRadius = 42.0f, archRadius = 51.0f;
+    inline constexpr float groundY = 792.0f + lowerShift;
 }
 
 namespace palette

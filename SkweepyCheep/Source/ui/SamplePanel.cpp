@@ -289,13 +289,14 @@ void SamplePanel::browse()
 
 void SamplePanel::resized()
 {
-    display->setBounds (9, 25, getWidth() - 18, 98);
+    // the waveform window on the left, the buttons and root note in a column on the right
+    const int column = 190, columnX = getWidth() - column - 8;
+    display->setBounds (9, 25, columnX - 17, getHeight() - 33);
 
-    const int y = 137;
-    loadButton.setBounds (9, y, 76, 40);
-    clearButton.setBounds (89, y, 40, 40);
-    loop.setBounds (136, y, 74, 40);
-    root.setBounds (214, y - 5, getWidth() - 214 - 10, 50);
+    loadButton.setBounds (columnX, 24, 100, 40);
+    clearButton.setBounds (columnX + 106, 24, 40, 40);
+    loop.setBounds (columnX, 72, 74, 40);
+    root.setBounds (columnX + 78, 67, column - 78, 50);
 }
 
 void SamplePanel::paintOverChildren (Graphics& g)

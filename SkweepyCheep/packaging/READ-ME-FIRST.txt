@@ -1,0 +1,22 @@
+SKWEEPY CHEEP  -  VST3 synthesizer for the NuRAD
+
+Install on a Mac
+----------------
+1. Double-click "Install Skweepy Cheep.command" and type your Mac password when asked.
+
+   If macOS says it can't open the installer (it isn't from the App Store), either:
+   - open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to
+     the message about "Install Skweepy Cheep.command", then double-click it again; or
+   - skip the installer: open Terminal and paste these two lines (this folder must be
+     in your Downloads folder; adjust the path if it isn't):
+
+     sudo cp -R ~/Downloads/"Skweepy Cheep"/"Skweepy Cheep.vst3" /Library/Audio/Plug-Ins/VST3/
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"Skweepy Cheep.vst3"
+
+2. Start Ableton Live. Settings (Live 11: Preferences) > Plug-Ins:
+   "Use VST3 Plug-In System Folders" On, then hold Option and click Rescan.
+
+3. Browser > Plug-Ins > VST3 > Skweepy > Skweepy Cheep: drag it onto a MIDI track.
+
+The full guide, with NuRAD and MIDI settings and troubleshooting, is docs/ABLETON.md in
+the project on GitHub.

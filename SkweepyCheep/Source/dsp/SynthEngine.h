@@ -115,8 +115,8 @@ public:
         prevAmp = 0.0f;
     }
 
-    // The custom wavetable and the sample are owned elsewhere and must outlive their use here.
-    void setWavetable (const Wavetable* table)     { wavetable = table; }
+    // Each oscillator's drawn wavetable and the sample are owned elsewhere and must outlive their use here.
+    void setWavetable (int osc, const Wavetable* table)  { if (osc >= 0 && osc < numOscs) wavetables[osc] = table; }
     void setSample (const SampleData* newSample)   { sample = newSample; }
 
     // ---- performance input (already interpreted by the MIDI router) -------
@@ -322,7 +322,7 @@ private:
                      - (float) (2.0 * pw - 1.0);       // keep narrow pulses centred around zero
             }
             case Wave::custom:
-                return wavetable != nullptr ? wavetable->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
+                return wavetables[k] != nullptr ? wavetables[k]->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
             case Wave::sample:
                 return sample != nullptr ? players[k].tick (*sample, sampleRate, params.sampleLoop, params.sampleStart, params.sampleEnd)
                                          : 0.0f;
@@ -345,7 +345,7 @@ private:
     Flanger flanger;
     PingPongDelay delay;
     SamplePlayer players[numOscs];
-    const Wavetable* wavetable = nullptr;
+    const Wavetable* wavetables[numOscs] = { nullptr, nullptr, nullptr };
     const SampleData* sample = nullptr;
 
     bool  gate = false, hasPlayed = false, noteUsesBreath = false, primed = false;

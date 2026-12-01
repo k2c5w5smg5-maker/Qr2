@@ -22,6 +22,7 @@ public:
 
 private:
     class CountChip;
+    class TargetList;
     struct Column;
 
     UiContext& context;

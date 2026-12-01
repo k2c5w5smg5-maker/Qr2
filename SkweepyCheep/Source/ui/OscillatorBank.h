@@ -1,4 +1,5 @@
-// Three identical oscillator rows (on/off light, wave menu, level, pitch, fine) plus the shared knobs.
+// Three identical oscillator rows (on/off light, wave menu, its own wave window, level, pitch, fine)
+// plus the knobs shared by all three.
 #pragma once
 
 #include "Controls.h"
@@ -12,7 +13,8 @@ public:
     explicit OscillatorBank (UiContext&);
     ~OscillatorBank() override;
 
-    void refresh();                           // dims the rows that are switched off
+    void refresh();                           // dims the rows that are switched off, follows each wave window
+    void refreshFromHost();                   // drawn waves or the sample changed (preset, A/B, sample load)
 
     void paint (juce::Graphics&) override;
     void resized() override;

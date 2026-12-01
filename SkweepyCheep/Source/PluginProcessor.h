@@ -93,8 +93,8 @@ public:
     PresetController& getPresets() override                         { return *presets; }
     Status getStatus() const override;
 
-    WaveShape getCustomWave() const override;
-    void setCustomWave (const WaveShape&) override;
+    WaveShape getCustomWave (int osc) const override;
+    void setCustomWave (int osc, const WaveShape&) override;
 
     juce::Result loadSample (const juce::File&) override;
     void clearSample() override;
@@ -137,7 +137,7 @@ private:
     void  updateEngineParameters();
     void  handleMidi (const juce::MidiMessage&);
 
-    void setWaveInternal (const WaveShape&);
+    void setWaveInternal (int osc, const WaveShape&);
     juce::Result setSampleFromReader (juce::AudioFormatReader&, const juce::String& name);
     void setMappingsInternal (const std::vector<MacroMapping>&);
     void rebuildMacroMatrix();
@@ -157,11 +157,11 @@ private:
 
     // sound content that is not a parameter (guarded by contentLock; the audio thread gets copies via the handoffs)
     juce::CriticalSection contentLock;
-    WaveShape waveShape {};
+    std::array<WaveShape, numOscillators> waveShapes {};
     SampleDisplay sampleDisplay;
     juce::MemoryBlock sampleFile;                   // the loaded sample, compressed, for saving with the project/preset
     std::vector<MacroMapping> mappings;
-    RtHandoff<Wavetable> wavetableHandoff;
+    std::array<RtHandoff<Wavetable>, numOscillators> wavetableHandoffs;
     RtHandoff<SampleData> sampleHandoff;
 
     // audio thread

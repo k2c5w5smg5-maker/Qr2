@@ -1,7 +1,7 @@
 name: Skweepy Cheep
 
-# Builds the plug-in for macOS (universal VST3 + AU + app), Windows (VST3 + app) and Linux,
-# runs the tests, and attaches ready-to-install zips to the run.
+# Builds the VST3 (and a standalone app) for macOS (universal: Apple silicon + Intel), Windows
+# and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
     paths:
@@ -54,14 +54,15 @@ jobs:
           A="build/SkweepyCheep_artefacts/Release"
           OUT="dist/Skweepy Cheep"
           mkdir -p "$OUT"
-          cp -R "$A/VST3/Skweepy Cheep.vst3" "$A/AU/Skweepy Cheep.component" "$A/Standalone/Skweepy Cheep.app" "$OUT/"
+          cp -R "$A/VST3/Skweepy Cheep.vst3" "$A/Standalone/Skweepy Cheep.app" "$OUT/"
           cp SkweepyCheep/packaging/install-mac.command "$OUT/Install Skweepy Cheep.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST.txt "$OUT/"
           chmod +x "$OUT/Install Skweepy Cheep.command"
-          for bundle in "$OUT"/*.vst3 "$OUT"/*.component "$OUT"/*.app; do
+          for bundle in "$OUT"/*.vst3 "$OUT"/*.app; do
             codesign --force --deep --sign - "$bundle"      # ad-hoc signature (required on Apple silicon)
             lipo -archs "$(find "$bundle/Contents/MacOS" -type f | head -1)"
           done
-          # zip here: the artifact upload would drop permissions and symlinks inside the bundles
+          # zip here so permissions and symlinks inside the bundles survive
           (cd dist && ditto -c -k --keepParent "Skweepy Cheep" "../SkweepyCheep-macOS.zip")
 
       - name: Package (Windows)
@@ -86,17 +87,30 @@ jobs:
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
 
-      - uses: actions/upload-artifact@v4
+      # one plain file per platform (no zip inside a zip)
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
         with:
-          name: SkweepyCheep-${{ matrix.name }}
+          path: SkweepyCheep-macOS.zip
+          archive: false
           if-no-files-found: error
-          path: |
-            SkweepyCheep-macOS.zip
-            SkweepyCheep-Windows.zip
-            SkweepyCheep-Linux.tar.gz
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          path: SkweepyCheep-Windows.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
-          name: SkweepyCheep-screenshots-and-audio
+          path: SkweepyCheep-Linux.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: screenshots-and-audio-demos
           path: checks

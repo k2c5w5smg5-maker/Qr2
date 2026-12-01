@@ -274,8 +274,6 @@ public:
                                  { id::delayMix, "Mix", "How loud the echoes are against the dry sound." } }),
           reverb (context, id::reverb, "Reverb", "Reverb amount: places the sound in a room."),
           master (context, id::gain, "MASTER", "Master volume of the whole instrument."),
-          waveEditor (context),
-          waveToolbar (waveEditor),
           scope (h),
           keyboard (h.getKeyboardState()),
           banner (hub),
@@ -311,7 +309,7 @@ public:
                                                            &filterOn, &filterType, &filterKnobs, &filterEnvView, &filterEnvKnobs,
                                                            &ampEnvView, &ampEnvKnobs, &breathSource, &dynamics, &mpeMode, &breathKnobs, &breathCurve,
                                                            &glideMode, &pitchKnobs, &flangerOn, &flangerKnobs, &delayOn, &delayKnobs,
-                                                           &reverb, &master, &waveEditor, &waveToolbar, &scope, &belt, &keyboard })
+                                                           &reverb, &master, &scope, &belt, &keyboard })
             addAndMakeVisible (*c);
 
         // the title lights overlap the (inert) name line of the first knob, for a taller touch target
@@ -352,7 +350,6 @@ public:
 
         hub.pollValues();
         oscillators.refresh();
-        waveEditor.refresh();
         filterEnvView.refresh();
         ampEnvView.refresh();
         updateDimming();
@@ -410,7 +407,7 @@ private:
     void changeListenerCallback (ChangeBroadcaster*) override
     {
         hub.refresh();
-        waveEditor.refreshFromHost();
+        oscillators.refreshFromHost();
         samplePanel.refreshFromHost();
         presetBar.refresh();
     }
@@ -488,8 +485,6 @@ private:
         master.setBounds (l.door.getX() + 15, l.door.getY() + 30, l.door.getWidth() - 30, 126);
         reverb.setBounds (l.door.getX() + 56, l.door.getY() + 164, 66, 72);
 
-        waveEditor.setBounds (l.waveWindow);
-        waveToolbar.setBounds (l.waveButtons);
         scope.setBounds (l.scopeWindow);
 
         const float beltY = (float) l.belt.getCentreY();
@@ -525,8 +520,8 @@ private:
         auto& macros = plate (layout.macros, "MACROS");
         macros.cornerTL = 44.0f;
         macros.titleIndent = 36.0f;
-        plate (layout.oscillators, "OSCILLATORS");
-        plate (layout.sample, "SAMPLE").cornerTR = 44.0f;
+        plate (layout.oscillators, "OSCILLATORS").cornerTR = 44.0f;
+        plate (layout.sample, "SAMPLE");
         plate (layout.filter, "");
         plate (layout.filterEnv, "FILTER ENVELOPE");
         plate (layout.ampEnv, "AMP ENVELOPE");
@@ -537,8 +532,6 @@ private:
 
         SceneSpec::Glass glass;
         glass.corner = 18.0f;
-        glass.bounds = layout.waveWindow;
-        spec.windows.push_back (glass);
         glass.bounds = layout.scopeWindow;
         spec.windows.push_back (glass);
 
@@ -586,8 +579,6 @@ private:
     KnobStrip delayKnobs;
     ParamKnob reverb, master;
 
-    WaveEditor waveEditor;
-    WaveToolbar waveToolbar;
     Scope scope;
     BeltMeter belt;
     TrailerKeyboard keyboard;
@@ -633,7 +624,18 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio ((double) design::width / (double) design::height);
 
-    const float scale = jlimit (minScale, maxScale, host.getEditorScale());
+    float scale = jlimit (minScale, maxScale, host.getEditorScale());
+
+    // never open taller or wider than the screen (laptops); the user can still enlarge it
+    if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        const auto area = display->userArea;
+        const float fits = jmin ((float) area.getHeight() * 0.9f / (float) design::height,
+                                 (float) area.getWidth() * 0.95f / (float) design::width);
+        if (fits > 0.0f)
+            scale = jlimit (minScale, maxScale, jmin (scale, fits));
+    }
+
     setSize (roundToInt ((float) design::width * scale), roundToInt ((float) design::height * scale));
 
     ready = true;

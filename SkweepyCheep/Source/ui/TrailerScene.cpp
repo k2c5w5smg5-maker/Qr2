@@ -10,34 +10,33 @@ Layout Layout::compute()
     Layout l;
     l.presetBar   = { 140, 26, 992, 44 };
 
-    l.macros      = { 78, 80, 336, 192 };
-    l.oscillators = { 422, 80, 440, 192 };
-    l.sample      = { 870, 80, 330, 192 };
+    l.macros      = { 78, 80, 336, 320 };
+    l.oscillators = { 422, 80, 778, 320 };     // three tall rows, each with its own big wave window
 
-    l.filter      = { 78, 280, 330, 132 };
-    l.filterEnv   = { 416, 280, 208, 132 };
-    l.ampEnv      = { 632, 280, 208, 132 };
-    l.breath      = { 848, 280, 352, 132 };
+    l.filter      = { 78, 408, 330, 132 };
+    l.filterEnv   = { 416, 408, 208, 132 };
+    l.ampEnv      = { 632, 408, 208, 132 };
+    l.breath      = { 848, 408, 352, 132 };
 
-    l.pitch       = { 78, 420, 372, 96 };
-    l.flanger     = { 458, 420, 290, 96 };
-    l.delay       = { 756, 420, 226, 96 };
-    l.door        = { 990, 420, 150, 321 };
+    l.pitch       = { 78, 548, 372, 96 };
+    l.flanger     = { 458, 548, 290, 96 };
+    l.delay       = { 756, 548, 226, 96 };
+    l.door        = { 990, 548, 150, 289 };
 
-    l.waveWindow  = { 78, 524, 566, 160 };
-    l.scopeWindow = { 652, 524, 330, 160 };
-    l.belt        = { 56, 688, 1166, 10 };
-    l.waveButtons = { 132, 701, 492, 40 };
+    l.sample      = { 78, 652, 482, 128 };
+    l.scopeWindow = { 568, 652, 414, 128 };
+    l.belt        = { 56, 784, 1166, 10 };
 
-    l.keyboard    = { 6, 800, 1228, 78 };
+    l.keyboard    = { 6, 896, 1228, 78 };
     return l;
 }
 
 namespace
 {
+    constexpr float scene_horizonBase = 772.0f;                      // horizon before the lower part was moved down
     constexpr float pi = MathConstants<float>::pi;
     constexpr float halfPi = MathConstants<float>::halfPi;
-    constexpr float horizonY = 772.0f;
+    constexpr float horizonY = 772.0f + design::lowerShift;
 
     Path roundedPath (Rectangle<float> r, float tl, float tr, float br, float bl)
     {
@@ -77,18 +76,18 @@ namespace
     ColourGradient skinGradient()
     {
         ColourGradient skin (Colour (0xfff6fafc), 0.0f, design::bodyT, Colour (0xff7b736a), 0.0f, design::bodyB, false);
-        skin.addColour (0.022,  Colour (0xffa5bccf));
-        skin.addColour (0.14,   Colour (0xffbfd0dc));
-        skin.addColour (0.40,   Colour (0xffdbe4ea));
-        skin.addColour (0.535,  Colour (0xffeef3f5));
-        skin.addColour (0.5457, Colour (0xffffffff));
-        skin.addColour (0.5484, Colour (0xfffff8ec));
-        skin.addColour (0.5492, Colour (0xffb3a2b0));
-        skin.addColour (0.5552, Colour (0xff9e8c9b));
-        skin.addColour (0.5566, Colour (0xfff0e7da));
-        skin.addColour (0.66,   Colour (0xffe4dbcf));
-        skin.addColour (0.86,   Colour (0xffcfc5b8));
-        skin.addColour (0.95,   Colour (0xffada296));
+        skin.addColour (0.0193, Colour (0xffa5bccf));
+        skin.addColour (0.1238, Colour (0xffbfd0dc));
+        skin.addColour (0.45,   Colour (0xffdbe4ea));
+        skin.addColour (0.6263, Colour (0xffeef3f5));
+        skin.addColour (0.6357, Colour (0xffffffff));
+        skin.addColour (0.6381, Colour (0xfffff8ec));
+        skin.addColour (0.6388, Colour (0xffb3a2b0));
+        skin.addColour (0.6441, Colour (0xff9e8c9b));
+        skin.addColour (0.6453, Colour (0xfff0e7da));
+        skin.addColour (0.7346, Colour (0xffe4dbcf));
+        skin.addColour (0.8758, Colour (0xffcfc5b8));
+        skin.addColour (0.9554, Colour (0xffada296));
         return skin;
     }
 
@@ -122,37 +121,40 @@ namespace
     void paintGround (Graphics& g)
     {
         const float w = (float) design::width;
+        Graphics::ScopedSaveState lowered (g);                       // the landscape is drawn in pre-shift coordinates
+        g.addTransform (AffineTransform::translation (0.0f, design::lowerShift));
+        const float horizon = scene_horizonBase;
 
         // distant mesas
         Path far;
-        far.startNewSubPath (0.0f, horizonY);
+        far.startNewSubPath (0.0f, horizon);
         const float farPts[][2] = { { 0, 748 }, { 46, 746 }, { 60, 756 }, { 150, 758 }, { 170, 750 }, { 290, 750 }, { 304, 760 },
                                     { 470, 762 }, { 500, 752 }, { 640, 752 }, { 664, 763 }, { 820, 764 }, { 846, 754 },
                                     { 990, 754 }, { 1010, 762 }, { 1130, 763 }, { 1150, 751 }, { 1240, 749 } };
         for (const auto& p : farPts)
             far.lineTo (p[0], p[1]);
-        far.lineTo (w, horizonY);
+        far.lineTo (w, horizon);
         far.closeSubPath();
         g.setColour (Colour (0xff8f7791));
         g.fillPath (far);
 
         Path near;
-        near.startNewSubPath (0.0f, horizonY);
+        near.startNewSubPath (0.0f, horizon);
         const float nearPts[][2] = { { 0, 764 }, { 90, 765 }, { 104, 759 }, { 210, 759 }, { 226, 767 }, { 560, 768 }, { 580, 762 },
                                      { 760, 762 }, { 776, 768 }, { 1060, 767 }, { 1078, 760 }, { 1200, 760 }, { 1240, 764 } };
         for (const auto& p : nearPts)
             near.lineTo (p[0], p[1]);
-        near.lineTo (w, horizonY);
+        near.lineTo (w, horizon);
         near.closeSubPath();
         g.setColour (Colour (0xff6c5668));
         g.fillPath (near);
 
         // desert floor
-        g.setGradientFill (ColourGradient (Colour (0xffcfa57c), 0.0f, horizonY, Colour (0xff8f6c4f), 0.0f, 800.0f, false));
-        g.fillRect (0.0f, horizonY, w, 800.0f - horizonY);
+        g.setGradientFill (ColourGradient (Colour (0xffcfa57c), 0.0f, horizon, Colour (0xff8f6c4f), 0.0f, 800.0f, false));
+        g.fillRect (0.0f, horizon, w, 800.0f - horizon);
 
         // the trailer's shadow
-        const auto shadow = Rectangle<float> (design::bodyL + 30.0f, design::groundY - 9.0f,
+        const auto shadow = Rectangle<float> (design::bodyL + 30.0f, design::groundY - design::lowerShift - 9.0f,
                                               design::bodyR - design::bodyL - 20.0f, 18.0f);
         g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.5f), shadow.getCentreX(), shadow.getCentreY(),
                                            Colours::transparentBlack, shadow.getX(), shadow.getCentreY(), true));
@@ -170,7 +172,9 @@ namespace
 
     void paintUndercarriage (Graphics& g, const Layout& layout)
     {
-        const float ground = design::groundY;
+        Graphics::ScopedSaveState lowered (g);                       // drawn in pre-shift coordinates
+        g.addTransform (AffineTransform::translation (0.0f, design::lowerShift));
+        const float ground = design::groundY - design::lowerShift;
 
         // A-frame, coupler and tongue jack at the front
         fillSteel (g, { 8.0f, 744.0f, 200.0f, 7.0f }, 2.0f);
@@ -205,7 +209,8 @@ namespace
         fillSteel (g, { door.getRight() - 29.0f, 744.0f, 3.0f, 15.0f }, 1.0f);
         fillSteel (g, { door.getX() + 18.0f, 757.0f, door.getWidth() - 36.0f, 5.0f }, 1.5f, true);
 
-        // roof vent and air conditioner peeking over the roofline
+        // roof vent and air conditioner peeking over the roofline (not lowered)
+        g.addTransform (AffineTransform::translation (0.0f, -design::lowerShift));
         fillSteel (g, { 286.0f, 5.0f, 58.0f, 12.0f }, 4.0f, true);
         fillSteel (g, { 806.0f, 2.0f, 96.0f, 15.0f }, 5.0f, true);
         g.setColour (Colours::black.withAlpha (0.35f));

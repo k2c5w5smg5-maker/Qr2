@@ -106,7 +106,7 @@ int main()
         for (int w = 0; w < 5; ++w)
         {
             Rig t;
-            t.e.setWavetable (table.get());
+            t.e.setWavetable (0, table.get());
             t.e.setSample (&sample);
             t.e.params.osc[0].wave = waves[w];
             t.e.params.sampleRoot = 57.0f;          // A3 = 220 Hz
@@ -124,7 +124,7 @@ int main()
 
         // band-limiting: a drawn saw played high must not fold harmonics back into the bass
         Rig t;
-        t.e.setWavetable (table.get());
+        t.e.setWavetable (0, table.get());
         t.e.params.osc[0].wave = Wave::custom;
         t.e.setBreath (1.0f);
         t.e.noteOn (103, 1.0f, false);              // G7, 3136 Hz
@@ -139,7 +139,7 @@ int main()
         std::vector<float> flat (128, 0.0f);
         table->build (flat.data(), 128);
         Rig f;
-        f.e.setWavetable (table.get());
+        f.e.setWavetable (0, table.get());
         f.e.params.osc[0].wave = Wave::custom;
         f.e.setBreath (1.0f);
         f.e.noteOn (60, 1.0f, false);

@@ -14,7 +14,7 @@ struct Layout
     juce::Rectangle<int> macros, oscillators, sample;
     juce::Rectangle<int> filter, filterEnv, ampEnv, breath;
     juce::Rectangle<int> pitch, flanger, delay, door;
-    juce::Rectangle<int> waveWindow, waveButtons, scopeWindow, belt;
+    juce::Rectangle<int> scopeWindow, belt;
     juce::Rectangle<int> keyboard;
 
     static Layout compute();

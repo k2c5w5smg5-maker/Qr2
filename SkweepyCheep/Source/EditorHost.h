@@ -61,11 +61,11 @@ public:
     };
     virtual Status getStatus() const = 0;
 
-    // ---- user-drawn waveform ("Custom" oscillator wave) ------------------
+    // ---- user-drawn waveforms: each oscillator has its own ("Custom" wave) --
     static constexpr int numWavePoints = 128;
     using WaveShape = std::array<float, numWavePoints>;                  // one cycle, each point -1..+1
-    virtual WaveShape getCustomWave() const = 0;
-    virtual void setCustomWave (const WaveShape&) = 0;                   // cheap enough to call while dragging
+    virtual WaveShape getCustomWave (int osc) const = 0;                 // osc 0 .. numOscillators - 1
+    virtual void setCustomWave (int osc, const WaveShape&) = 0;          // cheap enough to call while dragging
 
     // ---- sample oscillator ("Sample" wave), up to 30 seconds -------------
     static constexpr double maxSampleSeconds = 30.0;

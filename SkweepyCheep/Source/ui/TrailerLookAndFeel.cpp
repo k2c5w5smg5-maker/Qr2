@@ -420,6 +420,16 @@ void TrailerLookAndFeel::drawButtonText (Graphics& g, TextButton& b, bool, bool 
             p.startNewSubPath (c.x + s, c.y - s);   p.lineTo (c.x - s, c.y + s);
             g.strokePath (p, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
         }
+        else if (glyph == "smooth")
+        {
+            // a jagged line becoming a smooth one
+            const float w = s * 2.2f, h = s * 0.9f;
+            p.startNewSubPath (c.x - w, c.y + h);
+            p.lineTo (c.x - w * 0.6f, c.y - h);
+            p.lineTo (c.x - w * 0.2f, c.y + h);
+            p.cubicTo (c.x + w * 0.15f, c.y - h * 1.6f, c.x + w * 0.6f, c.y - h * 1.6f, c.x + w, c.y + h * 0.2f);
+            g.strokePath (p, PathStrokeType (1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+        }
         else
         {
             const float dir = glyph == "prev" ? -1.0f : 1.0f;

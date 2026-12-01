@@ -1,4 +1,5 @@
 #include "OscillatorBank.h"
+#include "WaveEditor.h"
 
 using namespace juce;
 
@@ -7,8 +8,10 @@ namespace skweepy::ui
 
 namespace
 {
-    constexpr int firstRowY = 26, rowHeight = 52;
-    constexpr int lampX = 8, lampW = 44, waveX = 54, waveW = 112, knobX = 172, knobW = 56, sharedX = 350;
+    // Each row: on/off light with the wave menu under it, the big wave window, then the knobs.
+    constexpr int firstRowY = 26, rowHeight = 96;
+    constexpr int lampX = 8, lampW = 116, waveX = 8, waveW = 116, editorX = 132, editorW = 380,
+                  knobX = 516, knobW = 50, sharedX = 674;
 }
 
 struct OscillatorBank::Row
@@ -18,10 +21,11 @@ struct OscillatorBank::Row
           power (c, oscParam (i, "On"), number, LampToggle::TextStyle::number,
                  "Oscillator " + number + " on/off."),
           wave (c, oscParam (i, "Wave"), {},
-                "Oscillator " + number + " waveform. Custom plays the wave you draw in the Wave Editor below; Sample plays the loaded sample."),
+                "Oscillator " + number + " waveform. Custom plays the wave you draw in the window beside it; Sample plays the loaded sample."),
           level (c, oscParam (i, "Level"), "Level", "Oscillator " + number + " volume in the mix.", ParamKnob::Style::valueBelow),
           pitch (c, oscParam (i, "Semis"), "Pitch", "Oscillator " + number + " pitch offset in semitones. +12 is an octave up, +7 a fifth.", ParamKnob::Style::valueBelow),
           fine (c, oscParam (i, "Detune"), "Fine", "Oscillator " + number + " fine tuning in cents. Detune two oscillators slightly against each other for a fatter sound.", ParamKnob::Style::valueBelow),
+          editor (c, i),
           onParam (c.params.getRawParameterValue (oscParam (i, "On")))
     {
         wave.getProperties().set (props::insetY, 8);
@@ -39,6 +43,7 @@ struct OscillatorBank::Row
     LampToggle power;
     ChoiceBox wave;
     ParamKnob level, pitch, fine;
+    WaveEditor editor;
     std::atomic<float>* onParam = nullptr;
     int shownOn = -1;
 };
@@ -57,6 +62,7 @@ OscillatorBank::OscillatorBank (UiContext& c)
         addAndMakeVisible (row->level);
         addAndMakeVisible (row->pitch);
         addAndMakeVisible (row->fine);
+        addAndMakeVisible (row->editor);
         rows.push_back (std::move (row));
     }
 
@@ -68,10 +74,18 @@ OscillatorBank::OscillatorBank (UiContext& c)
 
 OscillatorBank::~OscillatorBank() = default;
 
+void OscillatorBank::refreshFromHost()
+{
+    for (auto& row : rows)
+        row->editor.refreshFromHost();
+}
+
 void OscillatorBank::refresh()
 {
     for (auto& row : rows)
     {
+        row->editor.refresh();
+
         const int on = row->onParam != nullptr && row->onParam->load() >= 0.5f ? 1 : 0;
 
         if (on != row->shownOn)
@@ -90,14 +104,15 @@ void OscillatorBank::resized()
     for (size_t i = 0; i < rows.size(); ++i)
     {
         auto& row = *rows[i];
-        row.power.setBounds (lampX, y + 4, lampW, rowHeight - 8);
-        row.wave.setBounds (waveX, y + 3, waveW, rowHeight - 6);
-        row.level.setBounds (knobX, y, knobW, rowHeight);
-        row.pitch.setBounds (knobX + knobW, y, knobW, rowHeight);
-        row.fine.setBounds (knobX + knobW * 2, y, knobW, rowHeight);
+        row.power.setBounds (lampX, y + 6, 52, 40);
+        row.wave.setBounds (waveX, y + 50, waveW, 40);
+        row.editor.setBounds (editorX, y + 4, editorW, rowHeight - 8);
+        row.level.setBounds (knobX, y + 14, knobW, 66);
+        row.pitch.setBounds (knobX + knobW, y + 14, knobW, 66);
+        row.fine.setBounds (knobX + knobW * 2, y + 14, knobW, 66);
 
         if (i < (size_t) numElementsInArray (shared))
-            shared[i]->setBounds (sharedX, y + 3, getWidth() - sharedX - 6, rowHeight - 6);
+            shared[i]->setBounds (sharedX, y + 20, getWidth() - sharedX - 6, 56);
 
         y += rowHeight;
     }
@@ -112,6 +127,8 @@ void OscillatorBank::paint (Graphics& g)
 
     for (int i = 0; i < 3; ++i)
         g.drawText (headings[i], knobX + knobW * i, 4, knobW, 17, Justification::centred, false);
+
+    g.drawText ("WAVE  -  DRAW ON IT", editorX, 4, editorW, 17, Justification::centred, false);
 
     g.drawText ("ALL OSCS", sharedX, 4, getWidth() - sharedX - 8, 17, Justification::centred, false);
 

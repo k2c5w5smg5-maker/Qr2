@@ -2,12 +2,7 @@
 
 #include "FactoryPresets.h"
 
-#if __has_include ("ui/SkweepyEditor.h")
- #include "ui/SkweepyEditor.h"
- #define SKWEEPY_HAS_EDITOR 1
-#else
- #define SKWEEPY_HAS_EDITOR 0
-#endif
+#include "ui/SkweepyEditor.h"
 
 using namespace juce;
 
@@ -23,6 +18,8 @@ namespace
                      scaleId ("editorScale"), versionId ("version");
 
     constexpr int numPeakColumns = 480;
+
+    Identifier wavePointsId (int osc)   { return Identifier ("osc" + String (osc + 1)); }
 
     String encodeWave (const EditorHost::WaveShape& shape)
     {
@@ -120,7 +117,8 @@ SkweepyProcessor::SkweepyProcessor()
     io.changed = [this] { contentBroadcaster.sendChangeMessage(); };
     presets = std::make_unique<PresetManager> (std::move (io), factoryNames);
 
-    setWaveInternal (factoryWave (0));
+    for (int k = 0; k < numOscillators; ++k)
+        setWaveInternal (k, factoryWave (0));
 }
 
 SkweepyProcessor::~SkweepyProcessor()
@@ -252,7 +250,8 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);   // on-screen and computer-key notes join in
 
     updateEngineParameters();
-    engine.setWavetable (wavetableHandoff.get());
+    for (int k = 0; k < numOscillators; ++k)
+        engine.setWavetable (k, wavetableHandoffs[(size_t) k].get());
     engine.setSample (sampleHandoff.get());
     router.applySettings (routerSettings, engine);
 
@@ -334,11 +333,7 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 // ---- editor ---------------------------------------------------------------------------------
 AudioProcessorEditor* SkweepyProcessor::createEditor()
 {
-   #if SKWEEPY_HAS_EDITOR
     return new SkweepyEditor (*this, *this);
-   #else
-    return new GenericAudioProcessorEditor (*this);
-   #endif
 }
 
 EditorHost::Status SkweepyProcessor::getStatus() const
@@ -376,25 +371,28 @@ void SkweepyProcessor::contentChanged()
     contentBroadcaster.sendChangeMessage();
 }
 
-// ---- drawn wave ----------------------------------------------------------------------------------
-EditorHost::WaveShape SkweepyProcessor::getCustomWave() const
+// ---- drawn waves (one per oscillator) ------------------------------------------------------------
+EditorHost::WaveShape SkweepyProcessor::getCustomWave (int osc) const
 {
     const ScopedLock lock (contentLock);
-    return waveShape;
+    return waveShapes[(size_t) jlimit (0, numOscillators - 1, osc)];
 }
 
-void SkweepyProcessor::setWaveInternal (const WaveShape& shape)
+void SkweepyProcessor::setWaveInternal (int osc, const WaveShape& shape)
 {
+    if (! isPositiveAndBelow (osc, numOscillators))
+        return;
+
     auto table = std::make_unique<Wavetable>();
     table->build (shape.data(), numWavePoints);
     const ScopedLock lock (contentLock);
-    waveShape = shape;
-    wavetableHandoff.set (std::move (table));
+    waveShapes[(size_t) osc] = shape;
+    wavetableHandoffs[(size_t) osc].set (std::move (table));
 }
 
-void SkweepyProcessor::setCustomWave (const WaveShape& shape)
+void SkweepyProcessor::setCustomWave (int osc, const WaveShape& shape)
 {
-    setWaveInternal (shape);
+    setWaveInternal (osc, shape);
     presets->markModified();        // no broadcast: the editor that is drawing already shows it
 }
 
@@ -596,7 +594,8 @@ ValueTree SkweepyProcessor::captureSound() const
 
     const ScopedLock lock (contentLock);
     ValueTree wave (waveType);
-    wave.setProperty (pointsId, encodeWave (waveShape), nullptr);
+    for (int k = 0; k < numOscillators; ++k)
+        wave.setProperty (wavePointsId (k), encodeWave (waveShapes[(size_t) k]), nullptr);
     sound.appendChild (wave, nullptr);
 
     if (sampleDisplay.isLoaded() && sampleFile.getSize() > 0)
@@ -640,9 +639,14 @@ void SkweepyProcessor::applySound (const ValueTree& sound)
         }
     apvts.replaceState (params);
 
-    WaveShape shape = factoryWave (0);
-    decodeWave (sound.getChildWithName (waveType)[pointsId].toString(), shape);
-    setWaveInternal (shape);
+    const auto waves = sound.getChildWithName (waveType);
+    for (int k = 0; k < numOscillators; ++k)
+    {
+        WaveShape shape = factoryWave (0);
+        if (! decodeWave (waves[wavePointsId (k)].toString(), shape))
+            decodeWave (waves[pointsId].toString(), shape);       // older sounds kept one wave for all three
+        setWaveInternal (k, shape);
+    }
 
     bool sampleRestored = false;
     const auto sample = sound.getChildWithName (sampleType);
@@ -691,7 +695,8 @@ ValueTree SkweepyProcessor::makeFactorySound (int index) const
     sound.appendChild (params, nullptr);        // applySound fills in defaults for everything else
 
     ValueTree wave (waveType);
-    wave.setProperty (pointsId, encodeWave (factoryWave (preset != nullptr ? preset->drawnWave : 0)), nullptr);
+    for (int k = 0; k < numOscillators; ++k)
+        wave.setProperty (wavePointsId (k), encodeWave (factoryWave (preset != nullptr ? preset->drawnWave : 0)), nullptr);
     sound.appendChild (wave, nullptr);
 
     ValueTree macros (macrosType);

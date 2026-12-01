@@ -59,12 +59,74 @@ private:
     int count = -1;
 };
 
+// The names of the knobs a macro moves, engraved under it. Click to open the full list.
+class MacroPanel::TargetList : public Button
+{
+public:
+    TargetList (UiContext& c, int macroIndex) : Button ("Macro targets"), context (c), macro (macroIndex)
+    {
+        makeUnfocusable (*this);
+        setTooltip ("What Macro " + String (macroIndex + 1) + " moves. Click to change how far each one moves, or to unmap it.");
+    }
+
+    void update()
+    {
+        StringArray fresh;
+        for (const auto& target : context.macros.targetsOf (macro))
+            if (auto* param = context.params.getParameter (target.paramId))
+                fresh.add (param->getName (24));
+
+        if (fresh != names)
+        {
+            names = fresh;
+            repaint();
+        }
+    }
+
+    void paintButton (Graphics& g, bool highlighted, bool) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (3.0f, 2.0f);
+        g.setColour (palette::ink.withAlpha (highlighted ? 0.10f : 0.06f));
+        g.fillRoundedRectangle (r, 5.0f);
+
+        r.reduce (4.0f, 4.0f);
+        const float lineHeight = 15.0f;
+        const int fits = jmax (1, (int) (r.getHeight() / lineHeight));
+        g.setFont (font (11.0f));
+
+        if (names.isEmpty())
+        {
+            g.setColour (palette::inkSoft.withAlpha (0.7f));
+            g.drawFittedText ("nothing mapped", r.toNearestInt(), Justification::centredTop, 2, 0.9f);
+            return;
+        }
+
+        const auto colour = palette::macro (macro);
+        for (int i = 0; i < names.size() && i < fits; ++i)
+        {
+            auto line = r.removeFromTop (lineHeight);
+            const bool more = i == fits - 1 && names.size() > fits;
+            g.setColour (colour);
+            g.fillEllipse (line.getX(), line.getCentreY() - 2.5f, 5.0f, 5.0f);
+            g.setColour (palette::ink);
+            g.drawFittedText (more ? "+ " + String (names.size() - i) + " more" : names[i],
+                              line.withTrimmedLeft (9.0f).toNearestInt(), Justification::centredLeft, 1, 0.75f);
+        }
+    }
+
+private:
+    UiContext& context;
+    const int macro;
+    StringArray names;
+};
+
 struct MacroPanel::Column
 {
     Column (UiContext& c, int index)
         : knob (c, macroParam (index), "MACRO " + String (index + 1),
                 "Macro " + String (index + 1) + ". One knob that moves every knob mapped to it. Press Map below, then click the knobs it should control."),
-          chip (index)
+          chip (index),
+          targets (c, index)
     {
         const auto colour = palette::macro (index);
         knob.setAccent (colour);
@@ -80,6 +142,7 @@ struct MacroPanel::Column
     ParamKnob knob;
     TextButton map;
     CountChip chip;
+    TargetList targets;
 };
 
 MacroPanel::MacroPanel (UiContext& c) : context (c)
@@ -90,9 +153,11 @@ MacroPanel::MacroPanel (UiContext& c) : context (c)
         addAndMakeVisible (column->knob);
         addAndMakeVisible (column->map);
         addAndMakeVisible (column->chip);
+        addAndMakeVisible (column->targets);
 
         column->map.onClick = [this, i] { context.macros.setMapMode (context.macros.getMapMode() == i ? -1 : i); };
         column->chip.onClick = [this, i] { if (onShowTargets != nullptr) onShowTargets (i); };
+        column->targets.onClick = [this, i] { if (onShowTargets != nullptr) onShowTargets (i); };
         columns.push_back (std::move (column));
     }
 
@@ -110,6 +175,7 @@ void MacroPanel::refresh()
         column.map.setToggleState (mapping, dontSendNotification);
         column.map.setButtonText (mapping ? "Done" : "Map");
         column.chip.setCount (context.macros.countFor (i));
+        column.targets.update();
     }
 }
 
@@ -121,13 +187,17 @@ Rectangle<int> MacroPanel::getChipBounds (int macro) const
 void MacroPanel::resized()
 {
     const int columnWidth = (getWidth() - 16) / jmax (1, (int) columns.size());
+    const int buttonsY = getHeight() - 48;
+    const bool roomForList = buttonsY - 136 >= 40;           // a tall panel lists each macro's targets
     int x = 8;
 
     for (auto& column : columns)
     {
-        column->knob.setBounds (x + 2, 27, columnWidth - 4, 100);
-        column->map.setBounds (x + 2, 136, 46, 40);
-        column->chip.setBounds (x + 48, 136, columnWidth - 50, 40);
+        column->knob.setBounds (x + 2, 27, columnWidth - 4, roomForList ? 104 : buttonsY - 36);
+        column->targets.setVisible (roomForList);
+        column->targets.setBounds (x, 134, columnWidth, buttonsY - 140);
+        column->map.setBounds (x + 2, buttonsY, 46, 40);
+        column->chip.setBounds (x + 48, buttonsY, columnWidth - 50, 40);
         x += columnWidth;
     }
 }

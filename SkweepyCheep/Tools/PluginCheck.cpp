@@ -301,7 +301,7 @@ int main (int argc, char** argv)
         setParam (p, "osc1On", 1);
     }
 
-    {   // the sampler: oscillator 1 (the eye) plays a recording between two markers that can move at any time
+    {   // the sampler: oscillator 1 (the tongue) plays a recording between two markers that can move at any time
         SkweepyProcessor p;
         Player t (p);
         auto* osc1 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc1Wave"));
@@ -397,10 +397,10 @@ int main (int argc, char** argv)
         // presets keep it; Init and clearing remove it
         auto& presets = p.getPresetManager();
         presets.setUserPresetFolder (temp.getChildFile ("Sampler presets"));
-        check (presets.saveUserPreset ("Eye sampler").wasOk(), "saves a preset that contains a recording");
+        check (presets.saveUserPreset ("Tongue sampler").wasOk(), "saves a preset that contains a recording");
         presets.initPatch();
         check (! p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 0.0f), "Init removes the recording and goes back to a sine");
-        check (presets.loadUserPreset ("Eye sampler") && p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 5.0f) && is (p, "sampleEnd", 0.9f),
+        check (presets.loadUserPreset ("Tongue sampler") && p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 5.0f) && is (p, "sampleEnd", 0.9f),
                "loading the preset brings the recording and its markers back");
         p.clearSample();
         check (! p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 0.0f), "clearing the recording puts oscillator 1 back on a sine");

@@ -1,4 +1,4 @@
-// The celestial face of the instrument: oscillator 1 is an all-seeing eye in the sky (and a sampler),
+// The celestial face of the instrument: oscillator 1 is an all-tasting tongue in a golden ring (and a sampler),
 // oscillators 2 and 3 are two angels, each with its own wave window; pre-rendered 3D knobs, orbs and faders
 // for everything else, and an ivory and gold keyboard along the bottom.
 // (The trailer view, SkweepyEditor::Content, stays available as the troubleshooting view.)

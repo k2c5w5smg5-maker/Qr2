@@ -1,6 +1,6 @@
 // One of the three beings: its 36-frame loop (blended between frames, recoloured with its wave's colourway),
 // a soft glow, and the slowly turning sacred-geometry halo behind it. Purely decorative: the controls of its
-// oscillator sit around it. The eye also accepts a dropped recording (it loads the sampler).
+// oscillator sit around it. The tongue (oscillator 1) also accepts a dropped recording (it loads the sampler).
 #pragma once
 
 #include "CelestialArt.h"

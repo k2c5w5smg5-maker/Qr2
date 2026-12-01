@@ -1,5 +1,5 @@
 // The slim floating bar across the top of the celestial view: two capsules of dark glass either side of the
-// eye. Left: the name, previous / next preset, the preset menu and Save. Right: A / B compare, the MIDI lamp
+// tongue's ring. Left: the name, previous / next preset, the preset menu and Save. Right: A / B compare, the MIDI lamp
 // and the breath (or level) meter.
 #pragma once
 

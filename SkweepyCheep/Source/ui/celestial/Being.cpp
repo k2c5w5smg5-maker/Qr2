@@ -304,7 +304,7 @@ void Being::updateComposite (bool haloMoved)
         Layer l;
         l.image = &frames->frames[(size_t) i];
         l.offset = frames->offsets[(size_t) i] + origin;
-        l.keep = frames->keep.empty() ? nullptr : frames->keep[(size_t) i].data();
+        l.keep = frames->keep.empty() ? nullptr : &frames->keep[(size_t) i];
         return l;
     };
 

@@ -1,5 +1,5 @@
 // The Skweepy Cheep editor. Two faces of the same instrument, switched with a small button at the top right:
-// the celestial view (the eye and the two angels) and the trailer view (every control in plain sight).
+// the celestial view (the tongue and the two angels) and the trailer view (every control in plain sight).
 #pragma once
 
 #include "../EditorHost.h"

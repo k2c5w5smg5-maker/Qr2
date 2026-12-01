@@ -34,7 +34,7 @@ struct OscillatorBank::Row
 
         if (i == 0)
         {
-            // the eye is also a sampler: its window shows the recording while it plays one
+            // oscillator 1 (the tongue) is also a sampler: its window shows the recording while it plays one
             editor.setRecordingsGoToSampler (true);
             sampler = std::make_unique<SampleEditor> (c);
             wave.setTooltip ("Oscillator 1 waveform. Custom plays the wave in the window beside it (draw on it); "

@@ -1,4 +1,4 @@
-// The sampler window of oscillator 1 (the eye): the whole recording, the part between the start and end
+// The sampler window of oscillator 1 (the tongue): the whole recording, the part between the start and end
 // markers lit, a live playhead, loop and root controls, and Load / clear. Drag a marker to move it, drag the
 // lit part to slide both, double-click for the whole recording. Dropping an audio file on it loads it.
 // Used by both faces: the trailer draws it as glass in chrome, the celestial view in gold on dark glass.

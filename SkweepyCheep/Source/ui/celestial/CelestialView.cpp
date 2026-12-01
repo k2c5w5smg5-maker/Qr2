@@ -22,8 +22,9 @@ namespace
     {
         struct Spot { float x, y, diameter, halo; };
 
-        // the three beings: oscillator 1 (the eye) at the top, the angels either side
-        const Spot spots[] = { { 620.0f, 246.0f, 420.0f, 236.0f },     // eye
+        // the three beings: oscillator 1 (the tongue, in its golden ring) at the top, the angels either side;
+        // the ring rises between the two capsules of the top bar
+        const Spot spots[] = { { 620.0f, 250.0f, 500.0f, 281.0f },     // the tongue (art index "eye")
                                { 190.0f, 258.0f, 360.0f, 206.0f },     // ophan, oscillator 2
                                { 1050.0f, 258.0f, 360.0f, 206.0f } };  // seraph, oscillator 3
 
@@ -32,8 +33,8 @@ namespace
         constexpr int knob = 56, knobW = 62, knobH = knob + 32;
         constexpr int gem = 42, gemsW = gem + 8 + 5 * gem;            // the orb, then five gems
 
-        // the eye: gems, the sample window, and its knobs either side of the window
-        constexpr int eyeGemsY = 457, eyeWindowY = 501, eyeWindowH = 110, eyeWindowW = 372, eyeKnobsY = 512;
+        // the tongue: gems, the sample window, and its knobs either side of the window
+        constexpr int eyeGemsY = 488, eyeWindowY = 532, eyeWindowH = 110, eyeWindowW = 372, eyeKnobsY = 543;
 
         // the angels: gems, the wave window, the knobs
         const int angelX[] = { 162, 1078 };
@@ -234,7 +235,7 @@ CelestialView::CelestialView (EditorHost& h)
     auto& params = h.getParameters();
 
     // ---- the beings, behind everything --------------------------------------------------------------
-    const char* beingTips[] = { "Oscillator 1: the All-Seeing Eye. It plays a wave, or a recording (drop one on it).",
+    const char* beingTips[] = { "Oscillator 1: the All-Tasting Tongue. It plays a wave, or a recording (drop one on it).",
                                 "Oscillator 2: the Ophan, wheels within wheels.",
                                 "Oscillator 3: the Seraph, six wings." };
 
@@ -287,7 +288,7 @@ CelestialView::CelestialView (EditorHost& h)
         p.allKnobs.insert (p.allKnobs.end(), { o.level.get(), o.pitch.get(), o.fine.get() });
     }
 
-    // the eye's Sample gem asks for a recording when there is none yet (the sampler would be silent)
+    // the tongue's Sample gem asks for a recording when there is none yet (the sampler would be silent)
     p.oscs[0].gems->onChoose = [this] (int w)
     {
         if (w == wave::sample && ! host.getSampleDisplay().isLoaded())

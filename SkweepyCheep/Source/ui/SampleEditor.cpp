@@ -523,7 +523,7 @@ void SampleEditor::paint (Graphics& g)
                           Justification::centredBottom, 1, 0.75f);
         g.setColour (look.textDim);
         g.setFont (fontOf (11.0f));
-        g.drawFittedText ("or press the load button  -  the eye then plays it, pitched by your notes",
+        g.drawFittedText ("or press the load button  -  the tongue then plays it, pitched by your notes",
                           plot.withTrimmedTop (plot.getHeight() * 0.68f).toNearestInt(), Justification::centredTop, 1, 0.75f);
 
         g.setColour (look.textDim);

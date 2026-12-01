@@ -414,7 +414,7 @@ WaveGems::WaveGems (UiContext& c, int osc, std::vector<int> waves)
         if (w == wave::custom)
             tip = "Oscillator " + n + " plays its own drawn wave: draw it in the window below, or drop a recording there to make one.";
         else if (w == wave::sample)
-            tip = "Oscillator 1 plays the sampler's recording (drop one on the eye or on the sample window, up to a minute).";
+            tip = "Oscillator 1 plays the sampler's recording (drop one on the tongue or on the sample window, up to a minute).";
 
         gem->setTooltip (tip);
         gem->onClick = [this, w]

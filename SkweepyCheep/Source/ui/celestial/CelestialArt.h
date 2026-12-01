@@ -32,6 +32,25 @@ juce::String waveName (int wave);
 inline int colourwayOf (int oscillator, int wave) noexcept   { return oscillator == 1 ? wave::sine : wave; }
 
 //==============================================================================
+// Which parts of a being keep their own colours when it takes a wave's colourway (the rest follows the wave).
+// The switch for each being is keepRuleFor() in CelestialArt.cpp.
+enum class KeepRule
+{
+    none,           // everything follows the colourway (or the being is always gold anyway: the ophan)
+    centre,         // the tongue: whatever sits inside the ring keeps its natural colours, unless it is gold metal;
+                    // the ring, the triangle and the glow follow the colourway
+    allButGold      // the seraph: every colour of its feathers, linings and eyes stays; only its gold follows the colourway
+};
+KeepRule keepRuleFor (int being);
+
+// One frame's mask: 0..255 for how far each pixel keeps its own colour, stored only over `area` (in frame pixels).
+struct KeepMask
+{
+    juce::Rectangle<int> area;
+    std::vector<juce::uint8> values;
+};
+
+//==============================================================================
 // A colour transform for premultiplied pixels: rgb' = m * rgb, alpha' = alpha * a. It is linear, so blending two
 // transforms gives exactly the crossfade of what they produce.
 struct ColourMatrix
@@ -69,7 +88,7 @@ struct Layer
 {
     const juce::Image* image = nullptr;
     juce::Point<int> offset;
-    const juce::uint8* keep = nullptr;
+    const KeepMask* keep = nullptr;
 };
 // `under` (premultiplied ARGB, the size of dest, or null) is laid under everything (the halo); only `region` of
 // dest is written (empty: all of it).
@@ -77,8 +96,9 @@ void composite (juce::Image& dest, Layer a, Layer b, float t, const ColourMatrix
                 const juce::uint8* glowMask = nullptr, juce::uint32 glowColour = 0,
                 const juce::Image* under = nullptr, juce::Rectangle<int> region = {});
 
-// 255 where a pixel is a strong colour well away from the gold of the metal (the ophan's coloured irises)
-std::vector<juce::uint8> colourKeepMask (const juce::Image& frame);
+// Which pixels keep their own colour when the image is recoloured, built for one frame of a being.
+// `centre` is the middle of the being in the frame's pixels, `radius` the inner edge of its ring.
+KeepMask colourKeepMask (const juce::Image& frame, KeepRule, juce::Point<float> centre, float radius);
 
 //==============================================================================
 // Decodes the artwork and builds the per-size images on background threads, so opening the editor and
@@ -89,7 +109,7 @@ public:
     ArtLoader();
     ~ArtLoader();                                           // cancels what is still running and waits for it
 
-    enum Being { eye = 0, ophan, seraph, numBeings };
+    enum Being { eye = 0, ophan, seraph, numBeings };      // "eye": oscillator 1, drawn as the tongue (from eye.png)
 
     // the 36 frames of a being at one size, each cropped to its visible pixels
     struct BeingFrames
@@ -99,7 +119,7 @@ public:
         juce::Rectangle<int> area;                          // union of the frames' visible pixels, inside the cell
         std::vector<juce::Image> frames;                    // software images
         std::vector<juce::Point<int>> offsets;              // of each frame inside `area`
-        std::vector<std::vector<juce::uint8>> keep;         // per frame (or empty): 255 where a pixel keeps its own colour
+        std::vector<KeepMask> keep;                         // per frame (or empty): where pixels keep their own colour
         size_t bytes() const;
     };
     using FramesPtr = std::shared_ptr<const BeingFrames>;

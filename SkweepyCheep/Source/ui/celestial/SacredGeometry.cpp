@@ -168,7 +168,7 @@ namespace
 
         if (! peaks.empty())
         {
-            // the recording's outline wrapped around the eye, mirrored inwards
+            // the recording's outline wrapped around the tongue's ring, mirrored inwards
             constexpr int columns = 240;
             std::array<float, columns> values {};
 

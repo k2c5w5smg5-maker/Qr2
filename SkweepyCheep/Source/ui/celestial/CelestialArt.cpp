@@ -381,7 +381,8 @@ void composite (Image& dest, Layer la, Layer lb, float t, const ColourMatrix& cm
     const bool identity = cm.isIdentity();
     const bool useGlow = glowMask != nullptr && (glowColour >> 24) != 0;
     const uint32 keepScale = (uint32) jlimit (0, 256, roundToInt (cm.keep * 256.0f));
-    const bool useKeep = ! identity && keepScale > 0 && (la.keep != nullptr || (useB && lb.keep != nullptr));
+    const bool useKeep = ! identity && keepScale > 0 && ((la.keep != nullptr && ! la.keep->values.empty())
+                                                          || (useB && lb.keep != nullptr && ! lb.keep->values.empty()));
     int m[9];
     for (int i = 0; i < 9; ++i)
         m[i] = roundToInt (cm.m[(size_t) i] * 4096.0f);
@@ -413,9 +414,19 @@ void composite (Image& dest, Layer la, Layer lb, float t, const ColourMatrix& cm
         const bool inA = isPositiveAndBelow (ya, da.height), inB = useB && isPositiveAndBelow (yb, db.height);
         const auto* rowA = inA ? reinterpret_cast<const uint32*> (da.getLinePointer (ya)) : nullptr;
         const auto* rowB = inB ? reinterpret_cast<const uint32*> (db.getLinePointer (yb)) : nullptr;
-        const uint8* keepA = inA && la.keep != nullptr ? la.keep + (size_t) ya * (size_t) da.width : nullptr;
-        const uint8* keepB = inB && lb.keep != nullptr ? lb.keep + (size_t) yb * (size_t) db.width : nullptr;
+        auto keepRow = [] (const KeepMask* mask, bool inFrame, int frameY) -> const uint8*
+        {
+            if (mask == nullptr || ! inFrame || mask->values.empty() || frameY < mask->area.getY() || frameY >= mask->area.getBottom())
+                return nullptr;
+
+            return mask->values.data() + (size_t) (frameY - mask->area.getY()) * (size_t) mask->area.getWidth();
+        };
+
+        const uint8* keepA = keepRow (la.keep, inA, ya);
+        const uint8* keepB = keepRow (lb.keep, inB, yb);
         const int xa0 = la.offset.x, xa1 = la.offset.x + da.width, xb0 = lb.offset.x, xb1 = lb.offset.x + db.width;
+        const int kax0 = la.keep != nullptr ? xa0 + la.keep->area.getX() : 0, kax1 = la.keep != nullptr ? kax0 + la.keep->area.getWidth() : 0;
+        const int kbx0 = lb.keep != nullptr ? xb0 + lb.keep->area.getX() : 0, kbx1 = lb.keep != nullptr ? kbx0 + lb.keep->area.getWidth() : 0;
         const uint8* mask = useGlow ? glowMask + (size_t) y * (size_t) d.width : nullptr;
 
         for (int x = region.getX(); x < region.getRight(); ++x)
@@ -428,9 +439,9 @@ void composite (Image& dest, Layer la, Layer lb, float t, const ColourMatrix& cm
 
             if (useKeep && p0 != 0)
             {
-                // marked pixels (the ophan's irises) keep their own colour
-                const uint32 ka = keepA != nullptr && hasA ? keepA[x - xa0] : 0u;
-                const uint32 kb = keepB != nullptr && hasB ? keepB[x - xb0] : 0u;
+                // marked pixels (the tongue, the seraph's feathers and eyes) keep their own colour
+                const uint32 ka = keepA != nullptr && x >= kax0 && x < kax1 ? keepA[x - kax0] : 0u;
+                const uint32 kb = keepB != nullptr && x >= kbx0 && x < kbx1 ? keepB[x - kbx0] : 0u;
                 const uint32 kw = (((ka * ta + kb * tb) >> 8) * keepScale) >> 8;      // 0..255
 
                 if (kw != 0)
@@ -458,10 +469,28 @@ void composite (Image& dest, Layer la, Layer lb, float t, const ColourMatrix& cm
     }
 }
 
-std::vector<uint8> colourKeepMask (const Image& frame)
+KeepRule keepRuleFor (int being)
 {
+    // THE SWITCH: what keeps its own colours on each being (see KeepRule)
+    switch (being)
+    {
+        case ArtLoader::eye:     return KeepRule::centre;       // the tongue in its frame
+        case ArtLoader::seraph:  return KeepRule::allButGold;   // rainbow feathers with silver linings, many-coloured eyes
+        default:                 break;                         // the ophan is always gold
+    }
+
+    return KeepRule::none;
+}
+
+KeepMask colourKeepMask (const Image& frame, KeepRule rule, Point<float> centre, float radius)
+{
+    KeepMask mask;
+
+    if (rule == KeepRule::none || frame.isNull())
+        return mask;
+
     const Image::BitmapData data (frame, Image::BitmapData::readOnly);
-    std::vector<uint8> mask ((size_t) data.width * (size_t) data.height, 0);
+    std::vector<uint8> full ((size_t) data.width * (size_t) data.height, 0);
 
     auto smoothStep = [] (float e0, float e1, float x)
     {
@@ -470,6 +499,7 @@ std::vector<uint8> colourKeepMask (const Image& frame)
     };
 
     constexpr float goldHue = 33.0f;                       // the rendered gold, measured on the art
+    int x0 = data.width, y0 = data.height, x1 = -1, y1 = -1;
 
     for (int y = 0; y < data.height; ++y)
     {
@@ -481,20 +511,50 @@ std::vector<uint8> colourKeepMask (const Image& frame)
             if (a < 8.0f)
                 continue;
 
+            float inside = 1.0f;
+
+            if (rule == KeepRule::centre)
+            {
+                inside = 1.0f - smoothStep (0.86f, 1.0f, centre.getDistanceFrom ({ (float) x + 0.5f, (float) y + 0.5f }) / radius);
+
+                if (inside <= 0.0f)
+                    continue;
+            }
+
+            // how much this pixel looks like the gold metal: the gold's hue, and enough colour to be metal
             const float r = (float) p.getRed() / a, g = (float) p.getGreen() / a, b = (float) p.getBlue() / a;
             const float mx = jmax (r, g, b), mn = jmin (r, g, b), range = mx - mn;
+            float gold = 0.0f;
 
-            if (mx < 0.08f || range <= 1.0e-4f)
-                continue;
+            if (mx > 0.1f && range > 1.0e-4f)
+            {
+                const bool redIsMax = r >= g && r >= b, greenIsMax = ! redIsMax && g >= b;
+                float hue = redIsMax ? std::fmod ((g - b) / range + 6.0f, 6.0f) : (greenIsMax ? (b - r) / range + 2.0f : (r - g) / range + 4.0f);
+                hue *= 60.0f;
+                const float distance = std::abs (std::fmod (hue - goldHue + 540.0f, 360.0f) - 180.0f);
+                gold = smoothStep (0.16f, 0.32f, range / mx) * (1.0f - smoothStep (12.0f, 24.0f, distance));
+            }
 
-            const bool redIsMax = r >= g && r >= b, greenIsMax = ! redIsMax && g >= b;
-            float hue = redIsMax ? std::fmod ((g - b) / range + 6.0f, 6.0f) : (greenIsMax ? (b - r) / range + 2.0f : (r - g) / range + 4.0f);
-            hue *= 60.0f;
-            const float distance = std::abs (std::fmod (hue - goldHue + 540.0f, 360.0f) - 180.0f);
-            const float w = smoothStep (0.28f, 0.5f, range / mx) * smoothStep (14.0f, 28.0f, distance);
-            mask[(size_t) (y * data.width + x)] = (uint8) roundToInt (w * 255.0f);
+            const auto v = (uint8) roundToInt (jlimit (0.0f, 1.0f, inside * (1.0f - gold)) * 255.0f);
+
+            if (v != 0)
+            {
+                full[(size_t) (y * data.width + x)] = v;
+                x0 = jmin (x0, x);  x1 = jmax (x1, x);
+                y0 = jmin (y0, y);  y1 = jmax (y1, y);
+            }
         }
     }
+
+    if (x1 < x0)
+        return mask;
+
+    // keep only the part that has anything in it
+    mask.area = Rectangle<int>::leftTopRightBottom (x0, y0, x1 + 1, y1 + 1);
+    mask.values.resize ((size_t) mask.area.getWidth() * (size_t) mask.area.getHeight());
+
+    for (int y = y0; y <= y1; ++y)
+        std::copy_n (full.begin() + (y * data.width + x0), mask.area.getWidth(), mask.values.begin() + (ptrdiff_t) ((y - y0) * mask.area.getWidth()));
 
     return mask;
 }
@@ -506,7 +566,7 @@ size_t ArtLoader::BeingFrames::bytes() const
     for (const auto& f : frames)
         total += (size_t) f.getWidth() * (size_t) f.getHeight() * 4;
     for (const auto& k : keep)
-        total += k.size();
+        total += k.values.size();
     return total;
 }
 
@@ -657,7 +717,8 @@ void ArtLoader::requestBeing (int being, int cellPixels)
             if (sheet.isNull() || s->cancelled)
                 return nullptr;
 
-            const int native = sheet.getWidth() / loopColumns;
+            const int native = sheet.getWidth() / loopColumns;   // the frame size comes from the sheet
+            constexpr float ringInside = 0.86f;                      // the inner edge of a being's ring, as a fraction of its radius
             s->nativeCells[(size_t) being] = native;
 
             const int cell = cellPixels <= 0 ? native : jlimit (16, native, cellPixels);
@@ -690,8 +751,12 @@ void ArtLoader::requestBeing (int being, int cellPixels)
                 result->frames.push_back (resample (sheet, sourceArea, cellArea, out.getWidth(), out.getHeight(), SoftwareImageType()));
                 placed.push_back (out);
 
-                if (being == ophan)                         // its eyes are many colours: they keep them in every colourway
-                    result->keep.push_back (colourKeepMask (result->frames.back()));
+                // parts that keep their own colours in every colourway (the tongue, the seraph's feathers and eyes)
+                if (const auto rule = keepRuleFor (being); rule != KeepRule::none)
+                {
+                    const Point<float> centre ((float) cell * 0.5f - (float) out.getX(), (float) cell * 0.5f - (float) out.getY());
+                    result->keep.push_back (colourKeepMask (result->frames.back(), rule, centre, (float) cell * 0.5f * ringInside));
+                }
             }
 
             auto area = placed.front();

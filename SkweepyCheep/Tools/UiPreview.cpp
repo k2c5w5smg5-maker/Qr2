@@ -101,7 +101,7 @@ public:
         if (state == "init")
             return true;
 
-        if (state == "sampler" || state == "celestial-sampler")   // a recording loaded into the eye, markers moved
+        if (state == "sampler" || state == "celestial-sampler")   // a recording loaded into the tongue (oscillator 1), markers moved
         {
             set ("osc1On", 1.0f);  set ("osc1Wave", 5.0f);
             set ("sampleStart", 0.18f);  set ("sampleEnd", 0.72f);  set ("sampleRoot", 50.0f);  set ("sampleLoop", 1.0f);

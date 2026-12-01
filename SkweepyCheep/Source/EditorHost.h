@@ -97,9 +97,15 @@ public:
     // from outside the editor, so displays can refresh.
     virtual juce::ChangeBroadcaster& getContentBroadcaster() = 0;
 
-    // ---- editor size ------------------------------------------------------
+    // ---- editor size and look ------------------------------------------------
     virtual float getEditorScale() const = 0;                            // 1.0 = design size
     virtual void setEditorScale (float) = 0;
+
+    // Which face the editor shows: the celestial instrument, or the trailer (every control in plain
+    // sight, for troubleshooting). Saved with the project.
+    enum View { celestialView = 0, trailerView = 1 };
+    virtual int getEditorView() const = 0;
+    virtual void setEditorView (int) = 0;
 };
 
 } // namespace skweepy

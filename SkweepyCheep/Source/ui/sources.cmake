@@ -8,4 +8,5 @@ set(SKWEEPY_UI_SOURCES
     Source/ui/WaveEditor.cpp
     Source/ui/Scope.cpp
     Source/ui/PresetBar.cpp
-    Source/ui/SkweepyEditor.cpp)
+    Source/ui/SkweepyEditor.cpp
+    Source/ui/celestial/CelestialView.cpp)

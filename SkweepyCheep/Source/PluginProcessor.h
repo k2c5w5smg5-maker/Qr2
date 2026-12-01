@@ -112,6 +112,8 @@ public:
     juce::ChangeBroadcaster& getContentBroadcaster() override       { return contentBroadcaster; }
     float getEditorScale() const override                           { return editorScale.load(); }
     void setEditorScale (float s) override                          { editorScale.store (s); }
+    int getEditorView() const override                              { return editorView.load(); }
+    void setEditorView (int v) override                             { editorView.store (juce::jlimit (0, 1, v)); }
 
     // ---- for tools and tests --------------------------------------------------------
     PresetManager& getPresetManager()                               { return *presets; }
@@ -180,6 +182,7 @@ private:
     std::atomic<int> scopeWrite { 0 };
 
     std::atomic<float> editorScale { 1.0f };
+    std::atomic<int> editorView { celestialView };
     std::atomic<bool> resetRequested { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkweepyProcessor)

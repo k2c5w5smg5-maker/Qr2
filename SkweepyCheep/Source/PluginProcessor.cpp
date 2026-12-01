@@ -16,7 +16,7 @@ namespace
                      waveType ("WAVE"), macrosType ("MACROS"), mapType ("MAP"),
                      idId ("id"), valueId ("value"), pointsId ("points"),
                      macroId ("macro"), paramId_ ("param"), depthId ("depth"),
-                     scaleId ("editorScale"), versionId ("version");
+                     scaleId ("editorScale"), viewId ("editorView"), versionId ("version");
 
     Identifier wavePointsId (int osc)   { return Identifier ("osc" + String (osc + 1)); }
 
@@ -694,6 +694,7 @@ void SkweepyProcessor::getStateInformation (MemoryBlock& destData)
     ValueTree state (stateType);
     state.setProperty (versionId, 1, nullptr);
     state.setProperty (scaleId, editorScale.load(), nullptr);
+    state.setProperty (viewId, editorView.load(), nullptr);
     state.appendChild (captureSound(), nullptr);
     state.appendChild (presets->saveSession(), nullptr);
 
@@ -719,6 +720,7 @@ void SkweepyProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
 
     editorScale.store (jlimit (0.5f, 2.5f, (float) state.getProperty (scaleId, 1.0f)));
+    editorView.store (jlimit (0, 1, (int) state.getProperty (viewId, (int) celestialView)));
     applySound (state.getChildWithName (soundType));
     presets->restoreSession (state.getChildWithName ("SESSION"));
 }

@@ -7,6 +7,7 @@
 #include "Scope.h"
 #include "TrailerScene.h"
 #include "WaveEditor.h"
+#include "celestial/CelestialView.h"
 
 using namespace juce;
 
@@ -601,13 +602,49 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Content)
 };
 
+// The small button in the top-right corner that swaps the two faces.
+class SkweepyEditor::ViewSwitch : public Button
+{
+public:
+    ViewSwitch() : Button ("View")
+    {
+        setWantsKeyboardFocus (false);
+        setMouseClickGrabsKeyboardFocus (false);
+    }
+
+    void setShowing (int view)
+    {
+        showing = view;
+        setTooltip (view == EditorHost::trailerView ? "Back to the celestial instrument."
+                                                    : "Show the trailer: every control in plain sight, for setting up and troubleshooting.");
+        repaint();
+    }
+
+    void paintButton (Graphics& g, bool over, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (Colours::black.withAlpha (down ? 0.75f : (over ? 0.6f : 0.45f)));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (Colour (0xffffd98a).withAlpha (over ? 1.0f : 0.8f));
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        g.setFont (capsFont (9.5f));
+        g.drawText (showing == EditorHost::trailerView ? "CELESTIAL" : "TRAILER", r, Justification::centred, false);
+    }
+
+private:
+    int showing = EditorHost::celestialView;
+};
+
 struct SkweepyEditor::Impl
 {
-    explicit Impl (EditorHost& h) : content (h) {}
+    explicit Impl (EditorHost& h) : content (h), celestial (h) {}
 
     TrailerLookAndFeel lookAndFeel;
     Content content;
+    CelestialView celestial;
+    ViewSwitch viewSwitch;
     TooltipWindow tooltips { &content, 650 };
+    TooltipWindow celestialTooltips { &celestial, 650 };
 };
 
 //==============================================================================
@@ -617,8 +654,16 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
     impl = std::make_unique<Impl> (host);
     setLookAndFeel (&impl->lookAndFeel);
     impl->tooltips.setLookAndFeel (&impl->lookAndFeel);
+    impl->celestialTooltips.setLookAndFeel (&impl->lookAndFeel);
     setOpaque (true);
-    addAndMakeVisible (impl->content);
+    addChildComponent (impl->content);
+    addChildComponent (impl->celestial);
+    addAndMakeVisible (impl->viewSwitch);
+    impl->viewSwitch.onClick = [this]
+    {
+        showView (host.getEditorView() == EditorHost::trailerView ? EditorHost::celestialView : EditorHost::trailerView);
+    };
+    showView (host.getEditorView());
 
     setResizable (true, true);
     setResizeLimits (roundToInt ((float) design::width * minScale), roundToInt ((float) design::height * minScale),
@@ -649,6 +694,7 @@ SkweepyEditor::~SkweepyEditor()
 {
     stopTimer();
     impl->tooltips.setLookAndFeel (nullptr);
+    impl->celestialTooltips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
     impl.reset();
 }
@@ -665,18 +711,45 @@ void SkweepyEditor::resized()
 
     // keep the design aspect ratio whatever size the host gives us
     const float scale = jmin ((float) getWidth() / (float) design::width, (float) getHeight() / (float) design::height);
-    auto& content = impl->content;
-    content.setTransform (AffineTransform());
-    content.setBounds (0, 0, design::width, design::height);
-    content.setTransform (AffineTransform::scale (scale)
-                              .translated (((float) getWidth() - (float) design::width * scale) * 0.5f,
-                                           ((float) getHeight() - (float) design::height * scale) * 0.5f));
+    const auto transform = AffineTransform::scale (scale)
+                               .translated (((float) getWidth() - (float) design::width * scale) * 0.5f,
+                                            ((float) getHeight() - (float) design::height * scale) * 0.5f);
+
+    for (auto* view : { static_cast<Component*> (&impl->content), static_cast<Component*> (&impl->celestial) })
+    {
+        view->setTransform (AffineTransform());
+        view->setBounds (0, 0, design::width, design::height);
+        view->setTransform (transform);
+    }
+
+    // the view switch sits in the top-right corner of the design, over either face
+    impl->viewSwitch.setTransform (AffineTransform());
+    impl->viewSwitch.setBounds (design::width - 78, 4, 72, 22);
+    impl->viewSwitch.setTransform (transform);
 
     if (ready)
         host.setEditorScale (jlimit (minScale, maxScale, scale));
 }
 
-void SkweepyEditor::timerCallback()                       { impl->content.tick(); }
+void SkweepyEditor::showView (int view)
+{
+    view = view == EditorHost::trailerView ? EditorHost::trailerView : EditorHost::celestialView;
+    host.setEditorView (view);
+    impl->content.setVisible (view == EditorHost::trailerView);
+    impl->celestial.setVisible (view == EditorHost::celestialView);
+    impl->viewSwitch.setShowing (view);
+    impl->viewSwitch.toFront (false);
+}
+
+void SkweepyEditor::timerCallback()
+{
+    if (impl->content.isVisible())
+        impl->content.tick();
+    else
+        impl->celestial.tick();
+}
+
+void SkweepyEditor::previewShowView (int view)            { showView (view); }
 void SkweepyEditor::previewRefresh()                      { impl->content.tick(); }
 void SkweepyEditor::previewEnterMapMode (int macro)       { impl->content.enterMapMode (macro); }
 void SkweepyEditor::previewShowMacroTargets (int macro)   { impl->content.showMacroTargets (macro); }

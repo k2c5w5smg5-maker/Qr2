@@ -66,6 +66,18 @@ target_link_libraries(skweepy_ui INTERFACE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 
+# Pre-rendered artwork for the celestial view (Assets/, made in Blender: see Assets/ASSETS.md), compiled
+# into the plug-in so there are no loose files to install. The contact sheet is for people, not the plug-in.
+file(GLOB SKWEEPY_ASSET_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.png
+    ${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.jpg)
+list(FILTER SKWEEPY_ASSET_FILES EXCLUDE REGEX "contact\\.png$")
+if(SKWEEPY_ASSET_FILES)
+    juce_add_binary_data(skweepy_assets NAMESPACE SkweepyAssets HEADER_NAME SkweepyAssets.h SOURCES ${SKWEEPY_ASSET_FILES})
+    target_link_libraries(skweepy_ui INTERFACE skweepy_assets)
+    target_compile_definitions(skweepy_ui INTERFACE SKWEEPY_HAS_ASSETS=1)
+endif()
+
 juce_add_console_app(skweepy_ui_preview PRODUCT_NAME "skweepy_ui_preview")
 target_sources(skweepy_ui_preview PRIVATE Tools/UiPreview.cpp)
 target_link_libraries(skweepy_ui_preview PRIVATE skweepy_ui)

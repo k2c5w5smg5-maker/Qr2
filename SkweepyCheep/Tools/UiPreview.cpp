@@ -4,7 +4,7 @@
 //   skweepy_ui_preview <out.png> [scale=1] [state=init] [pixelDensity=1]
 //
 // scale is the editor's own size setting (0.6 .. 2.0); pixelDensity > 1 renders as a high-DPI screen would.
-// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping, list.
+// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping, list, celestial.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -58,6 +58,9 @@ public:
     // returns false for an unknown state name
     bool applyState (const juce::String& state)
     {
+        if (state == "celestial")   // the celestial face with the default sound
+            return true;
+
         if (state == "init")
             return true;
 
@@ -209,6 +212,8 @@ public:
 
     juce::ChangeBroadcaster& getContentBroadcaster() override      { return broadcaster; }
     float getEditorScale() const override                          { return editorScale; }
+    int getEditorView() const override                              { return view; }
+    void setEditorView (int v) override                             { view = v; }
     void setEditorScale (float s) override                         { editorScale = s; }
 
     //==============================================================================
@@ -261,6 +266,7 @@ private:
 
     Status status;
     std::array<WaveShape, 3> waves {};
+    int view = trailerView;
     std::vector<MacroMapping> mappings;
     std::vector<float> scope;
     float editorScale = 1.0f;
@@ -278,7 +284,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cerr << "usage: skweepy_ui_preview <out.png> [scale=1] [state=init|bassist|sample|custom|mapping|list] [pixelDensity=1]\n";
+        std::cerr << "usage: skweepy_ui_preview <out.png> [scale=1] [state=init|bassist|sample|custom|mapping|list|celestial] [pixelDensity=1]\n";
         return 2;
     }
 
@@ -302,6 +308,8 @@ int main (int argc, char** argv)
 
         host.setEditorScale (scale);
         skweepy::SkweepyEditor editor (processor, host);
+
+        editor.previewShowView (state == "celestial" ? skweepy::EditorHost::celestialView : skweepy::EditorHost::trailerView);
 
         if (state == "mapping")
             editor.previewEnterMapMode (0);

@@ -1,4 +1,5 @@
-// The Skweepy Cheep editor: a riveted aluminium travel trailer whose panels and windows are the synth's controls.
+// The Skweepy Cheep editor. Two faces of the same instrument, switched with a small button at the top right:
+// the celestial view (the eye and the two angels) and the trailer view (every control in plain sight).
 #pragma once
 
 #include "../EditorHost.h"
@@ -21,11 +22,14 @@ public:
     void previewEnterMapMode (int macroIndex);      // as if "Map" had been pressed
     void previewShowMacroTargets (int macroIndex);  // as if the macro's count chip had been pressed
     void previewDropSample (int osc, const juce::File&); // as if the file had been dropped on an oscillator's wave
+    void previewShowView (int view);                // EditorHost::celestialView or trailerView
 
 private:
     void timerCallback() override;
+    void showView (int view);
 
     class Content;
+    class ViewSwitch;
     struct Impl;
 
     EditorHost& host;

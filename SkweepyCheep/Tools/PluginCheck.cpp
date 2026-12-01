@@ -294,7 +294,7 @@ int main (int argc, char** argv)
         t.stop (69);
         t.run (0.3);
 
-        check (p.loadWaveFromSample (1, makeSineFile (temp, "long.wav", 34.0, 8000.0), description).wasOk(), "long recordings work (the first 30 s are read)");
+        check (p.loadWaveFromSample (1, makeSineFile (temp, "long.wav", 34.0, 8000.0), description).wasOk(), "a 34-second recording works for a wave too");
         check (p.loadWaveFromSample (0, temp.getChildFile ("missing.wav"), description).failed(), "a bad file gives an error, not a crash");
         check (sameWave (p.getCustomWave (2), edited), "...and leaves the waves alone");
         check (p.loadWaveFromSample (5, makeSineFile (temp, "x.wav", 1.0, 44100.0), description).failed(), "an oscillator that does not exist is refused");

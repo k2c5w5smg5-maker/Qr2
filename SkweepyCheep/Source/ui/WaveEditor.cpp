@@ -47,6 +47,27 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
     refresh();
 }
 
+void WaveEditor::setLook (const Look& newLook)
+{
+    look = newLook;
+    repaint();
+}
+
+void WaveEditor::setRecordingsGoToSampler (bool shouldGoToSampler)
+{
+    toSampler = shouldGoToSampler;
+    const String n (osc + 1);
+
+    if (toSampler)
+    {
+        setTooltip ("Oscillator " + n + "'s wave. Draw on it with the mouse or a finger to reshape it: "
+                    "your drawing starts from the wave it is playing and switches oscillator " + n + " to Custom. "
+                    "Drop a recording here (up to a minute) to play it with the sampler.");
+        loadButton.setTooltip ("Load a recording into the sampler (WAV, AIFF, FLAC, OGG or MP3; up to a minute). "
+                               "Oscillator " + n + " then plays it, pitched by the notes you play.");
+    }
+}
+
 void WaveEditor::refreshFromHost()
 {
     drawn = context.host.getCustomWave (osc);
@@ -153,7 +174,8 @@ void WaveEditor::resized()
 //==============================================================================
 void WaveEditor::browse()
 {
-    chooser = std::make_unique<FileChooser> ("Make oscillator " + String (osc + 1) + "'s wave from a recording",
+    chooser = std::make_unique<FileChooser> (toSampler ? String ("Load a recording into the sampler")
+                                                       : "Make oscillator " + String (osc + 1) + "'s wave from a recording",
                                              File(), EditorHost::sampleFileWildcard());
 
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
@@ -168,7 +190,8 @@ void WaveEditor::browse()
 void WaveEditor::loadFile (const File& file)
 {
     String description;
-    const auto result = context.host.loadWaveFromSample (osc, file, description);
+    const auto result = toSampler ? context.host.loadSample (file, description)
+                                  : context.host.loadWaveFromSample (osc, file, description);
 
     if (result.failed())
     {
@@ -176,10 +199,17 @@ void WaveEditor::loadFile (const File& file)
         return;
     }
 
-    drawn = context.host.getCustomWave (osc);
-    shownWave = custom;
-    shownOn = 1;
+    if (! toSampler)
+    {
+        drawn = context.host.getCustomWave (osc);
+        shownWave = custom;
+        shownOn = 1;
+    }
+
     showMessage (description, false);
+
+    if (onRecordingLoaded != nullptr)
+        onRecordingLoaded();
 }
 
 void WaveEditor::showMessage (const String& text, bool isError)
@@ -282,7 +312,10 @@ void WaveEditor::mouseUp (const MouseEvent& e)
 void WaveEditor::paint (Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    art::drawGlass (g, bounds, 9.0f, 2.5f);
+    if (look.drawWindow != nullptr)
+        look.drawWindow (g, bounds);
+    else
+        art::drawGlass (g, bounds, 9.0f, 2.5f);
 
     const auto plot = plotArea();
     const float midY = plot.getCentreY();
@@ -292,14 +325,15 @@ void WaveEditor::paint (Graphics& g)
     // faint grid: quarters of the cycle and the zero line
     for (int i = 1; i < 4; ++i)
     {
-        g.setColour (palette::glassTextDim.withAlpha (0.14f * alpha));
+        g.setColour (look.textDim.withAlpha (0.14f * alpha));
         g.fillRect (plot.getX() + plot.getWidth() * (float) i / 4.0f, plot.getY(), 1.0f, plot.getHeight());
     }
 
-    g.setColour (palette::glassTextDim.withAlpha (0.4f * alpha));
+    g.setColour (look.textDim.withAlpha (0.4f * alpha));
     g.fillRect (plot.getX(), midY, plot.getWidth(), 1.0f);
 
-    const auto colour = (shownWave == custom ? palette::teal : palette::teal.withSaturation (0.35f)).withMultipliedAlpha (alpha);
+    const auto colour = (look.traceColour != nullptr ? look.traceColour (shownWave)
+                                                     : (shownWave == custom ? palette::teal : palette::teal.withSaturation (0.35f))).withMultipliedAlpha (alpha);
 
     {
         // exactly what is synthesised: straight lines between the 128 points, wrapping back to the first
@@ -326,7 +360,7 @@ void WaveEditor::paint (Graphics& g)
 
     // which wave this is, top left; a hint while it is still a stock shape
     g.setFont (capsFont (10.0f));
-    g.setColour (palette::glassText.withAlpha (0.85f * alpha));
+    g.setColour (look.text.withAlpha (0.85f * alpha));
     const auto label = String (waveNames[jlimit (0, (int) custom, shownWave < 0 ? 0 : shownWave)]) + (off ? "  -  OFF" : "");
     g.drawText (label, plot.withHeight (12.0f).translated (2.0f, -2.0f), Justification::topLeft, false);
 
@@ -337,24 +371,25 @@ void WaveEditor::paint (Graphics& g)
         g.setColour (Colours::black.withAlpha (0.55f));
         g.fillRoundedRectangle (strip, 4.0f);
         g.setFont (font (11.0f, true));
-        g.setColour (messageIsError ? palette::danger : palette::amber);
+        g.setColour (messageIsError ? palette::danger : look.accent);
         g.drawFittedText (message, strip.reduced (6.0f, 0.0f).toNearestInt(), Justification::centredLeft, 1, 0.8f);
     }
     else if (shownWave != custom)
     {
         g.setFont (font (10.0f));
-        g.setColour (palette::glassTextDim.withAlpha (0.9f * alpha));
+        g.setColour (look.textDim.withAlpha (0.9f * alpha));
         g.drawText ("draw to edit, or drop a sample", plot.withTop (plot.getBottom() - 12.0f).translated (-2.0f, 2.0f), Justification::bottomRight, false);
     }
 
     if (dragOver)
     {
-        g.setColour (palette::amber.withAlpha (0.18f));
+        g.setColour (look.accent.withAlpha (0.18f));
         g.fillRoundedRectangle (bounds.reduced (2.0f), 8.0f);
-        g.setColour (palette::amber);
+        g.setColour (look.accent);
         g.drawRoundedRectangle (bounds.reduced (2.0f), 8.0f, 2.0f);
         g.setFont (font (13.0f, true));
-        g.drawText ("Drop to make oscillator " + String (osc + 1) + "'s wave from this sound", plot, Justification::centred, false);
+        g.drawText (toSampler ? String ("Drop to play this recording with the sampler")
+                              : "Drop to make oscillator " + String (osc + 1) + "'s wave from this sound", plot, Justification::centred, false);
     }
 }
 

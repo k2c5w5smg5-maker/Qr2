@@ -332,7 +332,7 @@ public:
         scope.refresh();
 
         hub.pollValues();
-        oscillators.refresh();
+        oscillators.refresh (status);
         filterEnvView.refresh();
         ampEnvView.refresh();
         updateDimming();
@@ -629,8 +629,7 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
 {
     impl = std::make_unique<Impl> (host);
     setLookAndFeel (&impl->lookAndFeel);
-    impl->tooltips.setLookAndFeel (&impl->lookAndFeel);
-    impl->celestialTooltips.setLookAndFeel (&impl->lookAndFeel);
+    impl->tooltips.setLookAndFeel (&impl->lookAndFeel);   // the celestial tooltips follow the celestial view's own look
     setOpaque (true);
     addChildComponent (impl->content);
     addChildComponent (impl->celestial);
@@ -726,9 +725,15 @@ void SkweepyEditor::timerCallback()
 }
 
 void SkweepyEditor::previewShowView (int view)            { showView (view); }
-void SkweepyEditor::previewRefresh()                      { impl->content.tick(); }
+void SkweepyEditor::previewRefresh()                      { timerCallback(); }
 void SkweepyEditor::previewEnterMapMode (int macro)       { impl->content.enterMapMode (macro); }
 void SkweepyEditor::previewShowMacroTargets (int macro)   { impl->content.showMacroTargets (macro); }
-void SkweepyEditor::previewDropSample (int osc, const File& file) { impl->content.dropSample (osc, file); }
+void SkweepyEditor::previewDropSample (int osc, const File& file)
+{
+    if (impl->content.isVisible())
+        impl->content.dropSample (osc, file);
+    else
+        impl->celestial.dropRecording (osc, file);
+}
 
 } // namespace skweepy

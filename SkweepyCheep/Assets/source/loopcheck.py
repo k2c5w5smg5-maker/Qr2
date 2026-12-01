@@ -2,7 +2,8 @@
 import sys, numpy as np
 from PIL import Image
 im = np.asarray(Image.open(sys.argv[1]).convert('RGBA')).astype(np.float32) / 255
-n, cols, fw = 36, 6, 320
+n, cols = 36, 6
+fw = im.shape[1] // cols
 fr = []
 for i in range(n):
     r, c = divmod(i, cols)

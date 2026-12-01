@@ -1,0 +1,904 @@
+#include "CelestialArt.h"
+
+#if SKWEEPY_HAS_ASSETS
+ #include "SkweepyAssets.h"
+#endif
+
+using namespace juce;
+
+namespace skweepy::ui::celestial
+{
+
+//==============================================================================
+namespace
+{
+    const String& serifFamily()
+    {
+        static const String family = []
+        {
+            const auto installed = Font::findAllTypefaceNames();
+
+            for (const char* name : { "Palatino", "Palatino Linotype", "Book Antiqua", "Baskerville", "Constantia", "Georgia",
+                                      "Bitstream Charter", "Charter", "Caladea", "Cambria", "Liberation Serif", "DejaVu Serif" })
+                if (installed.contains (name, true))
+                    return String (name);
+
+            return Font::getDefaultSerifFontName();
+        }();
+
+        return family;
+    }
+}
+
+Font serif (float height, bool bold)
+{
+    return Font (FontOptions (serifFamily(), height, bold ? Font::bold : Font::plain));
+}
+
+Font caps (float height, float spacing)
+{
+    return serif (height, true).withExtraKerningFactor (spacing);
+}
+
+Colour waveColour (int w)
+{
+    switch (w)
+    {
+        case wave::triangle: return Colour (0xff52e8a6);   // emerald
+        case wave::saw:      return Colour (0xffff5f7e);   // crimson rose
+        case wave::square:   return Colour (0xff62adff);   // sapphire
+        case wave::custom:   return Colour (0xffc08cff);   // amethyst
+        case wave::sample:   return Colour (0xfff4eefa);   // pearl
+        default:             break;
+    }
+
+    return Colour (0xffffd27a);                            // gold
+}
+
+String waveName (int w)
+{
+    const char* names[] = { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" };
+    return names[jlimit (0, (int) wave::count - 1, w)];
+}
+
+//==============================================================================
+namespace
+{
+    using Matrix = std::array<float, 9>;
+
+    Matrix multiply (const Matrix& a, const Matrix& b)
+    {
+        Matrix r {};
+
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                r[(size_t) (i * 3 + j)] = a[(size_t) (i * 3)] * b[(size_t) j] + a[(size_t) (i * 3 + 1)] * b[(size_t) (3 + j)] + a[(size_t) (i * 3 + 2)] * b[(size_t) (6 + j)];
+
+        return r;
+    }
+
+    // the usual luminance-preserving hue rotation and saturation matrices (as in SVG's feColorMatrix)
+    Matrix hueRotation (float degrees)
+    {
+        const float a = degreesToRadians (degrees), c = std::cos (a), s = std::sin (a);
+        return { 0.213f + c * 0.787f - s * 0.213f, 0.715f - c * 0.715f - s * 0.715f, 0.072f - c * 0.072f + s * 0.928f,
+                 0.213f - c * 0.213f + s * 0.143f, 0.715f + c * 0.285f + s * 0.140f, 0.072f - c * 0.072f - s * 0.283f,
+                 0.213f - c * 0.213f - s * 0.787f, 0.715f - c * 0.715f + s * 0.715f, 0.072f + c * 0.928f + s * 0.072f };
+    }
+
+    Matrix saturation (float s)
+    {
+        return { 0.213f + 0.787f * s, 0.715f - 0.715f * s, 0.072f - 0.072f * s,
+                 0.213f - 0.213f * s, 0.715f + 0.285f * s, 0.072f - 0.072f * s,
+                 0.213f - 0.213f * s, 0.715f - 0.715f * s, 0.072f + 0.928f * s };
+    }
+
+    Matrix tintRows (const Matrix& m, float r, float g, float b)
+    {
+        Matrix out = m;
+        for (int j = 0; j < 3; ++j)
+        {
+            out[(size_t) j] *= r;
+            out[(size_t) (3 + j)] *= g;
+            out[(size_t) (6 + j)] *= b;
+        }
+        return out;
+    }
+}
+
+ColourMatrix ColourMatrix::forWave (int w)
+{
+    ColourMatrix c;
+
+    switch (w)
+    {
+        case wave::triangle: c.m = multiply (saturation (1.35f), hueRotation (112.0f)); break;
+        case wave::saw:      c.m = multiply (saturation (1.40f), hueRotation (-52.0f)); break;
+        case wave::square:   c.m = multiply (saturation (1.45f), hueRotation (172.0f)); break;
+        case wave::custom:   c.m = multiply (saturation (1.35f), hueRotation (-128.0f)); break;
+        case wave::sample:   c.m = tintRows (saturation (0.22f), 1.04f, 1.0f, 1.08f); break;   // pearl
+        default:             break;                                                            // gold: the art as rendered
+    }
+
+    return c;
+}
+
+ColourMatrix ColourMatrix::ghost()
+{
+    ColourMatrix c;
+    const float alpha = 0.30f;
+    c.m = tintRows (saturation (0.08f), 0.80f * alpha, 0.86f * alpha, 1.0f * alpha);
+    c.alpha = alpha;
+    return c;
+}
+
+ColourMatrix ColourMatrix::blendedWith (const ColourMatrix& other, float t) const
+{
+    ColourMatrix c;
+    for (size_t i = 0; i < m.size(); ++i)
+        c.m[i] = m[i] + (other.m[i] - m[i]) * t;
+    c.alpha = alpha + (other.alpha - alpha) * t;
+    return c;
+}
+
+ColourMatrix ColourMatrix::scaled (float brightness, float alphaScale) const
+{
+    ColourMatrix c = *this;
+    for (auto& v : c.m)
+        v *= brightness * alphaScale;
+    c.alpha *= alphaScale;
+    return c;
+}
+
+bool ColourMatrix::isIdentity() const noexcept
+{
+    return *this == ColourMatrix();
+}
+
+bool ColourMatrix::operator== (const ColourMatrix& o) const noexcept
+{
+    for (size_t i = 0; i < m.size(); ++i)
+        if (std::abs (m[i] - o.m[i]) > 1.0e-4f)
+            return false;
+
+    return std::abs (alpha - o.alpha) <= 1.0e-4f;
+}
+
+//==============================================================================
+namespace
+{
+    // Tent-filter taps for one axis: bilinear when enlarging, area-averaging when shrinking.
+    struct Taps
+    {
+        std::vector<int> start, count, offset;
+        std::vector<float> weight;
+        int maxCount = 1;
+    };
+
+    Taps makeTaps (float sourceStart, float sourceLength, int destCount, int limitStart, int limitEnd)
+    {
+        Taps t;
+        t.start.resize ((size_t) destCount);
+        t.count.resize ((size_t) destCount);
+        t.offset.resize ((size_t) destCount);
+
+        const float step = sourceLength / (float) destCount;
+        const float support = jmax (1.0f, step);
+
+        for (int i = 0; i < destCount; ++i)
+        {
+            const float centre = sourceStart + ((float) i + 0.5f) * step;
+            const int first = (int) std::ceil (centre - support - 0.5f);
+            const int last = (int) std::floor (centre + support - 0.5f);
+            auto weightOf = [centre, support] (int s) { return jmax (0.0f, 1.0f - std::abs ((float) s + 0.5f - centre) / support); };
+
+            float total = 0.0f;
+            for (int s = first; s <= last; ++s)
+                total += weightOf (s);
+
+            // taps outside the limit are dropped but still count in the total: outside is transparent
+            const int a = jmax (first, limitStart), b = jmin (last, limitEnd - 1);
+            t.offset[(size_t) i] = (int) t.weight.size();
+            t.start[(size_t) i] = a;
+            t.count[(size_t) i] = jmax (0, b - a + 1);
+            t.maxCount = jmax (t.maxCount, t.count[(size_t) i]);
+
+            for (int s = a; s <= b; ++s)
+                t.weight.push_back (total > 0.0f ? weightOf (s) / total : 0.0f);
+        }
+
+        return t;
+    }
+
+    inline uint8 toByte (float v, float limit)
+    {
+        return (uint8) jlimit (0, (int) limit, (int) (v + 0.5f));
+    }
+}
+
+Image resample (const Image& source, Rectangle<float> area, Rectangle<int> limit, int width, int height, const ImageType& type, bool opaque)
+{
+    if (source.isNull() || width <= 0 || height <= 0 || area.isEmpty())
+        return {};
+
+    limit = limit.getIntersection (source.getBounds());
+    const auto xt = makeTaps (area.getX(), area.getWidth(), width, limit.getX(), limit.getRight());
+    const auto yt = makeTaps (area.getY(), area.getHeight(), height, limit.getY(), limit.getBottom());
+
+    Image result (opaque ? Image::RGB : Image::ARGB, width, height, ! opaque, type);
+    const Image::BitmapData src (source, Image::BitmapData::readOnly);
+    Image::BitmapData dst (result, Image::BitmapData::writeOnly);
+    const bool sourceHasAlpha = source.getFormat() == Image::ARGB;
+    const bool destHasAlpha = dst.pixelFormat == Image::ARGB;
+
+    // the horizontal pass, one source row at a time, kept in a small ring for the vertical pass
+    const int ringRows = yt.maxCount + 1;
+    const size_t rowFloats = (size_t) width * 4;
+    std::vector<float> ring ((size_t) ringRows * rowFloats);
+    std::vector<int> ringRow ((size_t) ringRows, std::numeric_limits<int>::min());
+
+    auto filteredRow = [&] (int sy) -> const float*
+    {
+        const int slot = ((sy % ringRows) + ringRows) % ringRows;
+        float* out = ring.data() + (size_t) slot * rowFloats;
+
+        if (ringRow[(size_t) slot] == sy)
+            return out;
+
+        ringRow[(size_t) slot] = sy;
+        const uint8* line = src.getLinePointer (sy);
+
+        for (int x = 0; x < width; ++x)
+        {
+            float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
+            const int n = xt.count[(size_t) x];
+            const float* w = xt.weight.data() + xt.offset[(size_t) x];
+            const uint8* p = line + xt.start[(size_t) x] * src.pixelStride;
+
+            if (sourceHasAlpha)
+            {
+                for (int k = 0; k < n; ++k, p += src.pixelStride)
+                {
+                    const auto& px = *reinterpret_cast<const PixelARGB*> (p);
+                    r += w[k] * (float) px.getRed();
+                    g += w[k] * (float) px.getGreen();
+                    b += w[k] * (float) px.getBlue();
+                    a += w[k] * (float) px.getAlpha();
+                }
+            }
+            else
+            {
+                for (int k = 0; k < n; ++k, p += src.pixelStride)
+                {
+                    const auto& px = *reinterpret_cast<const PixelRGB*> (p);
+                    r += w[k] * (float) px.getRed();
+                    g += w[k] * (float) px.getGreen();
+                    b += w[k] * (float) px.getBlue();
+                    a += w[k] * 255.0f;
+                }
+            }
+
+            out[x * 4] = r;
+            out[x * 4 + 1] = g;
+            out[x * 4 + 2] = b;
+            out[x * 4 + 3] = a;
+        }
+
+        return out;
+    };
+
+    std::vector<float> acc (rowFloats);
+
+    for (int y = 0; y < height; ++y)
+    {
+        std::fill (acc.begin(), acc.end(), 0.0f);
+        const int n = yt.count[(size_t) y];
+        const float* w = yt.weight.data() + yt.offset[(size_t) y];
+
+        for (int k = 0; k < n; ++k)
+        {
+            const float* row = filteredRow (yt.start[(size_t) y] + k);
+            const float wk = w[k];
+
+            for (size_t i = 0; i < rowFloats; ++i)
+                acc[i] += wk * row[i];
+        }
+
+        uint8* line = dst.getLinePointer (y);
+
+        for (int x = 0; x < width; ++x, line += dst.pixelStride)
+        {
+            const float* v = acc.data() + x * 4;
+
+            if (destHasAlpha)
+            {
+                const uint8 a = toByte (v[3], 255.0f);
+                reinterpret_cast<PixelARGB*> (line)->setARGB (a, toByte (v[0], a), toByte (v[1], a), toByte (v[2], a));
+            }
+            else
+            {
+                reinterpret_cast<PixelRGB*> (line)->setARGB (255, toByte (v[0], 255.0f), toByte (v[1], 255.0f), toByte (v[2], 255.0f));
+            }
+        }
+    }
+
+    return result;
+}
+
+Rectangle<int> opaqueBounds (const Image& image, Rectangle<int> area)
+{
+    area = area.getIntersection (image.getBounds());
+
+    if (image.getFormat() != Image::ARGB)
+        return area;
+
+    const Image::BitmapData data (image, Image::BitmapData::readOnly);
+    int x0 = area.getRight(), y0 = area.getBottom(), x1 = area.getX() - 1, y1 = area.getY() - 1;
+
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+    {
+        const auto* p = reinterpret_cast<const PixelARGB*> (data.getPixelPointer (area.getX(), y));
+
+        for (int x = area.getX(); x < area.getRight(); ++x, p = addBytesToPointer (p, data.pixelStride))
+        {
+            if (p->getAlpha() != 0)
+            {
+                x0 = jmin (x0, x);  x1 = jmax (x1, x);
+                y0 = jmin (y0, y);  y1 = jmax (y1, y);
+            }
+        }
+    }
+
+    return x1 < x0 ? Rectangle<int>() : Rectangle<int>::leftTopRightBottom (x0, y0, x1 + 1, y1 + 1);
+}
+
+void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b, Point<int> bOffset, float t, const ColourMatrix& cm)
+{
+    if (dest.isNull() || a.isNull())
+        return;
+
+    Image::BitmapData d (dest, Image::BitmapData::writeOnly);
+    const Image::BitmapData da (a, Image::BitmapData::readOnly);
+    const bool useB = b != nullptr && b->isValid() && t > 0.004f;
+    const Image::BitmapData db (useB ? *b : a, Image::BitmapData::readOnly);
+
+    const int tb = useB ? jlimit (0, 256, roundToInt (t * 256.0f)) : 0, ta = 256 - tb;
+    const bool identity = cm.isIdentity();
+    int m[9];
+    for (int i = 0; i < 9; ++i)
+        m[i] = roundToInt (cm.m[(size_t) i] * 4096.0f);
+    const int k = roundToInt (cm.alpha * 4096.0f);
+
+    std::vector<int> row ((size_t) d.width * 4);
+
+    for (int y = 0; y < d.height; ++y)
+    {
+        std::fill (row.begin(), row.end(), 0);
+
+        // mix the two frames (values scaled by 256)
+        auto addFrame = [&row, &d, y] (const Image::BitmapData& src, Point<int> offset, int weight)
+        {
+            const int sy = y - offset.y;
+            if (weight == 0 || ! isPositiveAndBelow (sy, src.height))
+                return;
+
+            const int x0 = jmax (0, offset.x), x1 = jmin (d.width, offset.x + src.width);
+            const auto* p = reinterpret_cast<const PixelARGB*> (src.getPixelPointer (x0 - offset.x, sy));
+            int* out = row.data() + x0 * 4;
+
+            for (int x = x0; x < x1; ++x, out += 4, p = addBytesToPointer (p, src.pixelStride))
+            {
+                out[0] += p->getRed() * weight;
+                out[1] += p->getGreen() * weight;
+                out[2] += p->getBlue() * weight;
+                out[3] += p->getAlpha() * weight;
+            }
+        };
+
+        addFrame (da, aOffset, ta);
+        if (useB)
+            addFrame (db, bOffset, tb);
+
+        auto* out = reinterpret_cast<PixelARGB*> (d.getLinePointer (y));
+        const int* v = row.data();
+
+        if (identity)
+        {
+            for (int x = 0; x < d.width; ++x, v += 4, out = addBytesToPointer (out, d.pixelStride))
+                out->setARGB ((uint8) (v[3] >> 8), (uint8) (v[0] >> 8), (uint8) (v[1] >> 8), (uint8) (v[2] >> 8));
+        }
+        else
+        {
+            for (int x = 0; x < d.width; ++x, v += 4, out = addBytesToPointer (out, d.pixelStride))
+            {
+                const int alpha = jmin (255, (v[3] * k) >> 20);
+                const int r = (m[0] * v[0] + m[1] * v[1] + m[2] * v[2]) >> 20;
+                const int g = (m[3] * v[0] + m[4] * v[1] + m[5] * v[2]) >> 20;
+                const int bl = (m[6] * v[0] + m[7] * v[1] + m[8] * v[2]) >> 20;
+                out->setARGB ((uint8) alpha, (uint8) jlimit (0, alpha, r), (uint8) jlimit (0, alpha, g), (uint8) jlimit (0, alpha, bl));
+            }
+        }
+    }
+}
+
+//==============================================================================
+size_t ArtLoader::BeingFrames::bytes() const
+{
+    size_t total = 0;
+    for (const auto& f : frames)
+        total += (size_t) f.getWidth() * (size_t) f.getHeight() * 4;
+    return total;
+}
+
+struct ArtLoader::Shared
+{
+    std::atomic<bool> cancelled { false };
+    std::atomic<int> pending { 0 };
+    WaitableEvent done { true };
+    CriticalSection lock;
+
+    // finished work, waiting for collect()
+    bool spritesReady = false;
+    Image knob, orb, cap;
+    std::array<FramesPtr, numBeings> beings;
+    std::array<std::atomic<int>, numBeings> nativeCells {};
+    bool skyReady = false;
+    Sky sky;
+
+    void finished()
+    {
+        --pending;
+        done.signal();
+    }
+};
+
+namespace
+{
+    struct Asset { const char* data = nullptr; int size = 0; };
+
+    Asset beingAsset (int being)
+    {
+       #if SKWEEPY_HAS_ASSETS
+        switch (being)
+        {
+            case ArtLoader::eye:    return { SkweepyAssets::eye_png, SkweepyAssets::eye_pngSize };
+            case ArtLoader::ophan:  return { SkweepyAssets::ophan_png, SkweepyAssets::ophan_pngSize };
+            case ArtLoader::seraph: return { SkweepyAssets::seraph_png, SkweepyAssets::seraph_pngSize };
+            default:                break;
+        }
+       #else
+        ignoreUnused (being);
+       #endif
+        return {};
+    }
+
+    Image load (const Asset& asset)
+    {
+        return asset.data != nullptr ? ImageFileFormat::loadFrom (asset.data, (size_t) asset.size) : Image();
+    }
+
+    // copies an RGB software image into a new native image, so the platform renderer can draw it directly
+    Image toNative (const Image& soft)
+    {
+        Image native (Image::RGB, soft.getWidth(), soft.getHeight(), false);
+        const Image::BitmapData src (soft, Image::BitmapData::readOnly);
+        Image::BitmapData dst (native, Image::BitmapData::writeOnly);
+        const bool destHasAlpha = dst.pixelFormat == Image::ARGB;
+
+        for (int y = 0; y < src.height; ++y)
+        {
+            const uint8* s = src.getLinePointer (y);
+            uint8* d = dst.getLinePointer (y);
+
+            for (int x = 0; x < src.width; ++x, s += src.pixelStride, d += dst.pixelStride)
+            {
+                const auto& p = *reinterpret_cast<const PixelRGB*> (s);
+
+                if (destHasAlpha)
+                    reinterpret_cast<PixelARGB*> (d)->setARGB (255, p.getRed(), p.getGreen(), p.getBlue());
+                else
+                    reinterpret_cast<PixelRGB*> (d)->setARGB (255, p.getRed(), p.getGreen(), p.getBlue());
+            }
+        }
+
+        return native;
+    }
+}
+
+ArtLoader::ArtLoader()
+    : shared (std::make_shared<Shared>()),
+      pool (std::make_unique<ThreadPool> (ThreadPoolOptions{}.withThreadName ("Skweepy art").withNumberOfThreads (3)))
+{
+}
+
+ArtLoader::~ArtLoader()
+{
+    shared->cancelled = true;
+    pool->removeAllJobs (true, 10000);
+    pool.reset();
+}
+
+int ArtLoader::nativeCell (int being) const
+{
+    return shared->nativeCells[(size_t) being].load();
+}
+
+bool ArtLoader::isBusy() const
+{
+    return shared->pending.load() > 0;
+}
+
+void ArtLoader::requestSprites()
+{
+   #if SKWEEPY_HAS_ASSETS
+    auto s = shared;
+    ++s->pending;
+
+    pool->addJob ([s]
+    {
+        if (! s->cancelled)
+        {
+            auto knobImage = load ({ SkweepyAssets::knob_png, SkweepyAssets::knob_pngSize });
+            auto orbImage = load ({ SkweepyAssets::orb_png, SkweepyAssets::orb_pngSize });
+            auto capImage = load ({ SkweepyAssets::fader_cap_png, SkweepyAssets::fader_cap_pngSize });
+
+            const ScopedLock sl (s->lock);
+            s->knob = knobImage;
+            s->orb = orbImage;
+            s->cap = capImage;
+            s->spritesReady = true;
+        }
+
+        s->finished();
+    });
+   #endif
+}
+
+void ArtLoader::requestBeing (int being, int cellPixels)
+{
+    if (! isPositiveAndBelow (being, (int) numBeings) || requestedCell[(size_t) being] == cellPixels)
+        return;
+
+    requestedCell[(size_t) being] = cellPixels;
+    const auto asset = beingAsset (being);
+
+    if (asset.data == nullptr)
+        return;
+
+    auto s = shared;
+    ++s->pending;
+
+    pool->addJob ([s, being, cellPixels, asset]
+    {
+        auto build = [&]() -> FramesPtr
+        {
+            const auto sheet = load (asset);
+
+            if (sheet.isNull() || s->cancelled)
+                return nullptr;
+
+            const int native = sheet.getWidth() / loopColumns;
+            s->nativeCells[(size_t) being] = native;
+
+            const int cell = cellPixels <= 0 ? native : jlimit (16, native, cellPixels);
+            const float k = (float) cell / (float) native;
+            auto result = std::make_shared<BeingFrames>();
+            result->cell = cell;
+            result->nativeCell = native;
+
+            std::vector<Rectangle<int>> placed;
+
+            for (int i = 0; i < loopFrames; ++i)
+            {
+                if (s->cancelled)
+                    return nullptr;
+
+                const Rectangle<int> cellArea ((i % loopColumns) * native, (i / loopColumns) * native, native, native);
+                auto visible = opaqueBounds (sheet, cellArea);
+
+                if (visible.isEmpty())
+                    visible = Rectangle<int> (cellArea.getCentreX(), cellArea.getCentreY(), 1, 1);
+
+                const auto local = visible - cellArea.getPosition();
+                const int x0 = (int) std::floor ((float) local.getX() * k), y0 = (int) std::floor ((float) local.getY() * k);
+                const int x1 = jmin (cell, (int) std::ceil ((float) local.getRight() * k));
+                const int y1 = jmin (cell, (int) std::ceil ((float) local.getBottom() * k));
+                const auto out = Rectangle<int>::leftTopRightBottom (x0, y0, jmax (x0 + 1, x1), jmax (y0 + 1, y1));
+                const Rectangle<float> sourceArea ((float) cellArea.getX() + (float) out.getX() / k, (float) cellArea.getY() + (float) out.getY() / k,
+                                                   (float) out.getWidth() / k, (float) out.getHeight() / k);
+
+                result->frames.push_back (resample (sheet, sourceArea, cellArea, out.getWidth(), out.getHeight(), SoftwareImageType()));
+                placed.push_back (out);
+            }
+
+            auto area = placed.front();
+            for (const auto& r : placed)
+                area = area.getUnion (r);
+
+            result->area = area;
+            for (const auto& r : placed)
+                result->offsets.push_back (r.getPosition() - area.getPosition());
+
+            return result;
+        };
+
+        if (auto frames = build())
+        {
+            const ScopedLock sl (s->lock);
+            s->beings[(size_t) being] = std::move (frames);
+        }
+
+        s->finished();
+    });
+}
+
+void ArtLoader::requestSky (float scale, Decorator decorate)
+{
+    if (std::abs (scale - requestedSkyScale) < 0.001f)
+        return;
+
+    requestedSkyScale = scale;
+    auto s = shared;
+    ++s->pending;
+
+    pool->addJob ([s, scale, decorate]
+    {
+        if (! s->cancelled)
+        {
+            const int w = jmax (1, roundToInt ((float) design::width * scale)), h = jmax (1, roundToInt ((float) design::height * scale));
+            Image soft;
+
+           #if SKWEEPY_HAS_ASSETS
+            {
+                const auto sky = load ({ SkweepyAssets::sky_jpg, SkweepyAssets::sky_jpgSize });
+                if (sky.isValid())
+                    soft = resample (sky, sky.getBounds().toFloat(), sky.getBounds(), w, h, SoftwareImageType(), true);
+            }
+           #endif
+
+            if (soft.isNull())
+            {
+                soft = Image (Image::RGB, w, h, false, SoftwareImageType());
+                Graphics g (soft);
+                g.setGradientFill (ColourGradient (Colour (0xff141a3c), 0.0f, 0.0f, Colour (0xff5b4a6e), 0.0f, (float) h, false));
+                g.fillAll();
+            }
+
+            if (decorate != nullptr && ! s->cancelled)
+            {
+                Graphics g (soft);
+                g.addTransform (AffineTransform::scale ((float) w / (float) design::width, (float) h / (float) design::height));
+                decorate (g);
+            }
+
+            if (! s->cancelled)
+            {
+                auto native = toNative (soft);
+                const ScopedLock sl (s->lock);
+                s->sky = { native, scale };
+                s->skyReady = true;
+            }
+        }
+
+        s->finished();
+    });
+}
+
+bool ArtLoader::collect()
+{
+    bool changed = false;
+    const ScopedLock sl (shared->lock);
+
+    if (shared->spritesReady)
+    {
+        knob = std::exchange (shared->knob, Image());
+        orb = std::exchange (shared->orb, Image());
+        cap = std::exchange (shared->cap, Image());
+        shared->spritesReady = false;
+        changed = true;
+    }
+
+    for (size_t i = 0; i < beings.size(); ++i)
+    {
+        if (shared->beings[i] != nullptr)
+        {
+            beings[i] = std::move (shared->beings[i]);
+            shared->beings[i] = nullptr;
+            changed = true;
+        }
+    }
+
+    if (shared->skyReady)
+    {
+        currentSky = std::exchange (shared->sky, Sky());
+        shared->skyReady = false;
+        changed = true;
+    }
+
+    return changed;
+}
+
+void ArtLoader::waitForPending (int timeoutMs)
+{
+    const auto end = Time::getMillisecondCounter() + (uint32) timeoutMs;
+
+    while (shared->pending.load() > 0)
+    {
+        const auto now = Time::getMillisecondCounter();
+        if (now >= end)
+            break;
+
+        shared->done.wait ((double) jmin<uint32> (50u, end - now));
+    }
+}
+
+size_t ArtLoader::bytesInUse() const
+{
+    auto bytes = [] (const Image& i) { return i.isNull() ? (size_t) 0 : (size_t) i.getWidth() * (size_t) i.getHeight() * (i.getFormat() == Image::RGB ? 3u : 4u); };
+
+    size_t total = bytes (knob) + bytes (orb) + bytes (cap) + bytes (currentSky.image);
+
+    for (const auto& b : beings)
+        if (b != nullptr)
+            total += b->bytes();
+
+    return total;
+}
+
+//==============================================================================
+void SpriteCache::draw (Graphics& g, const Image& sheet, int columns, int index, Rectangle<float> area, float opacity)
+{
+    if (sheet.isNull() || area.isEmpty() || columns <= 0)
+        return;
+
+    const int cellW = sheet.getWidth() / columns;
+    const int rows = jmax (1, sheet.getHeight() / jmax (1, cellW));
+    const int cellH = columns == 1 ? sheet.getHeight() : sheet.getHeight() / rows;
+    const float scale = jlimit (0.1f, 8.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int w = jmax (1, roundToInt (area.getWidth() * scale)), h = jmax (1, roundToInt (area.getHeight() * scale));
+
+    if (image.isNull() || index != shownIndex || w != shownW || h != shownH || sheetId != sheet.getPixelData().get())
+    {
+        const Rectangle<int> cell ((index % columns) * cellW, (index / columns) * cellH, cellW, cellH);
+        image = resample (sheet, cell.toFloat(), cell, w, h, NativeImageType());
+        shownIndex = index;
+        shownW = w;
+        shownH = h;
+        sheetId = sheet.getPixelData().get();
+    }
+
+    Graphics::ScopedSaveState state (g);
+    g.setOpacity (opacity);
+    g.drawImage (image, area);
+}
+
+//==============================================================================
+void drawGlass (Graphics& g, Rectangle<float> r, float corner, float strength)
+{
+    // soft drop shadow, the dark glass, a faint top sheen and a fine gold rim
+    g.setColour (Colours::black.withAlpha (0.28f * strength));
+    g.fillRoundedRectangle (r.translated (0.0f, 2.0f).expanded (1.0f), corner + 1.0f);
+
+    g.setGradientFill (ColourGradient (Colour (0xff1a1430).withAlpha (0.80f * strength), 0.0f, r.getY(),
+                                       Colour (0xff07060f).withAlpha (0.86f * strength), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle (r, corner);
+
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.07f * strength), 0.0f, r.getY(),
+                                       Colours::transparentWhite, 0.0f, r.getY() + jmin (18.0f, r.getHeight() * 0.5f), false));
+    g.fillRoundedRectangle (r.reduced (1.0f), jmax (0.0f, corner - 1.0f));
+
+    ColourGradient rim (colour::goldLight.withAlpha (0.85f * strength), 0.0f, r.getY(),
+                        colour::goldDeep.withAlpha (0.65f * strength), 0.0f, r.getBottom(), false);
+    rim.addColour (0.5, colour::gold.withAlpha (0.45f * strength));
+    g.setGradientFill (rim);
+    g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
+}
+
+void drawShadowedText (Graphics& g, const String& text, Rectangle<float> r, Justification just, const Font& f, Colour c, float shadowAlpha)
+{
+    g.setFont (f);
+
+    if (shadowAlpha > 0.0f)
+    {
+        g.setColour (Colours::black.withAlpha (shadowAlpha * c.getFloatAlpha()));
+        g.drawText (text, r.translated (0.0f, 1.0f), just, false);
+        g.setColour (Colours::black.withAlpha (0.35f * shadowAlpha * c.getFloatAlpha()));
+        g.drawText (text, r.translated (0.0f, 1.8f), just, false);
+    }
+
+    g.setColour (c);
+    g.drawText (text, r, just, false);
+}
+
+void drawSparkle (Graphics& g, Point<float> c, float radius, Colour colourToUse)
+{
+    Path p;
+    const float w = radius * 0.22f;
+    p.startNewSubPath (c.x, c.y - radius);
+    p.quadraticTo (c.x + w, c.y - w, c.x + radius, c.y);
+    p.quadraticTo (c.x + w, c.y + w, c.x, c.y + radius);
+    p.quadraticTo (c.x - w, c.y + w, c.x - radius, c.y);
+    p.quadraticTo (c.x - w, c.y - w, c.x, c.y - radius);
+    p.closeSubPath();
+    g.setColour (colourToUse);
+    g.fillPath (p);
+}
+
+void drawCaption (Graphics& g, const String& text, Rectangle<float> r, Justification just, float size, bool rules)
+{
+    const auto f = caps (size);
+    const float textW = GlyphArrangement::getStringWidth (f, text) + 4.0f;
+    const float cy = r.getCentreY();
+    Rectangle<float> textArea;
+
+    if (just.testFlags (Justification::left))
+        textArea = r.withWidth (textW);
+    else if (just.testFlags (Justification::right))
+        textArea = r.withLeft (r.getRight() - textW);
+    else
+        textArea = r.withSizeKeepingCentre (textW, r.getHeight());
+
+    drawShadowedText (g, text, textArea, Justification::centred, f, colour::gold, 0.8f);
+
+    if (! rules)
+        return;
+
+    auto rule = [&g, cy] (float from, float to)
+    {
+        if (std::abs (to - from) < 8.0f)
+            return;
+
+        ColourGradient grad (colour::gold.withAlpha (0.75f), from, cy, colour::gold.withAlpha (0.0f), to, cy, false);
+        g.setGradientFill (grad);
+        g.fillRect (Rectangle<float>::leftTopRightBottom (jmin (from, to), cy - 0.5f, jmax (from, to), cy + 0.5f));
+        drawSparkle (g, { from + (to > from ? 1.0f : -1.0f) * 3.0f, cy }, 2.6f, colour::goldLight.withAlpha (0.9f));
+    };
+
+    rule (textArea.getX() - 6.0f, r.getX());
+    rule (textArea.getRight() + 6.0f, r.getRight());
+}
+
+void drawGlyph (Graphics& g, const String& glyph, Rectangle<float> area, Colour c, float thickness)
+{
+    const auto centre = area.getCentre();
+    const float s = jmin (area.getWidth(), area.getHeight()) * 0.2f;
+    Path p;
+    g.setColour (c);
+
+    if (glyph == "close")
+    {
+        p.startNewSubPath (centre.x - s, centre.y - s);  p.lineTo (centre.x + s, centre.y + s);
+        p.startNewSubPath (centre.x + s, centre.y - s);  p.lineTo (centre.x - s, centre.y + s);
+        g.strokePath (p, PathStrokeType (thickness * 1.2f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    else if (glyph == "load")
+    {
+        const float w = s * 2.2f;
+        p.startNewSubPath (centre.x, centre.y - s * 1.9f);
+        p.lineTo (centre.x, centre.y - s * 0.2f);
+        p.startNewSubPath (centre.x - s * 0.7f, centre.y - s * 0.9f);
+        p.lineTo (centre.x, centre.y - s * 0.2f);
+        p.lineTo (centre.x + s * 0.7f, centre.y - s * 0.9f);
+        p.startNewSubPath (centre.x - w, centre.y + s * 1.1f);
+        p.cubicTo (centre.x - w * 0.5f, centre.y + s * 0.1f, centre.x - w * 0.2f, centre.y + s * 0.1f, centre.x, centre.y + s * 1.1f);
+        p.cubicTo (centre.x + w * 0.2f, centre.y + s * 2.1f, centre.x + w * 0.5f, centre.y + s * 2.1f, centre.x + w, centre.y + s * 1.1f);
+        g.strokePath (p, PathStrokeType (thickness, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    else if (glyph == "smooth")
+    {
+        const float w = s * 2.2f, h = s * 0.9f;
+        p.startNewSubPath (centre.x - w, centre.y + h);
+        p.lineTo (centre.x - w * 0.6f, centre.y - h);
+        p.lineTo (centre.x - w * 0.2f, centre.y + h);
+        p.cubicTo (centre.x + w * 0.15f, centre.y - h * 1.6f, centre.x + w * 0.6f, centre.y - h * 1.6f, centre.x + w, centre.y + h * 0.2f);
+        g.strokePath (p, PathStrokeType (thickness, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    else if (glyph == "prev" || glyph == "next")
+    {
+        const float dir = glyph == "prev" ? -1.0f : 1.0f;
+        p.addTriangle (centre.x - dir * s * 0.8f, centre.y - s * 1.2f, centre.x - dir * s * 0.8f, centre.y + s * 1.2f, centre.x + dir * s * 1.1f, centre.y);
+        g.fillPath (p);
+    }
+}
+
+} // namespace skweepy::ui::celestial

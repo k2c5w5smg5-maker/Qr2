@@ -1,4 +1,5 @@
 #include "OscillatorBank.h"
+#include "SampleEditor.h"
 #include "WaveEditor.h"
 
 using namespace juce;
@@ -26,9 +27,24 @@ struct OscillatorBank::Row
           pitch (c, oscParam (i, "Semis"), "Pitch", "Oscillator " + number + " pitch offset in semitones. +12 is an octave up, +7 a fifth.", ParamKnob::Style::valueBelow),
           fine (c, oscParam (i, "Detune"), "Fine", "Oscillator " + number + " fine tuning in cents. Detune two oscillators slightly against each other for a fatter sound.", ParamKnob::Style::valueBelow),
           editor (c, i),
-          onParam (c.params.getRawParameterValue (oscParam (i, "On")))
+          onParam (c.params.getRawParameterValue (oscParam (i, "On"))),
+          waveParam (c.params.getRawParameterValue (oscParam (i, "Wave")))
     {
         wave.getProperties().set (props::insetY, 8);
+
+        if (i == 0)
+        {
+            // the eye is also a sampler: its window shows the recording while it plays one
+            editor.setRecordingsGoToSampler (true);
+            sampler = std::make_unique<SampleEditor> (c);
+            wave.setTooltip ("Oscillator 1 waveform. Custom plays the wave in the window beside it (draw on it); "
+                             "Sample plays the sampler's recording (drop one on the window, up to a minute).");
+        }
+    }
+
+    bool showsSampler() const
+    {
+        return sampler != nullptr && waveParam != nullptr && roundToInt (waveParam->load()) == samplerWaveNames().size() - 1;
     }
 
     void setDimmed (bool dimmed)
@@ -44,7 +60,9 @@ struct OscillatorBank::Row
     ChoiceBox wave;
     ParamKnob level, pitch, fine;
     WaveEditor editor;
+    std::unique_ptr<SampleEditor> sampler;              // oscillator 1 only
     std::atomic<float>* onParam = nullptr;
+    std::atomic<float>* waveParam = nullptr;
     int shownOn = -1;
 };
 
@@ -63,13 +81,17 @@ OscillatorBank::OscillatorBank (UiContext& c)
         addAndMakeVisible (row->pitch);
         addAndMakeVisible (row->fine);
         addAndMakeVisible (row->editor);
+
+        if (row->sampler != nullptr)
+            addChildComponent (*row->sampler);
+
         rows.push_back (std::move (row));
     }
 
     addAndMakeVisible (pulseWidth);
     addAndMakeVisible (noise);
     addAndMakeVisible (octave);
-    refresh();
+    refresh ({});
 }
 
 OscillatorBank::~OscillatorBank() = default;
@@ -83,14 +105,36 @@ void OscillatorBank::loadWaveFile (int osc, const File& file)
 void OscillatorBank::refreshFromHost()
 {
     for (auto& row : rows)
+    {
         row->editor.refreshFromHost();
+
+        if (row->sampler != nullptr)
+            row->sampler->refreshFromHost();
+    }
 }
 
-void OscillatorBank::refresh()
+void OscillatorBank::refresh (const EditorHost::Status& status)
 {
     for (auto& row : rows)
     {
         row->editor.refresh();
+
+        if (row->sampler != nullptr)
+        {
+            const bool sampling = row->showsSampler();
+
+            if (sampling != row->sampler->isVisible())
+            {
+                row->sampler->setVisible (sampling);
+                row->editor.setVisible (! sampling);
+
+                if (sampling)
+                    row->sampler->refreshFromHost();
+            }
+
+            if (sampling)
+                row->sampler->refresh (status);
+        }
 
         const int on = row->onParam != nullptr && row->onParam->load() >= 0.5f ? 1 : 0;
 
@@ -113,6 +157,9 @@ void OscillatorBank::resized()
         row.power.setBounds (lampX, y + 6, 52, 40);
         row.wave.setBounds (waveX, y + 50, waveW, 40);
         row.editor.setBounds (editorX, y + 4, editorW, rowHeight - 8);
+
+        if (row.sampler != nullptr)
+            row.sampler->setBounds (row.editor.getBounds());
         row.level.setBounds (knobX, y + 14, knobW, 66);
         row.pitch.setBounds (knobX + knobW, y + 14, knobW, 66);
         row.fine.setBounds (knobX + knobW * 2, y + 14, knobW, 66);

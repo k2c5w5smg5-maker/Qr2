@@ -14,14 +14,15 @@ OUT = a[0]
 NF = 36
 FR = list(range(NF)) if len(a) < 2 or a[1] == 'all' else [int(x) for x in a[1].split(',')]
 SAMPLES = int(a[2]) if len(a) > 2 else 128
-RES = int(a[3]) if len(a) > 3 else 320
+RES = int(a[3]) if len(a) > 3 else 448
 os.makedirs(OUT, exist_ok=True)
 
 reset()
 setup_render(RES, RES, samples=SAMPLES)
 studio_world(0.8)
 standard_lights(1.0, key=1.0, rim=1.4, fill=0.9)
-add_camera((0, -30, 0), (0, 0, 0), ortho_scale=2.0 * 1.04 * 160.0 / 150.0)
+FILL = 0.955                               # wings / Metatron ring (max radius ~1.006) reach 95.5 % of the half frame
+add_camera((0, -30, 0), (0, 0, 0), ortho_scale=2.0 * 1.01 / FILL)
 
 root = empty("Root")
 root.rotation_euler = (math.radians(90), 0, 0)     # local +Z toward the viewer, +Y up

@@ -30,7 +30,7 @@ sky = Image.open(os.path.join(A, 'sky.jpg')).convert('RGB')
 sheet = Image.new('RGB', (W, 2330), GREY)
 d = ImageDraw.Draw(sheet)
 y = 14
-d.text((20, y), "Skweepy Cheep - celestial asset set (frame numbers under each tile; 36-frame loops shown at 240 px)", fill=(240, 240, 240), font=FONT)
+d.text((20, y), "Skweepy Cheep - celestial asset set (frame numbers under each tile; 36-frame loops shown downscaled to 240 px)", fill=(240, 240, 240), font=FONT)
 y += 36
 # controls row
 x = 20
@@ -55,16 +55,17 @@ y += 176
 def anim_row(img, label, frames, y):
     d.text((20, y), label, fill=(235, 235, 235), font=SMALL)
     y += 20
+    fw = img.width // 6
     for k, f in enumerate(frames):
-        t = cell(img, 6, 320, 320, f).resize((240, 240), Image.LANCZOS)
+        t = cell(img, 6, fw, fw, f).resize((240, 240), Image.LANCZOS)
         sheet.paste(t, (20 + k * 255, y), t)
         d.text((20 + k * 255 + 110, y + 242), str(f), fill=(230, 230, 230), font=SMALL)
     return y + 266
 
 
-y = anim_row(eye, "eye.png - The All-Seeing Eye (blink frames 15-20)", [0, 8, 15, 16, 17, 27], y)
-y = anim_row(oph, "ophan.png - Angel One, the Ophan", [0, 6, 12, 18, 24, 30], y)
-y = anim_row(ser, "seraph.png - Angel Two, the Seraph", [0, 6, 12, 18, 24, 30], y)
+y = anim_row(eye, "eye.png - The All-Seeing Eye, 512 px frames (blink frames 15-20)", [0, 8, 15, 16, 17, 27], y)
+y = anim_row(oph, "ophan.png - Angel One, the Ophan, 448 px frames (24 free-floating eyes, each a different colour)", [0, 6, 12, 18, 24, 30], y)
+y = anim_row(ser, "seraph.png - Angel Two, the Seraph, 448 px frames", [0, 6, 12, 18, 24, 30], y)
 # mock-up on the sky
 d.text((20, y), "mock-up on sky.jpg (scaled to 50 %; frame 0 of each asset; layout is only illustrative)", fill=(235, 235, 235), font=SMALL)
 y += 20
@@ -78,9 +79,10 @@ def put(img, cx, cy, size=None):
     mock.alpha_composite(img, (int(cx - img.width / 2), int(cy - img.height / 2)))
 
 
-put(cell(eye, 6, 320, 320, 0), mw / 2, 190, (240, 240))
-put(cell(oph, 6, 320, 320, 0), mw * 0.2, 360, (240, 240))
-put(cell(ser, 6, 320, 320, 0), mw * 0.8, 360, (240, 240))
+# plug-in sizes: eye ~420 px, angels ~360 px on the 1240x976 design (shown here at 50 %)
+put(cell(eye, 6, eye.width // 6, eye.width // 6, 0), mw / 2, 200, (210, 210))
+put(cell(oph, 6, oph.width // 6, oph.width // 6, 0), mw * 0.2, 340, (180, 180))
+put(cell(ser, 6, ser.width // 6, ser.width // 6, 0), mw * 0.8, 340, (180, 180))
 for k in range(6):
     put(cell(knob, 10, 144, 144, [0, 20, 40, 60, 80, 100][k]), 170 + k * 180, 650, (108, 108))
 for k in range(4):

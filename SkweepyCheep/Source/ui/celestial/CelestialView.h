@@ -1,5 +1,6 @@
-// The celestial face of the instrument: oscillator 1 is an all-seeing eye in the sky, oscillators 2 and 3
-// are two angels, each with its own wave window, with pre-rendered 3D controls.
+// The celestial face of the instrument: oscillator 1 is an all-seeing eye in the sky (and a sampler),
+// oscillators 2 and 3 are two angels, each with its own wave window; pre-rendered 3D knobs, orbs and faders
+// for everything else, and an ivory and gold keyboard along the bottom.
 // (The trailer view, SkweepyEditor::Content, stays available as the troubleshooting view.)
 #pragma once
 
@@ -8,7 +9,10 @@
 namespace skweepy::ui
 {
 
-class CelestialView : public juce::Component
+namespace celestial { class CelestialLookAndFeel; }
+
+class CelestialView : public juce::Component,
+                      private juce::ChangeListener
 {
 public:
     explicit CelestialView (EditorHost&);
@@ -16,11 +20,32 @@ public:
 
     void tick();                              // ~30 Hz while visible
 
+    void dropRecording (int osc, const juce::File&);   // as if the file had been dropped on that oscillator
+
     void paint (juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    // what the view costs, for measurements
+    struct Measurements
+    {
+        size_t artBytes = 0;                  // decoded sprites, the beings' frames and the background
+        size_t frameBytes = 0;                // the beings' blended, recoloured frames
+        double worstCompositeMs = 0.0;        // blending and recolouring one being's frame
+        double worstTickMs = 0.0;
+        double firstPaintWaitMs = 0.0;        // time the first paint waited for the artwork
+    };
+    Measurements measure() const;
 
 private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+
+    struct Parts;
+
     EditorHost& host;
+    std::unique_ptr<celestial::CelestialLookAndFeel> lookAndFeel;
+    std::unique_ptr<Parts> parts;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CelestialView)
 };

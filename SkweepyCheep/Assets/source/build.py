@@ -8,6 +8,7 @@ RAW, OUT = sys.argv[1], sys.argv[2]
 WANT = sys.argv[3:] or ['knob', 'orb', 'fader', 'eye', 'ophan', 'seraph']
 os.makedirs(OUT, exist_ok=True)
 LIMIT = 3_990_000
+LIMITS = {'eye.png': 7_900_000, 'ophan.png': 7_900_000, 'seraph.png': 7_900_000}   # big loop sheets: ~8 MB budget
 
 
 def radial_fade(rgba, cx, cy, r0, r1):
@@ -44,7 +45,7 @@ def _png_bytes(im):
     return best
 
 
-def write(arr_f, path):
+def write(arr_f, path, limit=None, cell=None):
     """Always writes colour type 6 (8-bit RGBA, straight alpha). If the truecolour file is over the
     size budget, the colours are first reduced with libimagequant (still stored as RGBA)."""
     a8 = to8(arr_f)
@@ -52,13 +53,27 @@ def write(arr_f, path):
     im = Image.fromarray(a8, 'RGBA')
     data = _png_bytes(im)
     note = 'truecolour RGBA'
-    if len(data) > LIMIT:
+    limit = limit or LIMITS.get(os.path.basename(path), LIMIT)
+    if len(data) > limit and cell:
+        # first try a separate 256-colour palette per frame (keeps many distinct hues clean)
+        import imagequant
+        cw, ch = cell
+        out = Image.new('RGBA', im.size)
+        for y0 in range(0, im.height, ch):
+            for x0 in range(0, im.width, cw):
+                t = im.crop((x0, y0, x0 + cw, y0 + ch))
+                if t.getextrema()[3][1] == 0:
+                    continue
+                out.paste(imagequant.quantize_pil_image(t, dithering_level=1.0, max_colors=256).convert('RGBA'), (x0, y0))
+        data = _png_bytes(out)
+        note = 'RGBA, 256 colours per frame (libimagequant, dithered)'
+    if len(data) > limit:
         import imagequant
         for colors in (256, 224, 192, 160, 128):
             q = imagequant.quantize_pil_image(im, dithering_level=1.0, max_colors=colors).convert('RGBA')
             data = _png_bytes(q)
             note = 'RGBA, colours reduced to %d (libimagequant, dithered)' % colors
-            if len(data) <= LIMIT:
+            if len(data) <= limit:
                 break
     with open(path, 'wb') as fh:
         fh.write(data)
@@ -87,8 +102,12 @@ if 'fader' in WANT:
     fr = frames('fader', 'fader', 1)
     check_edges(fr, 'fader')
     write(fr[0], os.path.join(OUT, 'fader_cap.png'))
+# radial alpha fade for the loops, as fractions of the half frame (content is framed to <= 0.955)
+LOOP_FADE = (0.962, 0.998)
 for nm in ('eye', 'ophan', 'seraph'):
     if nm in WANT:
-        fr = frames(nm, nm, 36, fade=(160.0, 160.0, 148.0, 159.5))
+        c0, _ = read_exr(os.path.join(RAW, nm, 'f_0000.exr'))
+        h = c0.shape[0] / 2.0
+        fr = frames(nm, nm, 36, fade=(h, h, LOOP_FADE[0] * h, LOOP_FADE[1] * h))
         check_edges(fr, nm)
-        write(sheet(fr, 6, 6), os.path.join(OUT, nm + '.png'))
+        write(sheet(fr, 6, 6), os.path.join(OUT, nm + '.png'), cell=(fr[0].shape[1], fr[0].shape[0]))

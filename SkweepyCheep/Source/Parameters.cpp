@@ -6,6 +6,7 @@ namespace skweepy
 {
 
 const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom" }; return n; }
+const StringArray& samplerWaveNames()  { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" }; return n; }
 const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch" }; return n; }
 const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch", "CC20 (UNO)" }; return n; }
 const StringArray& dynamicsNames()     { static const StringArray n { "Auto", "Breath", "Velocity" }; return n; }
@@ -28,6 +29,7 @@ namespace
     }
 
     String percent (float v, int)      { return String (roundToInt (v * 100.0f)) + " %"; }
+    String noteName (float v, int)     { return MidiMessage::getMidiNoteName (roundToInt (v), true, true, 4); }
     String signedPercent (float v, int){ const int p = roundToInt (v * 100.0f); return (p > 0 ? "+" : "") + String (p) + " %"; }
     String semitones (float v, int)    { const int s = roundToInt (v); return (s > 0 ? "+" : "") + String (s) + " st"; }
     String plainSemitones (float v, int) { return String (roundToInt (v)) + " st"; }
@@ -74,7 +76,7 @@ Layout createParameterLayout()
         const String n = "Osc " + String (i + 1) + " ";
         const auto& d = oscDefaults[i];
         l.add (std::make_unique<AudioParameterBool>   (ParameterID { oscParam (i, "On"), 1 },   n + "On", d.on));
-        l.add (std::make_unique<AudioParameterChoice> (ParameterID { oscParam (i, "Wave"), 1 }, n + "Wave", waveNames(), d.wave));
+        l.add (std::make_unique<AudioParameterChoice> (ParameterID { oscParam (i, "Wave"), 1 }, n + "Wave", i == 0 ? samplerWaveNames() : waveNames(), d.wave));
         l.add (std::make_unique<AudioParameterFloat>  (ParameterID { oscParam (i, "Level"), 1 }, n + "Level", unit, d.level,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (percent)));
         l.add (std::make_unique<AudioParameterFloat>  (ParameterID { oscParam (i, "Semis"), 1 }, n + "Pitch", NormalisableRange<float> (-24.0f, 24.0f, 1.0f), d.semis,
@@ -85,6 +87,11 @@ Layout createParameterLayout()
     addFloat  (l, id::pulseWidth, "Pulse Width",   { 0.05f, 0.95f }, 0.5f, percent);
     addFloat  (l, id::noiseLevel, "Noise Level",   unit, 0.0f, percent);
     addFloat  (l, id::octave,     "Octave",        { -3.0f, 3.0f, 1.0f }, 0.0f, octaves);
+
+    addFloat  (l, id::sampleRoot,  "Sample Root Note", { 24.0f, 96.0f, 1.0f }, 60.0f, noteName);
+    addBool   (l, id::sampleLoop,  "Sample Loop",  true);
+    addFloat  (l, id::sampleStart, "Sample Start", unit, 0.0f, percent);
+    addFloat  (l, id::sampleEnd,   "Sample End",   unit, 1.0f, percent);
 
 
     addBool   (l, id::filterOn,   "Filter On",     false);

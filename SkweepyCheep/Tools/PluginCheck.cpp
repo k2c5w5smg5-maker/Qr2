@@ -134,15 +134,17 @@ namespace
         return true;
     }
 
-    File makeSineFile (const File& folder, const String& name, double seconds, double rate)
+    File makeSineFile (const File& folder, const String& name, double seconds, double rate,
+                       double hz = 220.0, double silentFirst = 0.0, bool invertRight = false)
     {
         const int n = roundToInt (seconds * rate);
         AudioBuffer<float> audio (2, n);
         for (int i = 0; i < n; ++i)
         {
-            const float v = 0.5f * std::sin ((float) (MathConstants<double>::twoPi * 220.0 * i / rate));
+            const double t = (double) i / rate;
+            const float v = t < silentFirst ? 0.0f : 0.5f * std::sin ((float) (MathConstants<double>::twoPi * hz * t));
             audio.setSample (0, i, v);
-            audio.setSample (1, i, v);
+            audio.setSample (1, i, invertRight ? -v : v);
         }
         const auto file = folder.getChildFile (name);
         file.deleteFile();
@@ -297,6 +299,118 @@ int main (int argc, char** argv)
         check (sameWave (p.getCustomWave (2), edited), "...and leaves the waves alone");
         check (p.loadWaveFromSample (5, makeSineFile (temp, "x.wav", 1.0, 44100.0), description).failed(), "an oscillator that does not exist is refused");
         setParam (p, "osc1On", 1);
+    }
+
+    {   // the sampler: oscillator 1 (the eye) plays a recording between two markers that can move at any time
+        SkweepyProcessor p;
+        Player t (p);
+        auto* osc1 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc1Wave"));
+        auto* osc2 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc2Wave"));
+        check (osc1 != nullptr && osc2 != nullptr && osc1->choices.size() == 6 && osc2->choices.size() == 5 && osc1->choices[5] == "Sample",
+               "only oscillator 1 offers the Sample wave");
+
+        String description;
+        const auto first = p.loadSample (makeSineFile (temp, "Cello A3.wav", 3.0, 44100.0, 220.0), description);
+        const auto display = p.getSampleDisplay();
+        std::cout << "      " << description << std::endl;
+        check (first.wasOk() && display.isLoaded() && display.name == "Cello A3" && std::abs (display.lengthSeconds - 3.0) < 0.01 && ! display.truncated
+                   && display.peaks.size() == 1000,
+               "loads a recording and reports its name, length and waveform");
+        check (is (p, "osc1Wave", 5.0f) && is (p, "osc1On", 1.0f) && is (p, "sampleStart", 0.0f) && is (p, "sampleEnd", 1.0f),
+               "oscillator 1 switches to Sample and the markers cover the whole recording");
+        check (is (p, "sampleRoot", 57.0f) && description.contains ("root A3"), "the recording's pitch becomes the root note: " + description);
+
+        t.tongue (57, 120);
+        t.run (0.6);
+        check (t.partial (220.0) > 0.2f, "playing the root note plays the recording at its own pitch");
+        t.cc (2, 120);  t.on (69, 120);  t.run (0.6);                         // slur up an octave
+        check (t.partial (440.0) > 0.2f && t.partial (220.0) < 0.05f, "playing higher plays it higher");
+        const auto head = p.getStatus().samplePlayhead;
+        check (head > 0.0f && head < 1.0f, "the status reports where the sampler is in the recording");
+        t.stop (57);  t.off (69);  t.run (0.4);
+        check (p.getStatus().samplePlayhead < 0.0f, "and nothing when it is silent");
+
+        // markers: a recording with one second of silence, then tone
+        check (p.loadSample (makeSineFile (temp, "Late tone.wav", 3.0, 44100.0, 220.0, 1.5), description).wasOk(), "loads a recording that starts with silence");
+        setParam (p, "sampleLoop", 0);
+        t.tongue (57, 120);
+        t.run (0.8);
+        check (t.rmsOfLast (0.2) < 1.0e-3f, "it is silent while the silent part plays");
+        t.stop (57);  t.run (0.4);
+        setParam (p, "sampleStart", 0.55f);
+        t.tongue (57, 120);
+        t.run (0.5);
+        check (t.rmsOfLast (0.2) > 0.1f, "moving the start marker past the silence makes it sound at once");
+        setParam (p, "sampleEnd", 0.7f);                                      // the end marker moves while playing
+        t.run (1.0);
+        check (t.rmsOfLast (0.2) < 1.0e-3f, "and moving the end marker shortens it, also while it plays");
+        t.stop (57);  t.run (0.3);
+
+        // markers are parameters: a macro can sweep them
+        p.addMacroMapping (0, "sampleStart");
+        check (p.getMacroMappings().size() == 1, "the start marker can be driven by a macro");
+        p.removeMacroMapping (0, "sampleStart");
+
+        // a minute is the limit
+        check (p.loadSample (makeSineFile (temp, "Long.wav", 75.0, 8000.0, 220.0), description).wasOk(), "a long recording loads");
+        check (std::abs (p.getSampleDisplay().lengthSeconds - 60.0) < 0.01 && p.getSampleDisplay().truncated && description.contains ("first minute"),
+               "only the first minute is used: " + description);
+
+        // the heaviest realistic case: a minute of 96 kHz stereo (23 MB) loads quickly and does not balloon memory
+        {
+            const auto heavy = makeSineFile (temp, "Heavy.wav", 60.0, 96000.0, 220.0);
+            const auto started = Time::getMillisecondCounterHiRes();
+            const auto ok = p.loadSample (heavy, description).wasOk();
+            const auto took = Time::getMillisecondCounterHiRes() - started;
+            std::cout << "      loading 60 s of 96 kHz stereo took " << (int) took << " ms" << std::endl;
+            check (ok && took < 20000.0, "a minute of 96 kHz stereo loads in reasonable time");
+            heavy.deleteFile();
+        }
+
+        // bad files change nothing
+        const auto before = p.getSampleDisplay().name;
+        check (p.loadSample (temp.getChildFile ("missing.wav"), description).failed() && p.getSampleDisplay().name == before, "a bad file gives an error and keeps the current recording");
+        check (p.loadSample (makeSineFile (temp, "Silence.wav", 1.0, 44100.0, 220.0, 5.0), description).failed(), "a silent file is refused");
+
+        // an inverted stereo pair (channels cancel) still loads, using one channel
+        check (p.loadSample (makeSineFile (temp, "Odd phase.wav", 2.0, 44100.0, 220.0, 0.0, true), description).wasOk(), "a stereo file whose channels cancel out is still usable");
+        t.tongue (57, 120);
+        t.run (0.5);
+        check (t.rmsOfLast (0.2) > 0.1f, "...and it sounds");
+        t.stop (57);  t.run (0.3);
+
+        // it is saved with the project, with its markers
+        setParam (p, "sampleStart", 0.2f);  setParam (p, "sampleEnd", 0.9f);  setParam (p, "sampleRoot", 60.0f);
+        MemoryBlock saved;
+        p.getStateInformation (saved);
+        std::cout << "      project state with a 2 s recording: " << (int) (saved.getSize() / 1024) << " KB" << std::endl;
+        SkweepyProcessor q;
+        Player u (q);
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (q.getSampleDisplay().isLoaded() && q.getSampleDisplay().name == "Odd phase" && std::abs (q.getSampleDisplay().lengthSeconds - 2.0) < 0.01
+                   && is (q, "osc1Wave", 5.0f) && is (q, "sampleStart", 0.2f) && is (q, "sampleEnd", 0.9f) && is (q, "sampleRoot", 60.0f),
+               "a reopened project has the recording, its markers and root note");
+        u.tongue (60, 120);
+        u.run (0.5);
+        check (u.rmsOfLast (0.2) > 0.1f && u.finite(), "...and it plays");
+
+        // presets keep it; Init and clearing remove it
+        auto& presets = p.getPresetManager();
+        presets.setUserPresetFolder (temp.getChildFile ("Sampler presets"));
+        check (presets.saveUserPreset ("Eye sampler").wasOk(), "saves a preset that contains a recording");
+        presets.initPatch();
+        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 0.0f), "Init removes the recording and goes back to a sine");
+        check (presets.loadUserPreset ("Eye sampler") && p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 5.0f) && is (p, "sampleEnd", 0.9f),
+               "loading the preset brings the recording and its markers back");
+        p.clearSample();
+        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 0.0f), "clearing the recording puts oscillator 1 back on a sine");
+
+        // a saved sound that asks for the Sample wave but carries no recording is silent, not broken
+        setParam (p, "osc1Wave", 5);
+        t.tongue (60, 120);
+        t.run (0.4);
+        check (t.finite() && t.rmsOfLast (0.2) < 1.0e-6f, "the Sample wave with no recording is silent");
+        t.stop (60);
     }
 
     {   // presets, A/B, and saving with the project

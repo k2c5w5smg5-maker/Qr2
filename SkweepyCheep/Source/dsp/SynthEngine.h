@@ -1,5 +1,5 @@
 // Skweepy Cheep's voice: a monophonic, breath-driven synth.
-//   3 oscillators (sine / triangle / saw / square / hand-drawn wavetable) + noise
+//   3 oscillators (sine / triangle / saw / square / hand-drawn wavetable / sampler) + noise
 //   -> switchable filter (24 dB ladder or 12 dB state-variable types) -> amp
 //   -> flanger -> ping-pong delay -> master volume.
 // Framework-free so it can be unit-tested without JUCE. The oscillators and filter run 2x oversampled.
@@ -12,12 +12,13 @@
 #include "Adsr.h"
 #include "Effects.h"
 #include "Filters.h"
+#include "SampleData.h"
 #include "Wavetable.h"
 
 namespace skweepy
 {
 
-enum class Wave      { sine = 0, triangle, saw, square, custom };
+enum class Wave      { sine = 0, triangle, saw, square, custom, sample };
 enum class Dynamics  { automatic = 0, breath, velocity };
 enum class GlideMode { controller = 0, legato, always };
 
@@ -41,6 +42,12 @@ struct Params
     float pulseWidth = 0.5f;       // 0.05..0.95
     float noiseLevel = 0.0f;       // 0..1
     int   octave     = 0;          // -3..3
+
+    // the sampler (oscillators set to Sample play the loaded recording)
+    float sampleRoot  = 60.0f;     // MIDI note at which the recording plays at its original pitch
+    bool  sampleLoop  = true;
+    float sampleStart = 0.0f;      // markers as fractions of the whole recording; may be moved at any time
+    float sampleEnd   = 1.0f;
 
 
     bool       filterOn   = false;
@@ -110,14 +117,16 @@ public:
         for (auto& p : phase) p = 0.0;
         lfoPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
+        for (auto& player : players) player.stop();
         primed = false;
         cutoffLog = -1.0f;
         gainSm = -1.0f;
         prevAmp = 0.0f;
     }
 
-    // Each oscillator's drawn wavetable is owned elsewhere and must outlive its use here.
+    // Each oscillator's drawn wavetable and the sampler's recording are owned elsewhere and must outlive their use here.
     void setWavetable (int osc, const Wavetable* table)  { if (osc >= 0 && osc < numOscs) wavetables[osc] = table; }
+    void setSample (const SampleData* newSample)         { sample = newSample; }
 
     // ---- performance input (already interpreted by the MIDI router) -------
     // legato = another note was still held: no envelope retrigger, and this is where glide happens.
@@ -133,6 +142,7 @@ public:
                 pitch = targetPitch;
             ampEnv.noteOn();
             fltEnv.noteOn();
+            for (auto& player : players) player.start();
 
             const bool recentBreath = samplesSinceBreath < 0.3 * sr;
             noteUsesBreath = params.dynamics == Dynamics::breath
@@ -181,6 +191,17 @@ public:
 
     // ---- status for the UI ---------------------------------------------------
     float currentLevel() const                     { return dyn * ampEnv.current(); }
+
+    // Where the sampler is in the recording (0..1 of the whole sample), or -1 when it is silent.
+    float samplePlayhead() const
+    {
+        if (sample == nullptr || ! ampEnv.isActive())
+            return -1.0f;
+        for (int k = 0; k < numOscs; ++k)
+            if (params.osc[k].on && params.osc[k].wave == Wave::sample)
+                return players[k].position01 (*sample);
+        return -1.0f;
+    }
     bool  isBreathDriven() const                   { return noteUsesBreath; }
 
     // ---- audio ---------------------------------------------------------------
@@ -244,6 +265,7 @@ public:
             smoothPrimed = true;
         }
         const float maxCutoff = std::min (20000.0f, 0.45f * fos);
+        const double sampleRateRatio = sample != nullptr ? sample->sampleRate / osRate : 1.0;
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -310,13 +332,14 @@ public:
             float os[2] = { 0.0f, 0.0f };
             if (voiceActive)
             {
+                const double samplePitch = sampleRateRatio * std::pow (2.0, (double) (note - p.sampleRoot) / 12.0);
                 for (int s = 0; s < 2; ++s)
                 {
                     float x = 0.0f;
                     for (int k = 0; k < numOscs; ++k)
                     {
                         if (levelSm[k] > 1.0e-4f)
-                            x += levelSm[k] * oscillator (k, p.osc[k].wave, inc[k]);
+                            x += levelSm[k] * oscillator (k, p.osc[k].wave, inc[k], samplePitch * ratio[k]);
                         advance (phase[k], inc[k]);
                     }
                     x *= mixNorm;
@@ -376,7 +399,7 @@ private:
         return 0.0f;
     }
 
-    float oscillator (int k, Wave wave, double inc)
+    float oscillator (int k, Wave wave, double inc, double sampleRate)
     {
         const double ph = phase[k];
         switch (wave)
@@ -397,6 +420,9 @@ private:
             }
             case Wave::custom:
                 return wavetables[k] != nullptr ? wavetables[k]->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
+            case Wave::sample:
+                return sample != nullptr ? players[k].tick (*sample, sampleRate, params.sampleLoop, params.sampleStart, params.sampleEnd)
+                                         : 0.0f;
             default:
                 return 0.0f;
         }
@@ -419,6 +445,8 @@ private:
     Flanger flanger;
     PingPongDelay delay;
     const Wavetable* wavetables[numOscs] = { nullptr, nullptr, nullptr };
+    SamplePlayer players[numOscs];
+    const SampleData* sample = nullptr;
 
     bool  gate = false, hasPlayed = false, noteUsesBreath = false, primed = false, breathExpected = false;
     int   provisionalSamples = 0;

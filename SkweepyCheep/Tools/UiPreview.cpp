@@ -64,6 +64,18 @@ public:
         if (state == "init")
             return true;
 
+        if (state == "sampler" || state == "celestial-sampler")   // a recording loaded into the eye, markers moved
+        {
+            set ("osc1On", 1.0f);  set ("osc1Wave", 5.0f);
+            set ("sampleStart", 0.18f);  set ("sampleEnd", 0.72f);  set ("sampleRoot", 50.0f);  set ("sampleLoop", 1.0f);
+            makeSample ("Cello D3", 14.2, false);
+            status.samplePlayhead = 0.41f;
+            status.level = 0.5f;
+            status.midiActive = true;
+            presetName = "Cello Loop";
+            return true;
+        }
+
         if (state == "bassist" || state == "mapping" || state == "list")
         {
             set ("osc1On", 1.0f);   set ("osc1Wave", 2.0f);   set ("osc1Level", 0.9f);
@@ -154,6 +166,37 @@ public:
     void setCustomWave (int osc, const WaveShape& w) override      { waves[(size_t) juce::jlimit (0, 2, osc)] = w; }
 
     // the real conversion, so the preview shows what a dropped recording really turns into
+    // a recognisable sample shape for previews: a few notes with decays
+    void makeSample (const juce::String& name, double seconds, bool truncated)
+    {
+        sample = {};
+        sample.name = name;
+        sample.lengthSeconds = seconds;
+        sample.truncated = truncated;
+        juce::Random rng (5);
+        for (int i = 0; i < 1000; ++i)
+        {
+            const float t = (float) i / 1000.0f;
+            const float env = std::abs (std::sin (t * 17.0f)) * std::exp (-std::fmod (t * 5.3f, 1.0f) * 2.2f);
+            sample.peaks.push_back (juce::jlimit (0.02f, 1.0f, 0.12f + 0.85f * env * (0.7f + 0.3f * rng.nextFloat())));
+        }
+    }
+
+    juce::Result loadSample (const juce::File& file, juce::String& description) override
+    {
+        if (! file.existsAsFile())
+            return juce::Result::fail ("Could not open " + file.getFileName());
+
+        makeSample (file.getFileNameWithoutExtension(), 9.3, false);
+        set ("osc1Wave", 5.0f);  set ("osc1On", 1.0f);
+        set ("sampleStart", 0.0f);  set ("sampleEnd", 1.0f);
+        description = sample.name + " - 9.3 s";
+        return juce::Result::ok();
+    }
+
+    void clearSample() override                                    { sample = {}; set ("osc1Wave", 0.0f); }
+    SampleDisplay getSampleDisplay() const override                { return sample; }
+
     juce::Result loadWaveFromSample (int osc, const juce::File& file, juce::String& description) override
     {
         juce::AudioFormatManager formats;
@@ -265,6 +308,7 @@ private:
     juce::ChangeBroadcaster broadcaster;
 
     Status status;
+    SampleDisplay sample;
     std::array<WaveShape, 3> waves {};
     int view = trailerView;
     std::vector<MacroMapping> mappings;

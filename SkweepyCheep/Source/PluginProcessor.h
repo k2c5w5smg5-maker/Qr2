@@ -99,6 +99,9 @@ public:
     WaveShape getCustomWave (int osc) const override;
     void setCustomWave (int osc, const WaveShape&) override;
 
+    juce::Result loadSample (const juce::File&, juce::String& description) override;
+    void clearSample() override;
+    SampleDisplay getSampleDisplay() const override;
     juce::Result loadWaveFromSample (int osc, const juce::File&, juce::String& description) override;
 
     bool canMapToMacro (const juce::String& paramId) const override;
@@ -144,6 +147,8 @@ private:
     void setMappingsInternal (const std::vector<MacroMapping>&);
     void rebuildMacroMatrix();
     void contentChanged();
+    void setSampleInternal (std::unique_ptr<SampleData>, SampleDisplay, juce::MemoryBlock compressed);
+    void setParameterFromUi (const juce::String& paramId, float realValue);
     void handleAsyncUpdate() override;                 // tells the host the project has unsaved changes
     void consumeMidi (juce::MidiBuffer&, int numSamples); // play MIDI without rendering (empty blocks, bypass)
 
@@ -164,6 +169,9 @@ private:
     std::array<WaveShape, numOscillators> waveShapes {};
     std::vector<MacroMapping> mappings;
     std::array<RtHandoff<Wavetable>, numOscillators> wavetableHandoffs;
+    SampleDisplay sampleDisplay;
+    juce::MemoryBlock sampleFile;                   // the loaded recording, compressed, for saving with the project/preset
+    RtHandoff<SampleData> sampleHandoff;
 
     // audio thread
     Engine engine;
@@ -174,7 +182,7 @@ private:
     bool reverbRunning = false;
 
     // audio thread -> UI
-    std::atomic<float> statusLevel { 0.0f };
+    std::atomic<float> statusLevel { 0.0f }, statusPlayhead { -1.0f };
     std::atomic<bool>  statusBreathDriven { false }, statusMpe { false };
     std::atomic<int>   statusBreathSource { 0 }, midiActivity { 0 };
     static constexpr int scopeSize = 8192;

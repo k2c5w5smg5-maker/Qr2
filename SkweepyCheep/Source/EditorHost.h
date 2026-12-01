@@ -58,6 +58,7 @@ public:
         juce::String breathSource;      // e.g. "CC2", "Aftertouch", "" when none detected yet
         bool  mpeActive = false;
         bool  midiActive = false;       // MIDI received in the last half second
+        float samplePlayhead = -1.0f;   // where the sampler is in the recording (0..1), or -1 when it is silent
     };
     virtual Status getStatus() const = 0;
 
@@ -67,12 +68,32 @@ public:
     virtual WaveShape getCustomWave (int osc) const = 0;                 // osc 0 .. numOscillators - 1
     virtual void setCustomWave (int osc, const WaveShape&) = 0;          // cheap enough to call while dragging
 
-    // ---- make an oscillator's wave from a recording ---------------------------
-    // Reads up to the first 30 s of an audio file (WAV / AIFF / FLAC / OGG; MP3 on macOS), finds one
-    // cycle of it, makes that the oscillator's drawn wave, and switches the oscillator to Custom and on.
-    // On success `description` says what was found, e.g. "Kalimba: 220 Hz".
-    static constexpr double maxSampleSeconds = 30.0;
+    // ---- recordings ---------------------------------------------------------------
+    static constexpr double maxSampleSeconds = 60.0;
     static juce::String sampleFileWildcard()      { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"; }
+
+    // (a) THE SAMPLER: oscillator 1 (the eye) can play a recording, pitched by the notes played.
+    // Reads up to the first 60 s of an audio file (WAV / AIFF / FLAC / OGG; MP3 on macOS), makes it the
+    // sampler's recording, switches oscillator 1 to Sample and on, resets the start/end markers to cover
+    // the whole recording, and, when the sound has a clear pitch, sets Root to that note.
+    // On success `description` says what was loaded, e.g. "Cello D3 - 14.2 s, root D3".
+    // The start and end markers (parameters sampleStart / sampleEnd, as fractions of the whole recording),
+    // loop and root can then be changed at any moment, also while notes are playing.
+    struct SampleDisplay
+    {
+        juce::String name;              // file name without extension; empty when nothing is loaded
+        double lengthSeconds = 0.0;     // of the part that was read
+        bool truncated = false;         // the file was longer than maxSampleSeconds and was cut
+        std::vector<float> peaks;       // 0..1 peak per column (about a thousand) for drawing
+        bool isLoaded() const { return ! peaks.empty(); }
+    };
+    virtual juce::Result loadSample (const juce::File&, juce::String& description) = 0;
+    virtual void clearSample() = 0;                                      // oscillator 1 goes back to a sine
+    virtual SampleDisplay getSampleDisplay() const = 0;
+
+    // (b) OSCILLATORS 2 AND 3: a recording becomes the oscillator's drawn wave.
+    // Finds one cycle of it (from up to the first 60 s), makes that the oscillator's drawn wave, and
+    // switches the oscillator to Custom and on. `description` says what was found, e.g. "Kalimba: 220 Hz cycle".
     virtual juce::Result loadWaveFromSample (int osc, const juce::File&, juce::String& description) = 0;
 
     // ---- macros: each macro knob can drive any number of other knobs ------

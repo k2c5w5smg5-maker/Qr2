@@ -28,6 +28,7 @@ namespace
                 e.render (l.data() + start + done, r.data() + start + done, (int) std::min<size_t> (256, n - done));
         }
         size_t at (double seconds) const    { return (size_t) (seconds * sr); }
+        size_t now() const                  { return l.size(); }
     };
 
     std::vector<float> sawShape()
@@ -362,6 +363,144 @@ int main()
         std::fill (rec.begin(), rec.end(), 0.0f);
         check (extractCycle (rec.data(), (int) rec.size(), rate, shape, points).kind == CycleResult::Kind::silent, "a silent file is refused");
         check (extractCycle (rec.data(), 10, rate, shape, points).kind == CycleResult::Kind::silent, "a tiny file is refused");
+    }
+
+    {   // the sampler: oscillator 1 plays a recording, pitched by the notes, between two movable markers
+        auto makeSine = [] (double hz, double rate, double seconds, double silentFirst = 0.0)
+        {
+            auto sample = std::make_unique<SampleData>();
+            sample->sampleRate = rate;
+            sample->data.resize ((size_t) (rate * seconds));
+            for (size_t i = 0; i < sample->data.size(); ++i)
+            {
+                const double t = (double) i / rate;
+                sample->data[i] = t < silentFirst ? 0.0f : (float) (0.8 * std::sin (2.0 * 3.14159265358979 * hz * t));
+            }
+            return sample;
+        };
+        auto sampler = [] (Rig& t, const SampleData* sample)
+        {
+            t.e.setSample (sample);
+            t.e.params.osc[0].wave = Wave::sample;
+            t.e.params.sampleRoot = 57.0f;                  // A3 = 220.5 Hz
+            t.e.setBreath (1.0f);
+        };
+
+        {   // pitch follows the notes, whatever the recording's own sample rate
+            const double rates[] = { 22050.0, 44100.0, 96000.0 };
+            for (double rate : rates)
+            {
+                const auto sample = makeSine (220.5, rate, 2.0);
+                Rig t;
+                sampler (t, sample.get());
+                t.e.noteOn (57, 1.0f, false);   t.run (0.6);
+                const float same = pitchHz (t.l, t.at (0.3), sr);
+                t.e.noteOn (69, 1.0f, true);    t.run (0.6);
+                const float octave = pitchHz (t.l, t.now() - 16384 - 1000, sr);
+                char msg[100];
+                std::snprintf (msg, sizeof msg, "a %.0f Hz-rate recording plays at its own pitch on its root and an octave up an octave higher", rate);
+                std::printf ("      sampler at %.0f Hz source: %.2f Hz on the root note, %.2f Hz an octave up\n", rate, (double) same, (double) octave);
+                check (closeTo (same, 220.5f, 0.6f) && closeTo (octave, 441.0f, 1.2f), msg);
+            }
+        }
+
+        {   // markers: the sound plays only the part between them; a one-shot stops at the end marker
+            const auto sample = makeSine (220.5, 44100.0, 2.0, 1.0);       // 1 s of silence, then 1 s of tone
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = false;
+            t.e.params.sampleStart = 0.5f;  t.e.params.sampleEnd = 0.75f;   // 0.5 s of the tone (a quarter of the 2 s recording)
+            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
+            check (rms (t.l, t.at (0.05), t.at (0.2)) > 0.15f, "playing starts at the start marker (the silent first half is skipped)");
+            check (rms (t.l, t.at (0.4), t.at (0.48)) > 0.15f, "it plays right up to the end marker");
+            check (rms (t.l, t.at (0.6), t.at (0.95)) < 1.0e-3f, "a one-shot stops at the end marker");
+            check (t.e.samplePlayhead() < 0.0f, "and the playhead goes away");
+
+            // markers given the wrong way round still select the region between them
+            Rig u;
+            sampler (u, sample.get());
+            u.e.params.sampleLoop = false;
+            u.e.params.sampleStart = 0.75f;  u.e.params.sampleEnd = 0.5f;
+            u.e.noteOn (57, 1.0f, false);   u.run (1.0);
+            check (rms (u.l, u.at (0.05), u.at (0.2)) > 0.15f && rms (u.l, u.at (0.6), u.at (0.95)) < 1.0e-3f, "markers crossed over still select the part between them");
+        }
+
+        {   // loops stay going without a click at the seam, and the playhead stays between the markers
+            const auto sample = makeSine (220.5, 44100.0, 1.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = true;
+            t.e.params.sampleStart = 0.25f;  t.e.params.sampleEnd = 0.7f;
+            t.e.noteOn (57, 1.0f, false);
+            float lowest = 1.0f, highest = 0.0f, worstStep = 0.0f;
+            for (int block = 0; block < 400; ++block)
+            {
+                t.run (0.01);
+                const float head = t.e.samplePlayhead();
+                lowest = std::min (lowest, head);  highest = std::max (highest, head);
+            }
+            for (size_t i = t.at (0.5) + 1; i < t.l.size(); ++i) worstStep = std::max (worstStep, std::abs (t.l[i] - t.l[i - 1]));
+            std::printf ("      loop: playhead %.3f .. %.3f, largest step %.3f\n", (double) lowest, (double) highest, (double) worstStep);
+            check (rms (t.l, t.l.size() - 4800, t.l.size()) > 0.15f, "a looped recording keeps sounding");
+            check (lowest >= 0.249f && highest <= 0.701f, "the playhead stays between the markers");
+            check (worstStep < 0.07f, "the loop point does not click");
+        }
+
+        {   // markers can be moved while a note sounds
+            const auto sample = makeSine (220.5, 44100.0, 2.0, 1.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = true;
+            t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.5f;     // the silent half
+            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
+            check (rms (t.l, t.at (0.1), t.at (0.5)) < 1.0e-3f, "the silent part plays silence");
+            t.e.params.sampleStart = 0.5f;  t.e.params.sampleEnd = 1.0f;     // slide both markers onto the tone
+            t.run (0.5);
+            check (rms (t.l, t.now() - 4800, t.now()) > 0.15f, "sliding the markers while playing moves straight onto the new part");
+            t.e.params.sampleEnd = 0.52f;                                   // squeeze to a sliver
+            t.run (0.5);
+            check (allFinite (t.l) && rms (t.l, t.now() - 4800, t.now()) > 0.05f, "squeezing the region to a sliver keeps playing, safely");
+            t.e.params.sampleStart = 0.9f;  t.e.params.sampleEnd = 0.9f;     // markers on top of each other
+            t.run (0.3);
+            check (allFinite (t.l), "markers on top of each other are safe");
+        }
+
+        {   // a slur does not restart the recording; a new note does
+            const auto sample = makeSine (220.5, 44100.0, 2.0, 1.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.params.sampleLoop = false;
+            t.e.params.sampleStart = 0.4f;  t.e.params.sampleEnd = 1.0f;
+            t.e.noteOn (57, 1.0f, false);   t.run (0.3);
+            const float before = t.e.samplePlayhead();
+            t.e.noteOn (60, 1.0f, true);    t.run (0.01);
+            const float after = t.e.samplePlayhead();
+            check (after > before, "a slur carries on through the recording");
+            t.e.noteOff();                  t.run (0.5);
+            t.e.noteOn (57, 1.0f, false);   t.run (0.01);
+            check (t.e.samplePlayhead() < before, "a new note starts again from the start marker");
+        }
+
+        {   // nothing loaded, or a recording too short to use: silence, not a crash
+            Rig t;
+            t.e.params.osc[0].wave = Wave::sample;
+            t.e.setBreath (1.0f);
+            t.e.noteOn (60, 1.0f, false);   t.run (0.3);
+            check (allFinite (t.l) && rms (t.l, 0, t.l.size()) < 1.0e-6f && t.e.samplePlayhead() < 0.0f, "the Sample wave with nothing loaded is silent");
+            SampleData tiny;
+            tiny.data.assign (5, 0.5f);
+            t.e.setSample (&tiny);
+            t.run (0.3);
+            check (allFinite (t.l), "a recording of a few samples is safe");
+        }
+
+        {   // a full minute is fine: no allocation per note, bounded cost
+            const auto sample = makeSine (220.5, 96000.0, 60.0);
+            Rig t;
+            sampler (t, sample.get());
+            t.e.noteOn (57, 1.0f, false);   t.run (2.0);
+            check (allFinite (t.l) && closeTo (pitchHz (t.l, t.at (1.0), sr), 220.5f, 0.6f), "a one-minute recording plays");
+        }
     }
 
     {   // regressions found in review

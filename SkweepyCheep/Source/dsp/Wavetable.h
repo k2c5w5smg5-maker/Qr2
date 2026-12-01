@@ -62,7 +62,8 @@ public:
     float lookup (double phase, double inc) const
     {
         const float wanted = inc > 0.0 ? (float) std::log2 (inc * (double) tableSize) : 0.0f; // 0 when 1024 harmonics fit
-        const float levelF = std::max (0.0f, std::min ((float) (numLevels - 1), wanted));
+        // +0.415 (log2 of 4/3) keeps the upper level's top harmonics clear of folding back below ~16 kHz
+        const float levelF = std::max (0.0f, std::min ((float) (numLevels - 1), wanted + 0.415f));
         const int   l0 = (int) levelF, l1 = std::min (numLevels - 1, l0 + 1);
         const float blend = levelF - (float) l0;
 

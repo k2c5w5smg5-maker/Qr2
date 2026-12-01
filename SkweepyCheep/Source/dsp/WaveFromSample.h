@@ -1,4 +1,4 @@
-// Turns a recording into a single-cycle wave shape for an oscillator.
+// Turns a recording into a single-cycle wave shape for an oscillator (fundamentals from 20 Hz to 4 kHz).
 // It finds the loudest steady part, detects the pitch there (YIN), and averages several cycles,
 // resampled to the editor's points, starting at a rising zero crossing. Sounds with no clear pitch
 // give a short slice of the waveform instead. Framework-free so it can be unit-tested.
@@ -49,13 +49,13 @@ inline CycleResult extractCycle (const float* x, int n, double sampleRate, float
     mean /= segLen;
     for (int i = 0; i < segLen; ++i) seg[(size_t) i] = (float) (x[bestStart + i] - mean);
 
-    // 3. pitch by YIN's cumulative-mean-normalised difference (20 Hz .. 2 kHz)
-    const int minLag = std::max (2, (int) (sampleRate / 2000.0));
+    // 3. pitch by YIN's cumulative-mean-normalised difference (20 Hz .. 4 kHz)
+    const int minLag = std::max (2, (int) (sampleRate / 4000.0));      // up to 4 kHz, so high notes are not read an octave down
     const int maxLag = std::min (segLen / 2, (int) (sampleRate / 20.0));
     double period = 0.0;
     if (maxLag > minLag + 2)
     {
-        const int w = segLen - maxLag;
+        const int w = segLen - maxLag - 1;                 // lags run to maxLag + 1
         std::vector<double> d ((size_t) maxLag + 2, 0.0);
         for (int lag = 1; lag <= maxLag + 1; ++lag)
         {
@@ -122,7 +122,9 @@ inline CycleResult extractCycle (const float* x, int n, double sampleRate, float
                 start = (double) (i - 1) + (double) (-seg[(size_t) i - 1]) / (double) (seg[(size_t) i] - seg[(size_t) i - 1]);
                 break;
             }
-        const int cycles = std::max (1, std::min (8, (int) (((double) segLen - start) / period) - 1));
+        // average 8 cycles of a steady tone, fewer when it wavers (vibrato would blur the shape)
+        const int wanted = result.confidence >= 0.95f ? 8 : 3;
+        const int cycles = std::max (1, std::min (wanted, (int) (((double) segLen - start) / period) - 1));
         for (int k = 0; k < cycles; ++k)
             for (int j = 0; j < numPoints; ++j)
                 out[(size_t) j] += segAt (start + (k + (double) j / numPoints) * period);

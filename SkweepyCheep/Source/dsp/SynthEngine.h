@@ -92,7 +92,11 @@ public:
     {
         ampEnv.reset();
         fltEnv.reset();
-        filter.reset();
+        for (auto& f : filters) f.reset();
+        filterSlots[0] = filterSlots[1] = FilterSlot();
+        currentFilter = 0;
+        filterFade = 1.0f;
+        smoothPrimed = false;
         decimator.reset();
         flanger.reset();
         delay.reset();
@@ -101,7 +105,7 @@ public:
         breath = 0.0f;
         samplesSinceBreath = 1.0e12;
         bendTarget = bend = modTarget = mod = brightness = 0.0f;
-        pitch = targetPitch = 60.0f;
+        pitch = targetPitch = 60.0;
         for (auto& p : phase) p = 0.0;
         lfoPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
@@ -118,11 +122,12 @@ public:
     // legato = another note was still held: no envelope retrigger, and this is where glide happens.
     void noteOn (int note, float velocity01, bool legato)
     {
-        targetPitch = (float) note;
+        targetPitch = (double) note;
         velocity = std::max (0.0f, std::min (1.0f, velocity01));
 
         if (! legato)
         {
+            const bool wasSilent = ! ampEnv.isActive();
             if (params.glideMode != GlideMode::always || ! hasPlayed)
                 pitch = targetPitch;
             ampEnv.noteOn();
@@ -131,6 +136,14 @@ public:
             noteUsesBreath = params.dynamics == Dynamics::breath
                           || (params.dynamics == Dynamics::automatic && samplesSinceBreath < 0.3 * sr);
             gate = true;
+
+            if (wasSilent)
+            {
+                if (! noteUsesBreath)
+                    dyn = velocity;                 // a key press attacks at once rather than swelling in
+                for (auto& f : filters)
+                    f.reset();                      // no ringing left over from an earlier note
+            }
         }
         hasPlayed = true;
     }
@@ -168,9 +181,8 @@ public:
 
         ampEnv.set (p.ampAttack, p.ampDecay, p.ampSustain, p.ampRelease);
         fltEnv.set (p.fltAttack, p.fltDecay, p.fltSustain, p.fltRelease);
-        filter.setCharacter (p.resonance, p.drive);
-
         const float breathCoef = onePole (std::max (0.5f, p.breathSmoothMs));
+        const float fastCoef   = onePole (1.0f);
         const float bendCoef   = onePole (4.0f);
         const float slowCoef   = onePole (8.0f);
 
@@ -182,7 +194,24 @@ public:
             case GlideMode::always:
             default:                    glideMs = p.glideMs; break;
         }
-        const float glideCoef = glideMs > 0.5f ? onePole (glideMs / 3.0f) : 1.0f;
+        // pitch is smoothed in double: in float a long glide stalls short of the note (up to half a semitone)
+        const double glideCoef = glideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) glideMs / 3.0 * sr)) : 1.0;
+
+        // Breath / Velocity chosen by hand apply straight away, even mid-note
+        if (p.dynamics == Dynamics::breath)        noteUsesBreath = true;
+        else if (p.dynamics == Dynamics::velocity) noteUsesBreath = false;
+
+        // filter on/off or type changes crossfade into a freshly reset second filter (no clicks)
+        const FilterSlot wanted { p.filterOn, p.filterType };
+        if (! (wanted == filterSlots[currentFilter]))
+        {
+            previousFilter = currentFilter;
+            currentFilter = 1 - currentFilter;
+            filters[currentFilter].reset();
+            filterSlots[currentFilter] = wanted;
+            filterFade = smoothPrimed ? 0.0f : 1.0f;
+        }
+        const float filterFadeStep = (float) (1.0 / (0.005 * osRate));
 
         float ratio[numOscs], levelTarget[numOscs];
         for (int k = 0; k < numOscs; ++k)
@@ -197,6 +226,13 @@ public:
         const float  cutoffTarget = std::log2 (std::max (16.0f, p.cutoffHz));
         if (cutoffLog < 0.0f) cutoffLog = cutoffTarget;
         if (gainSm < 0.0f)    gainSm = p.gain;
+        if (! smoothPrimed)
+        {
+            btcSm = p.breathToCutoff;  envAmtSm = p.filterEnvAmount;  keySm = p.keyTrack;  brightSm = brightness;
+            pwSm = p.pulseWidth;  noiseSm = p.noiseLevel;  resSm = p.resonance;  driveSm = p.drive;
+            for (auto& f : filters) f.setCharacter (resSm, driveSm);
+            smoothPrimed = true;
+        }
         const float maxCutoff = std::min (20000.0f, 0.45f * fos);
 
         for (int i = 0; i < numSamples; ++i)
@@ -207,17 +243,30 @@ public:
             const float fltE = fltEnv.tick();
 
             const float expression = noteUsesBreath ? breath : velocity;
-            dyn  += (expression - dyn) * breathCoef;
+            dyn  += (expression - dyn) * (noteUsesBreath ? breathCoef : fastCoef);
             bend += (bendTarget - bend) * bendCoef;
             mod  += (modTarget - mod) * slowCoef;
             cutoffLog += (cutoffTarget - cutoffLog) * slowCoef;
             gainSm    += (p.gain - gainSm) * slowCoef;
+            btcSm     += (p.breathToCutoff - btcSm) * slowCoef;      // modulation amounts glide too:
+            envAmtSm  += (p.filterEnvAmount - envAmtSm) * slowCoef;  // automation and macros arrive in
+            keySm     += (p.keyTrack - keySm) * slowCoef;            // per-block steps
+            brightSm  += (brightness - brightSm) * slowCoef;
+            pwSm      += (p.pulseWidth - pwSm) * slowCoef;
+            noiseSm   += (p.noiseLevel - noiseSm) * slowCoef;
+            const float resStep = (p.resonance - resSm) * slowCoef, driveStep = (p.drive - driveSm) * slowCoef;
+            if (std::abs (resStep) > 1.0e-6f || std::abs (driveStep) > 1.0e-6f)
+            {
+                resSm += resStep;
+                driveSm += driveStep;
+                for (auto& f : filters) f.setCharacter (resSm, driveSm);
+            }
 
             pitch += (targetPitch - pitch) * glideCoef;
             lfoPhase += lfoInc;
             if (lfoPhase >= 1.0) lfoPhase -= 1.0;
             const float vibrato = std::sin ((float) (twoPi * lfoPhase)) * p.vibratoDepth * 0.01f * mod;
-            const float note = pitch + 12.0f * (float) p.octave + bend + vibrato;
+            const float note = (float) pitch + 12.0f * (float) p.octave + bend + vibrato;
             const float freq = 440.0f * std::pow (2.0f, (note - 69.0f) / 12.0f);
 
             float levelSq = 0.0f;
@@ -233,13 +282,14 @@ public:
             const float amp = ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
             const bool  voiceActive = ampEnv.isActive();
 
+            const bool fading = filterFade < 1.0f;
             float g = 0.0f;
-            if (p.filterOn && voiceActive)
+            if (voiceActive && (filterSlots[currentFilter].on || (fading && filterSlots[previousFilter].on)))
             {
-                const float octaves = p.breathToCutoff * 7.0f * dyn
-                                    + p.filterEnvAmount * 6.0f * fltE
-                                    + p.keyTrack * (note - 60.0f) / 12.0f
-                                    + brightness * 3.0f;
+                const float octaves = btcSm * 7.0f * dyn
+                                    + envAmtSm * 6.0f * fltE
+                                    + keySm * (note - 60.0f) / 12.0f
+                                    + brightSm * 3.0f;
                 const float fc = std::max (16.0f, std::min (maxCutoff, std::pow (2.0f, cutoffLog + octaves)));
                 g = std::tan (pi * fc / fos);
             }
@@ -258,10 +308,17 @@ public:
                         advance (phase[k], inc[k]);
                     }
                     x *= mixNorm;
-                    if (p.noiseLevel > 0.0f)
-                        x += whiteNoise() * p.noiseLevel * 0.5f;
-                    if (p.filterOn)
-                        x = filter.process (p.filterType, x, g);
+                    if (noiseSm > 1.0e-5f)
+                        x += whiteNoise() * noiseSm * 0.5f;
+
+                    float y = runFilter (currentFilter, x, g);
+                    if (filterFade < 1.0f)
+                    {
+                        const float old = runFilter (previousFilter, x, g);
+                        y = old + (y - old) * filterFade;
+                        filterFade = std::min (1.0f, filterFade + filterFadeStep);
+                    }
+                    x = y;
                     os[s] = x * (prevAmp + (amp - prevAmp) * (s == 0 ? 0.5f : 1.0f));
                 }
             }
@@ -276,12 +333,25 @@ public:
             right[i] = softLimit (r * gainSm);
         }
 
-        filter.flushDenormals();
+        for (auto& f : filters) f.flushDenormals();
     }
 
 private:
     static constexpr float  pi    = 3.14159265358979f;
     static constexpr double twoPi = 6.283185307179586;
+
+    struct FilterSlot
+    {
+        bool on = false;
+        FilterType type = FilterType::ladder24;
+        bool operator== (const FilterSlot& o) const   { return on == o.on && (! on || type == o.type); }
+    };
+
+    float runFilter (int slot, float x, float g)
+    {
+        const auto& s = filterSlots[slot];
+        return s.on ? filters[slot].process (s.type, x, g) : x;
+    }
 
     static float clamp01 (float v)                 { return std::max (0.0f, std::min (1.0f, v)); }
     float onePole (float ms) const                 { return 1.0f - std::exp (-1.0f / (0.001f * ms * (float) sr)); }
@@ -307,7 +377,7 @@ private:
                 return (float) (2.0 * ph - 1.0) - polyBlep (ph, inc);
             case Wave::square:
             {
-                const double pw = params.pulseWidth;
+                const double pw = pwSm;
                 double ph2 = ph + 1.0 - pw;
                 if (ph2 >= 1.0) ph2 -= 1.0;
                 return (ph < pw ? 1.0f : -1.0f) + polyBlep (ph, inc) - polyBlep (ph2, inc)
@@ -329,7 +399,10 @@ private:
     double sr = 44100.0, osRate = 88200.0;
 
     Adsr ampEnv, fltEnv;
-    VoiceFilter filter;
+    VoiceFilter filters[2];
+    FilterSlot filterSlots[2];
+    int currentFilter = 0, previousFilter = 0;
+    float filterFade = 1.0f;
     Decimator2x decimator;
     Flanger flanger;
     PingPongDelay delay;
@@ -341,11 +414,14 @@ private:
     float bendTarget = 0.0f, bend = 0.0f, modTarget = 0.0f, mod = 0.0f, brightness = 0.0f;
     bool  ctlGlide = false;
     float ctlGlideAmount = 0.0f;
-    float pitch = 60.0f, targetPitch = 60.0f;
+    double pitch = 60.0, targetPitch = 60.0;
     double phase[numOscs] = { 0.0, 0.0, 0.0 };
     double lfoPhase = 0.0;
     float levelSm[numOscs] = { 0.0f, 0.0f, 0.0f };
     float cutoffLog = -1.0f, gainSm = -1.0f, prevAmp = 0.0f;
+    bool  smoothPrimed = false;
+    float btcSm = 0.0f, envAmtSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
+    float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f;
     uint32_t rng = 0x12345678u;
 };
 

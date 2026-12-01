@@ -364,6 +364,71 @@ int main()
         check (extractCycle (rec.data(), 10, rate, shape, points).kind == CycleResult::Kind::silent, "a tiny file is refused");
     }
 
+    {   // regressions found in review
+        // a long glide at a high sample rate must land exactly on the note (float pitch used to stall)
+        {
+            Engine e;
+            e.prepare (192000.0);
+            e.params.glideMode = GlideMode::legato;
+            e.params.glideMs = 2000.0f;
+            e.setBreath (1.0f);
+            std::vector<float> l ((size_t) 192000 * 22), r (l.size());
+            e.noteOn (60, 1.0f, false);
+            e.render (l.data(), r.data(), 1000);
+            e.noteOn (72, 1.0f, true);
+            for (size_t done = 0; done < l.size(); done += 512) e.render (l.data() + done, r.data() + done, 512);
+            float lo, hi;
+            hzRange (l, l.size() - 96000, l.size(), 192000.0, lo, hi);
+            const float cents = 1200.0f * std::log2 (0.5f * (lo + hi) / 523.2511f);
+            std::printf ("      long glide at 192 kHz lands %.3f cents from the note\n", (double) cents);
+            check (std::abs (cents) < 0.5f, "a 2-second glide at 192 kHz lands on the note");
+        }
+        // a key press in velocity mode attacks at once, even with heavy breath smoothing
+        {
+            Rig t;
+            t.e.params.dynamics = Dynamics::velocity;
+            t.e.params.breathSmoothMs = 60.0f;
+            t.e.params.ampAttack = 0.5f;
+            t.e.noteOn (69, 1.0f, false);
+            t.run (0.006);
+            check (peak (t.l, t.at (0.003), t.at (0.006)) > 0.45f, "a velocity note reaches full level within a few milliseconds");
+        }
+        // switching the flanger back on does not replay old audio
+        {
+            Rig t;
+            t.e.params.osc[0].wave = Wave::saw;
+            t.e.params.flangerOn = true;
+            t.e.params.flangerFeedback = 0.95f;
+            t.e.params.flangerMix = 1.0f;
+            t.e.setBreath (1.0f);
+            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
+            t.e.noteOff();                  t.run (0.5);
+            t.e.params.flangerOn = false;   t.run (2.0);
+            t.e.params.flangerOn = true;    t.run (1.0);
+            check (peak (t.l, t.at (3.0), t.at (4.0)) < 1.0e-4f, "re-enabling the flanger after silence stays silent");
+        }
+        // changing filter type mid-note crossfades instead of clicking
+        {
+            Rig t;
+            t.e.params.osc[0].wave = Wave::sine;
+            t.e.params.filterOn = true;
+            t.e.params.filterType = FilterType::lowPass12;
+            t.e.params.cutoffHz = 400.0f;
+            t.e.params.breathToCutoff = 0.0f;
+            t.e.params.keyTrack = 0.0f;
+            t.e.setBreath (1.0f);
+            t.e.noteOn (45, 1.0f, false);
+            t.run (0.5);
+            t.e.params.filterType = FilterType::highPass12;
+            t.run (0.5);
+            float before = 0.0f, during = 0.0f;
+            for (size_t i = t.at (0.3); i < t.at (0.5); ++i) before = std::max (before, std::abs (t.l[i] - t.l[i - 1]));
+            for (size_t i = t.at (0.5); i < t.at (0.52); ++i) during = std::max (during, std::abs (t.l[i] - t.l[i - 1]));
+            std::printf ("      filter type switch: largest step %.4f vs %.4f while steady\n", (double) during, (double) before);
+            check (during < before * 1.5f, "switching filter type mid-note does not click");
+        }
+    }
+
     {   // extremes: everything maxed stays finite and inside +-1
         Rig t;
         auto& p = t.e.params;

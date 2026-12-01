@@ -94,15 +94,29 @@ public:
         sr = sampleRate;
         left.prepare ((int) (0.02 * sr));
         right.prepare ((int) (0.02 * sr));
+        smoothCoef = (float) (1.0 - std::exp (-1.0 / (0.02 * sr)));     // ~20 ms at any sample rate
         reset();
     }
-    void reset()                        { left.clear(); right.clear(); phase = 0.0; wet = 0.0f; }
+    void reset()                        { left.clear(); right.clear(); phase = 0.0; wet = 0.0f; depthSm = -1.0f; cleared = true; }
 
     void process (float in, float& outL, float& outR, bool on, float rateHz, float depth, float feedback, float mix)
     {
         // fade the effect in and out instead of switching it
-        wet += ((on ? mix : 0.0f) - wet) * 0.001f;
-        if (wet < 1.0e-4f && ! on) { outL = outR = in; return; }
+        wet += ((on ? mix : 0.0f) - wet) * smoothCoef;
+        if (wet < 1.0e-4f && ! on)
+        {
+            if (! cleared)
+            {
+                left.clear();                   // otherwise old audio would replay when it is switched back on
+                right.clear();
+                cleared = true;
+            }
+            outL = outR = in;
+            return;
+        }
+        cleared = false;
+        depthSm = depthSm < 0.0f ? depth : depthSm + (depth - depthSm) * smoothCoef;
+        depth = depthSm;
 
         phase += rateHz / sr;
         if (phase >= 1.0) phase -= 1.0;
@@ -122,7 +136,8 @@ public:
 private:
     double sr = 44100.0, phase = 0.0;
     DelayLine left, right;
-    float wet = 0.0f;
+    float wet = 0.0f, smoothCoef = 0.001f, depthSm = -1.0f;
+    bool cleared = true;
 };
 
 // Stereo in/out ping-pong echo.
@@ -136,15 +151,17 @@ public:
         sr = sampleRate;
         left.prepare ((int) (maxSeconds * sr));
         right.prepare ((int) (maxSeconds * sr));
+        wetCoef  = (float) (1.0 - std::exp (-1.0 / (0.02 * sr)));       // ~20 ms fades
+        timeCoef = (float) (1.0 - std::exp (-1.0 / (0.04 * sr)));       // ~40 ms tape-style time glides
         reset();
     }
     void reset()                        { left.clear(); right.clear(); wet = 0.0f; time = -1.0f; }
 
     void process (float& l, float& r, bool on, float timeMs, float feedback, float mix)
     {
-        wet += ((on ? mix : 0.0f) - wet) * 0.001f;
+        wet += ((on ? mix : 0.0f) - wet) * wetCoef;
         const float target = 0.001f * timeMs * (float) sr;
-        time = time < 0.0f ? target : time + (target - time) * 0.0005f;   // glide to new times (tape-style)
+        time = time < 0.0f ? target : time + (target - time) * timeCoef;  // glide to new times (tape-style)
         if (wet < 1.0e-4f && ! on) { left.push (0.0f); right.push (0.0f); return; }
 
         const float dl = left.read (time), dr = right.read (time);
@@ -158,7 +175,7 @@ public:
 private:
     double sr = 44100.0;
     DelayLine left, right;
-    float wet = 0.0f, time = -1.0f;
+    float wet = 0.0f, time = -1.0f, wetCoef = 0.001f, timeCoef = 0.0005f;
 };
 
 // Transparent below 0.7, then bends smoothly towards +-1 so nothing can clip the host.

@@ -116,6 +116,6 @@ inline float instantHz (const std::vector<float>& b, size_t around, double sr)
     return 0.5f * (lo + hi);
 }
 
-inline bool near (float value, float target, float tolerance)   { return std::abs (value - target) <= tolerance; }
+inline bool closeTo (float value, float target, float tolerance)   { return std::abs (value - target) <= tolerance; }
 
 } // namespace test

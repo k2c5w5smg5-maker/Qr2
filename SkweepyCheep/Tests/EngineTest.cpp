@@ -52,11 +52,11 @@ int main()
         check (t.e.isBreathDriven(), "a note with fresh breath data is breath-driven");
         check (silent < 1.0e-4f, "held note with zero breath is silent");
         check (soft > 0.02f && loud > soft * 2.5f, "more breath is louder");
-        check (near (pitchHz (t.l, t.at (2.5), sr), 440.0f, 0.5f), "A4 plays at 440 Hz");
+        check (closeTo (pitchHz (t.l, t.at (2.5), sr), 440.0f, 0.5f), "A4 plays at 440 Hz");
         const float fundamental = magnitudeAt (t.l, t.at (2.5), 16384, 440.0, sr);
         const float second = magnitudeAt (t.l, t.at (2.5), 16384, 880.0, sr), third = magnitudeAt (t.l, t.at (2.5), 16384, 1320.0, sr);
         std::printf ("      init: fundamental=%g h2=%g h3=%g\n", fundamental, second, third);
-        check (near (fundamental, 0.5f, 0.02f), "full breath sine sits at the master volume (-6 dB)");
+        check (closeTo (fundamental, 0.5f, 0.02f), "full breath sine sits at the master volume (-6 dB)");
         check (second < fundamental * 0.003f && third < fundamental * 0.003f, "the init sound is a clean sine");
         check (std::abs (t.l[t.at (2.7)] - t.r[t.at (2.7)]) < 1.0e-6f, "dry signal is centred");
         t.e.noteOff();  t.run (1.0);
@@ -117,7 +117,7 @@ int main()
             std::printf ("      %-15s pitch=%.2f Hz rms=%.3f peak=%.3f\n", names[w], (double) hz, (double) level, (double) peak (t.l, 0, t.l.size()));
             char msg[96];
             std::snprintf (msg, sizeof msg, "%s wave plays A4 in tune", names[w]);
-            check (near (hz, waves[w] == Wave::sample ? 441.0f : 440.0f, 1.0f), msg);
+            check (closeTo (hz, waves[w] == Wave::sample ? 441.0f : 440.0f, 1.0f), msg);
             std::snprintf (msg, sizeof msg, "%s wave has a healthy level and no clipping", names[w]);
             check (level > 0.12f && peak (t.l, 0, t.l.size()) <= 1.0f && allFinite (t.l), msg);
         }
@@ -235,7 +235,7 @@ int main()
         const float tail = rms (t.l, t.at (2.1), t.at (2.15)), gone = rms (t.l, t.at (3.2), t.at (3.5));
         std::printf ("      adsr: early %.3f top %.3f sustain %.3f tail %.3f gone %.5f\n", early, top, sustain, tail, gone);
         check (early < top * 0.35f, "attack ramps up over the attack time");
-        check (near (sustain / top, 0.25f, 0.06f), "decay settles at the sustain level");
+        check (closeTo (sustain / top, 0.25f, 0.06f), "decay settles at the sustain level");
         check (tail > sustain * 0.3f && gone < 1.0e-3f, "release fades out over the release time");
     }
 
@@ -251,14 +251,14 @@ int main()
         const float during = pitchHz (t.l, mid, sr), after = pitchHz (t.l, t.at (1.8), sr);
         std::printf ("      glide: during %.1f Hz, after %.1f Hz\n", during, after);
         check (during > 235.0f && during < 420.0f, "legato glide passes through the pitches in between");
-        check (near (after, 440.0f, 1.0f), "glide arrives on the new note");
+        check (closeTo (after, 440.0f, 1.0f), "glide arrives on the new note");
 
         Rig c;                                           // controller mode: only when the bite sensor asks
         c.e.params.glideMs = 600.0f;
         c.e.setBreath (1.0f);
         c.e.noteOn (57, 1.0f, false);   c.run (0.5);
         c.e.noteOn (69, 1.0f, true);    c.run (0.3);
-        check (near (pitchHz (c.l, c.at (0.52), sr), 440.0f, 2.0f), "no glide until the controller asks for it");
+        check (closeTo (pitchHz (c.l, c.at (0.52), sr), 440.0f, 2.0f), "no glide until the controller asks for it");
         c.e.setControllerGlide (true, 1.0f);
         c.e.noteOn (57, 1.0f, true);    c.run (0.12);
         const size_t cm = c.l.size();
@@ -273,11 +273,11 @@ int main()
         t.e.noteOn (69, 1.0f, false);
         t.e.setPitchBendSemitones (2.0f);
         t.run (1.0);
-        check (near (pitchHz (t.l, t.at (0.5), sr), 493.88f, 0.7f), "+2 semitones of bend reaches B4");
+        check (closeTo (pitchHz (t.l, t.at (0.5), sr), 493.88f, 0.7f), "+2 semitones of bend reaches B4");
         t.e.setPitchBendSemitones (0.0f);
         t.e.params.octave = -2;
         t.run (1.0);
-        check (near (pitchHz (t.l, t.at (1.5), sr), 110.0f, 0.3f), "octave -2 plays two octaves down");
+        check (closeTo (pitchHz (t.l, t.at (1.5), sr), 110.0f, 0.3f), "octave -2 plays two octaves down");
     }
 
     {   // effects
@@ -326,7 +326,7 @@ int main()
         t.run (1.0);
         check (rms (t.l, t.at (0.05), t.at (0.3)) > 0.2f, "sample start trims the silent beginning");
         check (rms (t.l, t.at (0.7), t.at (1.0)) < 1.0e-3f, "a one-shot sample stops at its end");
-        check (near (pitchHz (t.l, t.at (0.1), sr, 100.0), 480.0f, 1.0f), "sample plays at original pitch on its root note");
+        check (closeTo (pitchHz (t.l, t.at (0.1), sr, 100.0), 480.0f, 1.0f), "sample plays at original pitch on its root note");
 
         Rig n;                          // no sample loaded
         n.e.params.osc[0].wave = Wave::sample;

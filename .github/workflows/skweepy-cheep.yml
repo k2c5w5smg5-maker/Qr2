@@ -1,0 +1,102 @@
+name: Skweepy Cheep
+
+# Builds the plug-in for macOS (universal VST3 + AU + app), Windows (VST3 + app) and Linux,
+# runs the tests, and attaches ready-to-install zips to the run.
+on:
+  push:
+    paths:
+      - 'SkweepyCheep/**'
+      - '.github/workflows/skweepy-cheep.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: skweepy-cheep-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS,   os: macos-14 }
+          - { name: Windows, os: windows-2022 }
+          - { name: Linux,   os: ubuntu-22.04 }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -S SkweepyCheep -B build -DCMAKE_BUILD_TYPE=Release -DSKWEEPY_LTO=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          A="build/SkweepyCheep_artefacts/Release"
+          OUT="dist/Skweepy Cheep"
+          mkdir -p "$OUT"
+          cp -R "$A/VST3/Skweepy Cheep.vst3" "$A/AU/Skweepy Cheep.component" "$A/Standalone/Skweepy Cheep.app" "$OUT/"
+          cp SkweepyCheep/packaging/install-mac.command "$OUT/Install Skweepy Cheep.command"
+          chmod +x "$OUT/Install Skweepy Cheep.command"
+          for bundle in "$OUT"/*.vst3 "$OUT"/*.component "$OUT"/*.app; do
+            codesign --force --deep --sign - "$bundle"      # ad-hoc signature (required on Apple silicon)
+            lipo -archs "$(find "$bundle/Contents/MacOS" -type f | head -1)"
+          done
+          # zip here: the artifact upload would drop permissions and symlinks inside the bundles
+          (cd dist && ditto -c -k --keepParent "Skweepy Cheep" "../SkweepyCheep-macOS.zip")
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $a = "build/SkweepyCheep_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Skweepy Cheep" | Out-Null
+          Copy-Item -Recurse "$a/VST3/Skweepy Cheep.vst3" "dist/Skweepy Cheep/"
+          Copy-Item "$a/Standalone/Skweepy Cheep.exe" "dist/Skweepy Cheep/"
+          Compress-Archive -Path "dist/Skweepy Cheep" -DestinationPath "SkweepyCheep-Windows.zip"
+
+      - name: Package (Linux) and render checks
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          A="build/SkweepyCheep_artefacts/Release"
+          mkdir -p "dist/Skweepy Cheep" checks
+          cp -R "$A/VST3/Skweepy Cheep.vst3" "$A/Standalone/Skweepy Cheep" "dist/Skweepy Cheep/"
+          tar -C dist -czf SkweepyCheep-Linux.tar.gz "Skweepy Cheep"
+          build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor.png 2
+          build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
+          build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkweepyCheep-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            SkweepyCheep-macOS.zip
+            SkweepyCheep-Windows.zip
+            SkweepyCheep-Linux.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: SkweepyCheep-screenshots-and-audio
+          path: checks

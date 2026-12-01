@@ -725,6 +725,14 @@ void SkweepyEditor::timerCallback()
 }
 
 void SkweepyEditor::previewShowView (int view)            { showView (view); }
+
+String SkweepyEditor::previewMeasurements() const
+{
+    const auto m = impl->celestial.measure();
+    return "celestial art " + String ((double) m.artBytes / 1.0e6, 1) + " MB + recoloured frames " + String ((double) m.frameBytes / 1.0e6, 1)
+         + " MB; worst blend+tint " + String (m.worstCompositeMs, 2) + " ms; worst tick " + String (m.worstTickMs, 2)
+         + " ms; first paint waited " + String (m.firstPaintWaitMs, 1) + " ms";
+}
 void SkweepyEditor::previewRefresh()                      { timerCallback(); }
 void SkweepyEditor::previewEnterMapMode (int macro)       { impl->content.enterMapMode (macro); }
 void SkweepyEditor::previewShowMacroTargets (int macro)   { impl->content.showMacroTargets (macro); }

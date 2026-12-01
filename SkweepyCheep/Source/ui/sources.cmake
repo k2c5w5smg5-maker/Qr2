@@ -6,7 +6,14 @@ set(SKWEEPY_UI_SOURCES
     Source/ui/MacroPanel.cpp
     Source/ui/OscillatorBank.cpp
     Source/ui/WaveEditor.cpp
+    Source/ui/SampleEditor.cpp
     Source/ui/Scope.cpp
     Source/ui/PresetBar.cpp
     Source/ui/SkweepyEditor.cpp
+    Source/ui/celestial/CelestialArt.cpp
+    Source/ui/celestial/CelestialLookAndFeel.cpp
+    Source/ui/celestial/CelestialControls.cpp
+    Source/ui/celestial/SacredGeometry.cpp
+    Source/ui/celestial/Being.cpp
+    Source/ui/celestial/CelestialTopBar.cpp
     Source/ui/celestial/CelestialView.cpp)

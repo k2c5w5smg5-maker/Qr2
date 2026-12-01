@@ -4,7 +4,9 @@
 //   skweepy_ui_preview <out.png> [scale=1] [state=init] [pixelDensity=1]
 //
 // scale is the editor's own size setting (0.6 .. 2.0); pixelDensity > 1 renders as a high-DPI screen would.
-// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping, list, celestial.
+// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping, list, sampler, and the
+// celestial face: celestial, celestial-<any of the above>, celestial-waves (three waves at once),
+// celestial-off (an oscillator switched off), celestial-bench (animates for 3 s and prints timings).
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -60,6 +62,41 @@ public:
     {
         if (state == "celestial")   // the celestial face with the default sound
             return true;
+
+        if (state == "celestial-waves" || state == "celestial-bench")   // all three on, three different waves, one drawn
+        {
+            set ("osc1On", 1.0f);  set ("osc1Wave", 1.0f);  set ("osc1Level", 0.8f);
+            set ("osc2On", 1.0f);  set ("osc2Wave", 3.0f);  set ("osc2Level", 0.6f);
+            set ("osc3On", 1.0f);  set ("osc3Wave", 4.0f);  set ("osc3Level", 0.5f);  set ("osc3Semis", 7.0f);
+            set ("filterOn", 1.0f);  set ("flangerOn", 1.0f);  set ("cutoff", 2400.0f);
+
+            for (int i = 0; i < numWavePoints; ++i)
+            {
+                const float ph = (float) i / (float) numWavePoints, twoPi = juce::MathConstants<float>::twoPi;
+                waves[2][(size_t) i] = juce::jlimit (-1.0f, 1.0f, 0.7f * std::sin (twoPi * ph) + 0.35f * std::sin (twoPi * 5.0f * ph + 0.8f)
+                                                                  + (ph > 0.3f && ph < 0.42f ? 0.5f : 0.0f));
+            }
+
+            status.level = 0.45f;
+            status.breathDriven = true;
+            status.breathSource = "CC2";
+            status.midiActive = true;
+            presetName = "Three Lights";
+            return true;
+        }
+
+        if (state == "celestial-off")   // oscillator 2 switched off: a faint ghost
+        {
+            set ("osc1On", 1.0f);  set ("osc1Wave", 0.0f);
+            set ("osc2On", 0.0f);  set ("osc2Wave", 2.0f);
+            set ("osc3On", 1.0f);  set ("osc3Wave", 2.0f);  set ("osc3Level", 0.6f);
+            status.level = 0.2f;
+            presetName = "Two Voices";
+            return true;
+        }
+
+        if (state.startsWith ("celestial-") && state != "celestial-sampler")
+            return applyState (state.fromFirstOccurrenceOf ("celestial-", false, false));
 
         if (state == "init")
             return true;
@@ -353,7 +390,8 @@ int main (int argc, char** argv)
         host.setEditorScale (scale);
         skweepy::SkweepyEditor editor (processor, host);
 
-        editor.previewShowView (state == "celestial" ? skweepy::EditorHost::celestialView : skweepy::EditorHost::trailerView);
+        const bool celestial = state.startsWith ("celestial");
+        editor.previewShowView (celestial ? skweepy::EditorHost::celestialView : skweepy::EditorHost::trailerView);
 
         if (state == "mapping")
             editor.previewEnterMapMode (0);
@@ -388,7 +426,26 @@ int main (int argc, char** argv)
 
         editor.previewRefresh();
 
-        const auto image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
+        auto image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
+
+        if (state == "celestial-bench")
+        {
+            // three seconds of animation with a colourway change every half second, then the timings
+            const int waveCycle[] = { 2, 3, 4, 0, 1, 2 };
+            for (int i = 0; i < 90; ++i)
+            {
+                if (i % 15 == 0)
+                    if (auto* p = host.getParameters().getParameter ("osc1Wave"))
+                        p->setValueNotifyingHost (p->convertTo0to1 ((float) waveCycle[(i / 15) % 6]));
+
+                editor.previewRefresh();
+                image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
+                juce::Thread::sleep (10);
+            }
+        }
+
+        if (celestial)
+            std::cout << editor.previewMeasurements() << "\n";
 
         out.deleteFile();
         juce::FileOutputStream stream (out);

@@ -59,8 +59,16 @@ An Audio Unit can be added on macOS with `-DSKWEEPY_AU=ON`; for Ableton Live use
 On Linux install the JUCE dependencies first: `libasound2-dev libx11-dev libxext-dev libxrandr-dev
 libxinerama-dev libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev`.
 
-JUCE is used under its AGPLv3 / commercial dual licence; check which applies before distributing
-builds.
+## Selling it
+
+JUCE is made for commercial plug-ins. To sell Skweepy Cheep closed-source, get a JUCE commercial
+licence: there is a free tier for individuals and small companies below a yearly revenue limit,
+and paid tiers above it (current terms at juce.com). The alternative is publishing the source under
+the AGPLv3. Steinberg's VST3 SDK terms also apply to VST3 builds; check them for the SDK version
+JUCE bundles.
+
+For a smooth Mac install, sign and notarise the release with an Apple Developer ID so buyers don't
+need the quarantine step described in the Ableton guide.
 
 ## How the code is organised
 

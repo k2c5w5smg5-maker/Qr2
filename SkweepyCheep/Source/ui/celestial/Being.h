@@ -48,8 +48,9 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    // timing of the last composite, for measurements
+    // timings, for measurements and for the view's frame-rate governor
     double getWorstCompositeMs() const noexcept     { return worstCompositeMs; }
+    double takePaintMs() noexcept                   { return std::exchange (paintMs, 0.0); }   // painting since the last call
 
 private:
     struct Halo
@@ -58,22 +59,33 @@ private:
         juce::Colour colour;
     };
 
-    void updateComposite();
+    void updateComposite (bool haloMoved);
+    float pixelScale() const;                       // pixels per design unit of the frames (0 without frames)
+    bool isMerged() const;                          // halo, glow and being are one image at the frames' scale
     void makeHalo (Halo&, const geometry::Source&) const;
     void makeGlowMask();
+    void renderHaloLayer (float scale);
+    juce::Rectangle<int> beingArea() const;
 
     const int artIndex;
     const float diameter, haloRadius;
 
     ArtLoader::FramesPtr frames;
-    juce::Image composited;                         // the current blended, recoloured frame over its glow (native image)
+    juce::Image composited;                         // the blended, recoloured frame over its glow (and, merged, over the halo)
+    bool compositedMerged = false;
     juce::HeapBlock<juce::uint8> glowMask;          // the glow's shape inside the composited area
     int shownFrame = -1, shownMix = -1;
     ColourMatrix shownMatrix;
     juce::uint32 shownGlow = 0;
     bool compositeValid = false;
-    float shownHaloAngle = 0.0f, shownHaloAlpha = -1.0f;
+    float shownHaloAngle = 0.0f, shownHaloAlpha = -1.0f, shownPreviousAlpha = 0.0f;
     bool needsRepaint = true;
+
+    // the halo as it is shown, drawn once into an image at the screen's pixel size and re-drawn only when it has
+    // turned (or brightened) visibly
+    juce::Image haloLayer;
+    float haloLayerScale = 0.0f;
+    bool haloDirty = true;
 
     // animation
     double phase = 0.0;                             // 0..36 frames
@@ -94,7 +106,7 @@ private:
 
     float paintedScale = 0.0f;
     bool dragOver = false;
-    double worstCompositeMs = 0.0;
+    double worstCompositeMs = 0.0, paintMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Being)
 };

@@ -38,7 +38,10 @@ Being::~Being() = default;
 
 size_t Being::bytesInUse() const
 {
-    return composited.isNull() ? 0 : (size_t) composited.getWidth() * (size_t) composited.getHeight() * 5;   // pixels and glow mask
+    size_t bytes = composited.isNull() ? 0 : (size_t) composited.getWidth() * (size_t) composited.getHeight() * 5;   // pixels and glow mask
+    if (haloLayer.isValid())
+        bytes += (size_t) haloLayer.getWidth() * (size_t) haloLayer.getHeight() * 4;
+    return bytes;
 }
 
 void Being::makeHalo (Halo& h, const geometry::Source& source) const
@@ -62,10 +65,16 @@ void Being::makeGlowMask()
     const int w = composited.getWidth(), h = composited.getHeight();
     glowMask.malloc ((size_t) w * (size_t) h);
 
-    const float k = (float) frames->cell / diameter;                    // pixels per design unit
-    const float cx = (float) frames->cell * 0.5f - (float) frames->area.getX();
-    const float cy = (float) frames->cell * 0.5f - (float) frames->area.getY();
+    const float k = pixelScale();
     const float radius = diameter * 0.5f * k;
+    float cx = (float) frames->cell * 0.5f - (float) frames->area.getX();
+    float cy = (float) frames->cell * 0.5f - (float) frames->area.getY();
+
+    if (compositedMerged)
+    {
+        cx = (float) w * 0.5f;
+        cy = (float) h * 0.5f;
+    }
 
     for (int y = 0; y < h; ++y)
     {
@@ -78,8 +87,21 @@ void Being::makeGlowMask()
     }
 }
 
+float Being::pixelScale() const
+{
+    return frames != nullptr ? (float) frames->cell / diameter : 0.0f;
+}
+
+bool Being::isMerged() const
+{
+    // the usual case: the frames were made for the scale the view is drawn at (or are the art's own size, smaller
+    // than the screen wants, on a large or high-density window: then the one image is enlarged as it is drawn)
+    return frames != nullptr && (paintedScale <= 0.0f || pixelScale() < paintedScale + 0.01f);
+}
+
 void Being::setGeometry (const geometry::Source& source, bool crossfade)
 {
+    haloDirty = true;
     if (crossfade && ! halo.lines.isEmpty())
     {
         previousHalo = std::move (halo);
@@ -105,7 +127,8 @@ void Being::adoptFrames (ArtLoader::FramesPtr newFrames)
     composited = {};
     glowMask.free();
     compositeValid = false;
-    updateComposite();
+    haloDirty = true;
+    updateComposite (true);
     repaint();
 }
 
@@ -142,7 +165,7 @@ void Being::advance (const State& s, double dt)
     if (haloMix >= 1.0f && ! previousHalo.lines.isEmpty())
         previousHalo = {};
 
-    const float turnDegrees = (s.on ? 3.0f + 14.0f * s.breath : 0.8f) * (artIndex == 1 ? -1.0f : 1.0f);
+    const float turnDegrees = (s.on ? 2.4f + 14.0f * s.breath : 0.8f) * (artIndex == 1 ? -1.0f : 1.0f);
     haloAngle = std::fmod (haloAngle + degreesToRadians (turnDegrees) * seconds, MathConstants<float>::twoPi);
 
     const float haloTarget = s.on ? 0.42f + 0.18f * s.level + 0.55f * s.breath : 0.2f;
@@ -153,20 +176,74 @@ void Being::advance (const State& s, double dt)
     const auto glowTargetColour = waveColour (s.wave);
     glowColour = first ? glowTargetColour : glowColour.interpolatedWith (glowTargetColour, jmin (1.0f, seconds * 6.0f));
 
-    updateComposite();
-
-    // the halo is redrawn when it has turned by a visible amount (always while the oscillator plays: the frames
-    // change every tick then anyway) or its brightness moved
-    const float haloAlpha = haloBrightness * (previousHalo.lines.isEmpty() ? 1.0f : smooth01 (haloMix));
+    // the halo is redrawn when it has turned by a visible amount at its rim, or its brightness moved;
+    // otherwise only the being's own square is repainted (its frames move every tick while it plays)
+    const bool fading = ! previousHalo.lines.isEmpty();
+    const float haloAlpha = haloBrightness * (fading ? smooth01 (haloMix) : 1.0f);
     const float rimMovement = std::abs (haloAngle - shownHaloAngle) * haloRadius;
+    const bool haloMoved = rimMovement > 0.75f || std::abs (haloAlpha - shownHaloAlpha) > 0.008f || fading || haloDirty;
 
-    if (needsRepaint || rimMovement > 1.5f || std::abs (haloAlpha - shownHaloAlpha) > 0.01f || ! previousHalo.lines.isEmpty())
+    if (haloMoved)
     {
         shownHaloAngle = haloAngle;
         shownHaloAlpha = haloAlpha;
+        shownPreviousAlpha = fading ? haloBrightness * (1.0f - smooth01 (haloMix)) : 0.0f;
+        haloDirty = true;
+    }
+
+    updateComposite (haloMoved);
+
+    if (haloMoved)
+    {
         needsRepaint = false;
         repaint();
     }
+    else if (needsRepaint)
+    {
+        needsRepaint = false;
+        repaint (beingArea());
+    }
+}
+
+Rectangle<int> Being::beingArea() const
+{
+    if (frames == nullptr)
+        return getLocalBounds();
+
+    const float k = (float) frames->cell / diameter;
+    const auto being = Rectangle<float> (diameter, diameter).withCentre (getLocalBounds().toFloat().getCentre());
+    const auto& a = frames->area;
+    return Rectangle<float> (being.getX() + (float) a.getX() / k, being.getY() + (float) a.getY() / k,
+                             (float) a.getWidth() / k, (float) a.getHeight() / k).getSmallestIntegerContainer().expanded (1);
+}
+
+void Being::renderHaloLayer (float scale)
+{
+    const int w = jmax (1, (int) std::ceil ((float) getWidth() * scale)), h = jmax (1, (int) std::ceil ((float) getHeight() * scale));
+
+    if (haloLayer.isNull() || haloLayer.getWidth() != w || haloLayer.getHeight() != h)
+        haloLayer = Image (Image::ARGB, w, h, true);
+    else
+        haloLayer.clear (haloLayer.getBounds());
+
+    haloLayerScale = scale;
+    haloDirty = false;
+
+    Graphics g (haloLayer);
+    const auto turn = AffineTransform::rotation (shownHaloAngle).translated (getLocalBounds().toFloat().getCentre())
+                                                                .scaled ((float) w / (float) getWidth(), (float) h / (float) getHeight());
+
+    auto drawHalo = [&g, &turn] (const Halo& layer, float alpha)
+    {
+        if (alpha <= 0.004f || layer.lines.isEmpty())
+            return;
+
+        g.setColour (layer.colour.interpolatedWith (Colours::white, 0.3f).withAlpha (jmin (1.0f, 0.5f * alpha)));
+        g.fillPath (layer.lines, turn);
+    };
+
+    drawHalo (previousHalo, shownPreviousAlpha);
+    drawHalo (halo, shownHaloAlpha);
 }
 
 void Being::settle()
@@ -175,11 +252,15 @@ void Being::settle()
     matrix = toMatrix;
     haloMix = 1.0f;
     previousHalo = {};
-    updateComposite();
+    shownHaloAngle = haloAngle;
+    shownHaloAlpha = haloBrightness;
+    shownPreviousAlpha = 0.0f;
+    haloDirty = true;
+    updateComposite (true);
     repaint();
 }
 
-void Being::updateComposite()
+void Being::updateComposite (bool haloMoved)
 {
     if (frames == nullptr || frames->frames.empty())
         return;
@@ -192,25 +273,52 @@ void Being::updateComposite()
     const int mix = state.on ? jlimit (0, 64, roundToInt ((float) (phase - std::floor (phase)) * 64.0f)) : 0;
     const auto glow = glowColour.withAlpha (jlimit (0.0f, 1.0f, 0.55f * glowBrightness)).getPixelARGB();   // premultiplied
     const uint32 glowWord = glowBrightness > 0.01f ? glow.getNativeARGB() : 0u;
+    const bool merged = isMerged();
 
-    if (compositeValid && i0 == shownFrame && mix == shownMix && matrix == shownMatrix && glowWord == shownGlow)
+    if (compositeValid && ! (merged && haloMoved) && i0 == shownFrame && mix == shownMix && matrix == shownMatrix && glowWord == shownGlow)
         return;
 
+    // merged: the whole square (halo included) at the frames' scale; otherwise just the being's own area
+    const float k = pixelScale();
     const auto& area = frames->area;
+    const int w = merged ? jmax (1, (int) std::ceil ((float) getWidth() * k)) : area.getWidth();
+    const int h = merged ? jmax (1, (int) std::ceil ((float) getHeight() * k)) : area.getHeight();
+    const Point<int> origin = merged ? Point<int> (roundToInt (((float) w - (float) frames->cell) * 0.5f) + area.getX(),
+                                                   roundToInt (((float) h - (float) frames->cell) * 0.5f) + area.getY())
+                                     : Point<int>();
 
-    if (composited.isNull() || composited.getWidth() != area.getWidth() || composited.getHeight() != area.getHeight())
+    const bool resized = composited.isNull() || composited.getWidth() != w || composited.getHeight() != h || compositedMerged != merged;
+
+    if (resized)
     {
-        composited = Image (Image::ARGB, area.getWidth(), area.getHeight(), false);
+        composited = Image (Image::ARGB, w, h, false);
+        compositedMerged = merged;
         makeGlowMask();
     }
 
+    if (merged && (haloDirty || haloLayer.isNull() || std::abs (haloLayerScale - k) > 0.001f))
+        renderHaloLayer (k);
+
+    auto layer = [this, origin] (int i)
+    {
+        Layer l;
+        l.image = &frames->frames[(size_t) i];
+        l.offset = frames->offsets[(size_t) i] + origin;
+        l.keep = frames->keep.empty() ? nullptr : frames->keep[(size_t) i].data();
+        return l;
+    };
+
+    // when only the frames changed, only the being's own pixels need redoing
+    Rectangle<int> region;
+    if (merged && ! haloMoved && ! resized && compositeValid)
+        region = Rectangle<int> (origin.x, origin.y, area.getWidth(), area.getHeight()).expanded (1);
+
     const auto start = Time::getMillisecondCounterHiRes();
-    composite (composited, frames->frames[(size_t) i0], frames->offsets[(size_t) i0],
-               &frames->frames[(size_t) i1], frames->offsets[(size_t) i1], (float) mix / 64.0f, matrix,
-               glowMask.get(), glowWord);
-    needsRepaint = true;
+    composite (composited, layer (i0), layer (i1), (float) mix / 64.0f, matrix, glowMask.get(), glowWord,
+               merged ? &haloLayer : nullptr, region);
     worstCompositeMs = jmax (worstCompositeMs, Time::getMillisecondCounterHiRes() - start);
 
+    needsRepaint = true;
     shownFrame = i0;
     shownMix = mix;
     shownMatrix = matrix;
@@ -225,36 +333,44 @@ bool Being::hitTest (int x, int y)
 
 void Being::paint (Graphics& g)
 {
+    const auto paintStart = Time::getMillisecondCounterHiRes();
     paintedScale = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto centre = getLocalBounds().toFloat().getCentre();
 
-    // the sacred geometry, turning (the glow is part of the composited image)
-    const auto turn = AffineTransform::rotation (haloAngle).translated (centre);
+    g.setImageResamplingQuality (Graphics::highResamplingQuality);
+    g.setOpacity (1.0f);                                        // images take the current colour's alpha
 
-    auto drawHalo = [&g, &turn] (const Halo& h, float alpha)
+    if (compositedMerged && composited.isValid())
     {
-        if (alpha <= 0.004f || h.lines.isEmpty())
-            return;
-
-        g.setColour (h.colour.interpolatedWith (Colours::white, 0.3f).withAlpha (jmin (1.0f, 0.5f * alpha)));
-        g.fillPath (h.lines, turn);
-    };
-
-    drawHalo (previousHalo, haloBrightness * (1.0f - smooth01 (haloMix)));
-    drawHalo (halo, haloBrightness * (previousHalo.lines.isEmpty() ? 1.0f : smooth01 (haloMix)));
-
-    // the being itself
-    if (frames != nullptr && composited.isValid())
-    {
-        const float k = (float) frames->cell / diameter;          // pixels per design unit
-        const auto being = Rectangle<float> (diameter, diameter).withCentre (centre);
-        const auto& a = frames->area;
-        const Rectangle<float> dest (being.getX() + (float) a.getX() / k, being.getY() + (float) a.getY() / k,
-                                     (float) a.getWidth() / k, (float) a.getHeight() / k);
-        g.setImageResamplingQuality (Graphics::highResamplingQuality);
-        g.setOpacity (1.0f);                                    // images take the current colour's alpha
-        g.drawImage (composited, dest);
+        // halo, glow and being in one image, made for this scale: a straight copy (enlarged when the art is smaller)
+        g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.drawImage (composited, getLocalBounds().toFloat());
     }
+    else
+    {
+        // drawn at another scale for a moment (while the frames are remade after a resize): halo, then the being
+        const float scale = jlimit (0.25f, 8.0f, paintedScale);
+
+        if (haloDirty || haloLayer.isNull() || std::abs (scale - haloLayerScale) > 0.001f)
+            renderHaloLayer (scale);
+
+        g.drawImage (haloLayer, getLocalBounds().toFloat());
+
+        if (frames != nullptr && composited.isValid())
+        {
+            const float k = pixelScale();
+            const auto being = Rectangle<float> (diameter, diameter).withCentre (centre);
+            const auto& a = frames->area;
+            g.drawImage (composited, Rectangle<float> (being.getX() + (float) a.getX() / k, being.getY() + (float) a.getY() / k,
+                                                       (float) a.getWidth() / k, (float) a.getHeight() / k));
+        }
+
+        // switch to the merged image on the next tick if the scale now matches
+        if (frames != nullptr && compositedMerged != isMerged())
+            compositeValid = false;
+    }
+
+    paintMs += Time::getMillisecondCounterHiRes() - paintStart;
 
     if (dragOver)
     {

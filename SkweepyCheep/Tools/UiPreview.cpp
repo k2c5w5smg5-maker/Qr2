@@ -365,7 +365,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cerr << "usage: skweepy_ui_preview <out.png> [scale=1] [state=init|bassist|sample|custom|mapping|list|celestial] [pixelDensity=1]\n";
+        std::cerr << "usage: skweepy_ui_preview <out.png> [scale=1] [state=init|bassist|sample|custom|mapping|list|sampler|celestial|celestial-<state>|celestial-waves|celestial-off|celestial-bench] [pixelDensity=1]\n";
         return 2;
     }
 
@@ -454,8 +454,26 @@ int main (int argc, char** argv)
                 juce::Thread::sleep (20);
             }
 
-            std::cout << "repainting the three beings: average " << juce::String (paintMs / 90.0, 2) << " ms per tick, worst "
-                      << juce::String (worstPaintMs, 2) << " ms\n";
+            std::cout << "worst case (breathing hard: frames and halos change every tick, the three beings' squares repaint): average "
+                      << juce::String (paintMs / 90.0, 2) << " ms per tick, worst " << juce::String (worstPaintMs, 2) << " ms\n";
+
+            // at rest the halos turn slowly, so most ticks repaint only the beings' own squares (frames blending)
+            const juce::Rectangle<int> beingOnly[] = { { 419, 45, 402, 402 }, { 14, 82, 352, 352 }, { 878, 86, 344, 344 } };
+            double restMs = 0.0;
+
+            for (int i = 0; i < 60; ++i)
+            {
+                editor.previewRefresh();
+                const auto start = juce::Time::getMillisecondCounterHiRes();
+
+                for (const auto& area : beingOnly)
+                    image = editor.createComponentSnapshot ((area.toFloat() * scale).getSmallestIntegerContainer(), true, density);
+
+                restMs += juce::Time::getMillisecondCounterHiRes() - start;
+                juce::Thread::sleep (20);
+            }
+
+            std::cout << "typical tick (only the beings' own squares): average " << juce::String (restMs / 60.0, 2) << " ms\n";
             image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
         }
 

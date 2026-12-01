@@ -213,6 +213,8 @@ struct CelestialView::Parts
     int scaleSettleTicks = 0;
 
     double worstTickMs = 0.0, firstPaintWaitMs = 0.0;
+    double paintCost = 0.0, beingSeconds = 0.0;         // the frame-rate governor (see tick)
+    int beingTick = 0;
 
     // asks for the background and the beings' frames at this many pixels per design unit
     void requestArt (float scale);
@@ -762,6 +764,17 @@ void CelestialView::tick()
         p.scaleSettleTicks = 0;
     }
 
+    // a governor for slow renderers: if painting the beings takes more than about a quarter of a tick, they are
+    // advanced every second (or third) tick instead, so the editor never eats the machine
+    double beingPaintMs = 0.0;
+    for (auto& o : p.oscs)
+        beingPaintMs += o.being->takePaintMs();
+
+    p.paintCost += (beingPaintMs - p.paintCost) * 0.1;
+    const int stride = p.paintCost > 16.0 ? 3 : (p.paintCost > 8.0 ? 2 : 1);
+    p.beingSeconds += dt;
+    const bool advanceBeings = ++p.beingTick >= stride;
+
     const auto status = host.getStatus();
     p.topBar.setStatus (status);
     p.breath = smoothToward (p.breath, jlimit (0.0f, 1.0f, status.level), 10.0f, 3.0f, seconds);
@@ -814,7 +827,9 @@ void CelestialView::tick()
         state.level = o.levelParam != nullptr ? o.levelParam->load() : 1.0f;
         state.breath = p.breath;
         state.activity = i == 0 && w == wave::sample ? p.activity : 0.0f;
-        o.being->advance (state, dt);
+
+        if (advanceBeings)
+            o.being->advance (state, p.beingSeconds);
 
         if (const int onNow = on ? 1 : 0; onNow != o.shownOn)
         {
@@ -829,6 +844,12 @@ void CelestialView::tick()
 
         if (o.waveEditor != nullptr)
             o.waveEditor->refresh();
+    }
+
+    if (advanceBeings)
+    {
+        p.beingTick = 0;
+        p.beingSeconds = 0.0;
     }
 
     p.sampleEditor.refresh (status);

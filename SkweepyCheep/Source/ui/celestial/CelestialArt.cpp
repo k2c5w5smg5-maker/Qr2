@@ -132,6 +132,7 @@ ColourMatrix ColourMatrix::ghost()
     const float alpha = 0.36f, gain = 1.35f;
     c.m = tintRows (saturation (0.05f), 0.92f * gain * alpha, 0.96f * gain * alpha, 1.06f * gain * alpha);
     c.alpha = alpha;
+    c.keep = 0.0f;                                          // a ghost is all one moonlit colour
     return c;
 }
 
@@ -141,6 +142,7 @@ ColourMatrix ColourMatrix::blendedWith (const ColourMatrix& other, float t) cons
     for (size_t i = 0; i < m.size(); ++i)
         c.m[i] = m[i] + (other.m[i] - m[i]) * t;
     c.alpha = alpha + (other.alpha - alpha) * t;
+    c.keep = keep + (other.keep - keep) * t;
     return c;
 }
 
@@ -155,7 +157,9 @@ ColourMatrix ColourMatrix::scaled (float brightness, float alphaScale) const
 
 bool ColourMatrix::isIdentity() const noexcept
 {
-    return *this == ColourMatrix();
+    ColourMatrix id;
+    id.keep = keep;                                         // keeping colours changes nothing when nothing is recoloured
+    return *this == id;
 }
 
 bool ColourMatrix::operator== (const ColourMatrix& o) const noexcept
@@ -164,7 +168,7 @@ bool ColourMatrix::operator== (const ColourMatrix& o) const noexcept
         if (std::abs (m[i] - o.m[i]) > 1.0e-4f)
             return false;
 
-    return std::abs (alpha - o.alpha) <= 1.0e-4f;
+    return std::abs (alpha - o.alpha) <= 1.0e-4f && std::abs (keep - o.keep) <= 1.0e-4f;
 }
 
 //==============================================================================
@@ -355,33 +359,39 @@ Rectangle<int> opaqueBounds (const Image& image, Rectangle<int> area)
     return x1 < x0 ? Rectangle<int>() : Rectangle<int>::leftTopRightBottom (x0, y0, x1 + 1, y1 + 1);
 }
 
-void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b, Point<int> bOffset, float t, const ColourMatrix& cm,
-                const uint8* glowMask, uint32 glowColour)
+void composite (Image& dest, Layer la, Layer lb, float t, const ColourMatrix& cm, const uint8* glowMask, uint32 glowColour,
+                const Image* under, Rectangle<int> region)
 {
-    if (dest.isNull() || a.isNull())
+    if (dest.isNull() || la.image == nullptr || la.image->isNull())
         return;
 
+    const auto& a = *la.image;
     jassert (dest.getFormat() == Image::ARGB && a.getFormat() == Image::ARGB);
 
     Image::BitmapData d (dest, Image::BitmapData::writeOnly);
     const Image::BitmapData da (a, Image::BitmapData::readOnly);
-    const bool useB = b != nullptr && b->isValid() && t > 0.004f;
-    const Image::BitmapData db (useB ? *b : a, Image::BitmapData::readOnly);
+    const bool useB = lb.image != nullptr && lb.image->isValid() && t > 0.004f;
+    const Image::BitmapData db (useB ? *lb.image : a, Image::BitmapData::readOnly);
+    const bool useUnder = under != nullptr && under->getFormat() == Image::ARGB
+                           && under->getWidth() == dest.getWidth() && under->getHeight() == dest.getHeight();
+    const Image::BitmapData du (useUnder ? *under : a, Image::BitmapData::readOnly);
+    region = region.isEmpty() ? dest.getBounds() : region.getIntersection (dest.getBounds());
 
     const uint32 tb = useB ? (uint32) jlimit (0, 256, roundToInt (t * 256.0f)) : 0u, ta = 256u - tb;
     const bool identity = cm.isIdentity();
+    const bool useGlow = glowMask != nullptr && (glowColour >> 24) != 0;
+    const uint32 keepScale = (uint32) jlimit (0, 256, roundToInt (cm.keep * 256.0f));
+    const bool useKeep = ! identity && keepScale > 0 && (la.keep != nullptr || (useB && lb.keep != nullptr));
     int m[9];
     for (int i = 0; i < 9; ++i)
         m[i] = roundToInt (cm.m[(size_t) i] * 4096.0f);
     const int k = jlimit (0, 4096, roundToInt (cm.alpha * 4096.0f));
 
-    const bool useGlow = glowMask != nullptr && (glowColour >> 24) != 0;
-
     // premultiplied ARGB pixels are 32-bit words 0xAARRGGBB; two channels are blended at a time
-    auto mix = [ta, tb] (uint32 p, uint32 q) noexcept -> uint32
+    auto blend = [] (uint32 p, uint32 q, uint32 wp, uint32 wq) noexcept -> uint32
     {
-        const uint32 rb = (((p & 0x00ff00ffu) * ta + (q & 0x00ff00ffu) * tb) >> 8) & 0x00ff00ffu;
-        const uint32 ag = (((p >> 8) & 0x00ff00ffu) * ta + ((q >> 8) & 0x00ff00ffu) * tb) & 0xff00ff00u;
+        const uint32 rb = (((p & 0x00ff00ffu) * wp + (q & 0x00ff00ffu) * wq) >> 8) & 0x00ff00ffu;
+        const uint32 ag = (((p >> 8) & 0x00ff00ffu) * wp + ((q >> 8) & 0x00ff00ffu) * wq) & 0xff00ff00u;
         return rb | ag;
     };
 
@@ -395,22 +405,37 @@ void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b,
         return ((uint32) alpha << 24) | ((uint32) nr << 16) | ((uint32) ng << 8) | (uint32) nb;
     };
 
-    for (int y = 0; y < d.height; ++y)
+    for (int y = region.getY(); y < region.getBottom(); ++y)
     {
         auto* out = reinterpret_cast<uint32*> (d.getLinePointer (y));
-        const int ya = y - aOffset.y, yb = y - bOffset.y;
-        const auto* rowA = isPositiveAndBelow (ya, da.height) ? reinterpret_cast<const uint32*> (da.getLinePointer (ya)) : nullptr;
-        const auto* rowB = useB && isPositiveAndBelow (yb, db.height) ? reinterpret_cast<const uint32*> (db.getLinePointer (yb)) : nullptr;
-        const int xa0 = aOffset.x, xa1 = aOffset.x + da.width, xb0 = bOffset.x, xb1 = bOffset.x + db.width;
-
+        const auto* below = useUnder ? reinterpret_cast<const uint32*> (du.getLinePointer (y)) : nullptr;
+        const int ya = y - la.offset.y, yb = y - lb.offset.y;
+        const bool inA = isPositiveAndBelow (ya, da.height), inB = useB && isPositiveAndBelow (yb, db.height);
+        const auto* rowA = inA ? reinterpret_cast<const uint32*> (da.getLinePointer (ya)) : nullptr;
+        const auto* rowB = inB ? reinterpret_cast<const uint32*> (db.getLinePointer (yb)) : nullptr;
+        const uint8* keepA = inA && la.keep != nullptr ? la.keep + (size_t) ya * (size_t) da.width : nullptr;
+        const uint8* keepB = inB && lb.keep != nullptr ? lb.keep + (size_t) yb * (size_t) db.width : nullptr;
+        const int xa0 = la.offset.x, xa1 = la.offset.x + da.width, xb0 = lb.offset.x, xb1 = lb.offset.x + db.width;
         const uint8* mask = useGlow ? glowMask + (size_t) y * (size_t) d.width : nullptr;
 
-        for (int x = 0; x < d.width; ++x)
+        for (int x = region.getX(); x < region.getRight(); ++x)
         {
-            const uint32 pa = (rowA != nullptr && x >= xa0 && x < xa1) ? rowA[x - xa0] : 0u;
-            const uint32 pb = (rowB != nullptr && x >= xb0 && x < xb1) ? rowB[x - xb0] : 0u;
-            const uint32 p0 = tb == 0 ? pa : mix (pa, pb);
+            const bool hasA = rowA != nullptr && x >= xa0 && x < xa1, hasB = rowB != nullptr && x >= xb0 && x < xb1;
+            const uint32 pa = hasA ? rowA[x - xa0] : 0u;
+            const uint32 pb = hasB ? rowB[x - xb0] : 0u;
+            const uint32 p0 = tb == 0 ? pa : blend (pa, pb, ta, tb);
             uint32 p = identity ? p0 : (p0 == 0 ? 0u : recolour (p0));
+
+            if (useKeep && p0 != 0)
+            {
+                // marked pixels (the ophan's irises) keep their own colour
+                const uint32 ka = keepA != nullptr && hasA ? keepA[x - xa0] : 0u;
+                const uint32 kb = keepB != nullptr && hasB ? keepB[x - xb0] : 0u;
+                const uint32 kw = (((ka * ta + kb * tb) >> 8) * keepScale) >> 8;      // 0..255
+
+                if (kw != 0)
+                    p = blend (p, p0, 256u - kw, kw);
+            }
 
             if (mask != nullptr && mask[x] != 0)
             {
@@ -418,14 +443,60 @@ void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b,
                 const uint32 m8 = mask[x], cover = 256u - (p >> 24) - ((p >> 31) & 1u);
                 const uint32 grb = (((glowColour & 0x00ff00ffu) * m8) >> 8) & 0x00ff00ffu;
                 const uint32 gag = ((((glowColour >> 8) & 0x00ff00ffu) * m8) >> 8) & 0x00ff00ffu;
-                const uint32 urb = ((grb * cover) >> 8) & 0x00ff00ffu;
-                const uint32 uag = ((gag * cover)) & 0xff00ff00u;
-                p += urb | uag;
+                p += (((grb * cover) >> 8) & 0x00ff00ffu) | ((gag * cover) & 0xff00ff00u);
+            }
+
+            if (below != nullptr && below[x] != 0)
+            {
+                // the halo, under the being and its glow
+                const uint32 h = below[x], cover = 256u - (p >> 24) - ((p >> 31) & 1u);
+                p += (((h & 0x00ff00ffu) * cover >> 8) & 0x00ff00ffu) | ((((h >> 8) & 0x00ff00ffu) * cover) & 0xff00ff00u);
             }
 
             out[x] = p;
         }
     }
+}
+
+std::vector<uint8> colourKeepMask (const Image& frame)
+{
+    const Image::BitmapData data (frame, Image::BitmapData::readOnly);
+    std::vector<uint8> mask ((size_t) data.width * (size_t) data.height, 0);
+
+    auto smoothStep = [] (float e0, float e1, float x)
+    {
+        const float t = jlimit (0.0f, 1.0f, (x - e0) / (e1 - e0));
+        return t * t * (3.0f - 2.0f * t);
+    };
+
+    constexpr float goldHue = 33.0f;                       // the rendered gold, measured on the art
+
+    for (int y = 0; y < data.height; ++y)
+    {
+        for (int x = 0; x < data.width; ++x)
+        {
+            const auto& p = *reinterpret_cast<const PixelARGB*> (data.getPixelPointer (x, y));
+            const float a = (float) p.getAlpha();
+
+            if (a < 8.0f)
+                continue;
+
+            const float r = (float) p.getRed() / a, g = (float) p.getGreen() / a, b = (float) p.getBlue() / a;
+            const float mx = jmax (r, g, b), mn = jmin (r, g, b), range = mx - mn;
+
+            if (mx < 0.08f || range <= 1.0e-4f)
+                continue;
+
+            const bool redIsMax = r >= g && r >= b, greenIsMax = ! redIsMax && g >= b;
+            float hue = redIsMax ? std::fmod ((g - b) / range + 6.0f, 6.0f) : (greenIsMax ? (b - r) / range + 2.0f : (r - g) / range + 4.0f);
+            hue *= 60.0f;
+            const float distance = std::abs (std::fmod (hue - goldHue + 540.0f, 360.0f) - 180.0f);
+            const float w = smoothStep (0.28f, 0.5f, range / mx) * smoothStep (14.0f, 28.0f, distance);
+            mask[(size_t) (y * data.width + x)] = (uint8) roundToInt (w * 255.0f);
+        }
+    }
+
+    return mask;
 }
 
 //==============================================================================
@@ -434,6 +505,8 @@ size_t ArtLoader::BeingFrames::bytes() const
     size_t total = 0;
     for (const auto& f : frames)
         total += (size_t) f.getWidth() * (size_t) f.getHeight() * 4;
+    for (const auto& k : keep)
+        total += k.size();
     return total;
 }
 
@@ -616,6 +689,9 @@ void ArtLoader::requestBeing (int being, int cellPixels)
 
                 result->frames.push_back (resample (sheet, sourceArea, cellArea, out.getWidth(), out.getHeight(), SoftwareImageType()));
                 placed.push_back (out);
+
+                if (being == ophan)                         // its eyes are many colours: they keep them in every colourway
+                    result->keep.push_back (colourKeepMask (result->frames.back()));
             }
 
             auto area = placed.front();

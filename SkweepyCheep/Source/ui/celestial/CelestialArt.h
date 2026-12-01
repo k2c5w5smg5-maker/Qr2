@@ -34,6 +34,7 @@ struct ColourMatrix
 {
     std::array<float, 9> m { 1.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 1.0f };
     float alpha = 1.0f;
+    float keep = 1.0f;                                      // how far marked pixels keep their own colour (0 for the ghost)
 
     static ColourMatrix forWave (int wave);                 // Sine: the identity
     static ColourMatrix ghost();                            // a switched-off oscillator: moonlit, faint
@@ -58,9 +59,22 @@ juce::Rectangle<int> opaqueBounds (const juce::Image&, juce::Rectangle<int> area
 
 // dest = matrix * mix (a, b, t), with a and b placed at their offsets inside dest (outside them = transparent),
 // laid over a glow: `glowColour` (premultiplied ARGB) shaped by `glowMask` (one byte per dest pixel), if given.
-void composite (juce::Image& dest, const juce::Image& a, juce::Point<int> aOffset,
-                const juce::Image* b, juce::Point<int> bOffset, float t, const ColourMatrix&,
-                const juce::uint8* glowMask = nullptr, juce::uint32 glowColour = 0);
+// keepA / keepB (one byte per pixel of a / b, or null) mark pixels that keep their own colour instead of the
+// colourway, as far as the matrix's `keep` allows.
+struct Layer
+{
+    const juce::Image* image = nullptr;
+    juce::Point<int> offset;
+    const juce::uint8* keep = nullptr;
+};
+// `under` (premultiplied ARGB, the size of dest, or null) is laid under everything (the halo); only `region` of
+// dest is written (empty: all of it).
+void composite (juce::Image& dest, Layer a, Layer b, float t, const ColourMatrix&,
+                const juce::uint8* glowMask = nullptr, juce::uint32 glowColour = 0,
+                const juce::Image* under = nullptr, juce::Rectangle<int> region = {});
+
+// 255 where a pixel is a strong colour well away from the gold of the metal (the ophan's coloured irises)
+std::vector<juce::uint8> colourKeepMask (const juce::Image& frame);
 
 //==============================================================================
 // Decodes the artwork and builds the per-size images on background threads, so opening the editor and
@@ -81,6 +95,7 @@ public:
         juce::Rectangle<int> area;                          // union of the frames' visible pixels, inside the cell
         std::vector<juce::Image> frames;                    // software images
         std::vector<juce::Point<int>> offsets;              // of each frame inside `area`
+        std::vector<std::vector<juce::uint8>> keep;         // per frame (or empty): 255 where a pixel keeps its own colour
         size_t bytes() const;
     };
     using FramesPtr = std::shared_ptr<const BeingFrames>;

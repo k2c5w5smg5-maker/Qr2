@@ -5,6 +5,7 @@
 #include "OscillatorBank.h"
 #include "PresetBar.h"
 #include "Scope.h"
+#include "ScreenKeyboard.h"
 #include "TrailerScene.h"
 #include "WaveEditor.h"
 #include "celestial/CelestialView.h"
@@ -66,34 +67,16 @@ namespace
 
     //==============================================================================
     // The on-screen keyboard: ivory and bakelite, amber when pressed.
-    class TrailerKeyboard : public MidiKeyboardComponent
+    class TrailerKeyboard : public ScreenKeyboard
     {
     public:
         explicit TrailerKeyboard (MidiKeyboardState& keyboardState)
-            : MidiKeyboardComponent (keyboardState, horizontalKeyboard)
+            : ScreenKeyboard (keyboardState)
         {
-            setOctaveForMiddleC (4);            // MIDI 60 = C4
-            setKeyPressBaseOctave (5);          // the computer key "A" plays middle C
-            setScrollButtonWidth (1);           // JUCE's own buttons sit on top of the end keys; the editor has its own beside them
-                                                // (1, not 0: JUCE asserts on 0)
-            setLowestVisibleKey (36);
-            setVelocity (0.8f, true);
-            setBlackNoteLengthProportion (0.62f);
             setColour (whiteNoteColourId, Colour (0xfff4efe4));
             setColour (keySeparatorLineColourId, Colour (0xff5e5a52));
             setColour (shadowColourId, Colours::black.withAlpha (0.45f));
             setColour (textLabelColourId, Colour (0xff4a4f55));
-
-            // only the keyboard itself takes the focus, so typing always plays notes
-            for (auto* child : getChildren())
-                child->setWantsKeyboardFocus (false);
-        }
-
-        // Closing the window while a key is held (finger, mouse or computer key) must not leave
-        // the note sounding: JUCE only releases keys when the keyboard loses focus normally.
-        ~TrailerKeyboard() override
-        {
-            MidiKeyboardComponent::focusLost (focusChangedDirectly);
         }
 
         void drawWhiteNote (int note, Graphics& g, Rectangle<float> area, bool isDown, bool, Colour lineColour, Colour textColour) override
@@ -141,13 +124,6 @@ namespace
                 g.setGradientFill (ColourGradient (Colour (0xff25282d), 0.0f, top.getY(), Colour (0xff4a5058), 0.0f, top.getBottom(), false));
 
             g.fillRoundedRectangle (top.withTop (top.getY() - 4.0f), 2.0f);
-        }
-
-        void drawUpDownButton (Graphics&, int, int, bool, bool, bool) override {}
-
-        void shiftOctave (int direction)
-        {
-            setLowestVisibleKey (jlimit (0, 120, getLowestVisibleKey() + 12 * direction));
         }
     };
 

@@ -2,12 +2,6 @@
 
 using namespace juce;
 
-#include <map>
-namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
-struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
-struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
-
-
 namespace skweepy::ui::celestial
 {
 
@@ -151,7 +145,6 @@ void OrbSwitch::drawOrb (Graphics& g, const ArtLoader& art, SpriteCache& sprite,
 
 void OrbSwitch::paintButton (Graphics& g, bool highlighted, bool down)
 {
-    dbgprof::Scope sc ("orb");
     const auto r = getLocalBounds().toFloat();
     const float side = jmin (r.getWidth(), r.getHeight());
     const auto label = getButtonText();
@@ -363,7 +356,6 @@ public:
 
     void paintButton (Graphics& g, bool highlighted, bool down) override
     {
-        dbgprof::Scope sc ("gem");
         const auto r = getLocalBounds().toFloat();
         const float side = jmin (r.getWidth(), r.getHeight()) - 4.0f;
         const auto gem = Rectangle<float> (side, side).withCentre (r.getCentre()).translated (0.0f, down ? 0.6f : 0.0f);

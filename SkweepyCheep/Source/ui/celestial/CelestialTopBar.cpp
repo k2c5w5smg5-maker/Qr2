@@ -3,12 +3,6 @@
 
 using namespace juce;
 
-#include <map>
-namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
-struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
-struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
-
-
 namespace skweepy::ui::celestial
 {
 
@@ -34,7 +28,6 @@ public:
 
     void paintButton (Graphics& g, bool highlighted, bool down) override
     {
-        dbgprof::Scope sc ("topbar name");
         auto r = getLocalBounds().toFloat().reduced (1.0f, 4.0f);
 
         g.setColour (Colours::black.withAlpha (down ? 0.5f : 0.32f));
@@ -273,7 +266,6 @@ void CelestialTopBar::resized()
 
 void CelestialTopBar::paint (Graphics& g)
 {
-    dbgprof::Scope sc ("topbar paint");
     for (const auto& capsule : { leftCapsule, rightCapsule })
         if (! capsule.isEmpty() && g.clipRegionIntersects (capsule))
             drawGlass (g, capsule.toFloat(), (float) capsule.getHeight() * 0.5f, 0.92f);

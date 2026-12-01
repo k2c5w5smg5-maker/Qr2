@@ -10,12 +10,6 @@
 
 using namespace juce;
 
-#include <map>
-namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
-struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
-struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
-
-
 namespace skweepy::ui
 {
 
@@ -694,7 +688,6 @@ void CelestialView::paint (Graphics& g)
                 o.being->adoptFrames (p.art.frames (o.being->getArtIndex()));
     }
 
-    dbgprof::Scope sc ("view paint");
     const auto& sky = p.art.sky();
 
     if (sky.image.isValid())

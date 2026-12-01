@@ -56,7 +56,8 @@ private:
 
 class SkweepyProcessor final : public juce::AudioProcessor,
                                public EditorHost,
-                               private juce::AudioProcessorValueTreeState::Listener
+                               private juce::AudioProcessorValueTreeState::Listener,
+                               private juce::AsyncUpdater
 {
 public:
     SkweepyProcessor();
@@ -67,6 +68,8 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void reset() override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                        { return true; }
@@ -76,7 +79,7 @@ public:
     bool producesMidi() const override                     { return false; }
     bool isMidiEffect() const override                     { return false; }
     bool supportsMPE() const override                      { return true; }
-    double getTailLengthSeconds() const override           { return 6.0; }
+    double getTailLengthSeconds() const override           { return 12.0; }   // longest release + delay echoes
 
     int getNumPrograms() override                          { return 1; }
     int getCurrentProgram() override                       { return 0; }
@@ -139,6 +142,8 @@ private:
     void setMappingsInternal (const std::vector<MacroMapping>&);
     void rebuildMacroMatrix();
     void contentChanged();
+    void handleAsyncUpdate() override;                 // tells the host the project has unsaved changes
+    void consumeMidi (juce::MidiBuffer&, int numSamples); // play MIDI without rendering (empty blocks, bypass)
 
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;
@@ -175,6 +180,7 @@ private:
     std::atomic<int> scopeWrite { 0 };
 
     std::atomic<float> editorScale { 1.0f };
+    std::atomic<bool> resetRequested { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkweepyProcessor)
 };

@@ -7,7 +7,7 @@ namespace skweepy
 
 const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom" }; return n; }
 const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch" }; return n; }
-const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch" }; return n; }
+const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch", "CC20 (UNO)" }; return n; }
 const StringArray& dynamicsNames()     { static const StringArray n { "Auto", "Breath", "Velocity" }; return n; }
 const StringArray& mpeModeNames()      { static const StringArray n { "Auto", "Off", "On" }; return n; }
 const StringArray& glideModeNames()    { static const StringArray n { "Controller", "Legato", "Always" }; return n; }

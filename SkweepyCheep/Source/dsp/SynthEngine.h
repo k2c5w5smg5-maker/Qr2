@@ -104,6 +104,7 @@ public:
         dyn = 0.0f;
         breath = 0.0f;
         samplesSinceBreath = 1.0e12;
+        provisionalSamples = 0;
         bendTarget = bend = modTarget = mod = brightness = 0.0f;
         pitch = targetPitch = 60.0;
         for (auto& p : phase) p = 0.0;
@@ -133,8 +134,15 @@ public:
             ampEnv.noteOn();
             fltEnv.noteOn();
 
+            const bool recentBreath = samplesSinceBreath < 0.3 * sr;
             noteUsesBreath = params.dynamics == Dynamics::breath
-                          || (params.dynamics == Dynamics::automatic && samplesSinceBreath < 0.3 * sr);
+                          || (params.dynamics == Dynamics::automatic && (recentBreath || breathExpected));
+
+            // A breath controller is known but has been quiet: with a fixed velocity the NuRAD sends the
+            // note-on before its breath, so wait a moment for it instead of blasting the velocity level.
+            // If none comes, this is a keyboard note after all and plays by velocity.
+            provisionalSamples = (params.dynamics == Dynamics::automatic && ! recentBreath && breathExpected)
+                                    ? (int) (0.012 * sr) : 0;
             gate = true;
 
             if (wasSilent)
@@ -159,11 +167,13 @@ public:
     {
         breath = clamp01 (v);
         samplesSinceBreath = 0.0;
+        provisionalSamples = 0;
         if (gate && params.dynamics == Dynamics::automatic)
             noteUsesBreath = true;          // a wind controller is clearly driving this note
     }
 
     void setPitchBendSemitones (float semis)       { bendTarget = semis; }
+    void setBreathExpected (bool expected)         { breathExpected = expected; }   // a breath source has been identified
     void setMod (float v)                          { modTarget = clamp01 (v); }      // vibrato depth
     void setBrightness (float v)                   { brightness = clamp01 (v); }     // opens the filter further
     // Glide requested by the controller (bite sensor: CC65 on + CC5 amount).
@@ -239,6 +249,8 @@ public:
         {
             // ---- control signals, once per output sample ----------------------
             samplesSinceBreath += 1.0;
+            if (provisionalSamples > 0 && --provisionalSamples == 0)
+                noteUsesBreath = false;             // no breath arrived after the note-on: a key press
             const float ampE = ampEnv.tick();
             const float fltE = fltEnv.tick();
 
@@ -408,7 +420,8 @@ private:
     PingPongDelay delay;
     const Wavetable* wavetables[numOscs] = { nullptr, nullptr, nullptr };
 
-    bool  gate = false, hasPlayed = false, noteUsesBreath = false, primed = false;
+    bool  gate = false, hasPlayed = false, noteUsesBreath = false, primed = false, breathExpected = false;
+    int   provisionalSamples = 0;
     float velocity = 1.0f, breath = 0.0f, dyn = 0.0f;
     double samplesSinceBreath = 1.0e12;
     float bendTarget = 0.0f, bend = 0.0f, modTarget = 0.0f, mod = 0.0f, brightness = 0.0f;

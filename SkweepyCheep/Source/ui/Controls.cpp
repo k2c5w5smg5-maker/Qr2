@@ -668,7 +668,8 @@ void BeltMeter::paint (Graphics& g)
     const float w = r.getWidth() * level;
     const auto core = r.reduced (0.0f, 2.0f).withWidth (w);
 
-    ColourGradient warm (Colour (0xffff6f1a), r.getX(), 0.0f, Colour (0xffffd45a), r.getX() + jmax (60.0f, w), 0.0f, false);
+    // anchored to the whole belt, so partial repaints always agree with what is already drawn
+    ColourGradient warm (Colour (0xffff6f1a), r.getX(), 0.0f, Colour (0xffffd45a), r.getRight(), 0.0f, false);
     g.setGradientFill (warm);
     g.fillRect (core);
     g.setColour (Colours::white.withAlpha (0.45f));

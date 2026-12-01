@@ -100,8 +100,10 @@ void WaveEditor::beginEditing()
 {
     if (shownWave != custom)
     {
-        // start from what the oscillator is playing, so the first stroke edits the sound you hear
+        // start from what the oscillator is playing, so the first stroke edits the sound you hear;
+        // hand the shape over before switching, so the switch never plays a stale drawing
         drawn = shapeFor (shownWave);
+        context.host.setCustomWave (osc, drawn);
 
         setParameterWithGesture (context.params, oscParam (osc, "Wave"), (float) custom);
         shownWave = custom;
@@ -182,7 +184,7 @@ void WaveEditor::loadFile (const File& file)
 
 void WaveEditor::showMessage (const String& text, bool isError)
 {
-    message = text;
+    message = text.replaceCharacters ("\r\n", "  ");             // one line in the strip
     messageIsError = isError;
     startTimer (isError ? 7000 : 4000);
     repaint();
@@ -252,19 +254,27 @@ void WaveEditor::drawTo (Point<float> position, bool startOfStroke)
 
 void WaveEditor::mouseDown (const MouseEvent& e)
 {
+    // only presses on the wave itself draw (not the margin around the buttons), and one finger at a time
+    if (editing || ! plotArea().expanded (6.0f).contains (e.position))
+        return;
+
     editing = true;
+    drawingSource = e.source.getIndex();
     beginEditing();
     drawTo (e.position, true);
 }
 
 void WaveEditor::mouseDrag (const MouseEvent& e)
 {
-    if (editing)
+    if (editing && e.source.getIndex() == drawingSource)
         drawTo (e.position, false);
 }
 
-void WaveEditor::mouseUp (const MouseEvent&)
+void WaveEditor::mouseUp (const MouseEvent& e)
 {
+    if (! editing || e.source.getIndex() != drawingSource)
+        return;
+
     editing = false;
     lastIndex = -1;
 }

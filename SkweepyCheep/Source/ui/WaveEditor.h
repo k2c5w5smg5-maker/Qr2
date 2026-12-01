@@ -63,6 +63,7 @@ private:
     int lastIndex = -1;
     float lastValue = 0.0f;
     bool editing = false;
+    int drawingSource = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveEditor)
 };

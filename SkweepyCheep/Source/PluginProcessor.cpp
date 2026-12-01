@@ -33,7 +33,10 @@ namespace
         parts.addTokens (text, ",", {});
         if (parts.size() != EditorHost::numWavePoints) return false;
         for (int i = 0; i < parts.size(); ++i)
-            shape[(size_t) i] = jlimit (-1.0f, 1.0f, parts[i].getFloatValue());
+        {
+            const float v = parts[i].getFloatValue();
+            shape[(size_t) i] = std::isfinite (v) ? jlimit (-1.0f, 1.0f, v) : 0.0f;   // a damaged file must not put NaN in the audio
+        }
         return true;
     }
 }
@@ -120,6 +123,7 @@ SkweepyProcessor::SkweepyProcessor()
 
 SkweepyProcessor::~SkweepyProcessor()
 {
+    cancelPendingUpdate();
     for (const auto& paramId : slotIds)
         apvts.removeParameterListener (paramId, this);
 }
@@ -232,13 +236,47 @@ void SkweepyProcessor::handleMidi (const MidiMessage& m)
     router.handleMessage (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, engine);
 }
 
+void SkweepyProcessor::consumeMidi (MidiBuffer& midi, int numSamples)
+{
+    keyboardState.processNextMidiBuffer (midi, 0, jmax (1, numSamples), true);
+    router.applySettings (routerSettings, engine);
+    for (const auto meta : midi)
+        handleMidi (meta.getMessage());                     // note-offs in particular must never be lost
+    router.flush (engine);
+    router.advance (numSamples);
+    midi.clear();
+}
+
+void SkweepyProcessor::reset()
+{
+    resetRequested.store (true);                           // may be called from any thread: handled in the next block
+}
+
+void SkweepyProcessor::processBlockBypassed (AudioBuffer<float>& buffer, MidiBuffer& midi)
+{
+    // keep following the player so nothing is stuck when the plug-in is switched back on
+    updateEngineParameters();
+    if (resetRequested.exchange (false))
+        router.allNotesOff (engine);
+    consumeMidi (midi, buffer.getNumSamples());
+    buffer.clear();
+}
+
 void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
     const int numChannels = buffer.getNumChannels();
+
+    if (resetRequested.exchange (false))
+        router.allNotesOff (engine);
+
     if (numChannels == 0 || numSamples == 0)
+    {
+        updateEngineParameters();
+        consumeMidi (midi, numSamples);
         return;
+    }
 
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);   // on-screen and computer-key notes join in
 
@@ -260,6 +298,7 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         const int at = jlimit (position, numSamples, meta.samplePosition);
         if (at > position)
         {
+            router.flush (engine);
             engine.render (left + position, right + position, at - position);
             router.advance (at - position);
             position = at;
@@ -267,6 +306,7 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         handleMidi (meta.getMessage());
         sawMidi = true;
     }
+    router.flush (engine);
     if (position < numSamples)
     {
         engine.render (left + position, right + position, numSamples - position);
@@ -330,11 +370,11 @@ AudioProcessorEditor* SkweepyProcessor::createEditor()
 
 EditorHost::Status SkweepyProcessor::getStatus() const
 {
-    static const char* const sourceNames[] = { "", "CC2", "CC11", "CC7", "CC1", "CC74", "Aftertouch" };
+    static const char* const sourceNames[] = { "", "CC2", "CC11", "CC7", "CC1", "CC74", "Aftertouch", "CC20" };
     Status s;
     s.level = statusLevel.load (std::memory_order_relaxed);
     s.breathDriven = statusBreathDriven.load (std::memory_order_relaxed);
-    s.breathSource = sourceNames[jlimit (0, 6, statusBreathSource.load (std::memory_order_relaxed))];
+    s.breathSource = sourceNames[jlimit (0, 7, statusBreathSource.load (std::memory_order_relaxed))];
     s.mpeActive = statusMpe.load (std::memory_order_relaxed);
     s.midiActive = midiActivity.load (std::memory_order_relaxed) > 0;
     return s;
@@ -361,6 +401,14 @@ void SkweepyProcessor::contentChanged()
 {
     presets->markModified();
     contentBroadcaster.sendChangeMessage();
+    triggerAsyncUpdate();
+}
+
+void SkweepyProcessor::handleAsyncUpdate()
+{
+    // drawn waves and macro mappings are not parameters, so the host would not otherwise know
+    // the project needs saving (coalesced: drawing calls this many times a second)
+    updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
 }
 
 // ---- drawn waves (one per oscillator) ------------------------------------------------------------
@@ -375,10 +423,14 @@ void SkweepyProcessor::setWaveInternal (int osc, const WaveShape& shape)
     if (! isPositiveAndBelow (osc, numOscillators))
         return;
 
+    WaveShape clean = shape;
+    for (auto& v : clean)
+        v = std::isfinite (v) ? jlimit (-1.0f, 1.0f, v) : 0.0f;
+
     auto table = std::make_unique<Wavetable>();
-    table->build (shape.data(), numWavePoints);
+    table->build (clean.data(), numWavePoints);
     const ScopedLock lock (contentLock);
-    waveShapes[(size_t) osc] = shape;
+    waveShapes[(size_t) osc] = clean;
     wavetableHandoffs[(size_t) osc].set (std::move (table));
 }
 
@@ -386,6 +438,7 @@ void SkweepyProcessor::setCustomWave (int osc, const WaveShape& shape)
 {
     setWaveInternal (osc, shape);
     presets->markModified();        // no broadcast: the editor that is drawing already shows it
+    triggerAsyncUpdate();
 }
 
 // ---- a recording becomes an oscillator's wave ---------------------------------------------------
@@ -397,18 +450,36 @@ Result SkweepyProcessor::loadWaveFromSample (int osc, const File& file, String& 
     std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr)
         return Result::fail ("Could not open \"" + file.getFileName() + "\".\nUse a WAV, AIFF, FLAC or OGG file (MP3 works on macOS).");
-    if (reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0 || reader->numChannels == 0)
-        return Result::fail ("\"" + file.getFileName() + "\" contains no audio.");
+    if (reader->sampleRate < 1000.0 || reader->sampleRate > 768000.0 || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+        return Result::fail ("\"" + file.getFileName() + "\" contains no usable audio.");
 
     const int length = (int) jmin (reader->lengthInSamples, (int64) (maxSampleSeconds * reader->sampleRate));
-    AudioBuffer<float> audio ((int) reader->numChannels, length);
-    if (! reader->read (&audio, 0, length, 0, true, true))
+    const int channels = jmin (2, (int) reader->numChannels);
+    AudioBuffer<float> audio (channels, length);
+    if (! reader->read (&audio, 0, length, 0, true, channels > 1))
         return Result::fail ("Could not read the audio in \"" + file.getFileName() + "\".");
 
+    // mono mix; if the channels cancel each other out (one inverted), use the louder channel instead
     std::vector<float> mono ((size_t) length, 0.0f);
-    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+    for (int ch = 0; ch < channels; ++ch)
         for (int i = 0; i < length; ++i)
-            mono[(size_t) i] += audio.getSample (ch, i) / (float) audio.getNumChannels();
+            mono[(size_t) i] += audio.getSample (ch, i) / (float) channels;
+    if (channels > 1)
+    {
+        double mixEnergy = 0.0, e0 = 0.0, e1 = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            mixEnergy += (double) mono[(size_t) i] * mono[(size_t) i];
+            e0 += (double) audio.getSample (0, i) * audio.getSample (0, i);
+            e1 += (double) audio.getSample (1, i) * audio.getSample (1, i);
+        }
+        if (mixEnergy < 0.25 * jmax (e0, e1))
+        {
+            const int louder = e1 > e0 ? 1 : 0;
+            for (int i = 0; i < length; ++i)
+                mono[(size_t) i] = audio.getSample (louder, i);
+        }
+    }
 
     WaveShape shape {};
     const auto found = extractCycle (mono.data(), length, reader->sampleRate, shape.data(), numWavePoints);
@@ -448,15 +519,17 @@ std::vector<EditorHost::MacroMapping> SkweepyProcessor::getMacroMappings() const
 
 void SkweepyProcessor::rebuildMacroMatrix()           // call with contentLock held
 {
-    for (auto& row : macroDepth)
-        for (auto& d : row)
-            d.store (0.0f, std::memory_order_relaxed);
+    // build the new depths first, then store each once, so the audio thread never sees a cleared matrix
+    std::array<std::array<float, maxSlots>, numMacros> fresh {};
     for (const auto& map : mappings)
     {
         const int slot = slotIndex (map.paramId);
-        if (slot >= 0)
-            macroDepth[(size_t) map.macro][(size_t) slot].store (map.depth, std::memory_order_relaxed);
+        if (slot >= 0 && slot < maxSlots)
+            fresh[(size_t) map.macro][(size_t) slot] = map.depth;
     }
+    for (size_t m = 0; m < fresh.size(); ++m)
+        for (size_t i = 0; i < fresh[m].size(); ++i)
+            macroDepth[m][i].store (fresh[m][i], std::memory_order_relaxed);
 }
 
 void SkweepyProcessor::setMappingsInternal (const std::vector<MacroMapping>& incoming)
@@ -543,6 +616,15 @@ void SkweepyProcessor::applySound (const ValueTree& sound)
     auto params = sound.getChildWithName (paramsType).createCopy();
     if (! params.isValid())
         params = ValueTree (paramsType);
+    for (int i = params.getNumChildren(); --i >= 0;)
+    {
+        auto entry = params.getChild (i);
+        const int slot = slotIndex (entry[idId].toString());
+        if (slot < 0)
+            params.removeChild (i, nullptr);                // a parameter from an older version
+        else if (! std::isfinite ((double) entry[valueId]))
+            entry.setProperty (valueId, slots[(size_t) slot].param->convertFrom0to1 (slots[(size_t) slot].param->getDefaultValue()), nullptr);
+    }
     for (const auto& slot : slots)
         if (! params.getChildWithProperty (idId, slot.param->paramID).isValid())
         {
@@ -621,7 +703,18 @@ void SkweepyProcessor::getStateInformation (MemoryBlock& destData)
 
 void SkweepyProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    const auto state = ValueTree::readFromData (data, (size_t) sizeInBytes);
+    if (data == nullptr || sizeInBytes <= 0 || sizeInBytes > 16 * 1024 * 1024)
+        return;                                             // our state is a few kilobytes: this is not ours
+
+    ValueTree state;
+    try
+    {
+        state = ValueTree::readFromData (data, (size_t) sizeInBytes);
+    }
+    catch (const std::exception&)
+    {
+        return;                                             // corrupt data can claim absurd sizes
+    }
     if (! state.hasType (stateType))
         return;
 

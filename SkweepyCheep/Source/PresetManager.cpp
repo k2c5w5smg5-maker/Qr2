@@ -34,6 +34,10 @@ String PresetManager::legalName (const String& name)
 
 File PresetManager::fileFor (const String& name) const
 {
+    // a preset the user renamed or was sent may have characters a new name would not get
+    const auto exact = userFolder.getChildFile (name + fileExtension);
+    if (name.isNotEmpty() && exact.existsAsFile() && exact.getParentDirectory() == userFolder)
+        return exact;
     return userFolder.getChildFile (legalName (name) + fileExtension);
 }
 
@@ -48,11 +52,12 @@ StringArray PresetManager::getUserPresetNames() const
 
 bool PresetManager::userPresetExists (const String& name) const
 {
-    return legalName (name).isNotEmpty() && fileFor (name).existsAsFile();
+    return name.trim().isNotEmpty() && fileFor (name).existsAsFile();
 }
 
 void PresetManager::setIdentity (const Identity& id)
 {
+    const ScopedLock sl (lock);
     currentKind = id.kind;
     currentName = id.name;
     modified.store (id.modified, std::memory_order_relaxed);
@@ -60,6 +65,7 @@ void PresetManager::setIdentity (const Identity& id)
 
 void PresetManager::applySound (const ValueTree& sound, Kind kind, const String& name)
 {
+    const ScopedLock sl (lock);
     io.apply (sound);
     setIdentity ({ kind, name, false });     // applying edits every parameter, which is not a user edit
     if (io.changed) io.changed();
@@ -86,7 +92,7 @@ bool PresetManager::loadUserPreset (const String& name)
     if (! file.hasType (presetType) || file.getNumChildren() == 0)
         return false;
 
-    applySound (file.getChild (0), Kind::user, legalName (name));
+    applySound (file.getChild (0), Kind::user, fileFor (name).getFileNameWithoutExtension());
     return true;
 }
 
@@ -100,10 +106,15 @@ void PresetManager::loadAdjacentPreset (int delta)
     if (currentKind == Kind::factory)    current = 1 + jmax (0, factoryNames.indexOf (currentName));
     else if (currentKind == Kind::user)  current = 1 + factoryNames.size() + jmax (0, user.indexOf (currentName));
 
-    const int next = ((current + delta) % total + total) % total;
-    if (next == 0)                              initPatch();
-    else if (next <= factoryNames.size())       loadFactoryPreset (next - 1);
-    else                                        loadUserPreset (user[next - 1 - factoryNames.size()]);
+    // step past any user preset that fails to load (damaged file), so the arrows never get stuck
+    for (int tries = 0; tries < total; ++tries)
+    {
+        current = ((current + (delta >= 0 ? 1 : -1)) % total + total) % total;
+        if (current == 0)                           { initPatch(); return; }
+        if (current <= factoryNames.size())         { loadFactoryPreset (current - 1); return; }
+        if (loadUserPreset (user[current - 1 - factoryNames.size()]))
+            return;
+    }
 }
 
 Result PresetManager::saveUserPreset (const String& name)
@@ -139,7 +150,7 @@ bool PresetManager::deleteUserPreset (const String& name)
     if (! file.existsAsFile() || ! file.deleteFile())
         return false;
 
-    if (currentKind == Kind::user && currentName == legalName (name))
+    if (currentKind == Kind::user && currentName == file.getFileNameWithoutExtension())
         modified.store (true, std::memory_order_relaxed);      // the sound stays, but it is no longer on disk
 
     if (io.changed) io.changed();
@@ -155,6 +166,7 @@ void PresetManager::revealUserPresetFolder()
 // ---- A/B ------------------------------------------------------------------------
 void PresetManager::setActiveSlot (int slot)
 {
+    const ScopedLock sl (lock);
     slot = jlimit (0, 1, slot);
     if (slot == activeSlot)
         return;
@@ -177,6 +189,7 @@ void PresetManager::setActiveSlot (int slot)
 
 void PresetManager::copyActiveSlotToOther()
 {
+    const ScopedLock sl (lock);
     otherSlotSound = io.capture();
     otherSlotIdentity = identity();
     if (io.changed) io.changed();
@@ -185,6 +198,7 @@ void PresetManager::copyActiveSlotToOther()
 // ---- session ----------------------------------------------------------------------
 ValueTree PresetManager::saveSession()
 {
+    const ScopedLock sl (lock);
     ValueTree session (sessionType);
     session.setProperty (kindId, (int) currentKind, nullptr);
     session.setProperty (nameId, currentName, nullptr);
@@ -205,6 +219,7 @@ ValueTree PresetManager::saveSession()
 
 void PresetManager::restoreSession (const ValueTree& session)
 {
+    const ScopedLock sl (lock);
     if (! session.hasType (sessionType))
         return;
 

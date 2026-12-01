@@ -42,7 +42,7 @@ namespace id
 // Choice lists. The index of each entry is what the engine sees, so only ever append.
 const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample)
 const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch
-const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch
+const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch, CC20 (UNO)
 const juce::StringArray& dynamicsNames();      // Auto, Breath, Velocity
 const juce::StringArray& mpeModeNames();       // Auto, Off, On
 const juce::StringArray& glideModeNames();     // Controller (bite / CC5+CC65), Legato, Always

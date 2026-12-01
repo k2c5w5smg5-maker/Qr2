@@ -40,17 +40,26 @@ public:
     bool moreThanOneInstanceAllowed() override                  { return true; }
     void anotherInstanceStarted (const juce::String&) override  {}
 
+    std::unique_ptr<juce::StandalonePluginHolder> makeHolder()
+    {
+        return std::make_unique<juce::StandalonePluginHolder> (appProperties.getUserSettings(),
+                                                               false,
+                                                               juce::String(),
+                                                               nullptr,
+                                                               juce::Array<juce::StandalonePluginHolder::PluginInOuts>(),
+                                                               true);     // auto-open MIDI devices
+    }
+
     void initialise (const juce::String&) override
     {
-        if (juce::Desktop::getInstance().getDisplays().displays.isEmpty())
-            return;
+        auto holder = makeHolder();
 
-        auto holder = std::make_unique<juce::StandalonePluginHolder> (appProperties.getUserSettings(),
-                                                                      false,
-                                                                      juce::String(),
-                                                                      nullptr,
-                                                                      juce::Array<juce::StandalonePluginHolder::PluginInOuts>(),
-                                                                      true);     // auto-open MIDI devices
+        if (juce::Desktop::getInstance().getDisplays().displays.isEmpty())
+        {
+            headlessHolder = std::move (holder);        // no screen: keep the synth running anyway
+            return;
+        }
+
         mainWindow = std::make_unique<juce::StandaloneFilterWindow> (
             getApplicationName(),
             juce::LookAndFeel::getDefaultLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId),
@@ -60,6 +69,7 @@ public:
 
     void shutdown() override
     {
+        headlessHolder = nullptr;
         mainWindow = nullptr;
         appProperties.saveIfNeeded();
     }
@@ -68,6 +78,8 @@ public:
     {
         if (mainWindow != nullptr)
             mainWindow->pluginHolder->savePluginState();
+        if (headlessHolder != nullptr)
+            headlessHolder->savePluginState();
 
         if (juce::ModalComponentManager::getInstance()->cancelAllModalComponents())
         {
@@ -86,6 +98,7 @@ public:
 private:
     juce::ApplicationProperties appProperties;
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
+    std::unique_ptr<juce::StandalonePluginHolder> headlessHolder;
 };
 
 } // namespace skweepy

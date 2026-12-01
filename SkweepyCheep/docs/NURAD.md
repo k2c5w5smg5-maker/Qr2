@@ -27,8 +27,8 @@ NuEVI/NuRAD user guide v1.6.1. File and setting names are given so they can be c
 ### Where the notes land
 
 With factory `TRANSPOSE` and `OCTAVE`, the middle octave-roller position plays MIDI notes 58-74
-(low C with all fingers down is note 60, the "C" with only the left-hand middle finger is note
-72). The Init sound and most presets play at that pitch. The bass presets (**Bassist**,
+(low C, with all six fingers down plus the right-hand pinky low-C key, is note 60; the "C" with
+only the left-hand middle finger is note 72). The Init sound and most presets play at that pitch. The bass presets (**Bassist**,
 **Bassist Pluck**, **Deep Sub**) set the **Octave** knob to -2, so the same fingerings sound two
 octaves lower without touching the rollers.
 
@@ -37,15 +37,19 @@ octaves lower without touching the rollers.
 **Breath Source = Auto** (the default) finds the breath data by itself:
 
 - CC 2 is used the moment it is seen.
-- If you have set the NuRAD to send breath as CC 11, CC 7 or channel aftertouch instead, the synth
-  recognises it after two tongued notes. It looks for data that is moving and above zero just
-  before each new note, which is what a breath sensor does and what a pedal, wheel or keyboard
-  aftertouch does not.
+- If you have set the NuRAD to send breath as CC 11, CC 7, CC 20 or channel aftertouch instead, the
+  synth recognises it after two tongued notes in a row. It looks for data that is moving and above
+  zero right around each new note (just before it, or just after it when the NuRAD's velocity is
+  fixed), which is what a breath sensor does and what a pedal, wheel or keyboard aftertouch does
+  not. If three notes in a row then come with no such data, it stops treating that controller as
+  breath. Choosing **Auto** again in the Breath Source menu makes it listen afresh.
 - Breath on CC 1 or CC 74 (`MW`, `CF`) has to be picked by hand in the Breath Source menu,
-  because those numbers are normally the lip sensor or a brightness control.
+  because those numbers are normally the lip sensor or a brightness control. The UNO setting
+  (CC 20) is detected automatically and can also be picked by hand.
 - The 14-bit "hi-res" breath settings (`BR+`, `EX+`, `VL+`, `MW+`) are understood: the extra
   fine byte on CC n + 32 is combined with the coarse one.
-- `BRTH CC B` (a second breath CC) is ignored unless you choose it as the breath source.
+- `BRTH CC B` (a second breath CC) is ignored, unless it is set to 2, 7, 11 or 20, in which case it
+  can be detected as the breath like any other.
 
 **Dynamics = Auto** means a note follows breath whenever breath data is arriving, and falls back
 to note velocity when it is not. That is why the on-screen keyboard, the computer keys and an
@@ -56,9 +60,10 @@ ordinary MIDI keyboard also work with no setup.
 The NuRAD is a single-channel controller and does not send MPE; leave it that way. Skweepy
 Cheep's MPE support is for MPE controllers and hosts:
 
-- **MPE = Auto** (default) switches MPE on when an MPE Configuration Message arrives or when
-  notes turn up on several member channels, as they do from a host in MPE mode. A NuRAD never
-  triggers it, whatever channel it is on.
+- **MPE = Auto** (default) switches MPE on when an MPE Configuration Message arrives (in whatever
+  order its parts come), or when overlapping notes turn up on different member channels, as they
+  do from an MPE controller. A NuRAD never triggers it, even if its channel is changed between
+  phrases, because it never holds two notes on two channels at once.
 - In MPE, pitch bend on the note's own channel uses **MPE Bend** (48 semitones by default, or
   whatever range the controller announces), the manager channel's bend uses **Bend Range**,
   per-note pressure acts as breath, and slide (CC 74) brightens the filter.
@@ -68,7 +73,9 @@ Cheep's MPE support is for MPE controllers and hosts:
 
 - **Poly Play / rotator / parallel chords / sub-octave doubling** (`POLY MODE`, off at factory):
   the NuRAD sends several notes at once. Skweepy Cheep plays the melody note (at the factory
-  `PRIORITY` setting it is the last one sent, and the newest note wins). Use oscillators 2 and 3 with the Pitch knobs for
+  `PRIORITY` setting it is the last one sent, and the newest note wins). In these modes the
+  NuRAD sends the old notes' note-offs and the new notes at the same instant; that is treated as a
+  slur, so notes do not re-attack. Use oscillators 2 and 3 with the Pitch knobs for
   parallel intervals instead.
 - **Slur sustain / sostenuto** (CC 64 / CC 66) are ignored.
 - **Gate Hold** works as intended: the note stays on and only breath shapes it.

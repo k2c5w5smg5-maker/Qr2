@@ -4,6 +4,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <limits>
+
 #include "FactoryPresets.h"
 #include "PluginProcessor.h"
 
@@ -392,6 +394,71 @@ int main (int argc, char** argv)
         check (true, "garbage state data is ignored safely");
 
         check (presets.deleteUserPreset (names[0]) && presets.getUserPresetNames().isEmpty(), "user presets can be deleted");
+    }
+
+    {   // regressions found in review
+        SkweepyProcessor p;
+        Player t (p);
+
+        // a note-off arriving in an empty audio block must still end the note
+        t.tongue (69, 120);
+        t.run (0.3);
+        {
+            AudioBuffer<float> empty (2, 0);
+            MidiBuffer offs;
+            offs.addEvent (MidiMessage::noteOn (1, 69, (uint8) 0), 0);
+            p.processBlock (empty, offs);
+        }
+        t.cc (2, 0);
+        t.run (0.5);
+        check (t.rmsOfLast (0.2) < 1.0e-4f, "a note-off in an empty block is not lost");
+
+        // a note-off while the plug-in is bypassed is not lost either
+        t.tongue (69, 120);
+        t.run (0.3);
+        {
+            AudioBuffer<float> buffer (2, block);
+            MidiBuffer offs;
+            offs.addEvent (MidiMessage::noteOn (1, 69, (uint8) 0), 0);
+            p.processBlockBypassed (buffer, offs);
+        }
+        t.cc (2, 0);
+        t.run (0.5);
+        check (t.rmsOfLast (0.2) < 1.0e-4f, "a note-off while bypassed is not lost");
+
+        // the host stopping playback releases a held note
+        p.getKeyboardState().noteOn (1, 60, 0.8f);
+        t.run (0.3);
+        p.reset();
+        p.getKeyboardState().reset();
+        t.run (1.0);
+        check (t.rmsOfLast (0.2) < 1.0e-4f, "reset() releases the held note");
+
+        // a damaged wave (NaN) cannot put NaN in the audio
+        auto broken = p.getCustomWave (0);
+        broken[10] = std::numeric_limits<float>::quiet_NaN();
+        p.setCustomWave (0, broken);
+        setParam (p, "osc1Wave", 4);
+        t.tongue (60, 120);
+        t.run (0.5);
+        check (t.finite() && std::isfinite (p.getCustomWave (0)[10]), "a NaN in a drawn wave is cleaned up");
+        t.stop (60);
+        t.run (0.2);
+
+        // preset files with characters a new name would not get (renamed, or received from someone)
+        auto& presets = p.getPresetManager();
+        const auto folder = temp.getChildFile ("Odd presets");
+        presets.setUserPresetFolder (folder);
+        setParam (p, "cutoff", 500.0f);
+        check (presets.saveUserPreset ("Lead 2").wasOk(), "saved \"Lead 2\"");
+        setParam (p, "cutoff", 700.0f);
+        check (presets.saveUserPreset ("Lead two").wasOk(), "saved \"Lead two\"");
+        check (folder.getChildFile ("Lead two.skweepy").moveFileTo (folder.getChildFile ("Lead #2.skweepy")), "renamed a preset file to \"Lead #2\"");
+        check (presets.loadUserPreset ("Lead #2") && is (p, "cutoff", 700.0f) && presets.getCurrentPresetName() == "Lead #2",
+               "a preset whose file name has a # loads itself, not a look-alike");
+        check (presets.deleteUserPreset ("Lead #2") && folder.getChildFile ("Lead 2.skweepy").existsAsFile(),
+               "deleting it deletes that file and not \"Lead 2\"");
+        check (presets.getUserPresetNames() == StringArray ("Lead 2"), "only \"Lead 2\" is left");
     }
 
     {   // every factory preset makes sound and stays in range

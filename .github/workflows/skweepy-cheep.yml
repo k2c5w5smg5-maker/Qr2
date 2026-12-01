@@ -60,7 +60,11 @@ jobs:
           chmod +x "$OUT/Install Skweepy Cheep.command"
           for bundle in "$OUT"/*.vst3 "$OUT"/*.app; do
             codesign --force --deep --sign - "$bundle"      # ad-hoc signature (required on Apple silicon)
-            lipo -archs "$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            lipo -verify_arch arm64 x86_64 "$binary"         # fails the build unless it is universal
+            minos=$(vtool -arch x86_64 -show-build "$binary" | awk '/minos/ {print $2; exit}')
+            echo "$bundle: $(lipo -archs "$binary"), runs on macOS $minos and later"
+            [ "$minos" = "10.15" ] || { echo "unexpected minimum macOS: $minos"; exit 1; }
           done
           # zip here so permissions and symlinks inside the bundles survive
           (cd dist && ditto -c -k --keepParent "Skweepy Cheep" "../SkweepyCheep-macOS.zip")

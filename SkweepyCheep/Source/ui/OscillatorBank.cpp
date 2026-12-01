@@ -10,7 +10,7 @@ namespace
 {
     // Each row: on/off light with the wave menu under it, the big wave window, then the knobs.
     constexpr int firstRowY = 26, rowHeight = 96;
-    constexpr int lampX = 8, lampW = 116, waveX = 8, waveW = 116, editorX = 132, editorW = 380,
+    constexpr int lampX = 8, waveX = 8, waveW = 116, editorX = 132, editorW = 380,
                   knobX = 516, knobW = 50, sharedX = 674;
 }
 

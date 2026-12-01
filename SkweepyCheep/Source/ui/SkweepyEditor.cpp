@@ -73,7 +73,8 @@ namespace
         {
             setOctaveForMiddleC (4);            // MIDI 60 = C4
             setKeyPressBaseOctave (5);          // the computer key "A" plays middle C
-            setScrollButtonWidth (0);           // JUCE's own buttons sit on top of the end keys; the editor has its own beside them
+            setScrollButtonWidth (1);           // JUCE's own buttons sit on top of the end keys; the editor has its own beside them
+                                                // (1, not 0: JUCE asserts on 0)
             setLowestVisibleKey (36);
             setVelocity (0.8f, true);
             setBlackNoteLengthProportion (0.62f);
@@ -85,6 +86,13 @@ namespace
             // only the keyboard itself takes the focus, so typing always plays notes
             for (auto* child : getChildren())
                 child->setWantsKeyboardFocus (false);
+        }
+
+        // Closing the window while a key is held (finger, mouse or computer key) must not leave
+        // the note sounding: JUCE only releases keys when the keyboard loses focus normally.
+        ~TrailerKeyboard() override
+        {
+            MidiKeyboardComponent::focusLost (focusChangedDirectly);
         }
 
         void drawWhiteNote (int note, Graphics& g, Rectangle<float> area, bool isDown, bool, Colour lineColour, Colour textColour) override

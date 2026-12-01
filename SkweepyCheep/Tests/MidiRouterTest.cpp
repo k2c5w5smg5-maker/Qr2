@@ -28,6 +28,7 @@ namespace
             {
                 const int chunk = (int) std::min<size_t> (64, n - done);
                 m.applySettings (settings, e);
+                m.flush (e);
                 e.render (l.data() + start + done, r.data() + start + done, chunk);
                 m.advance (chunk);
             }
@@ -262,6 +263,7 @@ int main()
     {   // MPE announced by an MPE Configuration Message
         Rig t;
         t.cc (101, 0);  t.cc (100, 6);  t.cc (6, 15);                // RPN 6 on channel 1: 15 member channels
+        t.run (0.001);                                               // applied once everything at that instant is in
         check (t.m.mpeActive(), "an MPE configuration message switches MPE on");
         t.on (69, 100, 1);
         t.pressure (100, 1);
@@ -290,11 +292,12 @@ int main()
 
     {   // MPE without a configuration message (e.g. a host in MPE mode): spotted from rotating channels
         Rig t;
-        t.on (60, 100, 1);  t.run (0.05);  t.off (60, 1);
-        check (! t.m.mpeActive(), "one channel alone is not MPE");
+        t.on (60, 100, 1);  t.run (0.05);  t.off (60, 1);  t.run (0.05);
         t.on (62, 100, 2);  t.run (0.05);
-        check (t.m.mpeActive(), "notes on several member channels switch MPE on");
-        t.off (62, 2);
+        check (! t.m.mpeActive(), "notes on different channels one after another are not MPE (a controller whose channel changed)");
+        t.on (64, 100, 3);  t.run (0.05);
+        check (t.m.mpeActive(), "overlapping notes on different member channels switch MPE on");
+        t.off (62, 2);  t.off (64, 3);
 
         Rig nurad;                                                   // a NuRAD moved to channel 5 stays a plain controller
         nurad.cc (2, 100, 4);
@@ -331,6 +334,95 @@ int main()
         check (rms (t.l, t.now() - 4800, t.now()) < 0.01f, "a held note with no breath is (near) silent");
         t.cc (2, 110);  t.run (0.3);
         check (rms (t.l, t.now() - 4800, t.now()) > 0.2f, "...and speaks as soon as breath arrives");
+    }
+
+    {   // regressions found in review
+        // the NuRAD's channel changed between phrases (standalone app keeps channels): still not MPE
+        Rig t;
+        t.nuradAttack (69, 120);  t.run (0.2);  t.nuradRelease (69);  t.run (0.2);
+        t.cc (2, 120, 1);  t.on (69, 100, 1);  t.run (0.1);  t.off (69, 1);  t.run (0.1);
+        t.cc (2, 120, 2);  t.on (69, 100, 2);  t.bend (8192 + 1638, 2);  t.run (0.5);
+        check (! t.m.mpeActive() && closeTo (pitchHz (t.l, t.now() - 12000, sr), 449.5f, 1.5f),
+               "a NuRAD moved to another channel keeps its +-2 semitone bend (lever vibrato stays 0.4 st)");
+    }
+    {   // poly mode / Live legato: note-off and next note-on at the same instant is a slur
+        Rig t;
+        t.e.params.glideMode = GlideMode::legato;
+        t.e.params.glideMs = 300.0f;
+        t.cc (2, 110);
+        const size_t chordAt = t.now();
+        t.on (57, 100);  t.on (69, 100);                             // chord sent at once: 69 is the melody
+        t.run (0.315);
+        float lo, hi;
+        hzRange (t.l, chordAt + t.at (0.01), chordAt + t.at (0.03), sr, lo, hi);
+        std::printf ("      chord start, 10-30 ms in: %.1f .. %.1f Hz\n", (double) lo, (double) hi);
+        check (lo > 436.0f && hi < 444.0f, "a chord's melody note starts on its own pitch, not gliding from the chord");
+        const float steady = rms (t.l, t.now() - 2400, t.now());
+        const size_t at = t.now();
+        t.off (57);  t.off (69);  t.on (60, 100);  t.on (72, 100);   // all at one instant
+        t.run (1.2);
+        float dip = 1.0f;
+        for (size_t i = at; i < at + 4800; i += 240) dip = std::min (dip, rms (t.l, i, i + 240));
+        check (dip > steady * 0.7f, "a same-instant note-off/note-on slur does not drop or re-attack the note");
+        check (closeTo (pitchHz (t.l, t.now() - 12000, sr), 523.25f, 1.5f), "...and lands on the new melody note");
+        t.off (60);  t.off (72);  t.run (0.2);
+        check (rms (t.l, t.now() - 2400, t.now()) < 1.0e-4f, "...and the phrase still ends when everything is released");
+    }
+    {   // breath auto-detection: needs consecutive evidence, forgets, and can be reset
+        Rig t;
+        for (int n = 0; n < 2; ++n)
+        {
+            t.cc (11, 100);  t.run (0.01);  t.on (60 + n, 100);  t.run (0.1);  t.off (60 + n);  t.run (0.1);   // pedal moved before a note
+            t.on (65, 100);  t.run (0.1);  t.off (65);  t.run (0.1);                                           // ...but not before this one
+        }
+        check (t.m.activeBreathSource() == BreathSource::automatic, "an expression pedal touched now and then is not taken for breath");
+
+        Rig u;
+        for (int n = 0; n < 3; ++n) { u.nuradAttack (72, 110, 11);  u.run (0.15);  u.nuradRelease (72, 11);  u.run (0.1); }
+        check (u.m.activeBreathSource() == BreathSource::cc11, "breath on CC11 is found");
+        for (int n = 0; n < 4; ++n) { u.on (60, 100);  u.run (0.1);  u.off (60);  u.run (0.1); }       // then keys only
+        check (u.m.activeBreathSource() == BreathSource::automatic, "...and forgotten once notes come with no breath around them");
+        u.on (60, 90);  u.run (0.3);
+        check (rms (u.l, u.now() - 4800, u.now()) > 0.1f, "...so keyboard notes are heard again");
+        u.off (60);
+
+        Rig v;
+        v.settings.breathSource = BreathSource::cc11;  v.run (0.01);
+        v.settings.breathSource = BreathSource::automatic;  v.run (0.01);
+        check (v.m.activeBreathSource() == BreathSource::automatic, "setting Breath Source back to Auto listens afresh");
+    }
+    {   // MPE configuration message in any order (VST3 delivers same-instant CCs in parameter order)
+        Rig t;
+        t.cc (6, 15);  t.cc (100, 6);  t.cc (101, 0);
+        t.run (0.001);
+        check (t.m.mpeActive(), "an MPE configuration message works whatever order its parts arrive in");
+        t.cc (99, 1);  t.cc (98, 8);  t.cc (6, 3);                   // an NRPN afterwards is not a new zone
+        t.run (0.001);
+        check (t.m.mpeActive(), "a later NRPN is not mistaken for MPE configuration");
+        t.cc (6, 0);  t.cc (101, 0);  t.cc (100, 6);                 // zone removed, again out of order
+        t.run (0.001);
+        check (! t.m.mpeActive(), "removing the zone switches MPE off");
+    }
+    {   // fixed NuRAD velocity: the note-on comes before the breath; no loud blip at the start
+        Rig t;
+        t.nuradAttack (72, 100);  t.run (0.3);  t.nuradRelease (72);  t.run (0.6);   // breath source known, then a rest
+        const size_t at = t.now();
+        t.on (69, 100);                                              // fixed velocity 100
+        for (int v = 2; v <= 12; v += 3) { t.run (0.006);  t.cc (2, v); }
+        t.run (0.2);
+        const float start = peak (t.l, at, at + (size_t) (0.03 * sr)), settled = peak (t.l, t.now() - 2400, t.now());
+        std::printf ("      soft attack with fixed velocity: start peak %.3f, settled %.3f\n", (double) start, (double) settled);
+        check (start < settled * 1.5f, "a soft attack with fixed velocity has no loud blip at the start");
+    }
+    {   // switching the NuRAD from glide mode SW to SWO (CC65 only) still glides
+        Rig t;
+        t.nuradAttack (69, 127);  t.run (0.2);
+        t.cc (65, 127);  t.cc (5, 100);  t.run (0.05);  t.cc (5, 0);  t.cc (65, 0);  t.run (0.05);   // SW: bite and release
+        t.cc (65, 127);                                              // SWO: switch only
+        const size_t mark = t.now();
+        t.on (81, 127);  t.run (0.002);  t.off (69);  t.run (0.5);
+        const float mid = instantHz (t.l, mark + t.at (0.03), sr);
+        check (mid > 460.0f && mid < 860.0f, "glide works after changing the NuRAD's glide mode");
     }
 
     check (true, "done");

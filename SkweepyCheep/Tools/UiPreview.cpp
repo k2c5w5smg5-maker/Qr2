@@ -324,10 +324,13 @@ int main (int argc, char** argv)
             juce::WavAudioFormat wav;
             auto fileStream = std::make_unique<juce::FileOutputStream> (file);
             std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (fileStream.get(), rate, 1u, 16, juce::StringPairArray(), 0));
-            fileStream.release();
-            writer->writeFromAudioSampleBuffer (rec, 0, rec.getNumSamples());
-            writer.reset();
-            editor.previewDropSample (1, file);
+            if (writer != nullptr)
+            {
+                fileStream.release();                 // the writer owns it now
+                writer->writeFromAudioSampleBuffer (rec, 0, rec.getNumSamples());
+                writer.reset();
+                editor.previewDropSample (1, file);
+            }
             file.deleteFile();
         }
 

@@ -361,7 +361,8 @@ void PresetBar::saveAs()
         safe->messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::QuestionIcon,
                                                                                                  "Replace preset?",
                                                                                                  "You already have a preset called \"" + name + "\". Replace it?",
-                                                                                                 "Replace", "Cancel", safe->getTopLevelComponent()),
+                                                                                                 "Replace", "Cancel", safe->getTopLevelComponent())
+                                                             .withParentComponent (safe->getTopLevelComponent()),   // themed, inside the plug-in window
                                                          [safe, name] (int answer)
                                                          {
                                                              if (safe != nullptr && answer == 1)
@@ -387,7 +388,8 @@ void PresetBar::confirmDelete()
     messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::WarningIcon,
                                                                                        "Delete preset?",
                                                                                        "Delete your preset \"" + name + "\"? This cannot be undone.",
-                                                                                       "Delete", "Cancel", getTopLevelComponent()),
+                                                                                       "Delete", "Cancel", getTopLevelComponent())
+                                                   .withParentComponent (getTopLevelComponent()),
                                                [safe = SafePointer<PresetBar> (this), name] (int answer)
                                                {
                                                    if (safe == nullptr || answer != 1)
@@ -403,7 +405,8 @@ void PresetBar::confirmDelete()
 void PresetBar::showMessage (const String& title, const String& text)
 {
     messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOk (MessageBoxIconType::WarningIcon, title, text, "OK",
-                                                                                 getTopLevelComponent()),
+                                                                                 getTopLevelComponent())
+                                                   .withParentComponent (getTopLevelComponent()),
                                                nullptr);
 }
 

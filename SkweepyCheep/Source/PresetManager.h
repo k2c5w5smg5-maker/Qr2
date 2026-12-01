@@ -41,7 +41,7 @@ public:
     // ---- PresetController -------------------------------------------------------
     juce::StringArray getFactoryPresetNames() const override         { return factoryNames; }
     juce::StringArray getUserPresetNames() const override;
-    juce::String getCurrentPresetName() const override               { return currentName; }
+    juce::String getCurrentPresetName() const override               { const juce::ScopedLock sl (lock); return currentName; }
     bool isModified() const override                                 { return modified.load (std::memory_order_relaxed); }
 
     void initPatch() override;
@@ -64,12 +64,13 @@ private:
     enum class Kind { init, factory, user };
     struct Identity { Kind kind = Kind::init; juce::String name { "Init" }; bool modified = false; };
 
-    juce::File fileFor (const juce::String& name) const;
+    juce::File fileFor (const juce::String& name) const;          // an existing file by its exact name, else the legal name
     static juce::String legalName (const juce::String& name);
     void applySound (const juce::ValueTree& sound, Kind kind, const juce::String& name);
     Identity identity() const                                        { return { currentKind, currentName, isModified() }; }
     void setIdentity (const Identity&);
 
+    juce::CriticalSection lock;            // hosts may save/restore state off the message thread
     SoundIO io;
     juce::StringArray factoryNames;
     juce::File userFolder;

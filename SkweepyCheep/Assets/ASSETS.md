@@ -18,7 +18,7 @@ never touches the edge.
 | `ophan.png` | 2688x2688 | 36 (loop) | 448x448 | 6 x 6 | 7314857 |
 | `seraph.png` | 2688x2688 | 36 (loop) | 448x448 | 6 x 6 | 7711756 * |
 | `sky.jpg` | 2480x1952 | - | - | JPEG, quality 85, RGB | 167603 |
-| `contact.png` | 1560x2110 | - | - | reviewer sheet only (8-bit palette PNG, no alpha needed) | 733227 |
+| `contact.png` | 1560x2110 | - | - | reviewer sheet only (8-bit palette PNG, no alpha needed) | 743063 |
 
 \* Stored as 8-bit RGBA (PNG colour type 6) like the others, but the colours were reduced with
 libimagequant (seraph: 160 colours, dithered) to keep the sheet under 8 MB; truecolour it would be

@@ -64,7 +64,7 @@ def anim_row(img, label, frames, y):
 
 
 y = anim_row(eye, "eye.png - The All-Seeing Eye, 512 px frames (blink frames 15-20)", [0, 8, 15, 16, 17, 27], y)
-y = anim_row(oph, "ophan.png - Angel One, the Ophan, 448 px frames (24 free-floating eyes, each a different colour)", [0, 6, 12, 18, 24, 30], y)
+y = anim_row(oph, "ophan.png - Angel One, the Ophan, 448 px frames (24 free eyes lining the wheels, each a different colour)", [0, 6, 12, 18, 24, 30], y)
 y = anim_row(ser, "seraph.png - Angel Two, the Seraph, 448 px frames", [0, 6, 12, 18, 24, 30], y)
 # mock-up on the sky
 d.text((20, y), "mock-up on sky.jpg (scaled to 50 %; frame 0 of each asset; layout is only illustrative)", fill=(235, 235, 235), font=SMALL)

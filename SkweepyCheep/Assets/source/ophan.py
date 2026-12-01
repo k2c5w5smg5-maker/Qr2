@@ -1,17 +1,17 @@
-"""ophan.png: Angel One, an Ophan - three nested tumbling golden wheels around a core of light, with a
-swarm of free-floating eyes, every one with a different iris colour.
+"""ophan.png: Angel One, an Ophan - three nested tumbling golden wheels around a core of light, each
+wheel lined with free-sliding eyes, every eye with a different iris colour.
 blender -b --factory-startup -P ophan.py -- <outdir> [frames] [samples] [res]
 
 Seamless loop (36 frames):
-* every wheel tumbles exactly 180 degrees about an axis lying in its own plane (a wheel is symmetric
-  under that half turn), the three wheels 60 degrees out of phase;
-* every eye runs a whole number of turns (+-1 or +-2) around its own small orbit circle per loop; the
-  bobbing / wobbling terms are sines with whole numbers of cycles per loop; blinks never straddle the
-  loop boundary - so frame 36 == frame 0.
-No eye ever touches a wheel: eyes either ride on spheres that lie in the radial gaps between the
-wheels (a wheel only occupies its own radial band whatever its orientation), or orbit in front of /
-behind the whole wheel assembly (distance from the centre > outer wheel radius). Eye-eye clearance and
-the frame margin are verified over 360 time steps before anything is built."""
+* every wheel turns a full 360 degrees per loop about an axis lying in its own plane (a half turn would
+  mirror the order of the uniquely coloured eyes), the three wheels 60 degrees out of phase;
+* the eyes ride in their wheel's plane on a concentric lane hugging the wheel's inner edge; an eye's
+  angle along the lane is  base + 2*pi*n*t + A*sin(2*pi*m*t + phase)  with whole numbers n, m (n = 0
+  on the big wheel: the eyes drift back and forth; +1 / -1 net turns on the middle / small wheel);
+  hover and bob are whole-cycle sines; blinks never straddle the loop boundary -> frame 36 == frame 0.
+No eye ever touches a wheel or an eye of another wheel: the three lanes lie in disjoint radial shells
+between the wheels (a wheel only occupies its own radial band whatever its orientation). Eyes on the
+same lane keep their order; their clearance and the frame margin are verified over 360 time steps."""
 import sys, os, random
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy, bmesh, math
@@ -81,106 +81,75 @@ for i, (rm, fix, ph, dr) in enumerate(WHEELS):
 WB = [(rm - WHW - 0.004, rm + WHW + 0.004) for rm, _, _, _ in WHEELS]   # radial bands occupied by wheels
 CORE_R = 0.10                                                            # keep clear of the core sphere (r 0.085)
 
-# ------------------------------------------------------------------ floating-eye orbits
+# ------------------------------------------------------------------ eyes lining the wheels
 LID_K = 1.16                    # lid shell outer radius / eyeball radius
-rng = random.Random(4242)
+rng = random.Random(777)
+GAPS = [(CORE_R, WB[0][0]), (WB[0][1], WB[1][0]), (WB[1][1], WB[2][0])]   # radial gap inside each wheel
+# per wheel: (number of eyes, eyeball radius, net turns per loop along the lane, drift amplitude range deg)
+LANES = [(5, 0.050, -1, (5, 12)), (8, 0.075, +1, (6, 13)), (11, 0.085, 0, (8, 15))]
 
 
-def unit(v):
-    return v / v.length
+def wheel_matrix(i, t):
+    rm, fix, ph, dr = WHEELS[i]
+    return fix.to_matrix() @ Matrix.Rotation(math.radians(ph + dr * 360.0 * t), 3, 'X')
 
 
-def basis(axis):
-    a_ = unit(axis)
-    h = Vector((1, 0, 0)) if abs(a_.x) < 0.9 else Vector((0, 1, 0))
-    u = unit(a_.cross(h))
-    return a_, u, a_.cross(u)
+class LaneEye:
+    def __init__(self, wheel, r_e, n, base, amp, m, psi, hov, hm, hpsi, bob, bm, bpsi):
+        self.__dict__.update(locals())
+        lo, hi = GAPS[wheel]
+        self.lane = hi - 0.006 - LID_K * r_e                 # hug the wheel's inner edge
 
+    def angle(self, t):
+        return self.base + TAU * self.n * t + self.amp * math.sin(TAU * self.m * t + self.psi)
 
-class Orbit:
-    """kind 'shell': small circle on a sphere of radius d (constant distance from the centre).
-    kind 'layer': tilted circle in front of / behind the wheels."""
-
-    def __init__(self, kind, **k):
-        self.kind = kind
-        self.__dict__.update(k)
+    def local(self, t):
+        r = self.lane - self.hov * (0.5 - 0.5 * math.cos(TAU * self.hm * t + self.hpsi))
+        a_ = self.angle(t)
+        return Vector((r * math.cos(a_), r * math.sin(a_), self.bob * math.sin(TAU * self.bm * t + self.bpsi)))
 
     def pos(self, t):
-        th = self.theta0 + TAU * self.k * t
-        if self.kind == 'shell':
-            al = self.alpha + self.alpha_amp * math.sin(TAU * self.m * t + self.psi)
-            return self.d * (math.cos(al) * self.ax + math.sin(al) * (math.cos(th) * self.u + math.sin(th) * self.v))
-        p = Vector((self.rho * math.cos(th), self.rho * math.sin(th), self.bob * math.sin(TAU * self.m * t + self.psi)))
-        return self.c + self.tilt @ p
-
-
-def make_orbit(kind, r_e):
-    if kind in ('core', 'inner', 'outer'):
-        lo, hi = {'core': (CORE_R, WB[0][0]), 'inner': (WB[0][1], WB[1][0]), 'outer': (WB[1][1], WB[2][0])}[kind]
-        d = 0.5 * (lo + hi)
-        ax = unit(Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-0.2, 1.0))))
-        ax_, u, v = basis(ax)
-        span = {'core': (40, 70), 'inner': (22, 42), 'outer': (14, 28)}[kind]
-        return Orbit('shell', d=d, ax=ax_, u=u, v=v, alpha=math.radians(rng.uniform(*span)),
-                     alpha_amp=math.radians(rng.uniform(2, 5)), m=rng.choice([1, 2, 3]), psi=rng.uniform(0, TAU),
-                     theta0=rng.uniform(0, TAU), k=rng.choice([-2, 2]) if kind == 'core' else rng.choice([-1, 1]))
-    front = kind == 'front'
-    z0 = rng.uniform(1.12, 1.30) * (1 if front else -1)
-    ang = rng.uniform(0, TAU)
-    cr = rng.uniform(0.35, 0.72) if front else rng.uniform(0.2, 0.6)
-    tilt = Euler((math.radians(rng.uniform(-25, 25)), math.radians(rng.uniform(-25, 25)), 0), 'XYZ').to_matrix()
-    return Orbit('layer', c=Vector((cr * math.cos(ang), cr * math.sin(ang), z0)), rho=rng.uniform(0.10, 0.26),
-                 tilt=tilt, bob=rng.uniform(0.03, 0.06), m=rng.choice([1, 2]), psi=rng.uniform(0, TAU),
-                 theta0=rng.uniform(0, TAU), k=rng.choice([-1, 1]))
+        return wheel_matrix(self.wheel, t) @ self.local(t)
 
 
 TS = [i / 360.0 for i in range(360)]
-
-
-def ok_alone(o, kind, r_e):
-    re_ = LID_K * r_e
-    for t in TS[::3]:
-        p = o.pos(t)
-        dxy = math.hypot(p.x, p.y)
-        if dxy + re_ > FRAME_R:
-            return False
-        dd = p.length
-        if kind == 'shell_check':
-            pass
-        if o.kind == 'shell':
-            lo, hi = {'core': (CORE_R, WB[0][0]), 'inner': (WB[0][1], WB[1][0]), 'outer': (WB[1][1], WB[2][0])}[kind]
-            if dd - re_ < lo + 0.006 or dd + re_ > hi - 0.006:
-                return False
-        else:
-            if dd - re_ < WB[2][1] + 0.03:
-                return False
-            if kind == 'front' and dxy < 0.30:          # keep the core visible
-                return False
-    return True
-
-
-PLAN = ([('front', rng.uniform(0.090, 0.110)) for _ in range(7)] + [('back', rng.uniform(0.085, 0.098)) for _ in range(3)]
-        + [('outer', rng.uniform(0.078, 0.088)) for _ in range(6)] + [('inner', rng.uniform(0.074, 0.083)) for _ in range(5)]
-        + [('core', 0.052) for _ in range(3)])
-placed = []                     # (kind, r_e, orbit, precomputed positions)
-for kind, r_e in PLAN:
-    for attempt in range(4000):
-        o = make_orbit(kind, r_e)
-        if not ok_alone(o, kind, r_e):
-            continue
-        P = [o.pos(t) for t in TS]
-        good = True
-        for k2, r2, o2, P2 in placed:
-            need = LID_K * (r_e + r2) + 0.02
-            if any((P[i] - P2[i]).length < need for i in range(len(TS))):
-                good = False
+placed = []
+for w, (count, r_e, n, (a0, a1)) in enumerate(LANES):
+    lo, hi = GAPS[w]
+    ree = LID_K * r_e
+    lane = hi - 0.006 - ree
+    hov_max = max(0.0, (lane - ree) - (lo + 0.006) - 0.002)
+    for attempt in range(20000):
+        # irregular spacing: jittered base angles
+        bases = [TAU * (k + rng.uniform(-0.15, 0.15)) / count for k in range(count)]
+        eyes = []
+        for k in range(count):
+            eyes.append(LaneEye(w, r_e * rng.uniform(0.94, 1.0), n, bases[k], math.radians(rng.uniform(a0, a1)),
+                                rng.choice([1, 2]), rng.uniform(0, TAU), rng.uniform(0.3, 1.0) * hov_max,
+                                rng.choice([1, 2]), rng.uniform(0, TAU), rng.uniform(0.010, 0.022),
+                                rng.choice([1, 2, 3]), rng.uniform(0, TAU)))
+        ok = True
+        # same-lane clearance (chord distance in the wheel plane + bob)
+        for i in range(count):
+            for j in range(i + 1, count):
+                need = LID_K * (eyes[i].r_e + eyes[j].r_e) + 0.02
+                if any((eyes[i].local(t) - eyes[j].local(t)).length < need for t in TS[::2]):
+                    ok = False
+                    break
+            if not ok:
                 break
-        if good:
-            placed.append((kind, r_e, o, P))
+        if ok:
             break
     else:
-        raise RuntimeError("could not place a %s eye" % kind)
-print("placed %d eyes" % len(placed))
+        raise RuntimeError("could not place lane %d" % w)
+    for e in eyes:
+        P = [e.pos(t) for t in TS]
+        for p_ in P[::3]:
+            dd = p_.length
+            assert dd - LID_K * e.r_e >= lo + 0.004 and dd + LID_K * e.r_e <= hi - 0.004, "wheel clearance"
+            assert math.hypot(p_.x, p_.y) + LID_K * e.r_e <= FRAME_R, "frame margin"
+        placed.append(('wheel%d' % w, e.r_e, e, P))
+print("placed %d eyes on %d lanes" % (len(placed), len(LANES)))
 
 # ------------------------------------------------------------------ iris colours (one per eye)
 NAMED = [("sapphire", (0.08, 0.28, 0.88)), ("emerald", (0.02, 0.66, 0.28)), ("amber", (1.00, 0.60, 0.04)),
@@ -210,22 +179,47 @@ def lab(c):
 
 
 LABS = [lab(c) for _, c in NAMED]
-# neighbour pairs: eyes whose projections come close at some time (weighted by how close)
+# neighbour pairs: weight by how close two eyes come on screen (and, for eyes on the same wheel, by
+# being next to each other on the lane); then hill-climb a permutation of the palette that maximises the
+# colour difference between close neighbours.
 pairs = []
 for i in range(len(placed)):
     for j in range(i + 1, len(placed)):
-        dmin = min(math.hypot(placed[i][3][s].x - placed[j][3][s].x, placed[i][3][s].y - placed[j][3][s].y)
-                   for s in range(0, 360, 6))
-        if dmin < 0.6:
-            pairs.append((i, j, 0.6 - dmin))
+        dmin = min(math.hypot(placed[i][3][s_].x - placed[j][3][s_].x, placed[i][3][s_].y - placed[j][3][s_].y)
+                   for s_ in range(0, 360, 6))
+        w = math.exp(-dmin / 0.18)
+        if placed[i][0] == placed[j][0]:
+            w += 0.5
+        if w > 0.02:
+            pairs.append((i, j, w))
+DL = [[math.dist(LABS[a_], LABS[b_]) for b_ in range(len(NAMED))] for a_ in range(len(NAMED))]
+
+
+def objective(perm):
+    tot = 0.0
+    for i, j, w in pairs:
+        dd = DL[perm[i]][perm[j]]
+        tot += w * (min(dd, 75.0) - 3.0 * max(0.0, 40.0 - dd))
+    return tot
+
+
 crng = random.Random(99)
-best, best_score = None, -1
-for trial in range(3000):
+best, best_score = None, -1e9
+for restart in range(6):
     perm = crng.sample(range(len(NAMED)), len(placed))
-    score = min(math.dist(LABS[perm[i]], LABS[perm[j]]) + 200 * (0.6 - w) for i, j, w in pairs)
-    if score > best_score:
-        best, best_score = perm, score
-print("colour assignment score %.1f" % best_score)
+    cur = objective(perm)
+    for it in range(6000):
+        i, j = crng.sample(range(len(perm)), 2)
+        perm[i], perm[j] = perm[j], perm[i]
+        nv = objective(perm)
+        if nv >= cur:
+            cur = nv
+        else:
+            perm[i], perm[j] = perm[j], perm[i]
+    if cur > best_score:
+        best, best_score = perm[:], cur
+worst = min((DL[best[i]][best[j]], i, j) for i, j, w in pairs if w > 0.4)
+print("colour assignment objective %.1f, closest neighbours differ by dE %.0f" % (best_score, worst[0]))
 
 
 def iris_stops(c):
@@ -325,7 +319,7 @@ cam_dir = Vector((0, -1, 0))
 for fr in FR:
     t = fr / NF
     for tum, ph, dr in TUMBLE:
-        tum.rotation_euler = (math.radians(ph + dr * 180.0 * t), 0, 0)
+        tum.rotation_euler = (math.radians(ph + dr * 360.0 * t), 0, 0)   # full turn per loop (matches wheel_matrix)
     pulse = 1.0 + 0.10 * math.sin(TAU * t) + 0.04 * math.sin(3 * TAU * t)
     core_m.node_tree.nodes['Emission'].inputs['Strength'].default_value = 30.0 * pulse
     em.inputs['Strength'].default_value = 7.0 * pulse

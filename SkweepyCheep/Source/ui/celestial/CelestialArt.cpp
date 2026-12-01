@@ -663,6 +663,12 @@ int ArtLoader::nativeCell (int being) const
     return shared->nativeCells[(size_t) being].load();
 }
 
+int ArtLoader::loopColumns (int being)
+{
+    ignoreUnused (being);       // all three sheets are 6 x 6 today; a sheet with another grid only needs its entry here
+    return 6;
+}
+
 bool ArtLoader::isBusy() const
 {
     return shared->pending.load() > 0;
@@ -717,7 +723,9 @@ void ArtLoader::requestBeing (int being, int cellPixels)
             if (sheet.isNull() || s->cancelled)
                 return nullptr;
 
-            const int native = sheet.getWidth() / loopColumns;   // the frame size comes from the sheet
+            const int columns = loopColumns (being);
+            const int native = sheet.getWidth() / columns;           // the frame size comes from the sheet
+            const int rows = jmax (1, sheet.getHeight() / jmax (1, native));
             constexpr float ringInside = 0.86f;                      // the inner edge of a being's ring, as a fraction of its radius
             s->nativeCells[(size_t) being] = native;
 
@@ -729,16 +737,21 @@ void ArtLoader::requestBeing (int being, int cellPixels)
 
             std::vector<Rectangle<int>> placed;
 
-            for (int i = 0; i < loopFrames; ++i)
+            for (int i = 0; i < columns * rows; ++i)
             {
                 if (s->cancelled)
                     return nullptr;
 
-                const Rectangle<int> cellArea ((i % loopColumns) * native, (i / loopColumns) * native, native, native);
+                const Rectangle<int> cellArea ((i % columns) * native, (i / columns) * native, native, native);
                 auto visible = opaqueBounds (sheet, cellArea);
 
                 if (visible.isEmpty())
+                {
+                    if (i > 0)
+                        break;                                       // the loop ends at the first empty cell
+
                     visible = Rectangle<int> (cellArea.getCentreX(), cellArea.getCentreY(), 1, 1);
+                }
 
                 const auto local = visible - cellArea.getPosition();
                 const int x0 = (int) std::floor ((float) local.getX() * k), y0 = (int) std::floor ((float) local.getY() * k);

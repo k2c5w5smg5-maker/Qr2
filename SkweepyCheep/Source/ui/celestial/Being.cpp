@@ -158,7 +158,8 @@ void Being::advance (const State& s, double dt)
     // speed: about 12 frames a second, faster with level and breath; a slow drift when off
     const float targetFps = s.on ? 7.0f + 5.0f * s.level + 14.0f * s.breath : 2.5f;
     fps = first ? targetFps : approach (fps, targetFps, 3.0f, 1.5f, seconds);
-    phase = std::fmod (phase + (double) (fps * seconds), (double) ArtLoader::loopFrames);
+    const int frameCount = frames != nullptr && ! frames->frames.empty() ? (int) frames->frames.size() : ArtLoader::defaultLoopFrames;
+    phase = std::fmod (phase + (double) (fps * seconds), (double) frameCount);
 
     // the halo turns slowly (each being its own way), brighter with breath, dim when off
     haloMix = jmin (1.0f, haloMix + seconds / 0.45f);

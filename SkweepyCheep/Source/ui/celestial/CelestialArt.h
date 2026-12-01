@@ -152,7 +152,13 @@ public:
 
     size_t bytesInUse() const;                              // decoded and cached images held now
 
-    static constexpr int knobColumns = 10, knobFrames = 101, loopColumns = 6, loopFrames = 36;
+    static constexpr int knobColumns = 10, knobFrames = 101;
+
+    // The beings' loops: square cells, left to right, top to bottom. The number of columns of each sheet is set in
+    // loopColumns() (CelestialArt.cpp); the frame size and the number of frames come from the sheet itself (the frames
+    // are the cells up to the first empty one). defaultLoopFrames is only used before a sheet has been read.
+    static int loopColumns (int being);
+    static constexpr int defaultLoopFrames = 36;
 
 private:
     struct Shared;

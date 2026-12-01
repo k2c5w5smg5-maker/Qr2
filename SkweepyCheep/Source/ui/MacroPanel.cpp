@@ -342,9 +342,10 @@ void MacroTargetsPopup::rebuild()
         auto row = std::make_unique<Row> (context, macro, target);
 
         // unmapping rebuilds this list, so do it after the button's click has finished
-        row->onRemove = [this, paramId = target.paramId]
+        // (the SafePointer is made out here: MSVC misreads `this` inside a nested lambda's init-capture)
+        row->onRemove = [safe = SafePointer<MacroTargetsPopup> (this), paramId = target.paramId]
         {
-            MessageManager::callAsync ([safe = SafePointer<MacroTargetsPopup> (this), paramId]
+            MessageManager::callAsync ([safe, paramId]
             {
                 if (safe != nullptr)
                     safe->context.macros.removeMapping (safe->macro, paramId);

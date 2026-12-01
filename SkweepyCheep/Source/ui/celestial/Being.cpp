@@ -3,6 +3,12 @@
 
 using namespace juce;
 
+#include <map>
+namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
+struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
+struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
+
+
 namespace skweepy::ui::celestial
 {
 
@@ -119,7 +125,7 @@ void Being::advance (const State& s, double dt)
     const float turnDegrees = (s.on ? 3.0f + 14.0f * s.breath : 0.8f) * (artIndex == 1 ? -1.0f : 1.0f);
     haloAngle = std::fmod (haloAngle + degreesToRadians (turnDegrees) * seconds, MathConstants<float>::twoPi);
 
-    const float haloTarget = s.on ? 0.45f + 0.2f * s.level + 0.55f * s.breath : 0.12f;
+    const float haloTarget = s.on ? 0.42f + 0.18f * s.level + 0.55f * s.breath : 0.2f;
     const float glowTarget = s.on ? 0.30f + 0.15f * s.level + 0.55f * jmax (s.breath, s.activity) : 0.0f;
     haloBrightness = first ? haloTarget : approach (haloBrightness, haloTarget, 8.0f, 2.5f, seconds);
     glowBrightness = first ? glowTarget : approach (glowBrightness, glowTarget, 8.0f, 2.5f, seconds);
@@ -183,6 +189,7 @@ void Being::paint (Graphics& g)
     // a soft glow in the being's colour
     if (glowBrightness > 0.01f)
     {
+        dbgprof::Scope sc ("being glow");
         const float r = haloRadius * 0.92f;
         ColourGradient glow (glowColour.withAlpha (jmin (1.0f, 0.40f * glowBrightness)), centre.x, centre.y,
                              glowColour.withAlpha (0.0f), centre.x + r, centre.y, true);
@@ -199,14 +206,15 @@ void Being::paint (Graphics& g)
         if (alpha <= 0.004f || h.thin.isEmpty())
             return;
 
-        g.setColour (h.colour.withAlpha (jmin (1.0f, 0.13f * alpha)));
+        g.setColour (h.colour.withAlpha (jmin (1.0f, 0.10f * alpha)));
         g.fillPath (h.glow, turn);
-        g.setColour (h.colour.interpolatedWith (Colours::white, 0.3f).withAlpha (jmin (1.0f, 0.62f * alpha)));
+        g.setColour (h.colour.interpolatedWith (Colours::white, 0.3f).withAlpha (jmin (1.0f, 0.52f * alpha)));
         g.fillPath (h.thin, turn);
     };
 
+    { dbgprof::Scope sc ("being halo");
     drawHalo (previousHalo, haloBrightness * (1.0f - smooth01 (haloMix)));
-    drawHalo (halo, haloBrightness * (previousHalo.thin.isEmpty() ? 1.0f : smooth01 (haloMix)));
+    drawHalo (halo, haloBrightness * (previousHalo.thin.isEmpty() ? 1.0f : smooth01 (haloMix))); }
 
     // the being itself
     if (frames != nullptr && composited.isValid())
@@ -217,6 +225,8 @@ void Being::paint (Graphics& g)
         const Rectangle<float> dest (being.getX() + (float) a.getX() / k, being.getY() + (float) a.getY() / k,
                                      (float) a.getWidth() / k, (float) a.getHeight() / k);
         g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        g.setOpacity (1.0f);                                    // images take the current colour's alpha
+        dbgprof::Scope sc ("being image");
         g.drawImage (composited, dest);
     }
 

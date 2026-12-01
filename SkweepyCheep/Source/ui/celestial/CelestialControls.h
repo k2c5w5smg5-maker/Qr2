@@ -16,7 +16,7 @@ public:
               const juce::String& tooltip, int knobSize = 56);
     ~FilmKnob() override;
 
-    static int heightFor (int knobSize)                     { return knobSize + 29; }
+    static int heightFor (int knobSize)                     { return knobSize + 32; }
     int getKnobSize() const noexcept                        { return knobSize; }
     const juce::String& getParamId() const noexcept         { return paramId; }
 
@@ -35,7 +35,7 @@ private:
     };
 
     const ArtLoader& art;
-    const juce::String paramId, name;
+    const juce::String paramId, name, upperName;
     const int knobSize;
     juce::Colour nameColour { colour::gold };
     std::vector<int> macros;

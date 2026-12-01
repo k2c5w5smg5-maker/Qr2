@@ -2,12 +2,18 @@
 
 using namespace juce;
 
+#include <map>
+namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
+struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
+struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
+
+
 namespace skweepy::ui::celestial
 {
 
 //==============================================================================
 FilmKnob::FilmKnob (UiContext& c, const ArtLoader& a, const String& idToUse, const String& nameToUse, const String& tooltip, int size)
-    : art (a), paramId (idToUse), name (nameToUse), knobSize (size)
+    : art (a), paramId (idToUse), name (nameToUse), upperName (nameToUse.toUpperCase()), knobSize (size)
 {
     setInterceptsMouseClicks (false, true);
 
@@ -47,8 +53,8 @@ void FilmKnob::setMacros (const std::vector<int>& newMacros)
 void FilmKnob::resized()
 {
     auto r = getLocalBounds().toFloat();
-    nameArea = r.removeFromTop (14.0f);
-    valueArea = r.removeFromBottom (15.0f);
+    nameArea = r.removeFromTop (15.0f);
+    valueArea = r.removeFromBottom (17.0f);
     knobArea = Rectangle<float> ((float) knobSize, (float) knobSize).withCentre ({ r.getCentreX(), r.getCentreY() });
     dial.setBounds (getLocalBounds());
 }
@@ -68,7 +74,7 @@ void FilmKnob::paint (Graphics& g)
         g.drawEllipse (knobArea.reduced (knobArea.getWidth() * 0.12f), 2.0f);
     }
 
-    drawShadowedText (g, name.toUpperCase(), nameArea, Justification::centred, caps (10.0f), nameColour, 0.9f);
+    drawShadowedText (g, upperName, nameArea, Justification::centred, caps (11.0f, 0.1f), nameColour, 0.9f);
 
     if (! macros.empty())
     {
@@ -90,7 +96,7 @@ void FilmKnob::paint (Graphics& g)
         }
     }
 
-    drawShadowedText (g, dial.getTextFromValue (dial.getValue()), valueArea, Justification::centred, serif (12.5f), colour::ivory, 0.9f);
+    drawShadowedText (g, dial.getTextFromValue (dial.getValue()), valueArea.withTrimmedTop (2.0f), Justification::centred, serif (13.5f), colour::ivory, 0.9f);
 }
 
 //==============================================================================
@@ -145,6 +151,7 @@ void OrbSwitch::drawOrb (Graphics& g, const ArtLoader& art, SpriteCache& sprite,
 
 void OrbSwitch::paintButton (Graphics& g, bool highlighted, bool down)
 {
+    dbgprof::Scope sc ("orb");
     const auto r = getLocalBounds().toFloat();
     const float side = jmin (r.getWidth(), r.getHeight());
     const auto label = getButtonText();
@@ -261,15 +268,15 @@ void GoldFader::setDimmed (bool dimmed)
 
 void GoldFader::resized()
 {
-    track->setBounds (getLocalBounds().withTrimmedTop (15).withTrimmedBottom (16));
+    track->setBounds (getLocalBounds().withTrimmedTop (15).withTrimmedBottom (17));
 }
 
 void GoldFader::paint (Graphics& g)
 {
     const auto r = getLocalBounds().toFloat();
-    drawShadowedText (g, name.toUpperCase(), r.withHeight (14.0f), Justification::centred, caps (9.5f, 0.1f), colour::gold, 0.9f);
-    drawShadowedText (g, track->getTextFromValue (track->getValue()), r.withTop (r.getBottom() - 15.0f), Justification::centred,
-                      serif (11.5f), colour::ivory, 0.9f);
+    drawShadowedText (g, name.toUpperCase(), r.withHeight (15.0f), Justification::centred, caps (11.0f, 0.1f), colour::gold, 0.9f);
+    drawShadowedText (g, track->getTextFromValue (track->getValue()), r.withTop (r.getBottom() - 16.0f), Justification::centred,
+                      serif (12.5f), colour::ivory, 0.9f);
 }
 
 //==============================================================================
@@ -356,6 +363,7 @@ public:
 
     void paintButton (Graphics& g, bool highlighted, bool down) override
     {
+        dbgprof::Scope sc ("gem");
         const auto r = getLocalBounds().toFloat();
         const float side = jmin (r.getWidth(), r.getHeight()) - 4.0f;
         const auto gem = Rectangle<float> (side, side).withCentre (r.getCentre()).translated (0.0f, down ? 0.6f : 0.0f);
@@ -380,9 +388,10 @@ public:
         }
         else
         {
-            g.setColour (Colours::black.withAlpha (highlighted ? 0.45f : 0.55f));
+            g.setGradientFill (ColourGradient (Colour (0xff2a2236).withAlpha (0.92f), gem.getX(), gem.getY(),
+                                               Colour (0xff0b0914).withAlpha (0.92f), gem.getRight(), gem.getBottom(), false));
             g.fillPath (stone);
-            g.setColour (c.withAlpha (highlighted ? 0.18f : 0.08f));
+            g.setColour (c.withAlpha (highlighted ? 0.22f : 0.07f));
             g.fillPath (stone);
         }
 
@@ -508,7 +517,7 @@ void MacroKnob::paint (Graphics& g)
 
     if (targets.isEmpty())
     {
-        drawShadowedText (g, "unmapped", r.withHeight (13.0f), Justification::centred, serif (10.5f).italicised(), colour::ivoryDim.withAlpha (0.8f), 0.8f);
+        drawShadowedText (g, "unmapped", r.withHeight (14.0f), Justification::centred, serif (11.5f).italicised(), colour::ivoryDim.withAlpha (0.8f), 0.8f);
         return;
     }
 
@@ -516,10 +525,10 @@ void MacroKnob::paint (Graphics& g)
 
     for (int i = 0; i < lines; ++i)
     {
-        auto line = r.removeFromTop (13.0f);
+        auto line = r.removeFromTop (14.0f);
         const bool more = i == lines - 1 && targets.size() > lines;
         const String text = more ? "+ " + String (targets.size() - i) + " more" : targets[i];
-        const auto f = serif (10.5f);
+        const auto f = serif (11.5f);
         const float tw = jmin (line.getWidth() - 8.0f, GlyphArrangement::getStringWidth (f, text));
         const auto textArea = line.withSizeKeepingCentre (tw + 8.0f, line.getHeight());
 

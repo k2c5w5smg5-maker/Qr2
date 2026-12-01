@@ -50,7 +50,7 @@ Colour waveColour (int w)
         case wave::saw:      return Colour (0xffff5f7e);   // crimson rose
         case wave::square:   return Colour (0xff62adff);   // sapphire
         case wave::custom:   return Colour (0xffc08cff);   // amethyst
-        case wave::sample:   return Colour (0xfff4eefa);   // pearl
+        case wave::sample:   return Colour (0xfffbe6e8);   // pearl
         default:             break;
     }
 
@@ -115,10 +115,10 @@ ColourMatrix ColourMatrix::forWave (int w)
     switch (w)
     {
         case wave::triangle: c.m = multiply (saturation (1.35f), hueRotation (112.0f)); break;
-        case wave::saw:      c.m = multiply (saturation (1.40f), hueRotation (-52.0f)); break;
+        case wave::saw:      c.m = tintRows (multiply (saturation (1.28f), hueRotation (-38.0f)), 1.0f, 0.78f, 0.84f); break;
         case wave::square:   c.m = multiply (saturation (1.45f), hueRotation (172.0f)); break;
         case wave::custom:   c.m = multiply (saturation (1.35f), hueRotation (-128.0f)); break;
-        case wave::sample:   c.m = tintRows (saturation (0.22f), 1.04f, 1.0f, 1.08f); break;   // pearl
+        case wave::sample:   c.m = tintRows (multiply (saturation (0.42f), hueRotation (-18.0f)), 1.06f, 1.0f, 1.02f); break;   // warm pearl
         default:             break;                                                            // gold: the art as rendered
     }
 
@@ -128,8 +128,9 @@ ColourMatrix ColourMatrix::forWave (int w)
 ColourMatrix ColourMatrix::ghost()
 {
     ColourMatrix c;
-    const float alpha = 0.30f;
-    c.m = tintRows (saturation (0.08f), 0.80f * alpha, 0.86f * alpha, 1.0f * alpha);
+    // a pale silver spectre: lighter than the sky behind it, so it still reads over bright clouds
+    const float alpha = 0.36f, gain = 1.35f;
+    c.m = tintRows (saturation (0.05f), 0.92f * gain * alpha, 0.96f * gain * alpha, 1.06f * gain * alpha);
     c.alpha = alpha;
     return c;
 }
@@ -359,66 +360,52 @@ void composite (Image& dest, const Image& a, Point<int> aOffset, const Image* b,
     if (dest.isNull() || a.isNull())
         return;
 
+    jassert (dest.getFormat() == Image::ARGB && a.getFormat() == Image::ARGB);
+
     Image::BitmapData d (dest, Image::BitmapData::writeOnly);
     const Image::BitmapData da (a, Image::BitmapData::readOnly);
     const bool useB = b != nullptr && b->isValid() && t > 0.004f;
     const Image::BitmapData db (useB ? *b : a, Image::BitmapData::readOnly);
 
-    const int tb = useB ? jlimit (0, 256, roundToInt (t * 256.0f)) : 0, ta = 256 - tb;
+    const uint32 tb = useB ? (uint32) jlimit (0, 256, roundToInt (t * 256.0f)) : 0u, ta = 256u - tb;
     const bool identity = cm.isIdentity();
     int m[9];
     for (int i = 0; i < 9; ++i)
         m[i] = roundToInt (cm.m[(size_t) i] * 4096.0f);
-    const int k = roundToInt (cm.alpha * 4096.0f);
+    const int k = jlimit (0, 4096, roundToInt (cm.alpha * 4096.0f));
 
-    std::vector<int> row ((size_t) d.width * 4);
+    // premultiplied ARGB pixels are 32-bit words 0xAARRGGBB; two channels are blended at a time
+    auto mix = [ta, tb] (uint32 p, uint32 q) noexcept -> uint32
+    {
+        const uint32 rb = (((p & 0x00ff00ffu) * ta + (q & 0x00ff00ffu) * tb) >> 8) & 0x00ff00ffu;
+        const uint32 ag = (((p >> 8) & 0x00ff00ffu) * ta + ((q >> 8) & 0x00ff00ffu) * tb) & 0xff00ff00u;
+        return rb | ag;
+    };
+
+    auto recolour = [&m, k] (uint32 p) noexcept -> uint32
+    {
+        const int alpha = (int) ((p >> 24) * (uint32) k) >> 12;
+        const int r = (int) ((p >> 16) & 0xffu), g = (int) ((p >> 8) & 0xffu), bl = (int) (p & 0xffu);
+        const int nr = jlimit (0, alpha, (m[0] * r + m[1] * g + m[2] * bl) >> 12);
+        const int ng = jlimit (0, alpha, (m[3] * r + m[4] * g + m[5] * bl) >> 12);
+        const int nb = jlimit (0, alpha, (m[6] * r + m[7] * g + m[8] * bl) >> 12);
+        return ((uint32) alpha << 24) | ((uint32) nr << 16) | ((uint32) ng << 8) | (uint32) nb;
+    };
 
     for (int y = 0; y < d.height; ++y)
     {
-        std::fill (row.begin(), row.end(), 0);
+        auto* out = reinterpret_cast<uint32*> (d.getLinePointer (y));
+        const int ya = y - aOffset.y, yb = y - bOffset.y;
+        const auto* rowA = isPositiveAndBelow (ya, da.height) ? reinterpret_cast<const uint32*> (da.getLinePointer (ya)) : nullptr;
+        const auto* rowB = useB && isPositiveAndBelow (yb, db.height) ? reinterpret_cast<const uint32*> (db.getLinePointer (yb)) : nullptr;
+        const int xa0 = aOffset.x, xa1 = aOffset.x + da.width, xb0 = bOffset.x, xb1 = bOffset.x + db.width;
 
-        // mix the two frames (values scaled by 256)
-        auto addFrame = [&row, &d, y] (const Image::BitmapData& src, Point<int> offset, int weight)
+        for (int x = 0; x < d.width; ++x)
         {
-            const int sy = y - offset.y;
-            if (weight == 0 || ! isPositiveAndBelow (sy, src.height))
-                return;
-
-            const int x0 = jmax (0, offset.x), x1 = jmin (d.width, offset.x + src.width);
-            const auto* p = reinterpret_cast<const PixelARGB*> (src.getPixelPointer (x0 - offset.x, sy));
-            int* out = row.data() + x0 * 4;
-
-            for (int x = x0; x < x1; ++x, out += 4, p = addBytesToPointer (p, src.pixelStride))
-            {
-                out[0] += p->getRed() * weight;
-                out[1] += p->getGreen() * weight;
-                out[2] += p->getBlue() * weight;
-                out[3] += p->getAlpha() * weight;
-            }
-        };
-
-        addFrame (da, aOffset, ta);
-        if (useB)
-            addFrame (db, bOffset, tb);
-
-        auto* out = reinterpret_cast<PixelARGB*> (d.getLinePointer (y));
-        const int* v = row.data();
-
-        if (identity)
-        {
-            for (int x = 0; x < d.width; ++x, v += 4, out = addBytesToPointer (out, d.pixelStride))
-                out->setARGB ((uint8) (v[3] >> 8), (uint8) (v[0] >> 8), (uint8) (v[1] >> 8), (uint8) (v[2] >> 8));
-        }
-        else
-        {
-            for (int x = 0; x < d.width; ++x, v += 4, out = addBytesToPointer (out, d.pixelStride))
-            {
-                const int alpha = jmin (255, (v[3] * k) >> 20);
-                const int r = (m[0] * v[0] + m[1] * v[1] + m[2] * v[2]) >> 20;
-                const int g = (m[3] * v[0] + m[4] * v[1] + m[5] * v[2]) >> 20;
-                const int bl = (m[6] * v[0] + m[7] * v[1] + m[8] * v[2]) >> 20;
-                out->setARGB ((uint8) alpha, (uint8) jlimit (0, alpha, r), (uint8) jlimit (0, alpha, g), (uint8) jlimit (0, alpha, bl));
-            }
+            const uint32 pa = (rowA != nullptr && x >= xa0 && x < xa1) ? rowA[x - xa0] : 0u;
+            const uint32 pb = (rowB != nullptr && x >= xb0 && x < xb1) ? rowB[x - xb0] : 0u;
+            const uint32 p = tb == 0 ? pa : mix (pa, pb);
+            out[x] = identity ? p : (p == 0 ? 0u : recolour (p));
         }
     }
 }
@@ -436,7 +423,7 @@ struct ArtLoader::Shared
 {
     std::atomic<bool> cancelled { false };
     std::atomic<int> pending { 0 };
-    WaitableEvent done { true };
+    WaitableEvent done;                                      // auto-reset: each finished job wakes a waiter once
     CriticalSection lock;
 
     // finished work, waiting for collect()
@@ -730,7 +717,7 @@ void ArtLoader::waitForPending (int timeoutMs)
         if (now >= end)
             break;
 
-        shared->done.wait ((double) jmin<uint32> (50u, end - now));
+        shared->done.wait ((double) jmin<uint32> (20u, end - now));
     }
 }
 
@@ -796,12 +783,24 @@ void drawGlass (Graphics& g, Rectangle<float> r, float corner, float strength)
     g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
 }
 
-void drawShadowedText (Graphics& g, const String& text, Rectangle<float> r, Justification just, const Font& f, Colour c, float shadowAlpha)
+void drawShadowedText (Graphics& g, const String& text, Rectangle<float> r, Justification just, const Font& fontToUse, Colour c, float shadowAlpha)
 {
+    // squeeze (never cut) a line that is a little too wide for its place
+    auto f = fontToUse;
+    const float width = GlyphArrangement::getStringWidth (f, text);
+
+    if (width > r.getWidth() && width > 0.0f)
+        f = f.withHorizontalScale (f.getHorizontalScale() * jmax (0.68f, r.getWidth() / width));
+
     g.setFont (f);
 
     if (shadowAlpha > 0.0f)
     {
+        // a soft dark halo all round (so gold text reads on the bright horizon too), heavier below
+        g.setColour (Colours::black.withAlpha (0.42f * shadowAlpha * c.getFloatAlpha()));
+        for (const auto offset : { Point<float> (-0.8f, 0.0f), Point<float> (0.8f, 0.0f), Point<float> (0.0f, -0.7f) })
+            g.drawText (text, r + offset, just, false);
+
         g.setColour (Colours::black.withAlpha (shadowAlpha * c.getFloatAlpha()));
         g.drawText (text, r.translated (0.0f, 1.0f), just, false);
         g.setColour (Colours::black.withAlpha (0.35f * shadowAlpha * c.getFloatAlpha()));

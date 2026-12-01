@@ -3,6 +3,12 @@
 
 using namespace juce;
 
+#include <map>
+namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
+struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
+struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
+
+
 namespace skweepy::ui::celestial
 {
 
@@ -28,6 +34,7 @@ public:
 
     void paintButton (Graphics& g, bool highlighted, bool down) override
     {
+        dbgprof::Scope sc ("topbar name");
         auto r = getLocalBounds().toFloat().reduced (1.0f, 4.0f);
 
         g.setColour (Colours::black.withAlpha (down ? 0.5f : 0.32f));
@@ -266,6 +273,7 @@ void CelestialTopBar::resized()
 
 void CelestialTopBar::paint (Graphics& g)
 {
+    dbgprof::Scope sc ("topbar paint");
     for (const auto& capsule : { leftCapsule, rightCapsule })
         if (! capsule.isEmpty() && g.clipRegionIntersects (capsule))
             drawGlass (g, capsule.toFloat(), (float) capsule.getHeight() * 0.5f, 0.92f);
@@ -273,12 +281,10 @@ void CelestialTopBar::paint (Graphics& g)
     if (! leftCapsule.isEmpty() && g.clipRegionIntersects (leftCapsule))
     {
         // the instrument's name, engraved at the start of the bar
-        const auto nameArea = leftCapsule.toFloat().withTrimmedLeft (18.0f).withWidth (116.0f);
-        drawSparkle (g, { nameArea.getX() + 1.0f, nameArea.getCentreY() }, 5.0f, colour::goldLight);
-        drawShadowedText (g, "SKWEEPY", nameArea.withTrimmedLeft (10.0f).withHeight (nameArea.getHeight() * 0.5f).translated (0.0f, 4.0f),
-                          Justification::centredLeft, caps (12.5f, 0.28f), colour::goldLight, 0.8f);
-        drawShadowedText (g, "CHEEP", nameArea.withTrimmedLeft (10.0f).withTrimmedTop (nameArea.getHeight() * 0.5f).translated (0.0f, -3.0f),
-                          Justification::centredLeft, caps (12.5f, 0.28f), colour::gold, 0.8f);
+        const auto nameArea = leftCapsule.toFloat().withTrimmedLeft (16.0f).withWidth (122.0f);
+        drawSparkle (g, { nameArea.getX() + 2.0f, nameArea.getCentreY() }, 5.5f, colour::goldLight);
+        drawShadowedText (g, "Skweepy Cheep", nameArea.withTrimmedLeft (11.0f), Justification::centredLeft,
+                          serif (18.0f, true).italicised(), colour::goldLight, 0.8f);
     }
 
     if (! rightCapsule.isEmpty() && g.clipRegionIntersects (rightCapsule))

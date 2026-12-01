@@ -10,6 +10,12 @@
 
 using namespace juce;
 
+#include <map>
+namespace dbgprof { inline std::map<std::string, double>& table() { static std::map<std::string, double> t; return t; }
+struct Scope { const char* n; double s; Scope (const char* name) : n (name), s (juce::Time::getMillisecondCounterHiRes()) {} ~Scope() { table()[n] += juce::Time::getMillisecondCounterHiRes() - s; } };
+struct Dump { ~Dump() { for (auto& kv : table()) std::cerr << kv.first << " " << kv.second << " ms\n"; } }; inline Dump dumper; }
+
+
 namespace skweepy::ui
 {
 
@@ -23,24 +29,24 @@ namespace
         struct Spot { float x, y, diameter, halo; };
 
         // the three beings: oscillator 1 (the eye) at the top, the angels either side
-        const Spot spots[] = { { 620.0f, 252.0f, 420.0f, 236.0f },     // eye
-                               { 190.0f, 268.0f, 360.0f, 206.0f },     // ophan, oscillator 2
-                               { 1050.0f, 268.0f, 360.0f, 206.0f } };  // seraph, oscillator 3
+        const Spot spots[] = { { 620.0f, 246.0f, 420.0f, 236.0f },     // eye
+                               { 190.0f, 258.0f, 360.0f, 206.0f },     // ophan, oscillator 2
+                               { 1050.0f, 258.0f, 360.0f, 206.0f } };  // seraph, oscillator 3
 
         const Rectangle<int> leftCapsule (10, 6, 464, 38), rightCapsule (766, 6, 384, 38);
 
-        constexpr int knob = 56, knobW = 62, knobH = knob + 29;
+        constexpr int knob = 56, knobW = 62, knobH = knob + 32;
         constexpr int gem = 42, gemsW = gem + 8 + 5 * gem;            // the orb, then five gems
 
         // the eye: gems, the sample window, and its knobs either side of the window
-        constexpr int eyeGemsY = 462, eyeWindowY = 506, eyeWindowH = 110, eyeWindowW = 372, eyeKnobsY = 518;
+        constexpr int eyeGemsY = 457, eyeWindowY = 501, eyeWindowH = 110, eyeWindowW = 372, eyeKnobsY = 512;
 
         // the angels: gems, the wave window, the knobs
         const int angelX[] = { 162, 1078 };
-        constexpr int angelGemsY = 450, angelWaveY = 494, angelWaveH = 76, angelWaveW = 268, angelKnobsY = 574;
+        constexpr int angelGemsY = 440, angelWaveY = 484, angelWaveH = 76, angelWaveW = 268, angelKnobsY = 563;
 
         // two rows of global controls, then the keyboard
-        constexpr int rowA = 662, rowB = 776, captionH = 16;
+        constexpr int rowA = 656, rowB = 772, captionH = 16;
         constexpr int faderW = 44, smallKnob = 52;
         constexpr int keysY = 888;
     }
@@ -166,7 +172,7 @@ struct CelestialView::Parts
           flangerOn (context, art, id::flangerOn, {}, "Flanger on/off: a sweeping, jet-like shimmer."),
           delayOn (context, art, id::delayOn, {}, "Delay on/off: echoes of what you play."),
           reverb (context, art, id::reverb, "Reverb", "Reverb amount: places the sound in a room.", layout::knob),
-          master (context, art, id::gain, "Master", "Master volume of the whole instrument.", 66),
+          master (context, art, id::gain, "Master", "Master volume of the whole instrument.", 58),
           keyboard (h.getKeyboardState())
     {
     }
@@ -209,7 +215,7 @@ struct CelestialView::Parts
     double lastTick = 0.0;
     int tickCount = 0;
     bool ready = false, everPainted = false;
-    float paintedScale = 0.0f, requestedScale = 0.0f;
+    float paintedScale = 0.0f, requestedScale = 0.0f, lastSeenScale = 0.0f;
     int scaleSettleTicks = 0;
 
     double worstTickMs = 0.0, firstPaintWaitMs = 0.0;
@@ -466,9 +472,9 @@ namespace
             for (const auto& r : pools)
             {
                 const auto c = r.getCentre();
-                ColourGradient pool (Colours::black.withAlpha (0.34f), c.x, c.y, Colours::black.withAlpha (0.0f),
+                ColourGradient pool (Colours::black.withAlpha (0.42f), c.x, c.y, Colours::black.withAlpha (0.0f),
                                      c.x + r.getWidth() * 0.5f, c.y, true);
-                pool.addColour (0.55, Colours::black.withAlpha (0.22f));
+                pool.addColour (0.55, Colours::black.withAlpha (0.28f));
                 Graphics::ScopedSaveState state (g);
                 g.setGradientFill (pool);
                 g.addTransform (AffineTransform::scale (1.0f, r.getHeight() / r.getWidth(), c.x, c.y));
@@ -487,14 +493,20 @@ namespace
 void CelestialView::Parts::requestArt (float s)
 {
     std::vector<Rectangle<float>> pools;
-    for (const auto& o : oscs)
-        for (auto* c : std::initializer_list<Component*> { o.level.get(), o.fine.get() })
-            pools.push_back (c->getBounds().toFloat().expanded (40.0f, 26.0f));
 
-    pools.push_back (sampleEditor.getBounds().toFloat().expanded (70.0f, 40.0f));
+    for (const auto& o : oscs)
+    {
+        pools.push_back (o.level->getBounds().getUnion (o.fine->getBounds()).toFloat().expanded (36.0f, 20.0f));
+        pools.push_back (o.power->getBounds().getUnion (o.gems->getBounds()).toFloat().expanded (40.0f, 16.0f));
+    }
+
+    pools.push_back (oscs[0].level->getBounds().getUnion (oscs[0].pitch->getBounds()).toFloat().expanded (28.0f, 18.0f));
+    pools.push_back (oscs[0].fine->getBounds().getUnion (root.getBounds()).toFloat().expanded (28.0f, 18.0f));
+    pools.push_back (sampleEditor.getBounds().toFloat().expanded (60.0f, 34.0f));
+
     for (const auto& o : oscs)
         if (o.waveEditor != nullptr)
-            pools.push_back (o.waveEditor->getBounds().toFloat().expanded (50.0f, 36.0f));
+            pools.push_back (o.waveEditor->getBounds().toFloat().expanded (44.0f, 30.0f));
 
     art.requestSky (jmin (s, 2.0f), makeDecorator (pools));
 
@@ -651,7 +663,7 @@ void CelestialView::resized()
               24);
 
     // ---- master and the keyboard ---------------------------------------------------------------------
-    p.master.setBounds (8, layout::keysY - 4, 100, FilmKnob::heightFor (66));
+    p.master.setBounds (8, design::height - FilmKnob::heightFor (58) - 2, 100, FilmKnob::heightFor (58));
 
     auto keys = Rectangle<int> (114, layout::keysY, design::width - 114 - 6, design::height - layout::keysY - 2);
     p.keysDown.setBounds (keys.removeFromLeft (32));
@@ -681,16 +693,14 @@ void CelestialView::paint (Graphics& g)
             for (auto& o : p.oscs)
                 o.being->adoptFrames (p.art.frames (o.being->getArtIndex()));
     }
-    else if (std::abs (scale - p.requestedScale) > 0.01f && p.scaleSettleTicks > 5)
-    {
-        p.requestArt (scale);
-    }
 
+    dbgprof::Scope sc ("view paint");
     const auto& sky = p.art.sky();
 
     if (sky.image.isValid())
     {
         g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.setOpacity (1.0f);
         g.drawImage (sky.image, getLocalBounds().toFloat());
     }
     else
@@ -702,7 +712,19 @@ void CelestialView::paint (Graphics& g)
     // engraved captions with fine gold rules
     for (const auto& c : p.captions)
         if (g.clipRegionIntersects (c.area.getSmallestIntegerContainer()))
-            drawCaption (g, c.text, c.area, Justification::centred, 10.5f, true);
+            drawCaption (g, c.text, c.area, Justification::centred, 12.0f, true);
+
+    // the oscillators' numbers beside their orbs
+    const char* numerals[] = { "I", "II", "III" };
+
+    for (int i = 0; i < numOscillators; ++i)
+    {
+        const auto orb = p.oscs[(size_t) i].power->getBounds().toFloat();
+        const auto area = Rectangle<float> (orb.getX() - 34.0f, orb.getY(), 32.0f, orb.getHeight());
+
+        if (g.clipRegionIntersects (area.getSmallestIntegerContainer()))
+            drawShadowedText (g, numerals[i], area, Justification::centredRight, serif (19.0f, true), colour::goldLight, 0.9f);
+    }
 
     // a gold rail above the keyboard
     const auto rail = Rectangle<float> (110.0f, (float) layout::keysY - 5.0f, (float) design::width - 114.0f, 3.0f);
@@ -734,14 +756,16 @@ void CelestialView::tick()
         repaint();
     }
 
-    // a new size settles for a few ticks before the artwork is rebuilt for it
-    if (p.everPainted && std::abs (p.paintedScale - p.requestedScale) > 0.01f)
+    // a new size must hold still for a few ticks (the end of a resize) before the artwork is rebuilt for it;
+    // until then the current artwork is drawn scaled
+    if (std::abs (p.paintedScale - p.lastSeenScale) > 0.001f)
     {
-        if (++p.scaleSettleTicks == 6)
-            repaint();
+        p.lastSeenScale = p.paintedScale;
+        p.scaleSettleTicks = 0;
     }
-    else
+    else if (p.everPainted && std::abs (p.paintedScale - p.requestedScale) > 0.01f && ++p.scaleSettleTicks >= 6)
     {
+        p.requestArt (p.paintedScale);
         p.scaleSettleTicks = 0;
     }
 
@@ -774,19 +798,19 @@ void CelestialView::tick()
                 o.shownDrawn = source.drawn;
             }
         }
-        else if (w == wave::sample)
+        else if (w == wave::sample && p.peaksVersion != p.shownPeaksVersion)
         {
-            source.peaks = p.samplePeaks;
-
-            if (p.peaksVersion != p.shownPeaksVersion)
-            {
-                newGeometry = true;
-                p.shownPeaksVersion = p.peaksVersion;
-            }
+            newGeometry = true;
         }
 
         if (newGeometry)
         {
+            if (w == wave::sample)
+            {
+                source.peaks = p.samplePeaks;           // copied only when the halo is rebuilt
+                p.shownPeaksVersion = p.peaksVersion;
+            }
+
             o.being->setGeometry (source, crossfade);
             o.shownWave = w;
         }

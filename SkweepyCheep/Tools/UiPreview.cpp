@@ -430,8 +430,12 @@ int main (int argc, char** argv)
 
         if (state == "celestial-bench")
         {
-            // three seconds of animation with a colourway change every half second, then the timings
+            // three seconds of animation with a colourway change every half second, then the timings;
+            // each tick repaints the three beings' squares, as the plug-in does
             const int waveCycle[] = { 2, 3, 4, 0, 1, 2 };
+            const juce::Rectangle<int> beingAreas[] = { { 384, 10, 472, 472 }, { 0, 52, 396, 412 }, { 844, 52, 396, 412 } };
+            double paintMs = 0.0, worstPaintMs = 0.0;
+
             for (int i = 0; i < 90; ++i)
             {
                 if (i % 15 == 0)
@@ -439,9 +443,20 @@ int main (int argc, char** argv)
                         p->setValueNotifyingHost (p->convertTo0to1 ((float) waveCycle[(i / 15) % 6]));
 
                 editor.previewRefresh();
-                image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
-                juce::Thread::sleep (10);
+                const auto start = juce::Time::getMillisecondCounterHiRes();
+
+                for (const auto& area : beingAreas)
+                    image = editor.createComponentSnapshot ((area.toFloat() * scale).getSmallestIntegerContainer(), true, density);
+
+                const auto elapsed = juce::Time::getMillisecondCounterHiRes() - start;
+                paintMs += elapsed;
+                worstPaintMs = juce::jmax (worstPaintMs, elapsed);
+                juce::Thread::sleep (20);
             }
+
+            std::cout << "repainting the three beings: average " << juce::String (paintMs / 90.0, 2) << " ms per tick, worst "
+                      << juce::String (worstPaintMs, 2) << " ms\n";
+            image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
         }
 
         if (celestial)

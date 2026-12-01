@@ -182,8 +182,10 @@ namespace
                 values[(size_t) i] = jlimit (0.0f, 1.0f, peak);
             }
 
-            polarCurve (p, values.data(), columns, 1, 0.78f, 0.19f, false);
-            polarCurve (p, values.data(), columns, 1, 0.78f, -0.1f, false);
+            // a corona just outside the being: the recording's outline, mirrored
+            polarCurve (p, values.data(), columns, 1, 0.905f, 0.095f, false);
+            polarCurve (p, values.data(), columns, 1, 0.905f, -0.05f, false);
+            polarCurve (p, values.data(), columns, 1, 0.70f, 0.12f, false);
         }
         else
         {
@@ -193,7 +195,7 @@ namespace
         for (int i = 0; i < 36; ++i)
         {
             const float a = twoPi * (float) i / 36.0f;
-            line (p, polar (i % 3 == 0 ? 0.88f : 0.92f, a), polar (0.98f, a));
+            line (p, polar (i % 3 == 0 ? 0.62f : 0.66f, a), polar (0.70f, a));
         }
 
         return p;

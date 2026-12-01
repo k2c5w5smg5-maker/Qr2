@@ -1,0 +1,666 @@
+#include "SkweepyEditor.h"
+
+#include "Controls.h"
+#include "MacroPanel.h"
+#include "OscillatorBank.h"
+#include "PresetBar.h"
+#include "SamplePanel.h"
+#include "Scope.h"
+#include "TrailerScene.h"
+#include "WaveEditor.h"
+
+using namespace juce;
+
+namespace skweepy
+{
+
+using namespace ui;
+
+namespace
+{
+    constexpr float minScale = 0.6f, maxScale = 2.0f;
+
+    struct KnobInfo
+    {
+        const char* paramId;
+        const char* name;
+        const char* tooltip;
+    };
+
+    // A row of labelled knobs sharing the width evenly.
+    class KnobStrip : public Component
+    {
+    public:
+        KnobStrip (UiContext& c, std::initializer_list<KnobInfo> infos)
+        {
+            setInterceptsMouseClicks (false, true);
+
+            for (const auto& info : infos)
+            {
+                auto knob = std::make_unique<ParamKnob> (c, info.paramId, info.name, info.tooltip);
+                addAndMakeVisible (*knob);
+                knobs.push_back (std::move (knob));
+            }
+        }
+
+        void setDimmed (bool dimmed)
+        {
+            for (auto& knob : knobs)
+                knob->setDimmed (dimmed);
+        }
+
+        void resized() override
+        {
+            const float w = (float) getWidth() / (float) jmax ((size_t) 1, knobs.size());
+
+            for (size_t i = 0; i < knobs.size(); ++i)
+            {
+                const int x0 = roundToInt ((float) i * w), x1 = roundToInt ((float) (i + 1) * w);
+                knobs[i]->setBounds (x0, 0, x1 - x0, getHeight());
+            }
+        }
+
+    private:
+        std::vector<std::unique_ptr<ParamKnob>> knobs;
+    };
+
+    //==============================================================================
+    // The on-screen keyboard: ivory and bakelite, amber when pressed.
+    class TrailerKeyboard : public MidiKeyboardComponent
+    {
+    public:
+        explicit TrailerKeyboard (MidiKeyboardState& state)
+            : MidiKeyboardComponent (state, horizontalKeyboard)
+        {
+            setOctaveForMiddleC (4);            // MIDI 60 = C4, matching the Sample Root display
+            setKeyPressBaseOctave (5);          // the computer key "A" plays middle C
+            setScrollButtonWidth (34);
+            setLowestVisibleKey (36);
+            setVelocity (0.8f, true);
+            setBlackNoteLengthProportion (0.62f);
+            setColour (whiteNoteColourId, Colour (0xfff4efe4));
+            setColour (keySeparatorLineColourId, Colour (0xff5e5a52));
+            setColour (shadowColourId, Colours::black.withAlpha (0.45f));
+            setColour (textLabelColourId, Colour (0xff4a4f55));
+
+            // only the keyboard itself takes the focus, so typing always plays notes
+            for (auto* child : getChildren())
+                child->setWantsKeyboardFocus (false);
+        }
+
+        void drawWhiteNote (int note, Graphics& g, Rectangle<float> area, bool isDown, bool, Colour lineColour, Colour textColour) override
+        {
+            if (isDown)
+            {
+                g.setGradientFill (ColourGradient (Colour (0xffffd98a), 0.0f, area.getY(), Colour (0xffffa62b), 0.0f, area.getBottom(), false));
+                g.fillRect (area);
+            }
+            else
+            {
+                g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.10f), 0.0f, area.getY(),
+                                                   Colours::transparentBlack, 0.0f, area.getY() + area.getHeight() * 0.5f, false));
+                g.fillRect (area);
+                g.setColour (Colours::white.withAlpha (0.5f));
+                g.fillRect (area.withTrimmedLeft (1.0f).withWidth (1.0f));
+            }
+
+            const auto text = getWhiteNoteText (note);
+
+            if (text.isNotEmpty())
+            {
+                g.setColour (textColour);
+                g.setFont (font (11.0f, true));
+                g.drawText (text, area.withTrimmedBottom (3.0f), Justification::centredBottom, false);
+            }
+
+            g.setColour (lineColour);
+            g.fillRect (area.withWidth (1.0f));
+
+            if (note == getRangeEnd())
+                g.fillRect (area.withLeft (area.getRight() - 1.0f));
+        }
+
+        void drawBlackNote (int, Graphics& g, Rectangle<float> area, bool isDown, bool, Colour) override
+        {
+            g.setColour (Colour (0xff0b0c0e));
+            g.fillRoundedRectangle (area.withTop (area.getY() - 4.0f), 2.5f);
+
+            const auto top = area.reduced (2.0f, 0.0f).withTrimmedBottom (isDown ? 2.0f : 5.0f);
+
+            if (isDown)
+                g.setGradientFill (ColourGradient (Colour (0xffb86a10), 0.0f, top.getY(), Colour (0xffffa62b), 0.0f, top.getBottom(), false));
+            else
+                g.setGradientFill (ColourGradient (Colour (0xff25282d), 0.0f, top.getY(), Colour (0xff4a5058), 0.0f, top.getBottom(), false));
+
+            g.fillRoundedRectangle (top.withTop (top.getY() - 4.0f), 2.0f);
+        }
+
+        void drawUpDownButton (Graphics& g, int w, int h, bool over, bool down, bool movesOctavesUp) override
+        {
+            art::PlateState s;
+            s.down = down;
+            s.over = over;
+            const auto r = Rectangle<int> (w, h).toFloat().reduced (2.0f, 1.0f);
+            art::drawMetalPlate (g, r, 5.0f, s);
+
+            const auto c = r.getCentre();
+            const float dir = movesOctavesUp ? 1.0f : -1.0f;
+            Path arrow;
+            arrow.addTriangle (c.x - dir * 5.0f, c.y - 8.0f, c.x - dir * 5.0f, c.y + 8.0f, c.x + dir * 6.0f, c.y);
+            g.setColour (palette::ink);
+            g.fillPath (arrow);
+        }
+    };
+
+    //==============================================================================
+    // Shown across the roofline while a macro is in map mode.
+    class MapBanner : public Component
+    {
+    public:
+        explicit MapBanner (MacroHub& hubToUse) : hub (hubToUse)
+        {
+            done.setButtonText ("Done");
+            done.setTooltip ("Finish mapping (or press Esc).");
+            done.getProperties().set (props::insetY, 5);
+            done.onClick = [this] { hub.setMapMode (-1); };
+            makeUnfocusable (done);
+            addAndMakeVisible (done);
+            setVisible (false);
+        }
+
+        void setMacro (int newMacro)
+        {
+            if (newMacro != macro)
+            {
+                macro = newMacro;
+                repaint();
+            }
+
+            setVisible (macro >= 0);
+        }
+
+        void resized() override
+        {
+            done.setBounds (getWidth() - 96, (getHeight() - 40) / 2, 84, 40);
+        }
+
+        void paint (Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (1.0f);
+            const auto colour = palette::macro (jmax (0, macro));
+
+            g.setColour (Colours::black.withAlpha (0.3f));
+            g.fillRoundedRectangle (r.translated (0.0f, 2.0f), 9.0f);
+            g.setGradientFill (ColourGradient (colour.brighter (0.15f), 0.0f, r.getY(), colour.darker (0.25f), 0.0f, r.getBottom(), false));
+            g.fillRoundedRectangle (r, 9.0f);
+            g.setColour (Colours::white.withAlpha (0.85f));
+            g.drawRoundedRectangle (r.reduced (1.0f), 8.0f, 1.5f);
+
+            const auto disc = Rectangle<float> (26.0f, 26.0f).withCentre ({ r.getX() + 28.0f, r.getCentreY() });
+            g.setColour (Colours::white);
+            g.fillEllipse (disc);
+            g.setColour (colour.darker (0.2f));
+            g.setFont (font (15.0f, true));
+            g.drawText (String (macro + 1), disc, Justification::centred, false);
+
+            auto text = r.withTrimmedLeft (52.0f).withTrimmedRight (108.0f);
+            g.setColour (Colours::white);
+            g.setFont (font (15.5f, true));
+            const String headline = "Click a knob to map it to Macro " + String (macro + 1);
+            const float headlineWidth = GlyphArrangement::getStringWidth (g.getCurrentFont(), headline) + 18.0f;
+            g.drawText (headline, text.removeFromLeft (headlineWidth), Justification::centredLeft, false);
+            g.setFont (font (14.0f));
+            g.drawFittedText ("-   click a mapped knob (or its badge) to unmap   -   Esc or Done to finish",
+                              text.toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        }
+
+    private:
+        MacroHub& hub;
+        TextButton done;
+        int macro = -1;
+    };
+}
+
+//==============================================================================
+// Everything lives here in design coordinates; the editor scales this one component.
+class SkweepyEditor::Content : public Component,
+                               private ChangeListener
+{
+public:
+    explicit Content (EditorHost& h)
+        : host (h),
+          hub (h, h.getParameters()),
+          context { h, h.getParameters(), hub },
+          layout (Layout::compute()),
+          presetBar (context),
+          macroPanel (context),
+          oscillators (context),
+          samplePanel (context),
+          filterOn (context, id::filterOn, "FILTER", LampToggle::TextStyle::title,
+                    "Filter on/off. Off lets the oscillators through untouched."),
+          filterType (context, id::filterType, "TYPE",
+                      "Filter type. Ladder 24 dB is the fat classic low-pass; Low-pass 12 dB is gentler; Band-pass, High-pass and Notch carve out other parts of the tone."),
+          filterKnobs (context, { { id::cutoff, "Cutoff", "Filter cutoff. Breath, the filter envelope and key tracking push it up from here." },
+                                  { id::resonance, "Reso", "Resonance: emphasis right at the cutoff. High settings whistle and sing." },
+                                  { id::drive, "Drive", "Pushes the sound harder into the filter for a thicker, grittier tone." },
+                                  { id::keyTrack, "Key Trk", "Key tracking: how much the cutoff follows the notes you play, so high notes stay bright." },
+                                  { id::breathCutoff, "Breath", "How much blowing harder opens the filter." },
+                                  { id::fltEnvAmount, "Env Amt", "How far the filter envelope opens the filter at the start of each note." } }),
+          filterEnvView (h.getParameters(), id::fltAttack, id::fltDecay, id::fltSustain, id::fltRelease),
+          filterEnvKnobs (context, { { id::fltAttack, "Attack", "Filter envelope attack: how quickly the filter opens when a note starts." },
+                                     { id::fltDecay, "Decay", "Filter envelope decay: how quickly it falls back to the sustain level." },
+                                     { id::fltSustain, "Sustain", "Filter envelope sustain: how open the filter stays while the note is held." },
+                                     { id::fltRelease, "Release", "Filter envelope release: how quickly the filter closes after the note ends." } }),
+          ampEnvView (h.getParameters(), id::ampAttack, id::ampDecay, id::ampSustain, id::ampRelease),
+          ampEnvKnobs (context, { { id::ampAttack, "Attack", "Amp attack: how quickly a note fades in." },
+                                  { id::ampDecay, "Decay", "Amp decay: how quickly the note falls to its sustain level." },
+                                  { id::ampSustain, "Sustain", "Amp sustain: how loud a held note stays." },
+                                  { id::ampRelease, "Release", "Amp release: how long the note rings on after you let go." } }),
+          breathSource (context, id::breathSource, "SRC",
+                        "Which controller is your breath. Auto listens for breath (CC2), expression (CC11), volume (CC7) or aftertouch and uses whichever you send."),
+          dynamics (context, id::dynamics, "DYN",
+                    "What sets the loudness: Breath, key Velocity, or Auto (breath as soon as a breath controller is heard, velocity otherwise)."),
+          mpeMode (context, id::mpeMode, "MPE",
+                   "MPE: per-note bend and pressure from MPE controllers. Auto switches it on when one is detected."),
+          breathKnobs (context, { { id::breathCurve, "Curve", "Breath response. Below 1.00 the sound opens up with gentle breath; above 1.00 it needs more air." },
+                                  { id::breathSmooth, "Smooth", "Smooths the breath signal. Higher is steadier, lower follows your breath faster." },
+                                  { id::mpeBendRange, "MPE Bend", "Per-note pitch bend range for MPE controllers. 48 semitones is the MPE standard." } }),
+          breathCurve (h.getParameters()),
+          glideMode (context, id::glideMode, "GLIDE",
+                     "When notes glide. Controller: only when your instrument asks for it (bite / CC5 + CC65). Legato: between overlapping notes. Always: every note."),
+          pitchKnobs (context, { { id::glide, "Glide", "Glide time: how long the pitch takes to slide from one note to the next." },
+                                 { id::bendRange, "Bend", "Pitch bend range, in semitones, for the bend sensor or wheel." },
+                                 { id::vibRate, "Vib Rate", "Vibrato speed." },
+                                 { id::vibDepth, "Vib Depth", "Vibrato depth at full mod wheel or lip sensor, in cents (100 ct = one semitone)." } }),
+          flangerOn (context, id::flangerOn, "FLANGER", LampToggle::TextStyle::title, "Flanger on/off: a sweeping, jet-like shimmer."),
+          flangerKnobs (context, { { id::flangerRate, "Rate", "How fast the flanger sweeps." },
+                                   { id::flangerDepth, "Depth", "How wide the flanger sweeps." },
+                                   { id::flangerFeedback, "Feedback", "Flanger feedback. Further from zero is more metallic; negative values sound hollow." },
+                                   { id::flangerMix, "Mix", "Balance between the dry sound and the flanged sound." } }),
+          delayOn (context, id::delayOn, "DELAY", LampToggle::TextStyle::title, "Delay on/off: echoes of what you play."),
+          delayKnobs (context, { { id::delayTime, "Time", "Time between echoes." },
+                                 { id::delayFeedback, "Feedback", "How many times the echo repeats." },
+                                 { id::delayMix, "Mix", "How loud the echoes are against the dry sound." } }),
+          reverb (context, id::reverb, "Reverb", "Reverb amount: places the sound in a room."),
+          master (context, id::gain, "MASTER", "Master volume of the whole instrument."),
+          waveEditor (context),
+          waveToolbar (waveEditor),
+          scope (h),
+          keyboard (h.getKeyboardState()),
+          banner (hub),
+          targetsPopup (context)
+    {
+        setOpaque (true);
+        setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+        setSize (design::width, design::height);
+
+        filterType.getProperties().set (props::insetY, 4);
+        glideMode.getProperties().set (props::insetY, 4);
+
+        for (auto* box : { &breathSource, &dynamics, &mpeMode })
+            box->getProperties().set (props::insetY, 4);
+
+        master.setChrome (true);
+        filterEnvView.setTooltip ("The shape of the filter envelope set by the four knobs below.");
+        ampEnvView.setTooltip ("The shape of the amp envelope set by the four knobs below.");
+
+        for (auto* c : std::initializer_list<Component*> { &presetBar, &macroPanel, &oscillators, &samplePanel,
+                                                           &filterOn, &filterType, &filterKnobs, &filterEnvView, &filterEnvKnobs,
+                                                           &ampEnvView, &ampEnvKnobs, &breathSource, &dynamics, &mpeMode, &breathKnobs, &breathCurve,
+                                                           &glideMode, &pitchKnobs, &flangerOn, &flangerKnobs, &delayOn, &delayKnobs,
+                                                           &reverb, &master, &waveEditor, &waveToolbar, &scope, &belt, &keyboard })
+            addAndMakeVisible (*c);
+
+        addChildComponent (banner);
+        addChildComponent (targetsPopup);
+
+        filterOnValue  = context.params.getRawParameterValue (id::filterOn);
+        flangerOnValue = context.params.getRawParameterValue (id::flangerOn);
+        delayOnValue   = context.params.getRawParameterValue (id::delayOn);
+
+        macroPanel.onShowTargets = [this] (int macro) { showMacroTargets (macro); };
+        hub.onChange = [this] { macroStateChanged(); };
+
+        layoutChildren();
+        hub.refresh();
+        tick();
+
+        host.getContentBroadcaster().addChangeListener (this);
+    }
+
+    ~Content() override
+    {
+        host.getContentBroadcaster().removeChangeListener (this);
+        hub.onChange = nullptr;
+    }
+
+    //==============================================================================
+    void tick()
+    {
+        const auto status = host.getStatus();
+        presetBar.setStatus (status);
+        belt.setLevel (status.level);
+        breathCurve.refresh (status.breathDriven ? status.level : 0.0f);
+        scope.refresh();
+
+        hub.pollValues();
+        oscillators.refresh();
+        waveEditor.refresh();
+        filterEnvView.refresh();
+        ampEnvView.refresh();
+        updateDimming();
+
+        if (tickCount++ % 8 == 0)
+            presetBar.refresh();
+    }
+
+    void enterMapMode (int macro)               { hub.setMapMode (macro); }
+
+    void showMacroTargets (int macro)
+    {
+        hub.setMapMode (-1);
+        const auto chip = getLocalArea (&macroPanel, macroPanel.getChipBounds (macro));
+        targetsPopup.open (macro, chip);
+    }
+
+    void paint (Graphics& g) override
+    {
+        const float scale = jlimit (0.25f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+
+        if (sceneCache.isNull() || std::abs (scale - sceneCacheScale) > 0.001f)
+            rebuildSceneCache (scale);
+
+        g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.drawImage (sceneCache, getLocalBounds().toFloat());
+    }
+
+    void mouseDown (const MouseEvent&) override
+    {
+        keyboard.grabKeyboardFocus();
+    }
+
+    bool keyPressed (const KeyPress& key) override
+    {
+        if (key == KeyPress::escapeKey)
+        {
+            if (targetsPopup.isOpen())
+            {
+                targetsPopup.close();
+                return true;
+            }
+
+            if (hub.getMapMode() >= 0)
+            {
+                hub.setMapMode (-1);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+private:
+    void changeListenerCallback (ChangeBroadcaster*) override
+    {
+        hub.refresh();
+        waveEditor.refreshFromHost();
+        samplePanel.refreshFromHost();
+        presetBar.refresh();
+    }
+
+    void macroStateChanged()
+    {
+        macroPanel.refresh();
+        banner.setMacro (hub.getMapMode());
+        targetsPopup.refresh();
+    }
+
+    void updateDimming()
+    {
+        auto isOn = [] (const std::atomic<float>* v) { return v != nullptr && v->load() >= 0.5f ? 1 : 0; };
+
+        if (const int on = isOn (filterOnValue); on != shownFilterOn)
+        {
+            shownFilterOn = on;
+            filterKnobs.setDimmed (on == 0);
+            filterType.setAlpha (on == 0 ? 0.42f : 1.0f);
+        }
+
+        if (const int on = isOn (flangerOnValue); on != shownFlangerOn)
+        {
+            shownFlangerOn = on;
+            flangerKnobs.setDimmed (on == 0);
+        }
+
+        if (const int on = isOn (delayOnValue); on != shownDelayOn)
+        {
+            shownDelayOn = on;
+            delayKnobs.setDimmed (on == 0);
+        }
+    }
+
+    void layoutChildren()
+    {
+        const auto& l = layout;
+
+        presetBar.setBounds (l.presetBar);
+        banner.setBounds (l.presetBar.expanded (2, 1));
+        macroPanel.setBounds (l.macros);
+        oscillators.setBounds (l.oscillators);
+        samplePanel.setBounds (l.sample);
+
+        // row 3: title line, a line of menus or a display, then the knobs
+        const int subY = l.filter.getY() + 22, subH = 36, knobY = l.filter.getY() + 58, knobH = 68;
+
+        filterOn.setBounds (l.filter.getX() + 4, l.filter.getY() + 2, filterOn.getIdealWidth(), 26);
+        filterType.setBounds (l.filter.getX() + 10, subY, 178, subH);
+        filterKnobs.setBounds (l.filter.getX() + 8, knobY, l.filter.getWidth() - 16, knobH);
+
+        filterEnvView.setBounds (l.filterEnv.getX() + 10, subY + 3, l.filterEnv.getWidth() - 20, subH - 6);
+        filterEnvKnobs.setBounds (l.filterEnv.getX() + 7, knobY, l.filterEnv.getWidth() - 14, knobH);
+        ampEnvView.setBounds (l.ampEnv.getX() + 10, subY + 3, l.ampEnv.getWidth() - 20, subH - 6);
+        ampEnvKnobs.setBounds (l.ampEnv.getX() + 7, knobY, l.ampEnv.getWidth() - 14, knobH);
+
+        breathSource.setBounds (l.breath.getX() + 8, subY, 126, subH);
+        dynamics.setBounds (l.breath.getX() + 137, subY, 96, subH);
+        mpeMode.setBounds (l.breath.getX() + 236, subY, 70, subH);
+        breathKnobs.setBounds (l.breath.getX() + 8, knobY, 180, knobH);
+        breathCurve.setBounds (l.breath.getX() + 196, knobY + 5, l.breath.getWidth() - 206, knobH - 10);
+
+        // row 4: title line, then the knobs
+        const int row4Y = l.pitch.getY() + 20;
+        glideMode.setBounds (l.pitch.getX() + 8, row4Y + 16, 124, 36);
+        pitchKnobs.setBounds (l.pitch.getX() + 136, row4Y, l.pitch.getWidth() - 142, knobH);
+
+        flangerOn.setBounds (l.flanger.getX() + 4, l.flanger.getY() + 2, flangerOn.getIdealWidth(), 26);
+        flangerKnobs.setBounds (l.flanger.getX() + 7, row4Y, l.flanger.getWidth() - 14, knobH);
+        delayOn.setBounds (l.delay.getX() + 4, l.delay.getY() + 2, delayOn.getIdealWidth(), 26);
+        delayKnobs.setBounds (l.delay.getX() + 8, row4Y, l.delay.getWidth() - 16, knobH);
+
+        // the door: master volume and reverb
+        master.setBounds (l.door.getX() + 15, l.door.getY() + 32, l.door.getWidth() - 30, 128);
+        reverb.setBounds (l.door.getX() + 56, l.door.getY() + 168, 66, 72);
+
+        waveEditor.setBounds (l.waveWindow);
+        waveToolbar.setBounds (l.waveButtons);
+        scope.setBounds (l.scopeWindow);
+
+        const float beltY = (float) l.belt.getCentreY();
+        const int beltLeft = roundToInt (scene::bodyLeftAt (beltY)) + 2, beltRight = roundToInt (scene::bodyRightAt (beltY)) - 2;
+        belt.setBounds (beltLeft, l.belt.getY(), beltRight - beltLeft, l.belt.getHeight());
+
+        keyboard.setBounds (l.keyboard);
+        keyboard.setKeyWidth ((float) (l.keyboard.getWidth() - 2 * keyboard.getScrollButtonWidth()) / 36.0f);   // five octaves, C to C
+        keyboard.setLowestVisibleKey (36);
+
+        targetsPopup.setBounds (getLocalBounds());
+    }
+
+    SceneSpec buildSceneSpec() const
+    {
+        SceneSpec spec;
+        spec.layout = layout;
+
+        auto plate = [&spec] (Rectangle<int> bounds, const char* title) -> SceneSpec::Plate&
+        {
+            SceneSpec::Plate p;
+            p.bounds = bounds;
+            p.title = title;
+            spec.plates.push_back (p);
+            return spec.plates.back();
+        };
+
+        auto& macros = plate (layout.macros, "MACROS");
+        macros.cornerTL = 44.0f;
+        macros.titleIndent = 36.0f;
+        plate (layout.oscillators, "OSCILLATORS");
+        plate (layout.sample, "SAMPLE").cornerTR = 44.0f;
+        plate (layout.filter, "");
+        plate (layout.filterEnv, "FILTER ENVELOPE");
+        plate (layout.ampEnv, "AMP ENVELOPE");
+        plate (layout.breath, "BREATH & MIDI");
+        plate (layout.pitch, "PITCH");
+        plate (layout.flanger, "");
+        plate (layout.delay, "");
+
+        SceneSpec::Glass glass;
+        glass.corner = 18.0f;
+        glass.bounds = layout.waveWindow;
+        spec.windows.push_back (glass);
+        glass.bounds = layout.scopeWindow;
+        spec.windows.push_back (glass);
+
+        spec.doorTitle = "OUTPUT";
+        return spec;
+    }
+
+    void rebuildSceneCache (float scale)
+    {
+        const int w = jmax (1, roundToInt ((float) design::width * scale)), h = jmax (1, roundToInt ((float) design::height * scale));
+        sceneCache = Image (Image::RGB, w, h, false);
+        sceneCacheScale = scale;
+
+        Graphics g (sceneCache);
+        g.addTransform (AffineTransform::scale ((float) w / (float) design::width, (float) h / (float) design::height));
+        scene::paint (g, buildSceneSpec());
+    }
+
+    EditorHost& host;
+    MacroHub hub;
+    UiContext context;
+    const Layout layout;
+
+    PresetBar presetBar;
+    MacroPanel macroPanel;
+    OscillatorBank oscillators;
+    SamplePanel samplePanel;
+
+    LampToggle filterOn;
+    ChoiceBox filterType;
+    KnobStrip filterKnobs;
+    EnvelopeView filterEnvView;
+    KnobStrip filterEnvKnobs;
+    EnvelopeView ampEnvView;
+    KnobStrip ampEnvKnobs;
+    ChoiceBox breathSource, dynamics, mpeMode;
+    KnobStrip breathKnobs;
+    BreathCurveView breathCurve;
+
+    ChoiceBox glideMode;
+    KnobStrip pitchKnobs;
+    LampToggle flangerOn;
+    KnobStrip flangerKnobs;
+    LampToggle delayOn;
+    KnobStrip delayKnobs;
+    ParamKnob reverb, master;
+
+    WaveEditor waveEditor;
+    WaveToolbar waveToolbar;
+    Scope scope;
+    BeltMeter belt;
+    TrailerKeyboard keyboard;
+    MapBanner banner;
+    MacroTargetsPopup targetsPopup;
+
+    std::atomic<float>* filterOnValue = nullptr;
+    std::atomic<float>* flangerOnValue = nullptr;
+    std::atomic<float>* delayOnValue = nullptr;
+    int shownFilterOn = -1, shownFlangerOn = -1, shownDelayOn = -1;
+    int tickCount = 0;
+
+    Image sceneCache;
+    float sceneCacheScale = 0.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Content)
+};
+
+struct SkweepyEditor::Impl
+{
+    explicit Impl (EditorHost& h) : content (h) {}
+
+    TrailerLookAndFeel lookAndFeel;
+    Content content;
+    TooltipWindow tooltips { &content, 650 };
+};
+
+//==============================================================================
+SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
+    : AudioProcessorEditor (p), host (h)
+{
+    impl = std::make_unique<Impl> (host);
+    setLookAndFeel (&impl->lookAndFeel);
+    impl->tooltips.setLookAndFeel (&impl->lookAndFeel);
+    setOpaque (true);
+    addAndMakeVisible (impl->content);
+
+    setResizable (true, true);
+    setResizeLimits (roundToInt ((float) design::width * minScale), roundToInt ((float) design::height * minScale),
+                     roundToInt ((float) design::width * maxScale), roundToInt ((float) design::height * maxScale));
+
+    if (auto* c = getConstrainer())
+        c->setFixedAspectRatio ((double) design::width / (double) design::height);
+
+    const float scale = jlimit (minScale, maxScale, host.getEditorScale());
+    setSize (roundToInt ((float) design::width * scale), roundToInt ((float) design::height * scale));
+
+    ready = true;
+    startTimerHz (30);
+}
+
+SkweepyEditor::~SkweepyEditor()
+{
+    stopTimer();
+    impl->tooltips.setLookAndFeel (nullptr);
+    setLookAndFeel (nullptr);
+    impl.reset();
+}
+
+void SkweepyEditor::paint (Graphics& g)
+{
+    g.fillAll (Colour (0xff0c0f12));
+}
+
+void SkweepyEditor::resized()
+{
+    if (impl == nullptr)
+        return;
+
+    // keep the design aspect ratio whatever size the host gives us
+    const float scale = jmin ((float) getWidth() / (float) design::width, (float) getHeight() / (float) design::height);
+    auto& content = impl->content;
+    content.setTransform (AffineTransform());
+    content.setBounds (0, 0, design::width, design::height);
+    content.setTransform (AffineTransform::scale (scale)
+                              .translated (((float) getWidth() - (float) design::width * scale) * 0.5f,
+                                           ((float) getHeight() - (float) design::height * scale) * 0.5f));
+
+    if (ready)
+        host.setEditorScale (jlimit (minScale, maxScale, scale));
+}
+
+void SkweepyEditor::timerCallback()                       { impl->content.tick(); }
+void SkweepyEditor::previewRefresh()                      { impl->content.tick(); }
+void SkweepyEditor::previewEnterMapMode (int macro)       { impl->content.enterMapMode (macro); }
+void SkweepyEditor::previewShowMacroTargets (int macro)   { impl->content.showMacroTargets (macro); }
+
+} // namespace skweepy

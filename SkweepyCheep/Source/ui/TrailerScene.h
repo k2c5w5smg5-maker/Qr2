@@ -11,7 +11,7 @@ namespace skweepy::ui
 struct Layout
 {
     juce::Rectangle<int> presetBar;
-    juce::Rectangle<int> macros, oscillators, sample;
+    juce::Rectangle<int> macros, oscillators;
     juce::Rectangle<int> filter, filterEnv, ampEnv, breath;
     juce::Rectangle<int> pitch, flanger, delay, door;
     juce::Rectangle<int> scopeWindow, belt;

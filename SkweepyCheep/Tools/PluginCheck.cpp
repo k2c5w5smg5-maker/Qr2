@@ -1,4 +1,4 @@
-// End-to-end checks of the whole plug-in (processor, MIDI, macros, sample, presets, A/B, saved state)
+// End-to-end checks of the whole plug-in (processor, MIDI, macros, waves from samples, presets, A/B, saved state)
 // without a host. Optionally writes audio demos:   skweepy_plugin_check [folder for demo WAVs]
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -235,7 +235,7 @@ int main (int argc, char** argv)
         check (std::abs (p.getMacroMappings()[0].depth + 0.25f) < 1.0e-6f, "mapping depth can be edited");
     }
 
-    {   // drawn wave + sample
+    {   // drawn waves, and waves made from recordings
         SkweepyProcessor p;
         Player t (p);
         auto shape = p.getCustomWave (0);
@@ -260,26 +260,41 @@ int main (int argc, char** argv)
         t.stop (57);
         t.run (0.3);
 
-        setParam (p, "osc1Wave", 0);
-        const auto shortFile = makeSineFile (temp, "tone.wav", 2.0, 44100.0);
-        const auto result = p.loadSample (shortFile);
-        const auto display = p.getSampleDisplay();
-        check (result.wasOk() && display.isLoaded() && display.name == "tone" && std::abs (display.lengthSeconds - 2.0) < 0.01 && ! display.truncated,
-               "loads a WAV sample and reports its name and length");
-        check (is (p, "osc1Wave", 5.0f), "loading a sample switches oscillator 1 to it so it is heard at once");
-        setParam (p, "sampleRoot", 57);
+        // drop a recording onto oscillator 3: it becomes that oscillator's wave, then it can be redrawn
+        setParam (p, "osc1On", 0);
+        setParam (p, "osc3Wave", 2);  setParam (p, "osc3On", 0);  setParam (p, "osc3Semis", 0);
+        String description;
+        const auto made = p.loadWaveFromSample (2, makeSineFile (temp, "Tone Bell.wav", 2.0, 44100.0), description);
+        std::cout << "      " << description << std::endl;
+        check (made.wasOk() && description == "Tone Bell: 220 Hz cycle", "a dropped recording is turned into a wave and named");
+        check (is (p, "osc3Wave", 4.0f) && is (p, "osc3On", 1.0f), "...the oscillator switches to Custom and on, so it is heard at once");
+        float pk = 0.0f, dc = 0.0f;
+        double h2 = 0.0;
+        const auto fromFile = p.getCustomWave (2);
+        for (size_t i = 0; i < fromFile.size(); ++i)
+        {
+            pk = jmax (pk, std::abs (fromFile[i]));
+            dc += fromFile[i];
+            h2 += fromFile[i] * std::sin (2.0 * MathConstants<double>::twoPi * (double) i / (double) fromFile.size());
+        }
+        check (std::abs (pk - 0.95f) < 0.01f && std::abs (dc) < 1.0f && std::abs (fromFile[32] - 0.95f) < 0.02f && std::abs (h2) < 2.0,
+               "...and the wave is one clean cycle of the recording (a sine)");
         t.tongue (69, 127);
         t.run (0.6);
-        check (t.partial (440.0) > 0.1f, "the sample is transposed by the played note (220 Hz sample, an octave up)");
+        check (t.partial (440.0) > 0.2f && t.partial (880.0) < 0.01f, "the wave plays at the played pitch (A4), not the recording's");
+        auto edited = fromFile;
+        for (size_t i = 70; i < 90; ++i) edited[i] = 0.9f;                   // draw over part of it
+        p.setCustomWave (2, edited);
+        t.run (0.6);
+        check (t.partial (880.0) > 0.02f && sameWave (p.getCustomWave (2), edited), "the wave made from a recording can be redrawn");
         t.stop (69);
+        t.run (0.3);
 
-        const auto longFile = makeSineFile (temp, "long.wav", 34.0, 8000.0);
-        check (p.loadSample (longFile).wasOk() && p.getSampleDisplay().truncated && std::abs (p.getSampleDisplay().lengthSeconds - 30.0) < 0.01,
-               "samples longer than 30 seconds are cut to 30");
-        check (p.loadSample (temp.getChildFile ("missing.wav")).failed(), "a bad file gives an error, not a crash");
-        check (p.getSampleDisplay().isLoaded(), "...and keeps the sample that was loaded");
-        p.clearSample();
-        check (! p.getSampleDisplay().isLoaded(), "the sample can be cleared");
+        check (p.loadWaveFromSample (1, makeSineFile (temp, "long.wav", 34.0, 8000.0), description).wasOk(), "long recordings work (the first 30 s are read)");
+        check (p.loadWaveFromSample (0, temp.getChildFile ("missing.wav"), description).failed(), "a bad file gives an error, not a crash");
+        check (sameWave (p.getCustomWave (2), edited), "...and leaves the waves alone");
+        check (p.loadWaveFromSample (5, makeSineFile (temp, "x.wav", 1.0, 44100.0), description).failed(), "an oscillator that does not exist is refused");
+        setParam (p, "osc1On", 1);
     }
 
     {   // presets, A/B, and saving with the project
@@ -301,13 +316,12 @@ int main (int argc, char** argv)
         t.stop (72);
         t.run (0.3);
 
-        // edit it, add a sample and a drawn wave, save as a user preset
+        // edit it, draw a wave, save as a user preset
         setParam (p, "cutoff", 333.0f);
         check (presets.isModified(), "editing marks the preset modified");
         auto shape = p.getCustomWave (2);
         shape[5] = -0.5f;
         p.setCustomWave (2, shape);
-        p.loadSample (makeSineFile (temp, "blip.wav", 0.5, 48000.0));
         check (presets.saveUserPreset ("  My Bass: v1 ").wasOk(), "saves a user preset");
         const auto names = presets.getUserPresetNames();
         check (names.size() == 1 && presets.getCurrentPresetName() == names[0] && ! presets.isModified()
@@ -317,11 +331,11 @@ int main (int argc, char** argv)
 
         presets.initPatch();
         check (presets.getCurrentPresetName() == "Init" && is (p, "cutoff", 1200.0f) && is (p, "octave", 0.0f)
-               && ! p.getSampleDisplay().isLoaded() && p.getMacroMappings().empty() && is (p, "osc1Wave", 0.0f),
-               "Init restores every default (sine, no sample, no mappings)");
+               && p.getMacroMappings().empty() && is (p, "osc1Wave", 0.0f) && std::abs (p.getCustomWave (2)[5] + 0.5f) > 0.1f,
+               "Init restores every default (sine, default drawn waves, no mappings)");
         check (presets.loadUserPreset (names[0]) && std::abs (getParam (p, "cutoff") - 333.0f) < 0.01f && is (p, "octave", -2.0f)
-               && p.getSampleDisplay().name == "blip" && std::abs (p.getCustomWave (2)[5] + 0.5f) < 1.0e-3f && p.getMacroMappings().size() == 3,
-               "loading the user preset brings back parameters, drawn wave, sample and macros");
+               && std::abs (p.getCustomWave (2)[5] + 0.5f) < 1.0e-3f && p.getMacroMappings().size() == 3,
+               "loading the user preset brings back parameters, drawn waves and macros");
 
         // next / previous walk Init -> factory -> user
         presets.initPatch();
@@ -349,7 +363,7 @@ int main (int argc, char** argv)
         check (presets.getCurrentPresetName() == "Deep Sub" && is (p, "reverb", 0.5f), "copy puts the same sound in both slots");
 
         // saved state: what a DAW project stores
-        presets.loadUserPreset (names[0]);                // A = the user preset with sample
+        presets.loadUserPreset (names[0]);                // A = the user preset
         p.setEditorScale (1.25f);
         MemoryBlock saved;
         p.getStateInformation (saved);
@@ -363,9 +377,9 @@ int main (int argc, char** argv)
             if (auto* ranged = dynamic_cast<RangedAudioParameter*> (param))
                 sameParams = sameParams && std::abs (getParam (p, ranged->paramID) - getParam (q, ranged->paramID)) < 1.0e-4f;
         check (sameParams, "a reopened project has every parameter where it was");
-        check (sameWave (q.getCustomWave (0), p.getCustomWave (0)) && sameWave (q.getCustomWave (2), p.getCustomWave (2)) && q.getSampleDisplay().name == "blip"
-               && std::abs (q.getSampleDisplay().lengthSeconds - 0.5) < 0.01 && q.getMacroMappings().size() == p.getMacroMappings().size(),
-               "...and its drawn wave, sample and macro mappings");
+        check (sameWave (q.getCustomWave (0), p.getCustomWave (0)) && sameWave (q.getCustomWave (2), p.getCustomWave (2))
+               && q.getMacroMappings().size() == p.getMacroMappings().size(),
+               "...and its drawn waves and macro mappings");
         check (q.getPresets().getCurrentPresetName() == names[0] && q.getPresets().getActiveSlot() == 0 && std::abs (q.getEditorScale() - 1.25f) < 1.0e-6f,
                "...and its preset name, A/B slot and window size");
         q.getPresets().setActiveSlot (1);

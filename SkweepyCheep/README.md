@@ -7,7 +7,8 @@ plays from a MIDI keyboard, MPE controllers, the on-screen keyboard (mouse or to
 computer keys.
 
 - **Sound**: three oscillators, each with an on/off switch and its own wave editor (sine, triangle,
-  saw, square, a wave you draw yourself, or a sample up to 30 seconds), noise, a switchable filter
+  saw, square, or a custom wave you draw yourself or make by dropping a recording of up to
+  30 seconds onto the oscillator), noise, a switchable filter
   (24 dB ladder, 12 dB low-pass, band-pass, high-pass, notch), amp and filter ADSR envelopes,
   flanger, delay, reverb, master volume.
 - **Init is a plain sine.** The classic ladder-filter bass is the factory preset **Bassist**.
@@ -39,8 +40,8 @@ Presets are stored per user:
 | Windows | `Documents\VST3 Presets\Skweepy\Skweepy Cheep\` |
 | Linux | `~/.config/Skweepy/Skweepy Cheep/Presets/` |
 
-Each preset is one `.skweepy` file that contains everything, including the drawn wave, the macro
-mappings and the sample, so presets can be copied between computers.
+Each preset is one `.skweepy` file that contains everything, including the three drawn waves and
+the macro mappings, so presets can be copied between computers.
 
 ## Building it yourself
 
@@ -68,11 +69,11 @@ Source/
   dsp/            the sound engine, plain C++ with no framework (unit-tested on its own)
     SynthEngine.h   the voice: oscillators -> filter -> amp -> flanger -> delay
     Filters.h       ladder and state-variable filters      Adsr.h      envelopes
-    Wavetable.h     band-limited table from the drawn wave  SampleData.h sample player
+    Wavetable.h     band-limited table from a drawn wave    WaveFromSample.h  one cycle from a recording
     Effects.h       flanger, delay, 2x decimator, limiter
   midi/MidiRouter.h NuRAD-aware MIDI: breath detection, slurs, glide, pitch bend, MPE
   Parameters.*      every parameter: id, range, default, display text
-  PluginProcessor.* ties it together: parameters, macros, sample loading, saved state
+  PluginProcessor.* ties it together: parameters, macros, waves from recordings, saved state
   PresetManager.*   preset files and the A/B slots       FactoryPresets.h  built-in sounds
   EditorHost.h      the small interface the editor talks to
   ui/               the editor (trailer look, knobs, per-oscillator wave editors, scope, keyboard, presets, macros)

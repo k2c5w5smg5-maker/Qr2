@@ -23,8 +23,7 @@ Layout Layout::compute()
     l.delay       = { 756, 548, 226, 96 };
     l.door        = { 990, 548, 150, 289 };
 
-    l.sample      = { 78, 652, 482, 128 };
-    l.scopeWindow = { 568, 652, 414, 128 };
+    l.scopeWindow = { 78, 652, 904, 128 };     // the output scope, full width
     l.belt        = { 56, 784, 1166, 10 };
 
     l.keyboard    = { 6, 896, 1228, 78 };

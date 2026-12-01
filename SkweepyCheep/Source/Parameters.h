@@ -15,8 +15,6 @@ namespace id
     SKWEEPY_PARAM (osc2On)   SKWEEPY_PARAM (osc2Wave)   SKWEEPY_PARAM (osc2Level)   SKWEEPY_PARAM (osc2Semis)   SKWEEPY_PARAM (osc2Detune)
     SKWEEPY_PARAM (osc3On)   SKWEEPY_PARAM (osc3Wave)   SKWEEPY_PARAM (osc3Level)   SKWEEPY_PARAM (osc3Semis)   SKWEEPY_PARAM (osc3Detune)
     SKWEEPY_PARAM (pulseWidth)    SKWEEPY_PARAM (noiseLevel)   SKWEEPY_PARAM (octave)
-    // sample oscillator (the "Sample" wave)
-    SKWEEPY_PARAM (sampleRoot)    SKWEEPY_PARAM (sampleLoop)   SKWEEPY_PARAM (sampleStart)  SKWEEPY_PARAM (sampleEnd)
     // filter
     SKWEEPY_PARAM (filterOn)      SKWEEPY_PARAM (filterType)   SKWEEPY_PARAM (cutoff)
     SKWEEPY_PARAM (resonance)     SKWEEPY_PARAM (drive)        SKWEEPY_PARAM (keyTrack)
@@ -42,7 +40,7 @@ namespace id
 }
 
 // Choice lists. The index of each entry is what the engine sees, so only ever append.
-const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom, Sample
+const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample)
 const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch
 const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch
 const juce::StringArray& dynamicsNames();      // Auto, Breath, Velocity

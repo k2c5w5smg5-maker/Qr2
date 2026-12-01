@@ -420,6 +420,20 @@ void TrailerLookAndFeel::drawButtonText (Graphics& g, TextButton& b, bool, bool 
             p.startNewSubPath (c.x + s, c.y - s);   p.lineTo (c.x - s, c.y + s);
             g.strokePath (p, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
         }
+        else if (glyph == "load")
+        {
+            // a small waveform with an arrow dropping into it: "make the wave from a sound file"
+            const float w = s * 2.2f;
+            p.startNewSubPath (c.x, c.y - s * 1.9f);
+            p.lineTo (c.x, c.y - s * 0.2f);
+            p.startNewSubPath (c.x - s * 0.7f, c.y - s * 0.9f);
+            p.lineTo (c.x, c.y - s * 0.2f);
+            p.lineTo (c.x + s * 0.7f, c.y - s * 0.9f);
+            p.startNewSubPath (c.x - w, c.y + s * 1.1f);
+            p.cubicTo (c.x - w * 0.5f, c.y + s * 0.1f, c.x - w * 0.2f, c.y + s * 0.1f, c.x, c.y + s * 1.1f);
+            p.cubicTo (c.x + w * 0.2f, c.y + s * 2.1f, c.x + w * 0.5f, c.y + s * 2.1f, c.x + w, c.y + s * 1.1f);
+            g.strokePath (p, PathStrokeType (1.7f, PathStrokeType::curved, PathStrokeType::rounded));
+        }
         else if (glyph == "smooth")
         {
             // a jagged line becoming a smooth one

@@ -1,7 +1,8 @@
-// A small glass wave window inside each oscillator row. It always shows the wave that oscillator plays
-// (sine, triangle, saw, square at the current pulse width, the drawn wave, or the sample), and drawing
-// in it edits that oscillator's own wave: the first stroke starts from the shape it was playing and
-// switches the oscillator to Custom (and on, if it was off).
+// The glass wave window inside each oscillator row. It always shows the wave that oscillator plays
+// (sine, triangle, saw, square at the current pulse width, or its drawn wave), and drawing in it edits
+// that oscillator's own wave: the first stroke starts from the shape it was playing and switches the
+// oscillator to Custom (and on, if it was off). Dropping an audio file on it (or the load button) turns
+// the recording into the oscillator's wave, which can then be redrawn.
 #pragma once
 
 #include "Controls.h"
@@ -10,12 +11,14 @@ namespace skweepy::ui
 {
 
 class WaveEditor : public juce::Component,
-                   public juce::SettableTooltipClient
+                   public juce::SettableTooltipClient,
+                   public juce::FileDragAndDropTarget,
+                   private juce::Timer
 {
 public:
     WaveEditor (UiContext&, int oscIndex);
 
-    void refreshFromHost();                   // the drawn wave or the sample changed outside the editor (preset, A/B, load)
+    void refreshFromHost();                   // the drawn wave changed outside the editor (preset, A/B)
     void refresh();                           // ~30 Hz: follows the oscillator's wave menu, on/off and pulse width
     void smooth();                            // one periodic neighbour-averaging pass over the drawn wave
 
@@ -25,14 +28,23 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray& files, int, int) override;
+
 private:
-    enum Wave { sine = 0, triangle, saw, square, custom, sample };
+    enum Wave { sine = 0, triangle, saw, square, custom };
 
     juce::Rectangle<float> plotArea() const;
     void beginEditing();                      // switch the oscillator to Custom, starting from what it plays now
     void drawTo (juce::Point<float> position, bool startOfStroke);
     void commit();
     EditorHost::WaveShape shapeFor (int wave) const;
+    void loadFile (const juce::File&);
+    void browse();
+    void showMessage (const juce::String&, bool isError);
+    void timerCallback() override;
 
     UiContext& context;
     const int osc;
@@ -41,8 +53,10 @@ private:
     std::atomic<float>* pulseParam = nullptr;
 
     EditorHost::WaveShape drawn {};           // this oscillator's Custom wave
-    std::vector<float> samplePeaks;
-    juce::TextButton smoothButton;
+    juce::TextButton smoothButton, loadButton;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::String message;                     // shown for a few seconds after loading a sample
+    bool messageIsError = false, dragOver = false;
 
     int shownWave = -1, shownOn = -1;
     float shownPulse = -1.0f;

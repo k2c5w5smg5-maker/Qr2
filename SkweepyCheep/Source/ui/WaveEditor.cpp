@@ -8,7 +8,12 @@ namespace skweepy::ui
 namespace
 {
     constexpr int numPoints = EditorHost::numWavePoints;
-    const char* const waveNames[] = { "SINE", "TRIANGLE", "SAW", "SQUARE", "CUSTOM", "SAMPLE" };
+    const char* const waveNames[] = { "SINE", "TRIANGLE", "SAW", "SQUARE", "CUSTOM" };
+
+    bool isAudioFile (const String& path)
+    {
+        return File (path).hasFileExtension (EditorHost::sampleFileWildcard().replace ("*", ""));
+    }
 }
 
 WaveEditor::WaveEditor (UiContext& c, int oscIndex)
@@ -19,7 +24,8 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
 {
     const String n (osc + 1);
     setTooltip ("Oscillator " + n + "'s wave. Draw on it with the mouse or a finger to reshape it: "
-                "your drawing starts from the wave it is playing and switches oscillator " + n + " to Custom.");
+                "your drawing starts from the wave it is playing and switches oscillator " + n + " to Custom. "
+                "Drop an audio file here to make the wave from a recording.");
     setMouseCursor (MouseCursor::CrosshairCursor);
 
     smoothButton.getProperties().set (props::glyph, "smooth");
@@ -29,6 +35,14 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
     smoothButton.onClick = [this] { smooth(); };
     addAndMakeVisible (smoothButton);
 
+    loadButton.getProperties().set (props::glyph, "load");
+    loadButton.setTooltip ("Make oscillator " + n + "'s wave from a recording (WAV, AIFF, FLAC, OGG or MP3; up to 30 s is used). "
+                           "You can also drop the file straight onto the wave. Afterwards you can draw on it.");
+    loadButton.setMouseCursor (MouseCursor::NormalCursor);
+    makeUnfocusable (loadButton);
+    loadButton.onClick = [this] { browse(); };
+    addAndMakeVisible (loadButton);
+
     refreshFromHost();
     refresh();
 }
@@ -36,13 +50,12 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
 void WaveEditor::refreshFromHost()
 {
     drawn = context.host.getCustomWave (osc);
-    samplePeaks = context.host.getSampleDisplay().peaks;
     repaint();
 }
 
 void WaveEditor::refresh()
 {
-    const int wave = waveParam != nullptr ? jlimit (0, (int) sample, roundToInt (waveParam->load())) : 0;
+    const int wave = waveParam != nullptr ? jlimit (0, (int) custom, roundToInt (waveParam->load())) : 0;
     const int on = onParam != nullptr && onParam->load() >= 0.5f ? 1 : 0;
     const float pulse = pulseParam != nullptr ? pulseParam->load() : 0.5f;
 
@@ -57,7 +70,7 @@ void WaveEditor::refresh()
 
 EditorHost::WaveShape WaveEditor::shapeFor (int wave) const
 {
-    if (wave == custom || wave == sample)
+    if (wave == custom)
         return drawn;
 
     const float width = jlimit (0.05f, 0.95f, shownPulse < 0.0f ? 0.5f : shownPulse);
@@ -88,8 +101,7 @@ void WaveEditor::beginEditing()
     if (shownWave != custom)
     {
         // start from what the oscillator is playing, so the first stroke edits the sound you hear
-        if (shownWave != sample)
-            drawn = shapeFor (shownWave);
+        drawn = shapeFor (shownWave);
 
         setParameterWithGesture (context.params, oscParam (osc, "Wave"), (float) custom);
         shownWave = custom;
@@ -130,7 +142,87 @@ Rectangle<float> WaveEditor::plotArea() const
 
 void WaveEditor::resized()
 {
-    smoothButton.setBounds (getWidth() - 38, (getHeight() - 34) / 2, 32, 34);
+    // two buttons stacked at the right edge: make from a sample, smooth
+    const int h = jmin (36, (getHeight() - 12) / 2);
+    loadButton.setBounds (getWidth() - 38, getHeight() / 2 - h - 2, 32, h);
+    smoothButton.setBounds (getWidth() - 38, getHeight() / 2 + 2, 32, h);
+}
+
+//==============================================================================
+void WaveEditor::browse()
+{
+    chooser = std::make_unique<FileChooser> ("Make oscillator " + String (osc + 1) + "'s wave from a recording",
+                                             File(), EditorHost::sampleFileWildcard());
+
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                          [safe = SafePointer<WaveEditor> (this)] (const FileChooser& fc)
+                          {
+                              const auto file = fc.getResult();
+                              if (safe != nullptr && file.existsAsFile())
+                                  safe->loadFile (file);
+                          });
+}
+
+void WaveEditor::loadFile (const File& file)
+{
+    String description;
+    const auto result = context.host.loadWaveFromSample (osc, file, description);
+
+    if (result.failed())
+    {
+        showMessage (result.getErrorMessage(), true);
+        return;
+    }
+
+    drawn = context.host.getCustomWave (osc);
+    shownWave = custom;
+    shownOn = 1;
+    showMessage (description, false);
+}
+
+void WaveEditor::showMessage (const String& text, bool isError)
+{
+    message = text;
+    messageIsError = isError;
+    startTimer (isError ? 7000 : 4000);
+    repaint();
+}
+
+void WaveEditor::timerCallback()
+{
+    stopTimer();
+    message.clear();
+    repaint();
+}
+
+bool WaveEditor::isInterestedInFileDrag (const StringArray& files)
+{
+    return std::any_of (files.begin(), files.end(), isAudioFile);
+}
+
+void WaveEditor::fileDragEnter (const StringArray&, int, int)
+{
+    dragOver = true;
+    repaint();
+}
+
+void WaveEditor::fileDragExit (const StringArray&)
+{
+    dragOver = false;
+    repaint();
+}
+
+void WaveEditor::filesDropped (const StringArray& files, int, int)
+{
+    dragOver = false;
+    repaint();
+
+    for (const auto& path : files)
+        if (isAudioFile (path))
+        {
+            loadFile (File (path));
+            break;
+        }
 }
 
 void WaveEditor::drawTo (Point<float> position, bool startOfStroke)
@@ -199,30 +291,6 @@ void WaveEditor::paint (Graphics& g)
 
     const auto colour = (shownWave == custom ? palette::teal : palette::teal.withSaturation (0.35f)).withMultipliedAlpha (alpha);
 
-    if (shownWave == sample)
-    {
-        // the loaded sample's outline (drawing here switches to Custom)
-        if (! samplePeaks.empty())
-        {
-            Path outline;
-            const int n = (int) samplePeaks.size();
-            for (int i = 0; i < n; ++i)
-            {
-                const float x = plot.getX() + plot.getWidth() * (float) i / (float) (n - 1);
-                const float h = jlimit (0.0f, 1.0f, samplePeaks[(size_t) i]) * plot.getHeight() * 0.5f;
-                outline.addRectangle (x, midY - h, jmax (1.0f, plot.getWidth() / (float) n), h * 2.0f);
-            }
-            g.setColour (colour.withMultipliedAlpha (0.7f));
-            g.fillPath (outline);
-        }
-        else
-        {
-            g.setColour (palette::glassTextDim.withAlpha (alpha));
-            g.setFont (font (11.0f));
-            g.drawText ("no sample loaded", plot, Justification::centred, false);
-        }
-    }
-    else
     {
         // exactly what is synthesised: straight lines between the 128 points, wrapping back to the first
         const auto shape = shapeFor (shownWave);
@@ -249,14 +317,34 @@ void WaveEditor::paint (Graphics& g)
     // which wave this is, top left; a hint while it is still a stock shape
     g.setFont (capsFont (10.0f));
     g.setColour (palette::glassText.withAlpha (0.85f * alpha));
-    const auto label = String (waveNames[jlimit (0, 5, shownWave < 0 ? 0 : shownWave)]) + (off ? "  -  OFF" : "");
+    const auto label = String (waveNames[jlimit (0, (int) custom, shownWave < 0 ? 0 : shownWave)]) + (off ? "  -  OFF" : "");
     g.drawText (label, plot.withHeight (12.0f).translated (2.0f, -2.0f), Justification::topLeft, false);
 
-    if (shownWave != custom)
+    if (message.isNotEmpty())
+    {
+        // what a dropped recording became (or why it could not be used)
+        const auto strip = plot.withTop (plot.getBottom() - 16.0f).translated (0.0f, 3.0f);
+        g.setColour (Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (strip, 4.0f);
+        g.setFont (font (11.0f, true));
+        g.setColour (messageIsError ? palette::danger : palette::amber);
+        g.drawFittedText (message, strip.reduced (6.0f, 0.0f).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+    }
+    else if (shownWave != custom)
     {
         g.setFont (font (10.0f));
         g.setColour (palette::glassTextDim.withAlpha (0.9f * alpha));
-        g.drawText ("draw to edit", plot.withTop (plot.getBottom() - 12.0f).translated (-2.0f, 2.0f), Justification::bottomRight, false);
+        g.drawText ("draw to edit, or drop a sample", plot.withTop (plot.getBottom() - 12.0f).translated (-2.0f, 2.0f), Justification::bottomRight, false);
+    }
+
+    if (dragOver)
+    {
+        g.setColour (palette::amber.withAlpha (0.18f));
+        g.fillRoundedRectangle (bounds.reduced (2.0f), 8.0f);
+        g.setColour (palette::amber);
+        g.drawRoundedRectangle (bounds.reduced (2.0f), 8.0f, 2.0f);
+        g.setFont (font (13.0f, true));
+        g.drawText ("Drop to make oscillator " + String (osc + 1) + "'s wave from this sound", plot, Justification::centred, false);
     }
 }
 

@@ -4,12 +4,13 @@
 //   skweepy_ui_preview <out.png> [scale=1] [state=init] [pixelDensity=1]
 //
 // scale is the editor's own size setting (0.6 .. 2.0); pixelDensity > 1 renders as a high-DPI screen would.
-// States: init, bassist, sample, custom, mapping, list.
+// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping, list.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "EditorHost.h"
+#include "dsp/WaveFromSample.h"
 #include "Parameters.h"
 #include "ui/SkweepyEditor.h"
 
@@ -92,27 +93,11 @@ public:
             return true;
         }
 
-        if (state == "sample")
+        if (state == "sample")      // a recording has just been dropped on oscillator 2 (see main)
         {
-            set ("osc1Wave", 5.0f);
-            set ("sampleStart", 0.12f);
-            set ("sampleEnd", 0.78f);
-            set ("sampleRoot", 57.0f);
-
-            sample.name = "Desert Wind Chimes";
-            sample.lengthSeconds = 30.0;
-            sample.truncated = true;
-            juce::Random rng (11);
-
-            for (int i = 0; i < 300; ++i)
-            {
-                const float t = (float) i / 300.0f;
-                const float envelope = 0.25f + 0.75f * std::abs (std::sin (t * 9.0f)) * std::exp (-t * 1.2f);
-                sample.peaks.push_back (juce::jlimit (0.0f, 1.0f, envelope * (0.55f + 0.45f * rng.nextFloat())));
-            }
-
+            set ("osc2Wave", 2.0f);
             status.midiActive = true;
-            presetName = "Wind Chimes";
+            presetName = "Init";
             return true;
         }
 
@@ -165,20 +150,28 @@ public:
     WaveShape getCustomWave (int osc) const override                { return waves[(size_t) juce::jlimit (0, 2, osc)]; }
     void setCustomWave (int osc, const WaveShape& w) override      { waves[(size_t) juce::jlimit (0, 2, osc)] = w; }
 
-    juce::Result loadSample (const juce::File& file) override
+    // the real conversion, so the preview shows what a dropped recording really turns into
+    juce::Result loadWaveFromSample (int osc, const juce::File& file, juce::String& description) override
     {
-        if (! file.existsAsFile())
-            return juce::Result::fail ("Could not open " + file.getFileName());
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr)
+            return juce::Result::fail ("Could not open \"" + file.getFileName() + "\".");
 
-        sample.name = file.getFileNameWithoutExtension();
-        sample.lengthSeconds = 4.2;
-        sample.truncated = false;
-        sample.peaks.assign (300, 0.5f);
+        const int n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (maxSampleSeconds * reader->sampleRate));
+        juce::AudioBuffer<float> audio ((int) reader->numChannels, n);
+        reader->read (&audio, 0, n, 0, true, true);
+        auto& shape = waves[(size_t) juce::jlimit (0, 2, osc)];
+        const auto found = skweepy::extractCycle (audio.getReadPointer (0), n, reader->sampleRate, shape.data(), numWavePoints);
+        if (found.kind == skweepy::CycleResult::Kind::silent)
+            return juce::Result::fail ("\"" + file.getFileName() + "\" is silent.");
+
+        set (skweepy::oscParam (osc, "Wave"), 4.0f);
+        set (skweepy::oscParam (osc, "On"), 1.0f);
+        description = file.getFileNameWithoutExtension() + ": " + juce::String (juce::roundToInt (found.hz)) + " Hz cycle";
         return juce::Result::ok();
     }
-
-    void clearSample() override                                    { sample = {}; }
-    SampleDisplay getSampleDisplay() const override                { return sample; }
 
     bool canMapToMacro (const juce::String& paramId) const override
     {
@@ -254,7 +247,7 @@ public:
     void copyActiveSlotToOther() override                          {}
 
 private:
-    void set (const char* paramId, float plainValue)
+    void set (const juce::String& paramId, float plainValue)
     {
         if (auto* p = params.getParameter (paramId))
             p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
@@ -268,7 +261,6 @@ private:
 
     Status status;
     std::array<WaveShape, 3> waves {};
-    SampleDisplay sample;
     std::vector<MacroMapping> mappings;
     std::vector<float> scope;
     float editorScale = 1.0f;
@@ -315,6 +307,29 @@ int main (int argc, char** argv)
             editor.previewEnterMapMode (0);
         else if (state == "list")
             editor.previewShowMacroTargets (0);
+        else if (state == "sample")
+        {
+            // a plucked, slightly nasal tone: what a recorded note might look like
+            const double rate = 44100.0;
+            juce::AudioBuffer<float> rec (1, (int) rate * 2);
+            for (int i = 0; i < rec.getNumSamples(); ++i)
+            {
+                const double t = i / rate, f = 2.0 * juce::MathConstants<double>::pi * 146.83 * t;
+                const double env = juce::jmin (1.0, t / 0.01) * std::exp (-t * 0.8);
+                rec.setSample (0, i, (float) (env * (0.55 * std::sin (f) + 0.35 * std::sin (2 * f + 1.1) + 0.28 * std::sin (3 * f + 0.4)
+                                                     + 0.18 * std::sin (5 * f + 2.0) + 0.08 * std::sin (8 * f))));
+            }
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Clarinet D3.wav");
+            file.deleteFile();
+            juce::WavAudioFormat wav;
+            auto fileStream = std::make_unique<juce::FileOutputStream> (file);
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (fileStream.get(), rate, 1u, 16, juce::StringPairArray(), 0));
+            fileStream.release();
+            writer->writeFromAudioSampleBuffer (rec, 0, rec.getNumSamples());
+            writer.reset();
+            editor.previewDropSample (1, file);
+            file.deleteFile();
+        }
 
         editor.previewRefresh();
 

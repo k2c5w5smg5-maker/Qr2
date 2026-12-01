@@ -5,7 +5,7 @@ using namespace juce;
 namespace skweepy
 {
 
-const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" }; return n; }
+const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom" }; return n; }
 const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch" }; return n; }
 const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch" }; return n; }
 const StringArray& dynamicsNames()     { static const StringArray n { "Auto", "Breath", "Velocity" }; return n; }
@@ -37,7 +37,6 @@ namespace
     String rateHz (float v, int)       { return String (v, 2) + " Hz"; }
     String decibels (float v, int)     { return String (v, 1) + " dB"; }
     String curve (float v, int)        { return String (v, 2); }
-    String noteName (float v, int)     { return MidiMessage::getMidiNoteName (roundToInt (v), true, true, 4); }
     String millis (float v, int)
     {
         if (v >= 1000.0f) return String (v / 1000.0f, 2) + " s";
@@ -87,10 +86,6 @@ Layout createParameterLayout()
     addFloat  (l, id::noiseLevel, "Noise Level",   unit, 0.0f, percent);
     addFloat  (l, id::octave,     "Octave",        { -3.0f, 3.0f, 1.0f }, 0.0f, octaves);
 
-    addFloat  (l, id::sampleRoot, "Sample Root Note", { 24.0f, 96.0f, 1.0f }, 60.0f, noteName);
-    addBool   (l, id::sampleLoop, "Sample Loop",   true);
-    addFloat  (l, id::sampleStart, "Sample Start", unit, 0.0f, percent);
-    addFloat  (l, id::sampleEnd,   "Sample End",   unit, 1.0f, percent);
 
     addBool   (l, id::filterOn,   "Filter On",     false);
     addChoice (l, id::filterType, "Filter Type",   filterTypeNames(), 0);

@@ -4,7 +4,6 @@
 #include "MacroPanel.h"
 #include "OscillatorBank.h"
 #include "PresetBar.h"
-#include "SamplePanel.h"
 #include "Scope.h"
 #include "TrailerScene.h"
 #include "WaveEditor.h"
@@ -72,7 +71,7 @@ namespace
         explicit TrailerKeyboard (MidiKeyboardState& keyboardState)
             : MidiKeyboardComponent (keyboardState, horizontalKeyboard)
         {
-            setOctaveForMiddleC (4);            // MIDI 60 = C4, matching the Sample Root display
+            setOctaveForMiddleC (4);            // MIDI 60 = C4
             setKeyPressBaseOctave (5);          // the computer key "A" plays middle C
             setScrollButtonWidth (0);           // JUCE's own buttons sit on top of the end keys; the editor has its own beside them
             setLowestVisibleKey (36);
@@ -226,7 +225,6 @@ public:
           presetBar (context),
           macroPanel (context),
           oscillators (context),
-          samplePanel (context),
           filterOn (context, id::filterOn, "FILTER", LampToggle::TextStyle::title,
                     "Filter on/off. Off lets the oscillators through untouched."),
           filterType (context, id::filterType, "TYPE",
@@ -305,7 +303,7 @@ public:
         filterEnvView.setTooltip ("The shape of the filter envelope set by the four knobs below.");
         ampEnvView.setTooltip ("The shape of the amp envelope set by the four knobs below.");
 
-        for (auto* c : std::initializer_list<Component*> { &presetBar, &macroPanel, &oscillators, &samplePanel,
+        for (auto* c : std::initializer_list<Component*> { &presetBar, &macroPanel, &oscillators,
                                                            &filterOn, &filterType, &filterKnobs, &filterEnvView, &filterEnvKnobs,
                                                            &ampEnvView, &ampEnvKnobs, &breathSource, &dynamics, &mpeMode, &breathKnobs, &breathCurve,
                                                            &glideMode, &pitchKnobs, &flangerOn, &flangerKnobs, &delayOn, &delayKnobs,
@@ -359,6 +357,7 @@ public:
     }
 
     void enterMapMode (int macro)               { hub.setMapMode (macro); }
+    void dropSample (int osc, const File& file) { oscillators.loadWaveFile (osc, file); }
 
     void showMacroTargets (int macro)
     {
@@ -408,7 +407,6 @@ private:
     {
         hub.refresh();
         oscillators.refreshFromHost();
-        samplePanel.refreshFromHost();
         presetBar.refresh();
     }
 
@@ -451,7 +449,6 @@ private:
         banner.setBounds (l.presetBar.expanded (2, 1));
         macroPanel.setBounds (l.macros);
         oscillators.setBounds (l.oscillators);
-        samplePanel.setBounds (l.sample);
 
         // row 3: title line, a line of menus or a display, then the knobs
         const int subY = l.filter.getY() + 22, subH = 34, knobY = l.filter.getY() + 57, knobH = 68;
@@ -521,7 +518,6 @@ private:
         macros.cornerTL = 44.0f;
         macros.titleIndent = 36.0f;
         plate (layout.oscillators, "OSCILLATORS").cornerTR = 44.0f;
-        plate (layout.sample, "SAMPLE");
         plate (layout.filter, "");
         plate (layout.filterEnv, "FILTER ENVELOPE");
         plate (layout.ampEnv, "AMP ENVELOPE");
@@ -558,7 +554,6 @@ private:
     PresetBar presetBar;
     MacroPanel macroPanel;
     OscillatorBank oscillators;
-    SamplePanel samplePanel;
 
     LampToggle filterOn;
     ChoiceBox filterType;
@@ -677,5 +672,6 @@ void SkweepyEditor::timerCallback()                       { impl->content.tick()
 void SkweepyEditor::previewRefresh()                      { impl->content.tick(); }
 void SkweepyEditor::previewEnterMapMode (int macro)       { impl->content.enterMapMode (macro); }
 void SkweepyEditor::previewShowMacroTargets (int macro)   { impl->content.showMacroTargets (macro); }
+void SkweepyEditor::previewDropSample (int osc, const File& file) { impl->content.dropSample (osc, file); }
 
 } // namespace skweepy

@@ -14,7 +14,8 @@ public:
     ~OscillatorBank() override;
 
     void refresh();                           // dims the rows that are switched off, follows each wave window
-    void refreshFromHost();                   // drawn waves or the sample changed (preset, A/B, sample load)
+    void refreshFromHost();                   // drawn waves changed (preset, A/B)
+    void loadWaveFile (int osc, const juce::File&);   // as if the file had been dropped on that oscillator's wave
 
     void paint (juce::Graphics&) override;
     void resized() override;

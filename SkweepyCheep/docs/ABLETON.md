@@ -125,17 +125,21 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
 - **Presets**: the arrows at the top step through them; click the name for the full menu (Init,
   Factory, your presets, Save, Save As, Delete, Show preset folder). Your presets are files in
   `~/Library/Audio/Presets/Skweepy/Skweepy Cheep/`. Each one contains everything, including drawn
-  waves, the sample and macro mappings. **Bassist** is the classic three-oscillator ladder-filter bass.
+  waves and macro mappings. **Bassist** is the classic three-oscillator ladder-filter bass.
   **Init** is a plain sine.
 - **A / B**: compare two sounds. Press **B** to start editing a copy, then switch back and forth.
   **A > B** (or **B > A**) copies the one you're on to the other.
 - **Oscillators**: three rows, each with an on/off light, a wave menu and its own wave window.
   The window shows the wave that oscillator plays. Draw on it with the mouse to reshape it: the
-  oscillator switches to Custom, starting from the shape you were hearing. The button at the
-  window's right edge smooths the drawing.
-- **Sample**: drop an audio file (up to 30 s) on the Sample window or click Load. Oscillator 1
-  switches to it. Drag the orange markers to choose the part that plays; **Root** is the note at
-  which it plays back at its original pitch.
+  oscillator switches to Custom, starting from the shape you were hearing. Of the two buttons at
+  the window's right edge, the lower one smooths the drawing.
+- **Waves from samples**: drag an audio file (WAV, AIFF, FLAC, OGG or MP3; up to 30 seconds of it
+  is used) from Finder onto an oscillator's wave window, or click the upper button (the arrow)
+  on that window to pick one. Skweepy Cheep finds a steady, loud part of the recording, detects
+  its pitch, and makes one cycle of it that oscillator's wave. The window shows what it found, for
+  example "Cello: 131 Hz cycle". The oscillator switches to Custom and plays the cycle at whatever
+  note you play, and you can draw on it like any other wave. Sounds with no clear pitch (noise,
+  drums) give a short slice of the sound instead.
 - **Macros**: press **Map** under a macro, click the knobs it should move (click again to unmap),
   then **Done**. Each macro lists its targets under its knob; click the list to set how far each
   knob moves or to unmap it. Mapped knobs also carry a coloured badge; clicking the badge unmaps it.

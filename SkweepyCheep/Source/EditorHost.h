@@ -67,19 +67,13 @@ public:
     virtual WaveShape getCustomWave (int osc) const = 0;                 // osc 0 .. numOscillators - 1
     virtual void setCustomWave (int osc, const WaveShape&) = 0;          // cheap enough to call while dragging
 
-    // ---- sample oscillator ("Sample" wave), up to 30 seconds -------------
+    // ---- make an oscillator's wave from a recording ---------------------------
+    // Reads up to the first 30 s of an audio file (WAV / AIFF / FLAC / OGG; MP3 on macOS), finds one
+    // cycle of it, makes that the oscillator's drawn wave, and switches the oscillator to Custom and on.
+    // On success `description` says what was found, e.g. "Kalimba: 220 Hz".
     static constexpr double maxSampleSeconds = 30.0;
-    struct SampleDisplay
-    {
-        juce::String name;              // file name without extension; empty when nothing is loaded
-        double lengthSeconds = 0.0;
-        bool truncated = false;         // the file was longer than maxSampleSeconds and was cut
-        std::vector<float> peaks;       // 0..1 peak per column (a few hundred columns) for drawing
-        bool isLoaded() const { return ! peaks.empty(); }
-    };
-    virtual juce::Result loadSample (const juce::File&) = 0;             // WAV / AIFF / FLAC / OGG / MP3
-    virtual void clearSample() = 0;
-    virtual SampleDisplay getSampleDisplay() const = 0;
+    static juce::String sampleFileWildcard()      { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"; }
+    virtual juce::Result loadWaveFromSample (int osc, const juce::File&, juce::String& description) = 0;
 
     // ---- macros: each macro knob can drive any number of other knobs ------
     struct MacroMapping
@@ -99,7 +93,7 @@ public:
     // zero crossing so a steady note draws a steady picture. Returns how many were written.
     virtual int readScope (float* dest, int maxSamples) = 0;
 
-    // Fires (on the message thread) whenever the custom wave, the sample, the macro mappings or the preset/A-B state changed
+    // Fires (on the message thread) whenever a drawn wave, the macro mappings or the preset/A-B state changed
     // from outside the editor, so displays can refresh.
     virtual juce::ChangeBroadcaster& getContentBroadcaster() = 0;
 

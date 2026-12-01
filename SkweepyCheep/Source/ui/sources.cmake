@@ -5,7 +5,6 @@ set(SKWEEPY_UI_SOURCES
     Source/ui/Controls.cpp
     Source/ui/MacroPanel.cpp
     Source/ui/OscillatorBank.cpp
-    Source/ui/SamplePanel.cpp
     Source/ui/WaveEditor.cpp
     Source/ui/Scope.cpp
     Source/ui/PresetBar.cpp

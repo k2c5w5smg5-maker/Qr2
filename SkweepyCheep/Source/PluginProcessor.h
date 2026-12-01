@@ -17,7 +17,7 @@
 namespace skweepy
 {
 
-// Hands a freshly built object (wavetable, sample) to the audio thread without locking it out:
+// Hands a freshly built object (a wavetable) to the audio thread without locking it out:
 // the audio thread only ever try-locks, and old objects are freed on the thread that supplies new ones.
 template <typename T>
 class RtHandoff
@@ -96,9 +96,7 @@ public:
     WaveShape getCustomWave (int osc) const override;
     void setCustomWave (int osc, const WaveShape&) override;
 
-    juce::Result loadSample (const juce::File&) override;
-    void clearSample() override;
-    SampleDisplay getSampleDisplay() const override;
+    juce::Result loadWaveFromSample (int osc, const juce::File&, juce::String& description) override;
 
     bool canMapToMacro (const juce::String& paramId) const override;
     std::vector<MacroMapping> getMacroMappings() const override;
@@ -138,7 +136,6 @@ private:
     void  handleMidi (const juce::MidiMessage&);
 
     void setWaveInternal (int osc, const WaveShape&);
-    juce::Result setSampleFromReader (juce::AudioFormatReader&, const juce::String& name);
     void setMappingsInternal (const std::vector<MacroMapping>&);
     void rebuildMacroMatrix();
     void contentChanged();
@@ -158,11 +155,8 @@ private:
     // sound content that is not a parameter (guarded by contentLock; the audio thread gets copies via the handoffs)
     juce::CriticalSection contentLock;
     std::array<WaveShape, numOscillators> waveShapes {};
-    SampleDisplay sampleDisplay;
-    juce::MemoryBlock sampleFile;                   // the loaded sample, compressed, for saving with the project/preset
     std::vector<MacroMapping> mappings;
     std::array<RtHandoff<Wavetable>, numOscillators> wavetableHandoffs;
-    RtHandoff<SampleData> sampleHandoff;
 
     // audio thread
     Engine engine;

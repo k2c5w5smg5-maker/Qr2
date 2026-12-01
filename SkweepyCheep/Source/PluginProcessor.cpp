@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 
 #include "FactoryPresets.h"
+#include "dsp/WaveFromSample.h"
 
 #include "ui/SkweepyEditor.h"
 
@@ -12,12 +13,10 @@ namespace skweepy
 namespace
 {
     const Identifier stateType ("SKWEEPYSTATE"), soundType ("SOUND"), paramsType ("PARAMS"), paramType ("PARAM"),
-                     waveType ("WAVE"), sampleType ("SAMPLE"), macrosType ("MACROS"), mapType ("MAP"),
-                     idId ("id"), valueId ("value"), pointsId ("points"), nameId ("name"), dataId ("data"),
-                     truncatedId ("truncated"), macroId ("macro"), paramId_ ("param"), depthId ("depth"),
+                     waveType ("WAVE"), macrosType ("MACROS"), mapType ("MAP"),
+                     idId ("id"), valueId ("value"), pointsId ("points"),
+                     macroId ("macro"), paramId_ ("param"), depthId ("depth"),
                      scaleId ("editorScale"), versionId ("version");
-
-    constexpr int numPeakColumns = 480;
 
     Identifier wavePointsId (int osc)   { return Identifier ("osc" + String (osc + 1)); }
 
@@ -43,7 +42,7 @@ namespace
 struct SkweepyProcessor::Index
 {
     int oscOn[numOscillators], oscWave[numOscillators], oscLevel[numOscillators], oscSemis[numOscillators], oscDetune[numOscillators];
-    int pulseWidth, noiseLevel, octave, sampleRoot, sampleLoop, sampleStart, sampleEnd;
+    int pulseWidth, noiseLevel, octave;
     int filterOn, filterType, cutoff, resonance, drive, keyTrack, breathCutoff, fltEnvAmount;
     int fltAttack, fltDecay, fltSustain, fltRelease, ampAttack, ampDecay, ampSustain, ampRelease;
     int breathSource, dynamics, breathCurve, breathSmooth, mpeMode, mpeBendRange;
@@ -87,8 +86,6 @@ SkweepyProcessor::SkweepyProcessor()
     }
     for (int m = 0; m < numMacros; ++m) ix->macro[m] = find (macroParam (m));
     ix->pulseWidth = find (id::pulseWidth);      ix->noiseLevel = find (id::noiseLevel);    ix->octave = find (id::octave);
-    ix->sampleRoot = find (id::sampleRoot);      ix->sampleLoop = find (id::sampleLoop);
-    ix->sampleStart = find (id::sampleStart);    ix->sampleEnd = find (id::sampleEnd);
     ix->filterOn = find (id::filterOn);          ix->filterType = find (id::filterType);    ix->cutoff = find (id::cutoff);
     ix->resonance = find (id::resonance);        ix->drive = find (id::drive);              ix->keyTrack = find (id::keyTrack);
     ix->breathCutoff = find (id::breathCutoff);  ix->fltEnvAmount = find (id::fltEnvAmount);
@@ -190,10 +187,6 @@ void SkweepyProcessor::updateEngineParameters()
     p.pulseWidth  = value (ix->pulseWidth);
     p.noiseLevel  = value (ix->noiseLevel);
     p.octave      = roundToInt (value (ix->octave));
-    p.sampleRoot  = value (ix->sampleRoot);
-    p.sampleLoop  = flag (ix->sampleLoop);
-    p.sampleStart = value (ix->sampleStart);
-    p.sampleEnd   = value (ix->sampleEnd);
 
     p.filterOn        = flag (ix->filterOn);
     p.filterType      = (FilterType) choice (ix->filterType);
@@ -252,7 +245,6 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     updateEngineParameters();
     for (int k = 0; k < numOscillators; ++k)
         engine.setWavetable (k, wavetableHandoffs[(size_t) k].get());
-    engine.setSample (sampleHandoff.get());
     router.applySettings (routerSettings, engine);
 
     if ((int) monoScratch.size() < numSamples)
@@ -396,119 +388,49 @@ void SkweepyProcessor::setCustomWave (int osc, const WaveShape& shape)
     presets->markModified();        // no broadcast: the editor that is drawing already shows it
 }
 
-// ---- sample -------------------------------------------------------------------------------------------
-Result SkweepyProcessor::setSampleFromReader (AudioFormatReader& reader, const String& name)
+// ---- a recording becomes an oscillator's wave ---------------------------------------------------
+Result SkweepyProcessor::loadWaveFromSample (int osc, const File& file, String& description)
 {
-    if (reader.sampleRate <= 0.0 || reader.lengthInSamples <= 0 || reader.numChannels == 0)
-        return Result::fail ("That file contains no audio.");
+    if (! isPositiveAndBelow (osc, numOscillators))
+        return Result::fail ("No such oscillator.");
 
-    const int64 maxLength = (int64) (SampleData::maxSeconds * reader.sampleRate);
-    const bool truncated = reader.lengthInSamples > maxLength;
-    const int length = (int) jmin (reader.lengthInSamples, maxLength);
-
-    AudioBuffer<float> audio ((int) reader.numChannels, length);
-    if (! reader.read (&audio, 0, length, 0, true, true))
-        return Result::fail ("Could not read the audio in that file.");
-
-    auto sample = std::make_unique<SampleData>();
-    sample->sampleRate = reader.sampleRate;
-    sample->data.resize ((size_t) length);
-    const float channelGain = 1.0f / (float) audio.getNumChannels();
-    for (int i = 0; i < length; ++i)
-    {
-        float sum = 0.0f;
-        for (int ch = 0; ch < audio.getNumChannels(); ++ch) sum += audio.getSample (ch, i);
-        sample->data[(size_t) i] = sum * channelGain;               // the voice is mono
-    }
-
-    SampleDisplay display;
-    display.name = name;
-    display.lengthSeconds = (double) length / reader.sampleRate;
-    display.truncated = truncated;
-    display.peaks.assign ((size_t) numPeakColumns, 0.0f);
-    for (int i = 0; i < length; ++i)
-    {
-        auto& column = display.peaks[(size_t) ((int64) i * numPeakColumns / length)];
-        column = jmax (column, std::abs (sample->data[(size_t) i]));
-    }
-
-    // Keep a compressed copy so projects and presets carry their sample with them.
-    MemoryBlock file;
-    {
-        AudioBuffer<float> mono (1, length);
-        mono.copyFrom (0, 0, sample->data.data(), length);
-        const auto write = [&] (AudioFormat& format, int bits)
-        {
-            file.reset();
-            auto stream = std::make_unique<MemoryOutputStream> (file, false);
-            std::unique_ptr<AudioFormatWriter> writer (format.createWriterFor (stream.get(), reader.sampleRate, 1u, bits, StringPairArray(), 5));
-            if (writer == nullptr) return false;
-            stream.release();                                       // the writer owns the stream now
-            const bool ok = writer->writeFromAudioSampleBuffer (mono, 0, length);
-            writer.reset();                                         // flushes
-            return ok && file.getSize() > 0;
-        };
-        FlacAudioFormat flac;
-        WavAudioFormat wav;
-        if (! write (flac, 24) && ! write (wav, 24))               // FLAC only takes standard sample rates
-            return Result::fail ("Could not store that sample (unusual sample rate).");
-    }
-
-    {
-        const ScopedLock lock (contentLock);
-        sampleDisplay = std::move (display);
-        sampleFile = std::move (file);
-        sampleHandoff.set (std::move (sample));
-    }
-    return Result::ok();
-}
-
-Result SkweepyProcessor::loadSample (const File& file)
-{
     std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr)
         return Result::fail ("Could not open \"" + file.getFileName() + "\".\nUse a WAV, AIFF, FLAC or OGG file (MP3 works on macOS).");
+    if (reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+        return Result::fail ("\"" + file.getFileName() + "\" contains no audio.");
 
-    const auto result = setSampleFromReader (*reader, file.getFileNameWithoutExtension());
-    if (result.failed())
-        return result;
+    const int length = (int) jmin (reader->lengthInSamples, (int64) (maxSampleSeconds * reader->sampleRate));
+    AudioBuffer<float> audio ((int) reader->numChannels, length);
+    if (! reader->read (&audio, 0, length, 0, true, true))
+        return Result::fail ("Could not read the audio in \"" + file.getFileName() + "\".");
 
-    // Make it audible straight away: if no oscillator is set to Sample, switch oscillator 1 over.
-    bool inUse = false;
-    for (int k = 0; k < numOscillators; ++k)
-        inUse = inUse || (flag (ix->oscOn[k]) && choice (ix->oscWave[k]) == (int) Wave::sample);
-    if (! inUse)
+    std::vector<float> mono ((size_t) length, 0.0f);
+    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+        for (int i = 0; i < length; ++i)
+            mono[(size_t) i] += audio.getSample (ch, i) / (float) audio.getNumChannels();
+
+    WaveShape shape {};
+    const auto found = extractCycle (mono.data(), length, reader->sampleRate, shape.data(), numWavePoints);
+    if (found.kind == CycleResult::Kind::silent)
+        return Result::fail ("\"" + file.getFileName() + "\" is silent.");
+
+    setCustomWave (osc, shape);
+
+    const auto set = [this] (const String& paramId, float real)
     {
-        const auto set = [this] (int slot, float real)
-        {
-            auto* p = slots[(size_t) slot].param;
-            p->beginChangeGesture();
-            p->setValueNotifyingHost (p->convertTo0to1 (real));
-            p->endChangeGesture();
-        };
-        set (ix->oscWave[0], (float) (int) Wave::sample);
-        set (ix->oscOn[0], 1.0f);
-    }
+        auto* p = apvts.getParameter (paramId);
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (real));
+        p->endChangeGesture();
+    };
+    set (oscParam (osc, "Wave"), (float) (int) Wave::custom);
+    set (oscParam (osc, "On"), 1.0f);
 
+    description = file.getFileNameWithoutExtension() + ": "
+                + (found.kind == CycleResult::Kind::pitched ? String (roundToInt (found.hz)) + " Hz cycle" : String ("a slice (no clear pitch)"));
     contentChanged();
     return Result::ok();
-}
-
-void SkweepyProcessor::clearSample()
-{
-    {
-        const ScopedLock lock (contentLock);
-        sampleDisplay = {};
-        sampleFile.reset();
-        sampleHandoff.set (nullptr);
-    }
-    contentChanged();
-}
-
-EditorHost::SampleDisplay SkweepyProcessor::getSampleDisplay() const
-{
-    const ScopedLock lock (contentLock);
-    return sampleDisplay;
 }
 
 // ---- macros ----------------------------------------------------------------------------------------------
@@ -598,14 +520,6 @@ ValueTree SkweepyProcessor::captureSound() const
         wave.setProperty (wavePointsId (k), encodeWave (waveShapes[(size_t) k]), nullptr);
     sound.appendChild (wave, nullptr);
 
-    if (sampleDisplay.isLoaded() && sampleFile.getSize() > 0)
-    {
-        ValueTree sample (sampleType);
-        sample.setProperty (nameId, sampleDisplay.name, nullptr);
-        sample.setProperty (truncatedId, sampleDisplay.truncated, nullptr);
-        sample.setProperty (dataId, sampleFile, nullptr);
-        sound.appendChild (sample, nullptr);
-    }
 
     ValueTree macros (macrosType);
     for (const auto& map : mappings)
@@ -646,26 +560,6 @@ void SkweepyProcessor::applySound (const ValueTree& sound)
         if (! decodeWave (waves[wavePointsId (k)].toString(), shape))
             decodeWave (waves[pointsId].toString(), shape);       // older sounds kept one wave for all three
         setWaveInternal (k, shape);
-    }
-
-    bool sampleRestored = false;
-    const auto sample = sound.getChildWithName (sampleType);
-    if (const auto* data = sample[dataId].getBinaryData())
-    {
-        std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (std::make_unique<MemoryInputStream> (*data, true)));
-        if (reader != nullptr && setSampleFromReader (*reader, sample[nameId].toString()).wasOk())
-        {
-            const ScopedLock lock (contentLock);
-            sampleDisplay.truncated = (bool) sample[truncatedId];
-            sampleRestored = true;
-        }
-    }
-    if (! sampleRestored)
-    {
-        const ScopedLock lock (contentLock);
-        sampleDisplay = {};
-        sampleFile.reset();
-        sampleHandoff.set (nullptr);
     }
 
     std::vector<MacroMapping> incoming;

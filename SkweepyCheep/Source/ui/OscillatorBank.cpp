@@ -21,7 +21,7 @@ struct OscillatorBank::Row
           power (c, oscParam (i, "On"), number, LampToggle::TextStyle::number,
                  "Oscillator " + number + " on/off."),
           wave (c, oscParam (i, "Wave"), {},
-                "Oscillator " + number + " waveform. Custom plays the wave you draw in the window beside it; Sample plays the loaded sample."),
+                "Oscillator " + number + " waveform. Custom plays the wave in the window beside it: one you drew, or one made from a sample you dropped there."),
           level (c, oscParam (i, "Level"), "Level", "Oscillator " + number + " volume in the mix.", ParamKnob::Style::valueBelow),
           pitch (c, oscParam (i, "Semis"), "Pitch", "Oscillator " + number + " pitch offset in semitones. +12 is an octave up, +7 a fifth.", ParamKnob::Style::valueBelow),
           fine (c, oscParam (i, "Detune"), "Fine", "Oscillator " + number + " fine tuning in cents. Detune two oscillators slightly against each other for a fatter sound.", ParamKnob::Style::valueBelow),
@@ -73,6 +73,12 @@ OscillatorBank::OscillatorBank (UiContext& c)
 }
 
 OscillatorBank::~OscillatorBank() = default;
+
+void OscillatorBank::loadWaveFile (int osc, const File& file)
+{
+    if (isPositiveAndBelow (osc, (int) rows.size()))
+        rows[(size_t) osc]->editor.filesDropped (StringArray (file.getFullPathName()), 0, 0);
+}
 
 void OscillatorBank::refreshFromHost()
 {

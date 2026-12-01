@@ -20,6 +20,7 @@ public:
     void previewRefresh();                          // what the 30 Hz timer does
     void previewEnterMapMode (int macroIndex);      // as if "Map" had been pressed
     void previewShowMacroTargets (int macroIndex);  // as if the macro's count chip had been pressed
+    void previewDropSample (int osc, const juce::File&); // as if the file had been dropped on an oscillator's wave
 
 private:
     void timerCallback() override;

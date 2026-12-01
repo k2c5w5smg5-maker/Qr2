@@ -41,7 +41,7 @@ inline EditorHost::WaveShape factoryWave (int which)
 
 inline const std::vector<FactoryPreset>& factoryPresets()
 {
-    // wave menu: 0 Sine, 1 Triangle, 2 Saw, 3 Square, 4 Custom, 5 Sample
+    // wave menu: 0 Sine, 1 Triangle, 2 Saw, 3 Square, 4 Custom
     // filter menu: 0 Ladder 24 dB, 1 Low-pass 12 dB, 2 Band-pass, 3 High-pass, 4 Notch
     // glide menu: 0 Controller, 1 Legato, 2 Always
     static const std::vector<FactoryPreset> presets

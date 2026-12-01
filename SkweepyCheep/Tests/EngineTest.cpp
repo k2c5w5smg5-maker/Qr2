@@ -1,5 +1,6 @@
 // Offline checks of the sound engine (no JUCE needed).
 #include "dsp/SynthEngine.h"
+#include "dsp/WaveFromSample.h"
 #include "TestUtil.h"
 
 #include <memory>
@@ -92,24 +93,17 @@ int main()
     }
 
     {   // every waveform: right pitch, sensible level
-        const Wave waves[] = { Wave::triangle, Wave::saw, Wave::square, Wave::custom, Wave::sample };
-        const char* names[] = { "triangle", "saw", "square", "custom (drawn)", "sample" };
+        const Wave waves[] = { Wave::triangle, Wave::saw, Wave::square, Wave::custom };
+        const char* names[] = { "triangle", "saw", "square", "custom (drawn)" };
         auto table = std::make_unique<Wavetable>();
         const auto shape = sawShape();
         table->build (shape.data(), (int) shape.size());
-        SampleData sample;
-        sample.sampleRate = 44100.0;
-        sample.data.resize (44100);
-        for (size_t i = 0; i < sample.data.size(); ++i)
-            sample.data[i] = std::sin (2.0f * 3.14159265f * 220.5f * (float) i / 44100.0f);      // 220.5 Hz: loops seamlessly
 
-        for (int w = 0; w < 5; ++w)
+        for (int w = 0; w < 4; ++w)
         {
             Rig t;
             t.e.setWavetable (0, table.get());
-            t.e.setSample (&sample);
             t.e.params.osc[0].wave = waves[w];
-            t.e.params.sampleRoot = 57.0f;          // A3 = 220 Hz
             t.e.setBreath (1.0f);
             t.e.noteOn (69, 1.0f, false);
             t.run (1.5);
@@ -117,7 +111,7 @@ int main()
             std::printf ("      %-15s pitch=%.2f Hz rms=%.3f peak=%.3f\n", names[w], (double) hz, (double) level, (double) peak (t.l, 0, t.l.size()));
             char msg[96];
             std::snprintf (msg, sizeof msg, "%s wave plays A4 in tune", names[w]);
-            check (closeTo (hz, waves[w] == Wave::sample ? 441.0f : 440.0f, 1.0f), msg);
+            check (closeTo (hz, 440.0f, 1.0f), msg);
             std::snprintf (msg, sizeof msg, "%s wave has a healthy level and no clipping", names[w]);
             check (level > 0.12f && peak (t.l, 0, t.l.size()) <= 1.0f && allFinite (t.l), msg);
         }
@@ -311,29 +305,63 @@ int main()
         check (d2 == 0.0, "with effects off, left and right are identical");
     }
 
-    {   // sample: trim region and one-shot
-        SampleData sample;
-        sample.sampleRate = 48000.0;
-        sample.data.assign (48000, 0.0f);
-        for (size_t i = 24000; i < 48000; ++i) sample.data[i] = std::sin (2.0f * 3.14159265f * 480.0f * (float) i / 48000.0f);  // second half only
-        Rig t;
-        t.e.setSample (&sample);
-        t.e.params.osc[0].wave = Wave::sample;
-        t.e.params.sampleLoop = false;
-        t.e.params.sampleStart = 0.5f;
-        t.e.setBreath (1.0f);
-        t.e.noteOn (60, 1.0f, false);
-        t.run (1.0);
-        check (rms (t.l, t.at (0.05), t.at (0.3)) > 0.2f, "sample start trims the silent beginning");
-        check (rms (t.l, t.at (0.7), t.at (1.0)) < 1.0e-3f, "a one-shot sample stops at its end");
-        check (closeTo (pitchHz (t.l, t.at (0.1), sr, 100.0), 480.0f, 1.0f), "sample plays at original pitch on its root note");
+    {   // a recording becomes a wave shape
+        constexpr int points = 128;
+        const double rate = 44100.0;
+        auto harmonic = [] (const float* shape, int h)      // magnitude of harmonic h of one cycle
+        {
+            double re = 0.0, im = 0.0;
+            for (int i = 0; i < points; ++i)
+            {
+                const double ph = 2.0 * 3.14159265358979 * h * i / points;
+                re += shape[i] * std::cos (ph);
+                im -= shape[i] * std::sin (ph);
+            }
+            return 2.0 * std::sqrt (re * re + im * im) / points;
+        };
 
-        Rig n;                          // no sample loaded
-        n.e.params.osc[0].wave = Wave::sample;
-        n.e.setBreath (1.0f);
-        n.e.noteOn (60, 1.0f, false);
-        n.run (0.3);
-        check (allFinite (n.l) && rms (n.l, 0, n.l.size()) < 1.0e-6f, "Sample wave with nothing loaded is silent");
+        // a 196 Hz tone with a 2nd harmonic at half level, a plucked attack, a little noise, then a fade
+        std::vector<float> rec ((size_t) (rate * 3.0));
+        uint32_t seed = 1;
+        for (size_t i = 0; i < rec.size(); ++i)
+        {
+            const double t = (double) i / rate;
+            const double env = std::min (1.0, t / 0.02) * (t < 2.0 ? 1.0 : std::max (0.0, 1.0 - (t - 2.0)));
+            seed = seed * 1664525u + 1013904223u;
+            const double noise = ((double) (int32_t) seed / 2147483648.0) * 0.01;
+            rec[i] = (float) (env * (0.6 * std::sin (2.0 * 3.14159265358979 * 196.0 * t)
+                                   + 0.3 * std::sin (2.0 * 3.14159265358979 * 392.0 * t + 0.7)) + noise);
+        }
+        float shape[points] = {};
+        const auto found = extractCycle (rec.data(), (int) rec.size(), rate, shape, points);
+        const double h1 = harmonic (shape, 1), h2 = harmonic (shape, 2), h3 = harmonic (shape, 3);
+        std::printf ("      from a recording: %.2f Hz (confidence %.2f), harmonics %.3f %.3f %.3f, starts at %.3f\n",
+                     (double) found.hz, (double) found.confidence, h1, h2, h3, (double) shape[0]);
+        check (found.kind == CycleResult::Kind::pitched && closeTo (found.hz, 196.0f, 0.5f), "finds the pitch of a recording");
+        check (std::abs (h2 / h1 - 0.5) < 0.05 && h3 < h1 * 0.03, "the extracted cycle has the recording's harmonics");
+        float pk = 0.0f;
+        for (float v : shape) pk = std::max (pk, std::abs (v));
+        check (closeTo (pk, 0.95f, 0.001f) && std::abs (shape[0]) < 0.08f, "the cycle is normalised and starts at a zero crossing");
+
+        // the extracted cycle plays back as a clean tone at the played pitch
+        auto table = std::make_unique<Wavetable>();
+        table->build (shape, points);
+        Rig t;
+        t.e.setWavetable (1, table.get());
+        t.e.params.osc[0].on = false;
+        t.e.params.osc[1] = { true, Wave::custom, 1.0f, 0.0f, 0.0f };
+        t.e.setBreath (1.0f);
+        t.e.noteOn (69, 1.0f, false);
+        t.run (1.0);
+        check (closeTo (pitchHz (t.l, t.at (0.5), sr), 440.0f, 1.0f), "a wave made from a recording plays in tune on oscillator 2");
+
+        // no clear pitch: a slice; silence: refused
+        for (size_t i = 0; i < rec.size(); ++i) { seed = seed * 1664525u + 1013904223u; rec[i] = (float) ((double) (int32_t) seed / 2147483648.0) * 0.5f; }
+        const auto noise = extractCycle (rec.data(), (int) rec.size(), rate, shape, points);
+        check (noise.kind == CycleResult::Kind::slice, "noise gives a slice instead of a pitch");
+        std::fill (rec.begin(), rec.end(), 0.0f);
+        check (extractCycle (rec.data(), (int) rec.size(), rate, shape, points).kind == CycleResult::Kind::silent, "a silent file is refused");
+        check (extractCycle (rec.data(), 10, rate, shape, points).kind == CycleResult::Kind::silent, "a tiny file is refused");
     }
 
     {   // extremes: everything maxed stays finite and inside +-1

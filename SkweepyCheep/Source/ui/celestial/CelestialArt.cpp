@@ -18,9 +18,11 @@ namespace
         {
             const auto installed = Font::findAllTypefaceNames();
 
+            // the first one that is installed and really draws (some systems list fonts JUCE cannot load, e.g. Type 1)
             for (const char* name : { "Palatino", "Palatino Linotype", "Book Antiqua", "Baskerville", "Constantia", "Georgia",
-                                      "Bitstream Charter", "Charter", "Caladea", "Cambria", "Liberation Serif", "DejaVu Serif" })
-                if (installed.contains (name, true))
+                                      "Charter", "Caladea", "Cambria", "Liberation Serif", "DejaVu Serif" })
+                if (installed.contains (name, true)
+                     && GlyphArrangement::getStringWidth (Font (FontOptions (name, 14.0f, Font::plain)), "Hg") > 1.0f)
                     return String (name);
 
             return Font::getDefaultSerifFontName();
@@ -757,14 +759,14 @@ void SpriteCache::draw (Graphics& g, const Image& sheet, int columns, int index,
     const float scale = jlimit (0.1f, 8.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const int w = jmax (1, roundToInt (area.getWidth() * scale)), h = jmax (1, roundToInt (area.getHeight() * scale));
 
-    if (image.isNull() || index != shownIndex || w != shownW || h != shownH || sheetId != sheet.getPixelData().get())
+    if (image.isNull() || index != shownIndex || w != shownW || h != shownH || sheetId != sheet.getPixelData())
     {
         const Rectangle<int> cell ((index % columns) * cellW, (index / columns) * cellH, cellW, cellH);
         image = resample (sheet, cell.toFloat(), cell, w, h, NativeImageType());
         shownIndex = index;
         shownW = w;
         shownH = h;
-        sheetId = sheet.getPixelData().get();
+        sheetId = sheet.getPixelData();
     }
 
     Graphics::ScopedSaveState state (g);

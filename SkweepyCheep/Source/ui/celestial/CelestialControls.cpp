@@ -119,8 +119,8 @@ void OrbSwitch::setCaptionSize (float s)
 
 int OrbSwitch::getIdealWidth (int height) const
 {
-    const auto text = getButtonText();
-    return height + (text.isEmpty() ? 0 : 6 + (int) std::ceil (GlyphArrangement::getStringWidth (caps (captionSize), text.toUpperCase())) + 6);
+    const auto label = getButtonText();
+    return height + (label.isEmpty() ? 0 : 6 + (int) std::ceil (GlyphArrangement::getStringWidth (caps (captionSize), label.toUpperCase())) + 6);
 }
 
 void OrbSwitch::drawOrb (Graphics& g, const ArtLoader& art, SpriteCache& sprite, Rectangle<float> area, bool on, bool highlighted)
@@ -147,14 +147,14 @@ void OrbSwitch::paintButton (Graphics& g, bool highlighted, bool down)
 {
     const auto r = getLocalBounds().toFloat();
     const float side = jmin (r.getWidth(), r.getHeight());
-    const auto text = getButtonText();
-    const auto orbArea = (text.isEmpty() ? r.withSizeKeepingCentre (side, side) : r.withWidth (side).withSizeKeepingCentre (side, side))
+    const auto label = getButtonText();
+    const auto orbArea = (label.isEmpty() ? r.withSizeKeepingCentre (side, side) : r.withWidth (side).withSizeKeepingCentre (side, side))
                              .translated (0.0f, down ? 0.6f : 0.0f);
 
     drawOrb (g, art, sprite, orbArea, getToggleState(), highlighted);
 
-    if (text.isNotEmpty())
-        drawShadowedText (g, text.toUpperCase(), r.withLeft (orbArea.getRight() + 5.0f), Justification::centredLeft, caps (captionSize),
+    if (label.isNotEmpty())
+        drawShadowedText (g, label.toUpperCase(), r.withLeft (orbArea.getRight() + 5.0f), Justification::centredLeft, caps (captionSize),
                           getToggleState() ? colour::goldLight : colour::gold.withAlpha (0.8f), 0.9f);
 }
 

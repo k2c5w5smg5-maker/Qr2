@@ -56,7 +56,7 @@ namespace
     class CelestialKeyboard : public ScreenKeyboard
     {
     public:
-        explicit CelestialKeyboard (MidiKeyboardState& state) : ScreenKeyboard (state)
+        explicit CelestialKeyboard (MidiKeyboardState& keyboardState) : ScreenKeyboard (keyboardState)
         {
             setColour (whiteNoteColourId, Colour (0xfff6eedd));
             setColour (keySeparatorLineColourId, Colour (0xff9a7a44));
@@ -208,7 +208,7 @@ struct CelestialView::Parts
     float breath = 0.0f, activity = 0.0f;
     double lastTick = 0.0;
     int tickCount = 0;
-    bool everPainted = false;
+    bool ready = false, everPainted = false;
     float paintedScale = 0.0f, requestedScale = 0.0f;
     int scaleSettleTicks = 0;
 
@@ -227,7 +227,6 @@ CelestialView::CelestialView (EditorHost& h)
     setOpaque (true);
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
     setLookAndFeel (lookAndFeel.get());
-    setSize (design::width, design::height);
 
     auto& p = *parts;
     auto& params = h.getParameters();
@@ -434,6 +433,8 @@ CelestialView::CelestialView (EditorHost& h)
     if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
         guess *= (float) display->scale;
 
+    p.ready = true;
+    setSize (design::width, design::height);
     resized();
     p.art.requestSprites();
     p.requestArt (guess);
@@ -512,7 +513,7 @@ void CelestialView::Parts::requestArt (float s)
 //==============================================================================
 void CelestialView::resized()
 {
-    if (parts == nullptr)
+    if (parts == nullptr || ! parts->ready)
         return;
 
     auto& p = *parts;

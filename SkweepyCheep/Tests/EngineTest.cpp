@@ -306,7 +306,7 @@ int main()
     }
 
     {   // a recording becomes a wave shape
-        constexpr int points = 128;
+        static constexpr int points = 128;          // static: usable inside the lambda below without capturing (MSVC)
         const double rate = 44100.0;
         auto harmonic = [] (const float* shape, int h)      // magnitude of harmonic h of one cycle
         {

@@ -24,9 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS,   os: macos-14 }
-          - { name: Windows, os: windows-2022 }
-          - { name: Linux,   os: ubuntu-22.04 }
+          - { name: macOS,   os: macos-latest }
+          - { name: Windows, os: windows-latest }
+          - { name: Linux,   os: ubuntu-latest }
 
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev
+            libxcursor-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
 
       - name: Configure
         run: cmake -S SkweepyCheep -B build -DCMAKE_BUILD_TYPE=Release -DSKWEEPY_LTO=ON

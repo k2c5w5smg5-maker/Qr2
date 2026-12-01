@@ -27,7 +27,7 @@ public:
     static constexpr const char* fileExtension = ".skweepy";
 
     // Standard per-user location: macOS ~/Library/Audio/Presets/Skweepy/Skweepy Cheep,
-    // Windows Documents\Skweepy\Skweepy Cheep\Presets, Linux ~/.config/Skweepy/Skweepy Cheep/Presets.
+    // Windows Documents\VST3 Presets\Skweepy\Skweepy Cheep, Linux ~/.config/Skweepy/Skweepy Cheep/Presets.
     static juce::File defaultUserPresetFolder();
     void setUserPresetFolder (const juce::File& folder)              { userFolder = folder; }
 

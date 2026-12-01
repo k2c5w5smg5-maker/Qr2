@@ -21,7 +21,7 @@ File PresetManager::defaultUserPresetFolder()
    #if JUCE_MAC
     return File::getSpecialLocation (File::userHomeDirectory).getChildFile ("Library/Audio/Presets/Skweepy/Skweepy Cheep");
    #elif JUCE_WINDOWS
-    return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Skweepy/Skweepy Cheep/Presets");
+    return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("VST3 Presets/Skweepy/Skweepy Cheep");    // Steinberg's convention
    #else
     return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Skweepy Cheep/Presets");
    #endif

@@ -1,20 +1,23 @@
 # Skweepy Cheep
 
-A breath-driven synthesizer plug-in (VST3, Audio Unit, standalone) made for the Berglund NuRAD
+A breath-driven synthesizer plug-in (VST3, plus a standalone app) made for the Berglund NuRAD
 wind controller. Plug the NuRAD in and play: breath, slurs, the bend pads, the vibrato lever,
 bite-sensor glide and the lip sensor all work with factory settings and nothing to map. It also
 plays from a MIDI keyboard, MPE controllers, the on-screen keyboard (mouse or touch) and the
 computer keys.
 
-- **Sound**: three oscillators, each with an on/off switch (sine, triangle, saw, square, a wave you
-  draw yourself, or a sample up to 30 seconds), noise, a switchable filter (24 dB ladder, 12 dB
-  low-pass, band-pass, high-pass, notch), amp and filter ADSR envelopes, flanger, delay, reverb,
-  master volume.
+- **Sound**: three oscillators, each with an on/off switch and its own wave editor (sine, triangle,
+  saw, square, a wave you draw yourself, or a sample up to 30 seconds), noise, a switchable filter
+  (24 dB ladder, 12 dB low-pass, band-pass, high-pass, notch), amp and filter ADSR envelopes,
+  flanger, delay, reverb, master volume.
 - **Init is a plain sine.** The classic ladder-filter bass is the factory preset **Bassist**.
 - **Presets**: save your own, step through them, and compare two sounds with the A and B buttons.
-- **Macros**: four macro knobs; click Map, then click any knob to assign it. Mapped knobs carry a
-  coloured badge; click the badge to unmap.
-- **See the sound**: a wave editor for drawing your own waveform and a live oscilloscope.
+- **Macros**: four macro knobs; click Map, then click any knob to assign it. Each macro lists what it
+  moves; mapped knobs carry a coloured badge, and clicking the badge unmaps it.
+- **See the sound**: every oscillator shows its wave and you draw on it to change it; a live
+  oscilloscope shows the output.
+
+![Skweepy Cheep](docs/screenshot.png)
 
 ## Guides
 
@@ -25,15 +28,15 @@ computer keys.
 
 Every push builds it on GitHub for macOS (universal: Apple silicon and Intel), Windows and Linux.
 Open the repository's **Actions** tab, pick the latest green **Skweepy Cheep** run and download
-`SkweepyCheep-macOS` (or `-Windows`) from the Artifacts list at the bottom. The Ableton guide
-covers installing it.
+`SkweepyCheep-macOS.zip` (or `SkweepyCheep-Windows.zip`) from the Artifacts list at the bottom.
+The [Ableton guide](docs/ABLETON.md) covers installing it.
 
 Presets are stored per user:
 
 | | |
 |---|---|
 | macOS | `~/Library/Audio/Presets/Skweepy/Skweepy Cheep/` |
-| Windows | `Documents\Skweepy\Skweepy Cheep\Presets\` |
+| Windows | `Documents\VST3 Presets\Skweepy\Skweepy Cheep\` |
 | Linux | `~/.config/Skweepy/Skweepy Cheep/Presets/` |
 
 Each preset is one `.skweepy` file that contains everything, including the drawn wave, the macro
@@ -50,7 +53,8 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The plug-ins end up in `build/SkweepyCheep_artefacts/Release/` (`VST3/`, `AU/`, `Standalone/`).
+The plug-in ends up in `build/SkweepyCheep_artefacts/Release/VST3/`, the app in `Standalone/`.
+An Audio Unit can be added on macOS with `-DSKWEEPY_AU=ON`; for Ableton Live use the VST3.
 On Linux install the JUCE dependencies first: `libasound2-dev libx11-dev libxext-dev libxrandr-dev
 libxinerama-dev libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev`.
 
@@ -71,7 +75,7 @@ Source/
   PluginProcessor.* ties it together: parameters, macros, sample loading, saved state
   PresetManager.*   preset files and the A/B slots       FactoryPresets.h  built-in sounds
   EditorHost.h      the small interface the editor talks to
-  ui/               the editor (trailer look, knobs, wave editor, scope, keyboard, presets, macros)
+  ui/               the editor (trailer look, knobs, per-oscillator wave editors, scope, keyboard, presets, macros)
   StandaloneApp.cpp standalone app that opens MIDI devices by itself
 Tests/            EngineTest, MidiRouterTest (simulated NuRAD data)
 Tools/            PluginCheck (end-to-end test + audio demos), Snapshot (editor to PNG), UiPreview

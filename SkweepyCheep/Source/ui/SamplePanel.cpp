@@ -289,9 +289,9 @@ void SamplePanel::browse()
 
 void SamplePanel::resized()
 {
-    display->setBounds (9, 27, getWidth() - 18, 96);
+    display->setBounds (9, 25, getWidth() - 18, 98);
 
-    const int y = 136;
+    const int y = 137;
     loadButton.setBounds (9, y, 76, 40);
     clearButton.setBounds (89, y, 40, 40);
     loop.setBounds (136, y, 74, 40);

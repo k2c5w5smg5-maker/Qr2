@@ -45,6 +45,7 @@ class WaveToolbar : public juce::Component
 public:
     explicit WaveToolbar (WaveEditor&);
 
+    void paint (juce::Graphics&) override;
     void resized() override;
 
 private:

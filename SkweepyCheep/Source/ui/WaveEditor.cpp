@@ -217,22 +217,36 @@ WaveToolbar::WaveToolbar (WaveEditor& editor)
         addAndMakeVisible (b);
 
         if (i < 4)
-            b.onClick = [&editor, i] { editor.loadShape ((WaveEditor::Shape) i); };
+            b.onClick = [&editor, i] { editor.loadShape (static_cast<WaveEditor::Shape> ((int) i)); };
         else
             b.onClick = [&editor] { editor.smooth(); };
     }
 }
 
+namespace
+{
+    constexpr int toolbarLabelWidth = 92, toolbarGap = 6, smoothGap = 16;
+}
+
+void WaveToolbar::paint (Graphics& g)
+{
+    art::drawStampedText (g, "START FROM", getLocalBounds().toFloat().withWidth ((float) toolbarLabelWidth - 8.0f),
+                          Justification::centredRight, capsFont (11.0f), palette::inkSoft);
+}
+
 void WaveToolbar::resized()
 {
-    const int gap = 6;
-    const int w = (getWidth() - gap * ((int) buttons.size() - 1)) / (int) buttons.size();
-    int x = 0;
+    const int count = (int) buttons.size();
+    const int w = (getWidth() - toolbarLabelWidth - smoothGap - toolbarGap * (count - 2)) / count;
+    int x = toolbarLabelWidth;
 
-    for (auto& b : buttons)
+    for (int i = 0; i < count; ++i)
     {
-        b.setBounds (x, 0, w, getHeight());
-        x += w + gap;
+        if (i == count - 1)
+            x += smoothGap - toolbarGap;   // "Smooth" changes the wave rather than replacing it, so it stands apart
+
+        buttons[(size_t) i].setBounds (x, 0, w, getHeight());
+        x += w + toolbarGap;
     }
 }
 

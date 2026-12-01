@@ -69,12 +69,12 @@ namespace
     class TrailerKeyboard : public MidiKeyboardComponent
     {
     public:
-        explicit TrailerKeyboard (MidiKeyboardState& state)
-            : MidiKeyboardComponent (state, horizontalKeyboard)
+        explicit TrailerKeyboard (MidiKeyboardState& keyboardState)
+            : MidiKeyboardComponent (keyboardState, horizontalKeyboard)
         {
             setOctaveForMiddleC (4);            // MIDI 60 = C4, matching the Sample Root display
             setKeyPressBaseOctave (5);          // the computer key "A" plays middle C
-            setScrollButtonWidth (34);
+            setScrollButtonWidth (0);           // JUCE's own buttons sit on top of the end keys; the editor has its own beside them
             setLowestVisibleKey (36);
             setVelocity (0.8f, true);
             setBlackNoteLengthProportion (0.62f);
@@ -135,20 +135,11 @@ namespace
             g.fillRoundedRectangle (top.withTop (top.getY() - 4.0f), 2.0f);
         }
 
-        void drawUpDownButton (Graphics& g, int w, int h, bool over, bool down, bool movesOctavesUp) override
-        {
-            art::PlateState s;
-            s.down = down;
-            s.over = over;
-            const auto r = Rectangle<int> (w, h).toFloat().reduced (2.0f, 1.0f);
-            art::drawMetalPlate (g, r, 5.0f, s);
+        void drawUpDownButton (Graphics&, int, int, bool, bool, bool) override {}
 
-            const auto c = r.getCentre();
-            const float dir = movesOctavesUp ? 1.0f : -1.0f;
-            Path arrow;
-            arrow.addTriangle (c.x - dir * 5.0f, c.y - 8.0f, c.x - dir * 5.0f, c.y + 8.0f, c.x + dir * 6.0f, c.y);
-            g.setColour (palette::ink);
-            g.fillPath (arrow);
+        void shiftOctave (int direction)
+        {
+            setLowestVisibleKey (jlimit (0, 120, getLowestVisibleKey() + 12 * direction));
         }
     };
 
@@ -294,11 +285,23 @@ public:
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         setSize (design::width, design::height);
 
-        filterType.getProperties().set (props::insetY, 4);
+        filterType.getProperties().set (props::insetY, 3);
         glideMode.getProperties().set (props::insetY, 4);
 
+        auto setUpOctaveButton = [this] (TextButton& b, const char* glyph, const char* tip, int direction)
+        {
+            b.getProperties().set (props::glyph, glyph);
+            b.setTooltip (tip);
+            b.onClick = [this, direction] { keyboard.shiftOctave (direction); };
+            makeUnfocusable (b);
+            addAndMakeVisible (b);
+        };
+
+        setUpOctaveButton (keysDown, "prev", "Slide the on-screen keyboard down an octave.", -1);
+        setUpOctaveButton (keysUp, "next", "Slide the on-screen keyboard up an octave.", 1);
+
         for (auto* box : { &breathSource, &dynamics, &mpeMode })
-            box->getProperties().set (props::insetY, 4);
+            box->getProperties().set (props::insetY, 3);
 
         master.setChrome (true);
         filterEnvView.setTooltip ("The shape of the filter envelope set by the four knobs below.");
@@ -310,6 +313,10 @@ public:
                                                            &glideMode, &pitchKnobs, &flangerOn, &flangerKnobs, &delayOn, &delayKnobs,
                                                            &reverb, &master, &waveEditor, &waveToolbar, &scope, &belt, &keyboard })
             addAndMakeVisible (*c);
+
+        // the title lights overlap the (inert) name line of the first knob, for a taller touch target
+        flangerOn.toFront (false);
+        delayOn.toFront (false);
 
         addChildComponent (banner);
         addChildComponent (targetsPopup);
@@ -423,7 +430,7 @@ private:
         {
             shownFilterOn = on;
             filterKnobs.setDimmed (on == 0);
-            filterType.setAlpha (on == 0 ? 0.42f : 1.0f);
+            filterType.setAlpha (on == 0 ? dimmedAlpha : 1.0f);
         }
 
         if (const int on = isOn (flangerOnValue); on != shownFlangerOn)
@@ -450,36 +457,36 @@ private:
         samplePanel.setBounds (l.sample);
 
         // row 3: title line, a line of menus or a display, then the knobs
-        const int subY = l.filter.getY() + 22, subH = 36, knobY = l.filter.getY() + 58, knobH = 68;
+        const int subY = l.filter.getY() + 22, subH = 34, knobY = l.filter.getY() + 57, knobH = 68;
 
-        filterOn.setBounds (l.filter.getX() + 4, l.filter.getY() + 2, filterOn.getIdealWidth(), 26);
-        filterType.setBounds (l.filter.getX() + 10, subY, 178, subH);
+        filterOn.setBounds (l.filter.getX() + 4, l.filter.getY(), filterOn.getIdealWidth(), 25);
+        filterType.setBounds (l.filter.getX() + 9, subY + 1, 180, subH);
         filterKnobs.setBounds (l.filter.getX() + 8, knobY, l.filter.getWidth() - 16, knobH);
 
-        filterEnvView.setBounds (l.filterEnv.getX() + 10, subY + 3, l.filterEnv.getWidth() - 20, subH - 6);
+        filterEnvView.setBounds (l.filterEnv.getX() + 9, subY + 2, l.filterEnv.getWidth() - 18, subH - 4);
         filterEnvKnobs.setBounds (l.filterEnv.getX() + 7, knobY, l.filterEnv.getWidth() - 14, knobH);
-        ampEnvView.setBounds (l.ampEnv.getX() + 10, subY + 3, l.ampEnv.getWidth() - 20, subH - 6);
+        ampEnvView.setBounds (l.ampEnv.getX() + 9, subY + 2, l.ampEnv.getWidth() - 18, subH - 4);
         ampEnvKnobs.setBounds (l.ampEnv.getX() + 7, knobY, l.ampEnv.getWidth() - 14, knobH);
 
-        breathSource.setBounds (l.breath.getX() + 8, subY, 126, subH);
-        dynamics.setBounds (l.breath.getX() + 137, subY, 96, subH);
-        mpeMode.setBounds (l.breath.getX() + 236, subY, 70, subH);
-        breathKnobs.setBounds (l.breath.getX() + 8, knobY, 180, knobH);
-        breathCurve.setBounds (l.breath.getX() + 196, knobY + 5, l.breath.getWidth() - 206, knobH - 10);
+        breathSource.setBounds (l.breath.getX() + 6, subY, 138, subH);
+        dynamics.setBounds (l.breath.getX() + 147, subY, 104, subH);
+        mpeMode.setBounds (l.breath.getX() + 254, subY, 92, subH);
+        breathKnobs.setBounds (l.breath.getX() + 8, knobY, 186, knobH);
+        breathCurve.setBounds (l.breath.getX() + 202, knobY + 3, l.breath.getWidth() - 212, knobH - 6);
 
         // row 4: title line, then the knobs
-        const int row4Y = l.pitch.getY() + 20;
-        glideMode.setBounds (l.pitch.getX() + 8, row4Y + 16, 124, 36);
-        pitchKnobs.setBounds (l.pitch.getX() + 136, row4Y, l.pitch.getWidth() - 142, knobH);
+        const int row4Y = l.pitch.getY() + 22;
+        glideMode.setBounds (l.pitch.getX() + 8, row4Y + 17, 142, 36);
+        pitchKnobs.setBounds (l.pitch.getX() + 154, row4Y, l.pitch.getWidth() - 160, knobH);
 
-        flangerOn.setBounds (l.flanger.getX() + 4, l.flanger.getY() + 2, flangerOn.getIdealWidth(), 26);
+        flangerOn.setBounds (l.flanger.getX() + 4, l.flanger.getY(), flangerOn.getIdealWidth(), 34);
         flangerKnobs.setBounds (l.flanger.getX() + 7, row4Y, l.flanger.getWidth() - 14, knobH);
-        delayOn.setBounds (l.delay.getX() + 4, l.delay.getY() + 2, delayOn.getIdealWidth(), 26);
+        delayOn.setBounds (l.delay.getX() + 4, l.delay.getY(), delayOn.getIdealWidth(), 34);
         delayKnobs.setBounds (l.delay.getX() + 8, row4Y, l.delay.getWidth() - 16, knobH);
 
         // the door: master volume and reverb
-        master.setBounds (l.door.getX() + 15, l.door.getY() + 32, l.door.getWidth() - 30, 128);
-        reverb.setBounds (l.door.getX() + 56, l.door.getY() + 168, 66, 72);
+        master.setBounds (l.door.getX() + 15, l.door.getY() + 30, l.door.getWidth() - 30, 126);
+        reverb.setBounds (l.door.getX() + 56, l.door.getY() + 164, 66, 72);
 
         waveEditor.setBounds (l.waveWindow);
         waveToolbar.setBounds (l.waveButtons);
@@ -489,8 +496,13 @@ private:
         const int beltLeft = roundToInt (scene::bodyLeftAt (beltY)) + 2, beltRight = roundToInt (scene::bodyRightAt (beltY)) - 2;
         belt.setBounds (beltLeft, l.belt.getY(), beltRight - beltLeft, l.belt.getHeight());
 
-        keyboard.setBounds (l.keyboard);
-        keyboard.setKeyWidth ((float) (l.keyboard.getWidth() - 2 * keyboard.getScrollButtonWidth()) / 36.0f);   // five octaves, C to C
+        // five octaves (C to C) between the two octave buttons
+        const int octaveButtonWidth = 36;
+        auto keys = l.keyboard;
+        keysDown.setBounds (keys.removeFromLeft (octaveButtonWidth));
+        keysUp.setBounds (keys.removeFromRight (octaveButtonWidth));
+        keyboard.setBounds (keys.reduced (2, 0));
+        keyboard.setKeyWidth ((float) keyboard.getWidth() / 36.0f);
         keyboard.setLowestVisibleKey (36);
 
         targetsPopup.setBounds (getLocalBounds());
@@ -579,6 +591,7 @@ private:
     Scope scope;
     BeltMeter belt;
     TrailerKeyboard keyboard;
+    TextButton keysDown, keysUp;
     MapBanner banner;
     MacroTargetsPopup targetsPopup;
 

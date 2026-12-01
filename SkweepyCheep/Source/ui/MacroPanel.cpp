@@ -125,9 +125,9 @@ void MacroPanel::resized()
 
     for (auto& column : columns)
     {
-        column->knob.setBounds (x + 2, 25, columnWidth - 4, 100);
-        column->map.setBounds (x + 2, 131, 46, 40);
-        column->chip.setBounds (x + 48, 131, columnWidth - 50, 40);
+        column->knob.setBounds (x + 2, 27, columnWidth - 4, 100);
+        column->map.setBounds (x + 2, 136, 46, 40);
+        column->chip.setBounds (x + 48, 136, columnWidth - 50, 40);
         x += columnWidth;
     }
 }
@@ -196,7 +196,7 @@ struct MacroTargetsPopup::Row : public Component
         remove.setBounds (r.removeFromRight (40).withSizeKeepingCentre (40, 40));
         r.removeFromRight (4);
         percent.setBounds (r.removeFromRight (52));
-        name.setBounds (r.removeFromLeft (128));
+        name.setBounds (r.removeFromLeft (112));
         depth.setBounds (r.reduced (4, 4));
     }
 

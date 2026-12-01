@@ -7,7 +7,7 @@ namespace skweepy::ui
 
 namespace
 {
-    constexpr int firstRowY = 29, rowHeight = 52;
+    constexpr int firstRowY = 26, rowHeight = 52;
     constexpr int lampX = 8, lampW = 44, waveX = 54, waveW = 112, knobX = 172, knobW = 56, sharedX = 350;
 }
 
@@ -29,7 +29,7 @@ struct OscillatorBank::Row
 
     void setDimmed (bool dimmed)
     {
-        wave.setAlpha (dimmed ? 0.42f : 1.0f);
+        wave.setAlpha (dimmed ? dimmedAlpha : 1.0f);
         level.setDimmed (dimmed);
         pitch.setDimmed (dimmed);
         fine.setDimmed (dimmed);
@@ -111,9 +111,9 @@ void OscillatorBank::paint (Graphics& g)
     const char* headings[] = { "LEVEL", "PITCH", "FINE" };
 
     for (int i = 0; i < 3; ++i)
-        g.drawText (headings[i], knobX + knobW * i, 9, knobW, 17, Justification::centred, false);
+        g.drawText (headings[i], knobX + knobW * i, 4, knobW, 17, Justification::centred, false);
 
-    g.drawText ("ALL OSCS", sharedX, 9, getWidth() - sharedX - 8, 17, Justification::centred, false);
+    g.drawText ("ALL OSCS", sharedX, 4, getWidth() - sharedX - 8, 17, Justification::centred, false);
 
     // engraved dividers between the rows and before the shared knobs
     for (int i = 1; i < (int) rows.size(); ++i)

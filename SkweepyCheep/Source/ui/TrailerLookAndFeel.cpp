@@ -141,7 +141,10 @@ void drawMetalPlate (Graphics& g, Rectangle<float> r, float corner, const PlateS
     if (s.down)
         std::swap (top, bottom);
     else if (s.over)
-        top = top.brighter (0.2f), bottom = bottom.brighter (0.25f);
+    {
+        top = top.brighter (0.2f);
+        bottom = bottom.brighter (0.25f);
+    }
 
     g.setGradientFill (ColourGradient (top, r.getX(), r.getY(), bottom, r.getX(), r.getBottom(), false));
     g.fillRoundedRectangle (r, corner);
@@ -439,7 +442,7 @@ namespace
     int comboCaptionWidth (const ComboBox& box)
     {
         const auto caption = box.getProperties()[props::caption].toString();
-        return caption.isEmpty() ? 0 : GlyphArrangement::getStringWidthInt (comboCaptionFont(), caption) + 8;
+        return caption.isEmpty() ? 0 : GlyphArrangement::getStringWidthInt (comboCaptionFont(), caption) + 5;
     }
 }
 
@@ -458,12 +461,12 @@ void TrailerLookAndFeel::drawComboBox (Graphics& g, int, int, bool isButtonDown,
         const float w = (float) comboCaptionWidth (box);
         g.setColour (palette::inkSoft);
         g.setFont (comboCaptionFont());
-        g.drawText (caption, r.withWidth (w + 7.0f).withTrimmedLeft (8.0f), Justification::centredLeft, false);
+        g.drawText (caption, r.withWidth (w + 8.0f).withTrimmedLeft (7.0f), Justification::centredLeft, false);
         g.setColour (palette::ink.withAlpha (0.22f));
-        g.fillRect (r.getX() + w + 8.5f, r.getY() + 5.0f, 1.0f, r.getHeight() - 10.0f);
+        g.fillRect (r.getX() + w + 6.5f, r.getY() + 5.0f, 1.0f, r.getHeight() - 10.0f);
     }
 
-    const float ax = r.getRight() - 12.0f, ay = r.getCentreY();
+    const float ax = r.getRight() - 11.0f, ay = r.getCentreY();
     Path arrow;
     arrow.startNewSubPath (ax - 4.0f, ay - 2.0f);
     arrow.lineTo (ax, ay + 2.5f);
@@ -480,10 +483,11 @@ Font TrailerLookAndFeel::getComboBoxFont (ComboBox&)
 void TrailerLookAndFeel::positionComboBoxText (ComboBox& box, Label& label)
 {
     const int caption = comboCaptionWidth (box);
-    const int left = caption > 0 ? caption + 12 : 7;
-    label.setBounds (left, 1, box.getWidth() - left - 20, box.getHeight() - 2);
+    const int left = caption > 0 ? caption + 11 : 7;
+    label.setBounds (left, 1, box.getWidth() - left - 19, box.getHeight() - 2);
+    label.setBorderSize ({ 1, 1, 1, 1 });
     label.setFont (getComboBoxFont (box));
-    label.setMinimumHorizontalScale (0.75f);
+    label.setMinimumHorizontalScale (0.7f);
 }
 
 //==============================================================================

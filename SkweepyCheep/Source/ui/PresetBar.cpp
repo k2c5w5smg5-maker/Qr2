@@ -30,8 +30,8 @@ public:
         const auto bounds = getLocalBounds().toFloat();
         art::drawGlass (g, bounds, 8.0f, 3.0f);
 
-        auto text = bounds.reduced (13.0f, 0.0f).translated (0.0f, down ? 0.8f : 0.0f);
-        const auto arrowArea = text.removeFromRight (14.0f);
+        auto area = bounds.reduced (13.0f, 0.0f).translated (0.0f, down ? 0.8f : 0.0f);
+        const auto arrowArea = area.removeFromRight (14.0f);
 
         Path arrow;
         arrow.startNewSubPath (arrowArea.getCentreX() - 4.5f, arrowArea.getCentreY() - 2.0f);
@@ -43,7 +43,7 @@ public:
         if (modified)
         {
             // amber dot + "edited": the sound differs from the saved preset
-            const auto tag = text.removeFromRight (50.0f);
+            const auto tag = area.removeFromRight (50.0f);
             g.setColour (palette::amber);
             g.fillEllipse (Rectangle<float> (6.0f, 6.0f).withCentre ({ tag.getX() + 5.0f, tag.getCentreY() }));
             g.setFont (font (11.5f));
@@ -52,7 +52,7 @@ public:
 
         g.setColour (palette::glassText);
         g.setFont (font (15.0f, true));
-        g.drawFittedText (presetName, text.toNearestInt(), Justification::centredLeft, 1, 0.75f);
+        g.drawFittedText (presetName, area.toNearestInt(), Justification::centredLeft, 1, 0.75f);
     }
 
 private:

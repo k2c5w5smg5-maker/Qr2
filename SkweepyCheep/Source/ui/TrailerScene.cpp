@@ -14,20 +14,20 @@ Layout Layout::compute()
     l.oscillators = { 422, 80, 440, 192 };
     l.sample      = { 870, 80, 330, 192 };
 
-    l.filter      = { 78, 280, 340, 130 };
-    l.filterEnv   = { 426, 280, 222, 130 };
-    l.ampEnv      = { 656, 280, 222, 130 };
-    l.breath      = { 886, 280, 314, 130 };
+    l.filter      = { 78, 280, 330, 132 };
+    l.filterEnv   = { 416, 280, 208, 132 };
+    l.ampEnv      = { 632, 280, 208, 132 };
+    l.breath      = { 848, 280, 352, 132 };
 
-    l.pitch       = { 78, 418, 372, 92 };
-    l.flanger     = { 458, 418, 290, 92 };
-    l.delay       = { 756, 418, 226, 92 };
-    l.door        = { 990, 418, 150, 323 };
+    l.pitch       = { 78, 420, 372, 96 };
+    l.flanger     = { 458, 420, 290, 96 };
+    l.delay       = { 756, 420, 226, 96 };
+    l.door        = { 990, 420, 150, 321 };
 
-    l.waveWindow  = { 78, 518, 566, 166 };
-    l.scopeWindow = { 652, 518, 330, 166 };
-    l.belt        = { 56, 688, 1166, 9 };
-    l.waveButtons = { 132, 700, 404, 40 };
+    l.waveWindow  = { 78, 524, 566, 160 };
+    l.scopeWindow = { 652, 524, 330, 160 };
+    l.belt        = { 56, 688, 1166, 10 };
+    l.waveButtons = { 132, 701, 492, 40 };
 
     l.keyboard    = { 6, 800, 1228, 78 };
     return l;
@@ -72,19 +72,23 @@ namespace
         return 0.0f;
     }
 
-    // Polished aluminium: sky above, a bright horizon, warm ground below.
+    // Polished aluminium: sky above, a bright horizon with the far hills as a thin dark line, warm ground below.
+    // The horizon sits in the gap between the third and fourth rows of plates.
     ColourGradient skinGradient()
     {
-        ColourGradient skin (Colour (0xfff6fafc), 0.0f, design::bodyT, Colour (0xff7d756b), 0.0f, design::bodyB, false);
-        skin.addColour (0.022, Colour (0xffa5bccf));
-        skin.addColour (0.14,  Colour (0xffbfd0dc));
-        skin.addColour (0.40,  Colour (0xffdbe4ea));
-        skin.addColour (0.535, Colour (0xfff2f5f6));
-        skin.addColour (0.548, Colour (0xfffffdf8));
-        skin.addColour (0.562, Colour (0xfff3e9d9));
-        skin.addColour (0.66,  Colour (0xffe0d6c7));
-        skin.addColour (0.86,  Colour (0xffcabfb0));
-        skin.addColour (0.95,  Colour (0xffab9f91));
+        ColourGradient skin (Colour (0xfff6fafc), 0.0f, design::bodyT, Colour (0xff7b736a), 0.0f, design::bodyB, false);
+        skin.addColour (0.022,  Colour (0xffa5bccf));
+        skin.addColour (0.14,   Colour (0xffbfd0dc));
+        skin.addColour (0.40,   Colour (0xffdbe4ea));
+        skin.addColour (0.535,  Colour (0xffeef3f5));
+        skin.addColour (0.5457, Colour (0xffffffff));
+        skin.addColour (0.5484, Colour (0xfffff8ec));
+        skin.addColour (0.5492, Colour (0xffb3a2b0));
+        skin.addColour (0.5552, Colour (0xff9e8c9b));
+        skin.addColour (0.5566, Colour (0xfff0e7da));
+        skin.addColour (0.66,   Colour (0xffe4dbcf));
+        skin.addColour (0.86,   Colour (0xffcfc5b8));
+        skin.addColour (0.95,   Colour (0xffada296));
         return skin;
     }
 
@@ -275,7 +279,7 @@ namespace
         g.strokePath (p, PathStrokeType (1.0f));
     }
 
-    void paintBodySkin (Graphics& g, const SceneSpec& spec)
+    void paintBodySkin (Graphics& g)
     {
         const auto body = scene::bodyPath();
         const float L = design::bodyL, R = design::bodyR, T = design::bodyT, B = design::bodyB;
@@ -315,20 +319,10 @@ namespace
                 Path seam;
                 seam.startNewSubPath (centre + dir * (rt - 150.0f));
                 seam.lineTo (centre + dir * rt);
-                paintSeam (g, seam, 0.42f);
+                paintSeam (g, seam, 0.5f);
+                art::drawRivetLine (g, centre + dir * (rt - 146.0f) + Point<float> (dir.y, -dir.x) * 4.0f,
+                                    centre + dir * (rt - 12.0f) + Point<float> (dir.y, -dir.x) * 4.0f, 15.0f);
             }
-        }
-
-        // skirt sheets below the belt line
-        const float beltBottom = (float) spec.layout.belt.getBottom();
-        const float skirtSeams[] = { 566.0f, 612.0f, 790.0f, 856.0f, 922.0f };
-
-        for (const float x : skirtSeams)
-        {
-            Path seam;
-            seam.startNewSubPath (x, beltBottom);
-            seam.lineTo (x, B);
-            paintSeam (g, seam, 0.4f);
         }
     }
 
@@ -373,7 +367,7 @@ namespace
                                                   jmax (3.0f, plate.cornerTR - 5.5f), 3.5f, 3.5f), 19.0f);
 
         if (plate.title.isNotEmpty())
-            art::drawStampedText (g, plate.title, r.withHeight (17.0f).translated (plate.titleIndent, 9.0f),
+            art::drawStampedText (g, plate.title, r.withHeight (17.0f).translated (plate.titleIndent, 4.0f),
                                   Justification::centredLeft, capsFont (12.0f));
     }
 
@@ -388,6 +382,45 @@ namespace
         art::fillChrome (g, belt, 0.0f);
         g.setColour (Colour (0xff0d1318));
         g.fillRect (belt.reduced (0.0f, 2.0f));
+    }
+
+    // Small riveted maker's plate on the skirt, and a louvred window in the rear cap.
+    void paintDetails (Graphics& g, const Layout& layout)
+    {
+        const auto plate = Rectangle<float> (782.0f, (float) layout.belt.getBottom() + 10.0f, 186.0f, 24.0f);
+        g.setColour (Colours::black.withAlpha (0.25f));
+        g.fillRoundedRectangle (plate.translated (0.0f, 1.2f), 3.0f);
+        g.setGradientFill (ColourGradient (Colour (0xffe9edf0), 0.0f, plate.getY(), Colour (0xffb9c1c8), 0.0f, plate.getBottom(), false));
+        g.fillRoundedRectangle (plate, 3.0f);
+        g.setColour (Colour (0xff39434c).withAlpha (0.8f));
+        g.drawRoundedRectangle (plate, 3.0f, 1.0f);
+        art::drawRivet (g, { plate.getX() + 6.0f, plate.getCentreY() }, 1.5f);
+        art::drawRivet (g, { plate.getRight() - 6.0f, plate.getCentreY() }, 1.5f);
+        art::drawStampedText (g, "BREATH SYNTHESIZER", plate, Justification::centred, capsFont (11.0f), palette::inkSoft);
+
+        const auto window = Rectangle<float> (1153.0f, (float) layout.door.getY() + 16.0f, 50.0f, 132.0f);
+        g.setColour (Colours::black.withAlpha (0.22f));
+        g.fillRoundedRectangle (window.translated (0.0f, 1.5f), 11.0f);
+        art::fillChrome (g, window, 11.0f);
+
+        const auto glass = window.reduced (4.0f);
+        Graphics::ScopedSaveState state (g);
+        Path clip;
+        clip.addRoundedRectangle (glass, 7.5f);
+        g.reduceClipRegion (clip);
+        g.fillAll (Colour (0xff2b3a47));
+
+        const int slats = 7;
+        const float slatHeight = glass.getHeight() / (float) slats;
+
+        for (int i = 0; i < slats; ++i)
+        {
+            const auto slat = Rectangle<float> (glass.getX(), glass.getY() + (float) i * slatHeight, glass.getWidth(), slatHeight - 1.5f);
+            g.setGradientFill (ColourGradient (Colour (0xffd9e7ef), 0.0f, slat.getY(), Colour (0xff6f8ea6), 0.0f, slat.getBottom(), false));
+            g.fillRect (slat);
+            g.setColour (Colours::white.withAlpha (0.55f));
+            g.fillRect (slat.withHeight (1.0f));
+        }
     }
 
     void paintDoor (Graphics& g, const SceneSpec& spec)
@@ -428,7 +461,7 @@ namespace
         art::fillChrome (g, { hub.x - 4.0f, hub.y - 3.5f, 30.0f, 7.0f }, 3.5f);
 
         if (spec.doorTitle.isNotEmpty())
-            art::drawStampedText (g, spec.doorTitle, r.withHeight (17.0f).translated (0.0f, 12.0f),
+            art::drawStampedText (g, spec.doorTitle, r.withHeight (17.0f).translated (0.0f, 10.0f),
                                   Justification::centred, capsFont (12.0f));
     }
 
@@ -520,7 +553,7 @@ void scene::paint (Graphics& g, const SceneSpec& spec)
     g.setColour (Colours::black.withAlpha (0.18f));
     g.fillPath (bodyPath (-2.5f), AffineTransform::translation (0.0f, 2.0f));
 
-    paintBodySkin (g, spec);
+    paintBodySkin (g);
 
     for (const auto& plate : spec.plates)
         paintPlateFill (g, roundedPath (plate.bounds.toFloat(), plate.cornerTL, plate.cornerTR, 9.0f, 9.0f), 0.13f);
@@ -532,6 +565,7 @@ void scene::paint (Graphics& g, const SceneSpec& spec)
 
     paintDoor (g, spec);
     paintBelt (g, spec.layout);
+    paintDetails (g, spec.layout);
     paintTrim (g, spec);
     paintWheel (g);
 

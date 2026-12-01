@@ -189,4 +189,6 @@ private:
 
 void makeUnfocusable (juce::Component&);                   // so typing always reaches the on-screen keyboard
 
+inline constexpr float dimmedAlpha = 0.5f;                 // controls of a section that is switched off
+
 } // namespace skweepy::ui

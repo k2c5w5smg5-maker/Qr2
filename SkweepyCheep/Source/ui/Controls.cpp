@@ -324,7 +324,7 @@ ParamKnob::~ParamKnob()
 void ParamKnob::setAccent (Colour c)                        { accent = c; repaint(); }
 void ParamKnob::setChrome (bool b)                          { chrome = b; repaint(); }
 void ParamKnob::setCapDot (Colour c, const String& text)    { capDot = c; capText = text; repaint(); }
-void ParamKnob::setDimmed (bool dimmed)                     { setAlpha (dimmed ? 0.42f : 1.0f); }
+void ParamKnob::setDimmed (bool dimmed)                     { setAlpha (dimmed ? dimmedAlpha : 1.0f); }
 
 void ParamKnob::setMacroArcs (const std::vector<MacroArc>& newArcs)
 {
@@ -429,8 +429,8 @@ void ParamKnob::paint (Graphics& g)
 }
 
 //==============================================================================
-LampToggle::LampToggle (UiContext& c, const String& paramId, const String& text, TextStyle s, const String& tooltip)
-    : ToggleButton (text), textStyle (s)
+LampToggle::LampToggle (UiContext& c, const String& paramId, const String& label, TextStyle s, const String& tooltip)
+    : ToggleButton (label), textStyle (s)
 {
     setTooltip (tooltip);
     makeUnfocusable (*this);
@@ -470,8 +470,8 @@ void LampToggle::paintButton (Graphics& g, bool, bool)
     const bool title = textStyle == TextStyle::title;
     const float size = title ? lampTitleSize : lampSize;
 
-    // titles line up with the stamped titles of the other plates (17 px tall, 7 px down)
-    const float centreY = title ? 15.5f : r.getCentreY();
+    // titles line up with the stamped titles of the other plates
+    const float centreY = title ? 12.5f : r.getCentreY();
     const auto lamp = Rectangle<float> (6.0f, centreY - size * 0.5f, size, size);
     art::drawLamp (g, lamp, palette::amber, getToggleState());
 
@@ -622,6 +622,11 @@ void BreathCurveView::paint (Graphics& g)
 
     art::strokeGlow (g, p, palette::teal, 1.5f);
 
+    // the label goes in whichever corner the curve leaves free
+    g.setColour (palette::glassTextDim);
+    g.setFont (capsFont (11.0f));
+    g.drawText ("RESPONSE", plot.reduced (2.0f, 0.0f), shownCurve >= 1.0f ? Justification::topLeft : Justification::bottomRight, false);
+
     // shownLevel is the output loudness, so place the dot by height on the curve
     if (shownLevel > 0.0f)
     {
@@ -661,10 +666,7 @@ void BeltMeter::paint (Graphics& g)
 
     const auto r = getLocalBounds().toFloat();
     const float w = r.getWidth() * level;
-    const auto core = r.reduced (0.0f, 3.0f).withWidth (w);
-
-    g.setColour (palette::amber.withAlpha (0.22f));
-    g.fillRect (r.withWidth (w));
+    const auto core = r.reduced (0.0f, 2.0f).withWidth (w);
 
     ColourGradient warm (Colour (0xffff6f1a), r.getX(), 0.0f, Colour (0xffffd45a), r.getX() + jmax (60.0f, w), 0.0f, false);
     g.setGradientFill (warm);

@@ -53,6 +53,15 @@ Recordings: Karoryfer "Shinyguitar" (CC0) and VSCO 2 Community Edition (CC0; its
 House Organ, DX7 E.Piano, FM House Bass, Seventies Strings, Brass Stab, Trance Lead (Future Pluck in the last drop),
 Acid 303 and Noise Riser, with choir chops in the sampler and a heavy sidechain pump.
 
+## Skweepy Flip
+
+`Skweepy Flip.mp3` is twelve different songs in two minutes, one every ten seconds, cut hard into each other like turning
+a radio dial (`flip_compose.py`, `flip_mix.py`, `presets.py`): 70s disco, modern trap, 80s synth-pop, 90s jungle, 70s funk,
+modern dubstep, 80s electro, 90s house, a 70s prog waltz, modern future bass, 90s G-funk and 80s synthwave. Each song has
+its own tempo, key and four to eight factory presets, 59 in all; in the electro song the drums are factory presets too
+(Kick Drum, Snare, Hand Clap, Hi-Hat, Cowbell). Four of the songs are four-on-the-floor. Every score sets Octave to 0 and
+writes notes at the pitch they sound, each song is mixed to the same loudness, and each cut fades in 3 ms.
+
 ## How they were made
 
 

@@ -11,6 +11,12 @@ rendered through the plug-in itself. The synth palette changes every 15 seconds 
 throughout (FM piano stabs, FM bass, FM strings, FM bells); the lead is an FM wind voice played with breath
 (CC 2 swells, delayed vibrato), as a NuRAD would; the sampler plays a real flute.
 
+## Skweepy Everything
+
+`Skweepy Everything.mp3` is the random showcase (`everything_compose.py`, `everything_mix.py`): every two bars a seeded dice
+roll picks the instruments for the two melody parts, the bass style, the chords, the arp and the octaves. The drums drop out
+for about ten seconds in the middle.
+
 ## How they were made
 
 

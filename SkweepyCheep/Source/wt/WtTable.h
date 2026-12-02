@@ -14,6 +14,8 @@
 
 #include "Fft.h"
 
+#include "WtSimd.h"
+
 namespace skweepy::wt
 {
 
@@ -151,6 +153,20 @@ public:
         return ((c3 * f + c2) * f + c1) * f + y1;
     }
     float read (float pos, uint32_t ph, int mip) const   { return read (pick (pos), ph, mip); }
+
+    // The same read in four SIMD lanes: the four neighbouring samples, blended between the two frames and weighted for the cubic.
+    // Summing the lanes gives the sample; an oscillator keeps them in lanes and sums once for all of its unison voices.
+    V4 taps (const Pick& pk, uint32_t ph, int mip) const
+    {
+        const MipSplit& sp = mipSplits[(size_t) mip];
+        const float* a = data (pk.f0, mip) + (ph >> sp.shift) - 1;
+        V4 y = V4::load (a);
+        if (pk.blend) { const V4 b = V4::load (a + stride);  y = y + (b - y) * V4::splat (pk.frac); }
+        const V4 f = V4::splat ((float) (ph & sp.mask) * sp.inv);
+        const V4 w = ((V4::set (-0.5f, 1.5f, -1.5f, 0.5f) * f + V4::set (1.0f, -2.5f, 2.0f, -0.5f)) * f
+                      + V4::set (-0.5f, 0.0f, 0.5f, 0.0f)) * f + V4::set (0.0f, 1.0f, 0.0f, 0.0f);         // Catmull-Rom weights
+        return y * w;
+    }
 
 private:
     static std::vector<double> synth (const std::vector<std::complex<double>>& spec, int harmonics, int n)

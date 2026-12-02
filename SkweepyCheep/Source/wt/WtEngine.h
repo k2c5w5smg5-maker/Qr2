@@ -160,9 +160,11 @@ namespace detail
     class WtFilter
     {
     public:
-        void prepare (double osRate) { setRate (osRate); buf.assign (8192, 0.0f); reset(); }
+        void prepare (double osRate) { setRate (osRate); buf.assign (8192, 0.0f); used = 0; reset(); }
         void setRate (double osRate) { rate = (float) osRate; a.setSampleRate (osRate); b.setSampleRate (osRate); }
-        void reset()                 { a.reset(); b.reset(); lp = 0.0f; std::fill (buf.begin(), buf.end(), 0.0f); w = 0; }
+        // clears only the part of the comb's delay line that has been written since the last reset: nothing at all when no comb ran,
+        // so starting a note no longer wipes 32 KB per filter on the audio thread
+        void reset()                 { a.reset(); b.reset(); lp = 0.0f; std::fill (buf.begin(), buf.begin() + used, 0.0f); w = 0; used = 0; }
         void setCharacter (float res, float drive)  { resonance = res; a.setCharacter (res, drive); b.setCharacter (res * 0.7f, drive); }
         void flush()                 { a.flushDenormals(); b.flushDenormals(); if (std::abs (lp) < 1.0e-20f) lp = 0.0f; }
 
@@ -200,11 +202,12 @@ namespace detail
             const float y = x + fb * delayed;
             buf[(size_t) w] = std::tanh (y);
             w = (w + 1) & 8191;
+            used = std::max (used, w == 0 ? 8192 : w);
             return y * (1.0f - 0.55f * std::abs (fb));
         }
         VoiceFilter a, b;
         std::vector<float> buf;
-        int w = 0;
+        int w = 0, used = 0;
         float rate = 88200.0f, lp = 0.0f, resonance = 0.2f;
     };
 
@@ -234,6 +237,20 @@ namespace detail
         int n = 1;
         double inc = 0.0;                    // cycles per oversampled sample
         float mipScale = 1.0f;
+        // worked out once per control period, not per sample: the table frames to read, and each unison voice's step and mip
+        Table::Pick pick {};
+        std::array<uint32_t, maxUnison> step {};
+        std::array<int, maxUnison> mip {};
+        void prepareVoices (const UniCache& u)
+        {
+            pick = table->pick (pos);
+            for (int i = 0; i < n; ++i)
+            {
+                const double incI = inc * u.ratio[(size_t) i];
+                step[(size_t) i] = toPhase (incI);
+                mip[(size_t) i] = Table::mipFor ((float) incI * mipScale);
+            }
+        }
     };
 
     inline float foldTri (float y)           { for (int i = 0; i < 8 && std::abs (y) > 1.0f; ++i) y = (y > 0.0f ? 2.0f : -2.0f) - y; return y; }
@@ -311,42 +328,47 @@ namespace detail
     inline float oscSub (OscState& s, const OscFrame& f, float cross, float& L, float& R)
     {
         const Table& tab = *f.table;
-        const Table::Pick pk = tab.pick (f.pos);
+        const Table::Pick& pk = f.pick;
         float accL = 0.0f, accR = 0.0f, accM = 0.0f;
         const UniCache& u = s.uc;
         const bool anyWarp = f.warp[0] != wOff || f.warp[1] != wOff;
-        for (int i = 0; i < f.n; ++i)
+        if (! anyWarp)                                                       // the common case: a tight loop, nothing but reads
         {
-            const double inc = f.inc * u.ratio[(size_t) i];
+            V4 vL = V4::splat (0.0f), vR = vL, vM = vL;                       // four lanes each, summed once at the end
+            for (int i = 0; i < f.n; ++i)
+            {
+                const uint32_t phase = s.ph[(size_t) i];
+                const V4 t = tab.taps (pk, phase, f.mip[(size_t) i]);
+                vL = vL + t * V4::splat (u.gl[(size_t) i]);  vR = vR + t * V4::splat (u.gr[(size_t) i]);  vM = vM + t * V4::splat (u.w[(size_t) i]);
+                s.ph[(size_t) i] = phase + f.step[(size_t) i];
+            }
+            accL = vL.sum();  accR = vR.sum();  accM = vM.sum();
+        }
+        else for (int i = 0; i < f.n; ++i)
+        {
             const uint32_t phase = s.ph[(size_t) i];
             const double ph0 = fromPhase (phase);
-            const int mip = Table::mipFor ((float) inc * f.mipScale);
-            float x;
-            if (! anyWarp) x = tab.read (pk, phase, mip);
-            else
+            const int mip = f.mip[(size_t) i];
+            double q = ph0;
+            for (int k = 0; k < 2; ++k) if (f.warp[k] != wOff && f.amt[k] > 0.001f) q = phaseWarp (f.warp[k], q, f.amt[k], cross, s.last);
+            float x = tab.read (pk, toPhase (q), mip);
+            for (int k = 0; k < 2; ++k)
             {
-                double q = ph0;
-                for (int k = 0; k < 2; ++k) if (f.warp[k] != wOff && f.amt[k] > 0.001f) q = phaseWarp (f.warp[k], q, f.amt[k], cross, s.last);
-                x = tab.read (pk, toPhase (q), mip);
-            }
-            if (anyWarp)
-                for (int k = 0; k < 2; ++k)
+                const float a = f.amt[k];
+                if (a <= 0.001f) continue;
+                switch (f.warp[k])
                 {
-                    const float a = f.amt[k];
-                    if (a <= 0.001f) continue;
-                    switch (f.warp[k])
-                    {
-                        case wMirror:   x += (tab.read (pk, toPhase (ph0 < 0.5 ? 2.0 * ph0 : 2.0 - 2.0 * ph0), mip) - x) * a; break;
-                        case wFlip:     x *= ph0 < 0.5 ? 1.0f : 1.0f - 2.0f * a; break;
-                        case wQuantize: { const float steps = 1.0f + (1.0f - a) * (1.0f - a) * 126.0f; x = std::round (x * steps) / steps; break; }
-                        case wFold:     x = foldTri (x * (1.0f + 7.0f * a)); break;
-                        case wAmPrev:   x *= (1.0f - a) + a * 0.5f * (1.0f + cross); break;
-                        case wRmPrev:   x *= (1.0f - a) + a * cross; break;
-                        default: break;
-                    }
+                    case wMirror:   x += (tab.read (pk, toPhase (ph0 < 0.5 ? 2.0 * ph0 : 2.0 - 2.0 * ph0), mip) - x) * a; break;
+                    case wFlip:     x *= ph0 < 0.5 ? 1.0f : 1.0f - 2.0f * a; break;
+                    case wQuantize: { const float steps = 1.0f + (1.0f - a) * (1.0f - a) * 126.0f; x = std::round (x * steps) / steps; break; }
+                    case wFold:     x = foldTri (x * (1.0f + 7.0f * a)); break;
+                    case wAmPrev:   x *= (1.0f - a) + a * 0.5f * (1.0f + cross); break;
+                    case wRmPrev:   x *= (1.0f - a) + a * cross; break;
+                    default: break;
                 }
+            }
             accL += x * u.gl[(size_t) i];  accR += x * u.gr[(size_t) i];  accM += x * u.w[(size_t) i];
-            s.ph[(size_t) i] = phase + toPhase (inc);
+            s.ph[(size_t) i] = phase + f.step[(size_t) i];
         }
         const float m = accM;
         s.last = m;
@@ -532,6 +554,11 @@ private:
         float fRes[numFilters] = { -1.0f, -1.0f }, fDrive[numFilters] = { -1.0f, -1.0f };
         float fOct[numFilters] = { -1.0e9f, -1.0e9f }, fCut[numFilters] = { 0.0f, 0.0f }, fHz[numFilters] = { 0.0f, 0.0f }, fG[numFilters] = { 0.0f, 0.0f };
         float prevAmp = 0.0f, noiseL[3] = {}, noiseR[3] = {};
+        static constexpr int ctlEvery = 16;                                     // the control rate: one update per 16 samples
+        int ctlLeft = 0;
+        detail::OscFrame fr[numOsc];
+        float g[numFilters] = {}, fcHz[numFilters] = {}, mix1 = 1.0f, mix2 = 1.0f, noiseLevel = 0.0f, nL = 1.0f, nR = 1.0f, ampK = 0.0f;
+        bool fOn[numFilters] = {};
         uint32_t rng = 1u;
         std::array<float, numDests> lastD {};
 
@@ -544,7 +571,7 @@ private:
         }
         void reset()
         {
-            active = gate = false;  prevAmp = 0.0f;
+            active = gate = false;  prevAmp = 0.0f;  ctlLeft = 0;
             for (auto& e : env) e.reset();
             for (auto& f : filt) for (auto& ch : f) ch.reset();
             for (auto& o : osc) { o.ph.fill (0u); o.last = 0.0f; }
@@ -569,6 +596,7 @@ private:
             note = n;  vel = v;  age = a;  gate = true;  target = (double) n;
             pitch = glide ? fromPitch : target;
             rnd = random();
+            ctlLeft = 0;
             if (retriggerEnv || fresh)
             {
                 for (auto& e : env) e.noteOn();
@@ -592,14 +620,12 @@ private:
             active = true;
         }
 
-        void tick (const Params& p, const Ctl& c, float oL[2], float oR[2])
+        // the modulation and everything it sets: run once every ctlEvery samples (a control rate), not for every sample
+        void control (const Params& p, const Ctl& c)
         {
             using namespace detail;
-            // ---- envelopes and LFOs --------------------------------------------------------------------------------------------
             float src[numSources] = {};  bool bip[numSources] = {};
-            float envV[numEnv];
-            for (int i = 0; i < numEnv; ++i) { envV[i] = c.envUsed[i] ? env[i].tick() : 0.0f; src[sEnv1 + i] = envV[i]; }
-            if (! env[0].active()) { active = false; return; }
+            for (int i = 0; i < numEnv; ++i) src[sEnv1 + i] = c.envUsed[i] ? env[i].current() : 0.0f;
             for (int i = 0; i < numLfo; ++i)
             {
                 if (! c.lfoUsed[i]) continue;
@@ -611,10 +637,10 @@ private:
                     const double hz = lp.sync > 0 ? 0.0 : (double) lp.rate * std::exp2 ((double) (lastD[(size_t) (dLfoRate0 + i)]));
                     const double beats = lfoSyncBeats (lp.sync);
                     const double inc = beats > 0.0 ? 0.0 : hz / c.sr;                   // synced ones follow the tempo below
-                    lfo[i].advance (beats > 0.0 ? c.glfoInc[i] : inc, lp.mode == 2);
-                    lfo[i].riseN += 1.0f;
+                    lfo[i].advance ((beats > 0.0 ? c.glfoInc[i] : inc) * ctlEvery, lp.mode == 2);
+                    lfo[i].riseN += (float) ctlEvery;
                     float w = lfo[i].wave (lp.shape, (double) lp.phase);
-                    const float k = detail::coefFor (c.sr, std::max (0.0f, lp.smooth), 1.0f);
+                    const float k = detail::coefFor (c.sr / ctlEvery, std::max (0.0f, lp.smooth), 1.0f);
                     lfo[i].smoothed += (w - lfo[i].smoothed) * (lp.smooth > 0.5f ? k : 1.0f);
                     w = lfo[i].smoothed;
                     if (lp.rise > 1.0f) w *= clamp01 (lfo[i].riseN / (0.001f * lp.rise * (float) c.sr));
@@ -639,11 +665,9 @@ private:
             }
 
             // ---- pitch ------------------------------------------------------------------------------------------------------------
-            pitch += (target - pitch) * c.glideCoef;
             const float baseNote = (float) pitch + c.bendSemis + p.tune + d[dPitchAll];
 
             // ---- the oscillators ------------------------------------------------------------------------------------------------------
-            OscFrame fr[numOsc];
             for (int k = 0; k < numOsc; ++k)
             {
                 const auto& op = p.osc[k];
@@ -667,14 +691,13 @@ private:
                 const float det = clamp01 (op.detune + d[(size_t) oscDest (k, odDetune)]);
                 if (detail::differs (det, osc[k].lastDet)) { osc[k].lastDet = det;  osc[k].lastRange = 600.0f * std::pow (det, 2.5f); }
                 updateUnison (osc[k].uc, f.n, clamp01 (op.blend + d[(size_t) oscDest (k, odBlend)]), clamp01 (op.spread + d[(size_t) oscDest (k, odSpread)]), osc[k].lastRange);
+                f.prepareVoices (osc[k].uc);
             }
-            float noiseLevel = p.noise.on ? clampf (p.noise.level + d[(size_t) dNoise], 0.0f, 1.0f) : 0.0f;
+            noiseLevel = p.noise.on ? clampf (p.noise.level + d[(size_t) dNoise], 0.0f, 1.0f) : 0.0f;
             const float nPan = p.noise.pan;
-            const float nL = nPan <= 0.0f ? 1.0f : 1.0f - nPan, nR = nPan >= 0.0f ? 1.0f : 1.0f + nPan;
+            nL = nPan <= 0.0f ? 1.0f : 1.0f - nPan;  nR = nPan >= 0.0f ? 1.0f : 1.0f + nPan;
 
             // ---- filter settings (per output sample) --------------------------------------------------------------------------------
-            float g[numFilters] = {}, fcHz[numFilters] = {};
-            bool fOn[numFilters];
             for (int fi = 0; fi < numFilters; ++fi)
             {
                 const auto& fp = p.filt[fi];
@@ -695,11 +718,23 @@ private:
                     filt[fi][0].setCharacter (res, drive);  filt[fi][1].setCharacter (res, drive);
                 }
             }
-            const float mix1 = clamp01 (p.filt[0].mix + d[(size_t) filterDest (0, 3)]), mix2 = clamp01 (p.filt[1].mix + d[(size_t) filterDest (1, 3)]);
+            mix1 = clamp01 (p.filt[0].mix + d[(size_t) filterDest (0, 3)]);  mix2 = clamp01 (p.filt[1].mix + d[(size_t) filterDest (1, 3)]);
 
             // ---- amplitude -----------------------------------------------------------------------------------------------------------
             const float velScale = (1.0f - p.velocity) + p.velocity * vel;
-            const float amp = envV[0] * velScale * 0.8f * std::max (0.0f, 1.0f + d[dMaster]);
+            ampK = velScale * 0.8f * std::max (0.0f, 1.0f + d[dMaster]);
+
+        }
+
+        void tick (const Params& p, const Ctl& c, float oL[2], float oR[2])
+        {
+            using namespace detail;
+            const float env0 = env[0].tick();
+            for (int i = 1; i < numEnv; ++i) if (c.envUsed[i]) env[i].tick();
+            if (! env[0].active()) { active = false; return; }
+            pitch += (target - pitch) * c.glideCoef;
+            if (--ctlLeft <= 0) { control (p, c); ctlLeft = ctlEvery; }
+            const float amp = env0 * ampK;
 
             // ---- two oversampled samples ----------------------------------------------------------------------------------------------
             for (int sub = 0; sub < c.os; ++sub)

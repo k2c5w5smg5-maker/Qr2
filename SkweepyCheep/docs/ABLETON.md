@@ -129,32 +129,45 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   **Init** is a plain sine.
 - **A / B**: compare two sounds. Press **B** to start editing a copy, then switch back and forth.
   **A > B** (or **B > A**) copies the one you're on to the other.
-- **Oscillators**: three rows, each with an on/off light, a wave menu and its own wave window.
-  The window shows the wave that oscillator plays. Draw on it with the mouse to reshape it: the
-  oscillator switches to Custom, starting from the shape you were hearing. Of the two buttons at
-  the window's right edge, the lower one smooths the drawing.
-- **Waves from samples**: drag an audio file (WAV, AIFF, FLAC, OGG or MP3; up to the first minute of it
-  is used) from Finder onto an oscillator's wave window, or click the upper button (the arrow)
-  on that window to pick one. Skweepy Cheep finds a steady, loud part of the recording, detects
-  its pitch, and makes one cycle of it that oscillator's wave. The window shows what it found, for
-  example "Cello: 131 Hz cycle". The oscillator switches to Custom and plays the cycle at whatever
-  note you play, and you can draw on it like any other wave. Sounds with no clear pitch (noise,
-  drums) give a short slice of the sound instead.
-- **Sampler (oscillator 1)**: set oscillator 1's wave to **Sample**, or just drop a recording on it
-  (up to a minute; WAV, AIFF, FLAC, OGG or MP3). The whole recording is drawn with a **start** and
-  an **end** marker: drag them to choose the part that plays, at any time, also while a note
-  sounds. **Loop** repeats that part, otherwise it plays once. **Root** is the note at which the
-  recording sounds at its original pitch; every other note transposes it. The recording is saved
-  inside your Live set and in presets, so projects open with it in place (large recordings make
-  large projects).
+- **Two faces**: the celestial view opens by default. The **TRAILER** button at the top right shows the trailer
+  view (every control in plain sight, handy for setting up and troubleshooting); it becomes **CELESTIAL** to go back.
+  The **FM LFO** button beside it opens the sound-design page (below) on either face; press **CLOSE** to go back.
+- **The tongue (oscillator 1) is the sampler**: drop a recording (WAV, AIFF, FLAC, OGG or MP3; up to the first
+  minute) on the tongue or on its sample window, or use the window's load button. The whole recording is drawn
+  with a **start** and an **end** marker: drag them to choose the part that plays, at any time, also while a note
+  sounds; drag the lit part to slide both, hold Shift for fine moves, double-click for the whole recording.
+  **Loop** repeats that part, otherwise it plays once. **Root** is the note at which the recording sounds at its
+  original pitch. The recording is saved inside your Live set and in presets (large recordings make large projects).
+  Turn on **Grains** on the sound-design page and the sampler plays a cloud of short grains instead: **Size**,
+  **Density**, **Spray** (random start positions in the marked part), **Pitch** (random pitch spread) and **Scan**
+  (how fast it travels through the part; 0 freezes it into a drone).
+- **The angels (oscillators 2 and 3)**: each has an on/off light, wave buttons (Sine, Triangle, Saw, Square,
+  Custom) and its own wave window. Draw on the window to reshape the wave; drop a recording on it and Skweepy Cheep
+  finds one steady cycle of it and plays that as the wave. Each angel also has an **FM** switch: in FM mode it plays
+  its pair of FM operators instead (A and B for the left angel, C and D for the right) and wears a ring of light.
+  You can switch while you play.
+- **The sound-design page** (**FM LFO** button):
+  - **LFO**: on, retrigger, shape (Sine, Triangle, Saw Down, Saw Up, Square, Random), sync (Free, or 2 Bars to
+    1/32 including triplets, locked to Live's tempo and bar), **Rate** (when Free), **Delay** (fades the LFO in after
+    each note, like a player's vibrato), and how far it moves the **Cutoff** (wobble), **Pitch**, **Volume**,
+    **Pulse W** and **FM**.
+  - **Tone**: **Grit** (drive and wave-folding), **FM** and **Ratio** (a sine that bends every oscillator's phase),
+    **Spread II / III** (a detuned twin of each angel, for width).
+  - **FM operators** A-D: **Ratio** (times the note; 0 = fixed frequency), **Offset** (Hz), **Output** (how loud it
+    is heard; leave modulators at 0), its own **Attack/Decay/Sustain/Release**, **Breath** (blowing harder raises
+    it: on a modulator, a brighter tone) and **Key** (level change per octave). The **matrix** sets how strongly each
+    operator (row) modulates each other one (column); the diagonal is **Feedback** (from a sine toward a sawtooth).
+  - **Grains**: the sampler's granular mode (see above).
+- **Filter types**: Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch and **Vowel**, a talking filter whose
+  formants move u-o-a-e-i as the cutoff rises: sweep it with breath, the filter envelope or the LFO.
 - **Macros**: press **Map** under a macro, click the knobs it should move (click again to unmap),
   then **Done**. Each macro lists its targets under its knob; click the list to set how far each
   knob moves or to unmap it. Mapped knobs also carry a coloured badge; clicking the badge unmaps it.
 - **Keyboard**: click or touch the keys at the bottom, or type on the computer keyboard while the
-  trailer window has focus ("A" is middle C, "W/E" etc. the black keys). Live's own **Computer MIDI
+  plug-in window has focus ("A" is middle C, "W/E" etc. the black keys). Live's own **Computer MIDI
   Keyboard** (press **M** in Live) does the same from Live's window and is what you'd use to record.
   Keys have no breath, so they play by velocity.
-- **Automation**: everything in the trailer can be automated. Because the plug-in has a lot of
+- **Automation**: everything on both faces and on the sound-design page can be automated. Because the plug-in has a lot of
   parameters, Live's own device panel starts empty: click the device's **Configure** button, then
   touch a knob in the trailer to add it.
 
@@ -178,7 +191,7 @@ acts as breath, and slide brightens the filter. Skweepy Cheep is monophonic, so 
 | "Damaged" or "can't be opened" message | Run the `xattr` line from step 2. If it still says damaged, also run `sudo codesign --force --deep --sign - /Library/Audio/Plug-Ins/VST3/"Skweepy Cheep.vst3"` and rescan. |
 | Live says the plug-in is the wrong architecture | Download a fresh build. CI builds are universal; one you built yourself must be built universal too. |
 | MIDI lamp never lights | **Track** switch for the NuRAD input (step 4); **MIDI From** on the track (step 5); track armed or Monitor **In**. Watch Live's MIDI indicator at the top right: if it flickers but the lamp doesn't, the routing is wrong. |
-| MIDI lamp lights but no sound | Status says **KEYS velocity** instead of **BREATH**: the breath isn't arriving. Check you didn't MIDI-map CC 2 in Live, and that Remote is Off. Also check oscillator 1 is lit, Master isn't at the bottom, and the track isn't muted. |
+| MIDI lamp lights but no sound | Status says **KEYS velocity** instead of **BREATH**: the breath isn't arriving. Check you didn't MIDI-map CC 2 in Live, and that Remote is Off. Also check an angel (oscillator 2 or 3) is lit, or the tongue has a recording, Master isn't at the bottom, and the track isn't muted. |
 | Breath meter moves but notes don't start, or cut out | The NuRAD decides when a note starts, from its own breath threshold. Recalibrate the breath sensor on the NuRAD (see its manual). **Curve** in Breath & MIDI only changes how the sound responds once a note is playing. |
 | Bends or vibrato far too wide | **Bend** in the Pitch section should be **2 st**. Also check MPE mode is off (step 9). |
 | Notes glide when you don't bite | **Glide** menu should be **Controller**. Legato and Always glide on every slur. |

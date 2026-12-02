@@ -634,6 +634,44 @@ int main (int argc, char** argv)
             sampler (true, 0.15f, 0.55f, "demo-sampler-loop.wav");
             sampler (false, 0.0f, 0.12f, "demo-sampler-oneshot.wav");
         }
+
+        // a dubstep patch: a growl recording (third argument) on the sampler, a saw and a square sub on oscillators 2 and 3,
+        // the ladder driven hard, and the flanger; saved as a user preset next to the demo
+        if (argc > 3)
+        {
+            const File growl (File::getCurrentWorkingDirectory().getChildFile (argv[3]));
+            SkweepyProcessor p;
+            Player t (p);
+            String description;
+            check (p.loadSample (growl, description).wasOk(), "loaded " + growl.getFileName());
+
+            const std::pair<const char*, float> patch[] =
+            {
+                { "osc1Wave", 5 }, { "osc1Level", 1.0f }, { "sampleLoop", 1 }, { "sampleStart", 0 }, { "sampleEnd", 1 }, { "sampleRoot", 41 },
+                { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 0.3f }, { "osc2Detune", 14 },
+                { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.55f }, { "osc3Semis", -12 }, { "pulseWidth", 0.5f },
+                { "octave", -2 },
+                { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 3500 }, { "resonance", 0.3f }, { "drive", 0.85f },
+                { "keyTrack", 0.2f }, { "breathCutoff", 0.45f }, { "fltEnvAmount", 0.25f }, { "fltDecay", 180 }, { "fltSustain", 0.6f },
+                { "ampAttack", 2 }, { "ampSustain", 1 }, { "ampRelease", 70 },
+                { "glideMode", 1 }, { "glide", 45 },
+                { "flangerOn", 1 }, { "flangerRate", 0.25f }, { "flangerDepth", 0.65f }, { "flangerFeedback", 0.75f }, { "flangerMix", 0.4f },
+                { "reverb", 0.08f }, { "gain", -4.0f },
+            };
+            for (auto& v : patch)
+                setParam (p, v.first, v.second);
+            p.addMacroMapping (0, "cutoff");
+            p.addMacroMapping (1, "flangerMix");
+
+            t.run (0.2);
+            const int riff[] = { 65, 65, 77, 65, 72, 70, 68, 65, 63, 65, 77, 72 };
+            playPhrase (t, riff, (int) (sizeof (riff) / sizeof (riff[0])), 0.43);     // eighths and quarters at 140 BPM
+            check (t.finite() && t.out.getMagnitude (0, t.out.getNumSamples()) <= 1.0f, "the dubstep patch stays finite and unclipped");
+            check (t.writeWav (folder.getChildFile ("demo-dubstep-growl.wav")), "wrote the dubstep demo");
+            check (p.getPresets().saveUserPreset ("Skweep Dubstep").wasOk(), "saved the Skweep Dubstep preset");
+            const auto saved = p.getPresets().getUserPresetFolder().getChildFile ("Skweep Dubstep.skweepy");
+            check (saved.copyFileTo (folder.getChildFile (saved.getFileName())), "copied " + saved.getFileName() + " next to the demo");
+        }
     }
 
     temp.deleteRecursively();

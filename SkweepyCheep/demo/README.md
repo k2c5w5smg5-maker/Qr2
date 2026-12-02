@@ -23,6 +23,20 @@ for about ten seconds in the middle.
 45 seconds (a ghost sidechain pumps everything anyway), a robot vocoder voice made with the Vowel filter, then the kick and an
 overdriven electric guitar riff that plays the melody, all made in Skweepy.
 
+## Skweepy Anthem
+
+`Skweepy Anthem.mp3` is modern top-40 EDM (`anthem_compose.py`, `anthem_mix.py`): a supersaw drop, future plucks and a
+four-to-the-floor build, all from Skweepy Cheep.
+
+## Skweepy Trap (three versions)
+
+- `Skweepy Trap.mp3`: hip hop / trap at 144 BPM half-time in C minor (`trap_compose.py`, `trap_mix.py`): a gliding 808,
+  FM piano and bells, a breath-driven FM lead and a choir in the sampler.
+- `Skweepy Trap Slow.mp3`: the same at 120 BPM with a louder 808, a deep reese bass under it and a deep "ooh-aah" vocal
+  synth (saw and sub through the Vowel filter) (`trap_slow_compose.py`, `trap_slow_mix.py`).
+- `Skweepy Trap Dark.mp3`: the slow version made darker: Phrygian chords (Cm, Db, Ab, G), a low drone, bells, choir and
+  vocal synth an octave or two lower, darker FM timbres and a darker master (`trap_dark_compose.py`, `trap_dark_mix.py`).
+
 ## How they were made
 
 

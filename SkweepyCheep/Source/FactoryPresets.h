@@ -1685,6 +1685,121 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "ampAttack", 1 }, { "ampDecay", 100 }, { "ampSustain", 1 }, { "ampRelease", 30 }, { "pulseWidth", 0.12f }, { "lfoOn", 1 },
             { "lfoShape", 0 }, { "lfoRate", 6 }, { "lfoSync", 0 }, { "lfoDelay", 0 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.008f }, { "octave", 1 } },
           0, {} },
+
+        // ---- a fusion band: wind-synth lead, lead guitar, fingered bass and the rest of the drum kit ----
+        { "EWI Lead",   // the wind-synth lead: saw and pulse through the ladder, breath opens the tone; slur for legato, vibrato comes in on long notes
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
+            { "osc3Wave", 3 }, { "osc3Semis", 0 }, { "osc3Level", 0.5f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 850 },
+            { "resonance", 0.25f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.62f }, { "drive", 0.2f }, { "ampAttack", 8 }, { "ampDecay", 300 },
+            { "ampSustain", 1 }, { "ampRelease", 90 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.6f }, { "lfoSync", 0 }, { "lfoDelay", 280 },
+            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.012f }, { "pulseWidth", 0.35f }, { "osc2Spread", 6 }, { "glideMode", 1 }, { "glide", 35 },
+            { "poly", 0 }, { "delayOn", 1 }, { "delayTime", 400.0f }, { "delayFeedback", 0.22f }, { "delayMix", 0.12f }, { "reverb", 0.22f },
+            { "octave", 0 } },
+          0, {} },
+
+        { "Fusion Guitar",   // an overdriven lead guitar: FM string into grit; overlap notes to bend or hammer on
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.5f },
+            { "opARatio", 1 }, { "opAOffset", 0.0f }, { "opAOut", 1 }, { "opAAttack", 0.5f }, { "opADecay", 2500 }, { "opASustain", 0.6f },
+            { "opARelease", 150 }, { "opABreath", 0.0f }, { "opAKey", 0.0f }, { "opBRatio", 1 }, { "opBOffset", 0.0f }, { "opBOut", 0 },
+            { "opBAttack", 0.5f }, { "opBDecay", 900 }, { "opBSustain", 0.4f }, { "opBRelease", 120 }, { "opBBreath", 0.5f }, { "opBKey", -0.2f },
+            { "opCRatio", 2 }, { "opCOffset", 0.0f }, { "opCOut", 0.4f }, { "opCAttack", 0.5f }, { "opCDecay", 1500 }, { "opCSustain", 0.4f },
+            { "opCRelease", 150 }, { "opCBreath", 0.0f }, { "opCKey", 0.0f }, { "opDRatio", 3 }, { "opDOffset", 0.0f }, { "opDOut", 0 },
+            { "opDAttack", 0.5f }, { "opDDecay", 300 }, { "opDSustain", 0.2f }, { "opDRelease", 100 }, { "opDBreath", 0.5f }, { "opDKey", 0.0f },
+            { "fmBA", 0.4f }, { "fmBB", 0.3f }, { "fmDC", 0.3f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 3200 }, { "resonance", 0.3f },
+            { "keyTrack", 0.5f }, { "breathCutoff", 0.2f }, { "drive", 0.5f }, { "ampAttack", 1 }, { "ampDecay", 2500 }, { "ampSustain", 0.6f },
+            { "ampRelease", 150 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.5f }, { "lfoSync", 0 }, { "lfoDelay", 350 },
+            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.012f }, { "grit", 0.6f }, { "glideMode", 1 }, { "glide", 60 }, { "poly", 0 }, { "delayOn", 1 },
+            { "delayTime", 400.0f }, { "delayFeedback", 0.25f }, { "delayMix", 0.14f }, { "reverb", 0.2f }, { "octave", 0 } },
+          0, {} },
+
+        { "Fingered Bass",   // a fingered electric bass: round FM pluck over a sine, short and even
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 }, { "osc3Level", 0.4f },
+            { "opARatio", 1 }, { "opAOffset", 0.0f }, { "opAOut", 1 }, { "opAAttack", 2 }, { "opADecay", 1200 }, { "opASustain", 0.35f },
+            { "opARelease", 90 }, { "opABreath", 0.0f }, { "opAKey", 0.0f }, { "opBRatio", 1 }, { "opBOffset", 0.0f }, { "opBOut", 0 },
+            { "opBAttack", 1 }, { "opBDecay", 160 }, { "opBSustain", 0.08f }, { "opBRelease", 70 }, { "opBBreath", 0.6f }, { "opBKey", 0.0f },
+            { "osc3Wave", 0 }, { "osc3Semis", 0 }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1400 }, { "resonance", 0.1f },
+            { "keyTrack", 0.3f }, { "breathCutoff", 0.2f }, { "drive", 0.0f }, { "ampAttack", 2 }, { "ampDecay", 1200 }, { "ampSustain", 0.35f },
+            { "ampRelease", 90 }, { "fmBA", 0.42f }, { "octave", -1 } },
+          0, {} },
+
+        { "Open Hi-Hat",   // an open hi-hat: the Hi-Hat preset left to ring
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 0 }, { "osc3Fm", 1 }, { "osc3Level", 0.6f },
+            { "opARatio", 0 }, { "opAOffset", 3200 }, { "opAOut", 0.3f }, { "opAAttack", 0.5f }, { "opADecay", 350 }, { "opASustain", 0 },
+            { "opARelease", 200 }, { "opABreath", 0 }, { "opAKey", 0 }, { "opBRatio", 0 }, { "opBOffset", 4700 }, { "opBOut", 0 },
+            { "opBAttack", 0.5f }, { "opBDecay", 350 }, { "opBSustain", 0 }, { "opBRelease", 200 }, { "opBBreath", 0 }, { "opBKey", 0 },
+            { "filterOn", 1 }, { "filterType", 3 }, { "cutoff", 5000 }, { "resonance", 0.2f }, { "keyTrack", 0.0f }, { "breathCutoff", 0.0f },
+            { "drive", 0.0f }, { "ampAttack", 0.5f }, { "ampDecay", 380 }, { "ampSustain", 0 }, { "ampRelease", 220 }, { "noiseLevel", 1.0f },
+            { "fmBA", 0.8f }, { "gain", 6.0f }, { "octave", 2 } },
+          0, {} },
+
+        { "Ride Cymbal",   // a ride cymbal: a metallic ping from fixed-frequency FM, with a wash of noise
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.6f },
+            { "opARatio", 0 }, { "opAOffset", 5200 }, { "opAOut", 0.5f }, { "opAAttack", 0.5f }, { "opADecay", 900 }, { "opASustain", 0 },
+            { "opARelease", 600 }, { "opABreath", 0 }, { "opAKey", 0 }, { "opBRatio", 0 }, { "opBOffset", 7430 }, { "opBOut", 0 },
+            { "opBAttack", 0.5f }, { "opBDecay", 900 }, { "opBSustain", 0 }, { "opBRelease", 600 }, { "opBBreath", 0 }, { "opBKey", 0 },
+            { "opCRatio", 0 }, { "opCOffset", 3350 }, { "opCOut", 0.35f }, { "opCAttack", 0.5f }, { "opCDecay", 400 }, { "opCSustain", 0 },
+            { "opCRelease", 300 }, { "opCBreath", 0 }, { "opCKey", 0 }, { "opDRatio", 0 }, { "opDOffset", 8100 }, { "opDOut", 0 },
+            { "opDAttack", 0.5f }, { "opDDecay", 300 }, { "opDSustain", 0 }, { "opDRelease", 200 }, { "opDBreath", 0 }, { "opDKey", 0 },
+            { "fmBA", 0.7f }, { "fmDC", 0.6f }, { "filterOn", 1 }, { "filterType", 3 }, { "cutoff", 3000 }, { "resonance", 0.1f },
+            { "keyTrack", 0.0f }, { "breathCutoff", 0.0f }, { "drive", 0.0f }, { "ampAttack", 0.5f }, { "ampDecay", 1000 }, { "ampSustain", 0 },
+            { "ampRelease", 600 }, { "noiseLevel", 0.25f }, { "gain", 6.0f }, { "octave", 2 } },
+          0, {} },
+
+        { "Crash Cymbal",   // a crash cymbal: bright noise and clangorous FM, a long tail
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.6f },
+            { "opARatio", 0 }, { "opAOffset", 4100 }, { "opAOut", 0.4f }, { "opAAttack", 0.5f }, { "opADecay", 1600 }, { "opASustain", 0 },
+            { "opARelease", 1200 }, { "opABreath", 0 }, { "opAKey", 0 }, { "opBRatio", 0 }, { "opBOffset", 6270 }, { "opBOut", 0 },
+            { "opBAttack", 0.5f }, { "opBDecay", 1600 }, { "opBSustain", 0 }, { "opBRelease", 1200 }, { "opBBreath", 0 }, { "opBKey", 0 },
+            { "opCRatio", 0 }, { "opCOffset", 2930 }, { "opCOut", 0.4f }, { "opCAttack", 0.5f }, { "opCDecay", 1200 }, { "opCSustain", 0 },
+            { "opCRelease", 900 }, { "opCBreath", 0 }, { "opCKey", 0 }, { "opDRatio", 0 }, { "opDOffset", 7650 }, { "opDOut", 0 },
+            { "opDAttack", 0.5f }, { "opDDecay", 800 }, { "opDSustain", 0 }, { "opDRelease", 600 }, { "opDBreath", 0 }, { "opDKey", 0 },
+            { "fmBA", 0.9f }, { "fmBB", 0.5f }, { "fmDC", 0.9f }, { "filterOn", 1 }, { "filterType", 3 }, { "cutoff", 2500 }, { "resonance", 0.1f },
+            { "keyTrack", 0.0f }, { "breathCutoff", 0.0f }, { "drive", 0.0f }, { "ampAttack", 0.5f }, { "ampDecay", 1800 }, { "ampSustain", 0 },
+            { "ampRelease", 1200 }, { "noiseLevel", 1.0f }, { "gain", 6.0f }, { "octave", 2 } },
+          0, {} },
+
+        { "Tom Drum",   // a tom: a sine that dips in pitch, tuned by the note you play (low, mid and high toms from one preset)
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
+            { "osc3Wave", 1 }, { "osc3Semis", 0 }, { "osc3Level", 0.2f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 2500 },
+            { "resonance", 0.1f }, { "keyTrack", 0.3f }, { "breathCutoff", 0.0f }, { "drive", 0.0f }, { "ampAttack", 0.5f }, { "ampDecay", 320 },
+            { "ampSustain", 0 }, { "ampRelease", 120 }, { "lfoOn", 1 }, { "lfoShape", 2 }, { "lfoRate", 3.2f }, { "lfoSync", 0 }, { "lfoDelay", 0 },
+            { "lfoRetrigger", 1 }, { "lfoToPitch", 0.3f }, { "noiseLevel", 0.08f }, { "grit", 0.15f }, { "octave", -1 } },
+          0, {} },
+
+        // ---- sounds built for the score demo: a solo voice, a wobbling trumpet lead and a punchy brass ----
+        { "Sax Solo",   // a breathy saxophone-style solo voice: late vibrato, a soft attack, polyphonic so two-note lines work; blow harder for more bite
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1 }, { "osc3On", 0 }, { "osc3Fm", 1 }, { "osc3Level", 0.6f }, { "opARatio", 1 },
+            { "opAOut", 1 }, { "opAAttack", 25 }, { "opADecay", 400 }, { "opASustain", 1 }, { "opARelease", 120 }, { "opBRatio", 1 }, { "opBOut", 0 },
+            { "opBAttack", 40 }, { "opBDecay", 400 }, { "opBSustain", 0.8f }, { "opBRelease", 120 }, { "opBBreath", 1 }, { "opBKey", -0.2f },
+            { "fmBA", 0.4f }, { "fmBB", 0.45f }, { "noiseLevel", 0.05f }, { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 1500 },
+            { "resonance", 0.35f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.5f }, { "grit", 0.15f }, { "lfoOn", 1 }, { "lfoShape", 0 },
+            { "lfoRate", 5.4f }, { "lfoToPitch", 0.014f }, { "lfoDelay", 350 }, { "glideMode", 0 }, { "poly", 1 }, { "glide", 40 },
+            { "ampAttack", 18 }, { "ampSustain", 1 }, { "ampRelease", 140 }, { "reverb", 0.18f }, { "octave", 0 }, { "lfoSync", 0 },
+            { "lfoRetrigger", 1 }, { "lfoToAmp", 0.06f }, { "lfoToCutoff", 0.12f }, { "drive", 0.1f } },
+          0, {} },
+
+        { "Trumpet Wobble Lead",   // a trumpet-like lead with a slow quarter-note wobble on pitch, filter and volume
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1 }, { "osc3On", 0 }, { "osc3Fm", 1 }, { "osc3Level", 0.6f },
+            { "opARatio", 1 }, { "opAOffset", 0 }, { "opAOut", 1 }, { "opAAttack", 20 }, { "opADecay", 300 }, { "opASustain", 1 },
+            { "opARelease", 100 }, { "opABreath", 0 }, { "opAKey", 0 }, { "opBRatio", 1 }, { "opBOffset", 0 }, { "opBOut", 0 }, { "opBAttack", 25 },
+            { "opBDecay", 300 }, { "opBSustain", 0.9f }, { "opBRelease", 100 }, { "opBBreath", 1 }, { "opBKey", 0 }, { "filterOn", 1 },
+            { "filterType", 1 }, { "cutoff", 3600 }, { "resonance", 0.25f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.25f }, { "drive", 0.15f },
+            { "ampAttack", 6 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 100 }, { "fmBA", 0.45f }, { "fmBB", 0.3f },
+            { "reverb", 0.3f }, { "octave", 0 }, { "poly", 0 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoRetrigger", 0 },
+            { "lfoToPitch", 0.012f }, { "lfoToCutoff", 0.5f }, { "lfoToAmp", 0.12f }, { "grit", 0.05f } },
+          0, {} },
+
+        { "Punchy Brass",   // a brass section with a hard attack and a quick filter snap, for stabs and chords
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1 }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.8f }, { "osc3Detune", 8 },
+            { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 30 }, { "opADecay", 500 }, { "opASustain", 1 }, { "opARelease", 140 },
+            { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 60 }, { "opBDecay", 500 }, { "opBSustain", 0.85f }, { "opBRelease", 140 },
+            { "opBBreath", 0.9f }, { "opBKey", -0.25f }, { "opCRatio", 1 }, { "opCOut", 1 }, { "opCAttack", 35 }, { "opCDecay", 500 },
+            { "opCSustain", 1 }, { "opCRelease", 140 }, { "opDRatio", 2 }, { "opDOut", 0 }, { "opDAttack", 50 }, { "opDDecay", 400 },
+            { "opDSustain", 0.7f }, { "opDRelease", 140 }, { "opDBreath", 1 }, { "opDKey", -0.3f }, { "fmBA", 0.42f }, { "fmBB", 0.15f },
+            { "fmDC", 0.3f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5 }, { "lfoToPitch", 0.006f }, { "lfoDelay", 300 }, { "glideMode", 0 },
+            { "poly", 1 }, { "glide", 25 }, { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
+            { "delayMix", 0.1f }, { "octave", 0 }, { "ampAttack", 3 }, { "fltAttack", 1 }, { "fltEnvAmount", 0.5f }, { "fltDecay", 120 } },
+          0, {} },
     };
     return presets;
 }

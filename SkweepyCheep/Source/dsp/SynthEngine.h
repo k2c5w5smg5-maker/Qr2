@@ -174,10 +174,16 @@ public:
         if (newSample == sample)
             return;
         sample = newSample;
-        // a different recording while notes are held: begin it from its start marker, not at a stale position
+        // A different recording while notes are held: begin it from its start marker, not at a stale position. A voice that is only
+        // fading out (its key is up) must not be restarted: it would read the new recording from its beginning, a second attack under
+        // the release of the old note. It is cut instead; its old recording is gone.
         for (auto& v : voices)
             if (v.ampEnv.isActive())
-                for (auto& player : v.players) player.start (false);
+                for (auto& player : v.players)
+                {
+                    if (v.gate) player.start (false);
+                    else        player.stop();
+                }
     }
 
     // ---- performance input (already interpreted by the MIDI router) -------

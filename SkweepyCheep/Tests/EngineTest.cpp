@@ -1040,5 +1040,31 @@ int main()
         check (keyAfterWind <= 12.0 + 3.0, "a key press after a wind controller went quiet waits 12 ms for breath (no blip on soft attacks), then sounds");
     }
 
+    {   // loading another recording while a note fades out must not give that note a second attack
+        auto make = [] (double hz)
+        {
+            auto s = std::make_unique<SampleData>();  s->sampleRate = sr;  s->data.resize ((size_t) (sr * 2.0));
+            for (size_t i = 0; i < s->data.size(); ++i) s->data[i] = 0.8f * (float) std::sin (6.283185307179586 * hz * (double) i / sr);
+            return s;
+        };
+        const auto first = make (220.0), second = make (1760.0);
+        Rig t;
+        auto& p = t.e.params;  p.osc[0].on = true;  p.osc[0].wave = Wave::sample;  p.sampleLoop = true;  p.sampleRoot = 57.0f;
+        p.ampRelease = 400.0f;  p.dynamics = Dynamics::velocity;
+        t.e.setSample (first.get());
+        t.e.noteOn (57, 1.0f, false);  t.run (0.3);
+        t.e.noteOff();  t.run (0.05);                                     // the note is fading out...
+        const float before = magnitudeAt (t.l, t.now() - 2400, 2400, 220.0, sr);
+        t.e.setSample (second.get());                                     // ...and the next recording arrives
+        t.run (0.1);
+        const float tail1760 = magnitudeAt (t.l, t.now() - 4800, 4800, 1760.0, sr);
+        std::printf ("      the fading note: 220 Hz %.4f before the swap; 1760 Hz of the new recording afterwards %.5f\n", (double) before, (double) tail1760);
+        check (before > 0.01f && tail1760 < 0.001f, "a fading note does not restart on the next recording (no second attack)");
+        Rig u;                                                              // a held note still follows the new recording from its start
+        auto& q = u.e.params;  q.osc[0].on = true;  q.osc[0].wave = Wave::sample;  q.sampleLoop = true;  q.sampleRoot = 57.0f;  q.dynamics = Dynamics::velocity;
+        u.e.setSample (first.get());  u.e.noteOn (57, 1.0f, false);  u.run (0.3);  u.e.setSample (second.get());  u.run (0.3);
+        check (magnitudeAt (u.l, u.now() - 4800, 4800, 1760.0, sr) > 0.05f, "a held note carries on with the new recording");
+    }
+
     return finish();
 }

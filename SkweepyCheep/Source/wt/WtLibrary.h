@@ -31,7 +31,7 @@ namespace gen
         std::vector<std::complex<double>> x ((size_t) frameSize, std::complex<double> (0.0, 0.0));
         for (int k = 1; k <= H; ++k)
         {
-            if (s.a[(size_t) k] == 0.0) continue;
+            if (! (s.a[(size_t) k] < 0.0 || s.a[(size_t) k] > 0.0)) continue;
             const std::complex<double> v = std::polar (s.a[(size_t) k] * 0.5, s.ph[(size_t) k]) * std::complex<double> (0.0, -1.0);   // a e^(j ph) / 2j
             x[(size_t) k] = v;
             x[(size_t) (frameSize - k)] = std::conj (v);

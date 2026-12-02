@@ -134,3 +134,43 @@ juce_add_console_app(skweepy_plugin_check PRODUCT_NAME "skweepy_plugin_check")
 target_sources(skweepy_plugin_check PRIVATE Tools/PluginCheck.cpp)
 target_link_libraries(skweepy_plugin_check PRIVATE skweepy_core)
 add_test(NAME PluginCheck COMMAND skweepy_plugin_check)
+
+# --- Skweepy Wavetable: the second plug-in (wavetable synth) -------------------------------------------------------------
+add_library(skweepy_wt_core INTERFACE)
+target_sources(skweepy_wt_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/WtParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/WtProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/WtEditor.cpp)
+target_include_directories(skweepy_wt_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_wt_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_wt_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_wt_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+juce_add_plugin(SkweepyWavetable
+    PRODUCT_NAME "Skweepy Wavetable"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.wavetable"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkWt
+    FORMATS ${SKWEEPY_FORMATS}
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Synth
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(SkweepyWavetable PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(SkweepyWavetable PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_link_libraries(SkweepyWavetable PRIVATE skweepy_wt_core)
+
+juce_add_console_app(skweepy_wt_check PRODUCT_NAME "skweepy_wt_check")
+target_sources(skweepy_wt_check PRIVATE Tools/WtCheck.cpp)
+target_link_libraries(skweepy_wt_check PRIVATE skweepy_wt_core)
+add_test(NAME WtCheck COMMAND skweepy_wt_check)
+

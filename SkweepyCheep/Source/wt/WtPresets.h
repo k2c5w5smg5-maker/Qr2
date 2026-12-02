@@ -1,0 +1,141 @@
+// Skweepy Wavetable: the factory presets. Each one is a list of parameter values, written here with names (tables, warps,
+// filters, sources, destinations) that are turned into parameter values when the preset is loaded.
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "WtParameters.h"
+
+namespace skweepy::wt
+{
+
+struct WtPreset
+{
+    std::string name;
+    std::vector<std::pair<juce::String, float>> values;      // parameter id -> real value (menus: item index)
+};
+
+namespace presets
+{
+    class PB
+    {
+    public:
+        explicit PB (const char* n)    { p.name = n; }
+        WtPreset done()                { return p; }
+
+        PB& g (const juce::String& id, float v)  { p.values.push_back ({ id, v }); return *this; }
+        PB& gc (const juce::String& id, const std::vector<std::string>& list, const char* name)
+        {
+            for (size_t i = 0; i < list.size(); ++i) if (list[i] == name) return g (id, (float) i);
+            jassertfalse;  return *this;
+        }
+        PB& osc (int k, const char* table, float pos, float level = 0.7f)
+        {
+            g (pid::osc (k, "on"), 1.0f);  gc (pid::osc (k, "table"), Library::names(), table);  g (pid::osc (k, "pos"), pos);  return g (pid::osc (k, "level"), level);
+        }
+        PB& o (int k, const char* key, float v)  { return g (pid::osc (k, key), v); }
+        PB& uni (int k, int voices, float detune, float spread = 0.6f, float blend = 0.75f)
+        {
+            o (k, "uni", (float) voices);  o (k, "detune", detune);  o (k, "spread", spread);  return o (k, "blend", blend);
+        }
+        PB& warp (int k, int w, const char* name, float amt)
+        {
+            gc (pid::osc (k, w == 0 ? "w1" : "w2"), warpNames(), name);  return g (pid::osc (k, w == 0 ? "w1amt" : "w2amt"), amt);
+        }
+        PB& filt (int f, const char* type, float cut, float res = 0.2f, float drive = 0.0f)
+        {
+            g (pid::filt (f, "on"), 1.0f);  gc (pid::filt (f, "type"), filterNames(), type);  g (pid::filt (f, "cut"), cut);  g (pid::filt (f, "res"), res);  return g (pid::filt (f, "drive"), drive);
+        }
+        PB& env (int i, float att, float dec, float sus, float rel)
+        {
+            g (pid::env (i, "att"), att);  g (pid::env (i, "dec"), dec);  g (pid::env (i, "sus"), sus);  return g (pid::env (i, "rel"), rel);
+        }
+        PB& lfo (int i, const char* shape, float rate, const char* sync = "Free (Hz)", const char* mode = "Free", float rise = 0.0f)
+        {
+            gc (pid::lfo (i, "shape"), lfoShapeNames(), shape);  g (pid::lfo (i, "rate"), rate);  gc (pid::lfo (i, "sync"), lfoSyncNames(), sync);
+            gc (pid::lfo (i, "mode"), lfoModeNames(), mode);  return g (pid::lfo (i, "rise"), rise);
+        }
+        PB& mod (const char* src, const char* dst, float amt, bool bip = false, const char* aux = "None")
+        {
+            const int s = slots++;
+            gc (pid::slot (s, "src"), sourceNames(), src);  gc (pid::slot (s, "dst"), destNames(), dst);  g (pid::slot (s, "amt"), amt);
+            g (pid::slot (s, "bip"), bip ? 1.0f : 0.0f);  return gc (pid::slot (s, "aux"), sourceNames(), aux);
+        }
+        PB& bass (const char* shape, float level, int oct = -1, float drive = 0.0f, float tone = 3000.0f)
+        {
+            g ("bass_on", 1.0f);  gc ("bass_shape", bassShapeNames(), shape);  g ("bass_level", level);  g ("bass_oct", (float) oct);  g ("bass_drive", drive);  return g ("bass_tone", tone);
+        }
+        PB& mono (float glideMs = 50.0f)   { gc ("vmode", voiceModeNames(), "Legato");  g ("glide", glideMs);  return gc ("gmode", glideModeNames(), "Legato only"); }
+        PB& fx (float reverb, bool delay = false, float delayMix = 0.25f)
+        {
+            g ("reverb", reverb);  if (delay) { g ("delay_on", 1.0f);  g ("delay_mix", delayMix); }  return *this;
+        }
+    private:
+        WtPreset p;
+        int slots = 0;
+    };
+
+    inline std::vector<WtPreset> factory()
+    {
+        std::vector<WtPreset> v;
+        // ---- bass (the extra mono bass oscillator sits under most of these) ----------------------------------------------------
+        v.push_back (PB ("Reese Wobble").osc (0, "Basic Shapes", 0.66f, 0.7f).uni (0, 5, 0.35f).osc (1, "Basic Shapes", 0.66f, 0.55f).o (1, "oct", -1).uni (1, 3, 0.3f)
+            .filt (0, "Low-pass 24", 380.0f, 0.3f, 0.2f).lfo (0, "Sine", 2.0f, "1/8").mod ("LFO 1", "Filter 1 Cutoff", 0.55f).bass ("Sine", 0.6f).env (0, 2, 300, 0.9f, 120).mono (40).done());
+        v.push_back (PB ("Growl Bass").osc (0, "Bass Growl", 0.3f, 0.8f).uni (0, 3, 0.2f).filt (0, "Vowel", 700.0f, 0.5f, 0.2f).lfo (0, "Sine", 2.0f, "1/4 T").lfo (1, "Triangle", 2.0f, "1/8")
+            .mod ("LFO 1", "Osc A Position", 0.7f).mod ("LFO 2", "Filter 1 Cutoff", 0.4f).bass ("Saw", 0.4f, -1, 0.3f).env (0, 1, 300, 1.0f, 100).mono (30).done());
+        v.push_back (PB ("Sub Pressure").osc (0, "Basic Shapes", 0.0f, 0.7f).o (0, "oct", -1).bass ("Sine", 0.75f, -1).env (0, 3, 200, 1.0f, 140).mono (30).done());
+        v.push_back (PB ("Acid Square").osc (0, "Basic Shapes", 1.0f, 0.8f).filt (0, "Ladder LP 24", 250.0f, 0.75f, 0.3f).env (1, 1, 180, 0.0f, 100).mod ("Env 2", "Filter 1 Cutoff", 0.6f)
+            .env (0, 1, 300, 0.8f, 60).mono (60).done());
+        v.push_back (PB ("Digital Grind").osc (0, "Digital FM", 0.2f, 0.7f).warp (0, 0, "Fold", 0.5f).filt (0, "Low-pass 12", 1800.0f, 0.3f).env (1, 1, 250, 0.2f, 100).mod ("Env 2", "Osc A Position", 0.5f)
+            .bass ("Square", 0.5f).env (0, 1, 400, 0.7f, 100).mono (40).done());
+        v.push_back (PB ("Fold Bass").osc (0, "Wavefold", 0.3f, 0.75f).lfo (0, "Triangle", 2.0f, "1/4").mod ("LFO 1", "Osc A Position", 0.4f).mod ("Macro 1", "Osc A Position", 0.3f)
+            .bass ("Sine", 0.6f).env (0, 1, 300, 1.0f, 100).mono (30).done());
+        v.push_back (PB ("Rubber Bass").osc (0, "Resonant Sweep", 0.1f, 0.8f).env (1, 1, 220, 0.0f, 100).mod ("Env 2", "Osc A Position", 0.6f).filt (0, "Low-pass 12", 1500.0f, 0.25f)
+            .bass ("Sine", 0.5f).env (0, 1, 500, 0.4f, 80).mono (25).done());
+        // ---- leads -------------------------------------------------------------------------------------------------------------------
+        v.push_back (PB ("Sync Lead").osc (0, "Hard Sync", 0.3f, 0.7f).uni (0, 3, 0.2f).mod ("Mod Wheel", "Osc A Position", 0.6f).lfo (0, "Sine", 5.0f, "Free (Hz)", "Retrigger", 300.0f)
+            .mod ("LFO 1", "Osc A Fine", 0.04f).filt (0, "Low-pass 12", 7000.0f).env (0, 3, 300, 0.9f, 120).mono (60).fx (0.15f, true, 0.2f).done());
+        v.push_back (PB ("Super Saw").osc (0, "Basic Shapes", 0.66f, 0.6f).uni (0, 9, 0.45f, 0.8f).osc (1, "Basic Shapes", 0.66f, 0.3f).o (1, "oct", 1).uni (1, 5, 0.3f, 0.8f)
+            .filt (0, "Low-pass 12", 9000.0f, 0.15f).env (0, 3, 300, 0.9f, 250).fx (0.2f, true, 0.2f).done());
+        v.push_back (PB ("Pulse Lead").osc (0, "Pulse Width", 0.1f, 0.7f).uni (0, 3, 0.15f).lfo (0, "Sine", 0.7f).mod ("LFO 1", "Osc A Position", 0.4f).filt (0, "Low-pass 12", 5000.0f, 0.2f)
+            .env (0, 4, 300, 0.85f, 150).mono (40).fx (0.15f, true, 0.2f).done());
+        v.push_back (PB ("Vocal Lead").osc (0, "Vowels", 0.0f, 0.7f).uni (0, 2, 0.1f).lfo (0, "Triangle", 0.35f).lfo (1, "Sine", 5.5f, "Free (Hz)", "Retrigger", 600.0f)
+            .mod ("LFO 1", "Osc A Position", 0.35f).mod ("LFO 2", "Osc A Fine", 0.05f).env (0, 40, 300, 0.9f, 200).mono (50).fx (0.25f).done());
+        v.push_back (PB ("Fold Screamer").osc (0, "Wavefold", 0.5f, 0.7f).uni (0, 2, 0.1f).env (1, 1, 300, 0.4f, 100).mod ("Env 2", "Osc A Position", 0.4f).filt (0, "Low-pass 24", 4000.0f, 0.35f, 0.5f)
+            .env (0, 2, 300, 0.9f, 150).mono (40).done());
+        v.push_back (PB ("Digital Pluck Lead").osc (0, "Digital FM", 0.0f, 0.7f).uni (0, 4, 0.2f).env (1, 1, 120, 0.0f, 100).mod ("Env 2", "Osc A Position", 0.6f).env (0, 1, 450, 0.1f, 250).fx (0.15f, true, 0.3f).done());
+        // ---- pads --------------------------------------------------------------------------------------------------------------------
+        v.push_back (PB ("Glass Pad").osc (0, "Glass", 0.3f, 0.6f).uni (0, 5, 0.2f).osc (1, "Choir", 0.6f, 0.35f).o (1, "oct", 1).uni (1, 5, 0.2f).lfo (0, "Sine", 0.12f).mod ("LFO 1", "Osc A Position", 0.5f)
+            .filt (0, "Low-pass 12", 7000.0f).env (0, 900, 1000, 0.9f, 1600).fx (0.5f).done());
+        v.push_back (PB ("Choir Pad").osc (0, "Choir", 0.0f, 0.7f).uni (0, 5, 0.2f).lfo (0, "Sine", 0.2f).mod ("LFO 1", "Osc A Position", 0.8f).filt (0, "Low-pass 12", 3500.0f)
+            .env (0, 700, 1000, 0.9f, 1400).fx (0.5f).done());
+        v.push_back (PB ("Evolving").osc (0, "Random Phase", 0.0f, 0.6f).uni (0, 3, 0.2f).osc (1, "Spectral Tilt", 0.5f, 0.35f).o (1, "oct", 1).lfo (0, "Smooth Random", 0.3f).lfo (1, "Random", 0.4f)
+            .mod ("LFO 1", "Osc A Position", 0.9f).mod ("LFO 2", "Osc B Position", 0.6f).env (0, 1200, 1000, 0.9f, 2000).fx (0.45f).done());
+        v.push_back (PB ("Warm Strings").osc (0, "Basic Shapes", 0.66f, 0.5f).uni (0, 7, 0.3f, 0.8f).osc (1, "Basic Shapes", 0.66f, 0.45f).uni (1, 7, 0.45f, 0.9f).filt (0, "Low-pass 12", 2000.0f, 0.15f)
+            .mod ("Mod Wheel", "Filter 1 Cutoff", 0.3f).env (0, 400, 800, 0.9f, 900).fx (0.35f).done());
+        v.push_back (PB ("Dark Drone").osc (0, "Bass Growl", 0.5f, 0.6f).o (0, "oct", -1).uni (0, 5, 0.3f).bass ("Reese", 0.45f).lfo (0, "Sine", 0.08f).mod ("LFO 1", "Filter 1 Cutoff", 0.4f)
+            .filt (0, "Low-pass 24", 600.0f, 0.3f).env (0, 2500, 1000, 1.0f, 3000).fx (0.6f).done());
+        // ---- keys and plucks ---------------------------------------------------------------------------------------------------------
+        v.push_back (PB ("Drawbar Organ").osc (0, "Drawbar Organ", 0.2f, 0.7f).mod ("Macro 1", "Osc A Position", 0.8f).lfo (0, "Sine", 6.0f).mod ("LFO 1", "Master Volume", 0.1f).env (0, 2, 200, 1.0f, 80).fx (0.15f).done());
+        v.push_back (PB ("FM Bell").osc (0, "Digital FM", 0.6f, 0.6f).osc (1, "Glass", 0.3f, 0.35f).o (1, "oct", 1).env (1, 1, 800, 0.0f, 400).mod ("Env 2", "Osc A Position", -0.5f)
+            .env (0, 1, 2500, 0.0f, 1500).fx (0.35f).done());
+        v.push_back (PB ("Pluck Sweep").osc (0, "Resonant Sweep", 0.05f, 0.7f).uni (0, 2, 0.1f).env (1, 1, 280, 0.0f, 100).mod ("Env 2", "Osc A Position", 0.7f).env (0, 1, 700, 0.0f, 250).fx (0.15f, true, 0.3f).done());
+        v.push_back (PB ("Digital Keys").osc (0, "Harmonic Sweep", 0.3f, 0.6f).osc (1, "Basic Shapes", 0.0f, 0.3f).o (1, "oct", 1).env (1, 1, 400, 0.15f, 200).mod ("Env 2", "Osc A Position", 0.4f)
+            .env (0, 1, 900, 0.3f, 300).fx (0.2f).done());
+        v.push_back (PB ("Glass Marimba").osc (0, "Stairs", 0.6f, 0.7f).env (1, 1, 200, 0.0f, 100).mod ("Env 2", "Osc A Position", -0.5f).env (0, 1, 500, 0.0f, 200).fx (0.25f).done());
+        // ---- textures and effects ----------------------------------------------------------------------------------------------------
+        v.push_back (PB ("Wobble Texture").osc (0, "Odd to Even", 0.5f, 0.7f).uni (0, 5, 0.3f).lfo (0, "Sine", 2.0f, "1/8").lfo (1, "Triangle", 2.0f, "1/16 T").mod ("LFO 1", "Osc A Position", 0.8f)
+            .filt (0, "Low-pass 12", 1500.0f, 0.4f).mod ("LFO 2", "Filter 1 Cutoff", 0.4f).g ("noise_on", 1.0f).g ("noise_level", 0.08f).env (0, 5, 300, 0.9f, 200).fx (0.25f).done());
+        v.push_back (PB ("Sweeper").osc (0, "Random Phase", 0.4f, 0.6f).uni (0, 3, 0.3f).g ("noise_on", 1.0f).g ("noise_level", 0.25f).filt (0, "Band-pass 12", 800.0f, 0.6f)
+            .lfo (0, "Saw Up", 1.0f, "1 bar").mod ("LFO 1", "Filter 1 Cutoff", 0.8f).env (0, 800, 500, 1.0f, 900).fx (0.4f).done());
+        v.push_back (PB ("Rhythmic Gate").osc (0, "Basic Shapes", 0.66f, 0.7f).uni (0, 5, 0.3f).lfo (0, "Square", 2.0f, "1/16").mod ("LFO 1", "Osc A Level", -0.45f).filt (0, "Low-pass 12", 4000.0f).fx (0.15f).done());
+        v.push_back (PB ("Organ and Bass").osc (0, "Drawbar Organ", 0.5f, 0.6f).uni (0, 2, 0.1f).bass ("Sine", 0.6f).g ("bass_prio", 1.0f).env (0, 2, 200, 1.0f, 100).fx (0.2f).done());
+        v.push_back (PB ("Rave Stab").osc (0, "Basic Shapes", 0.66f, 0.7f).uni (0, 7, 0.6f, 0.9f).osc (1, "Odd to Even", 0.5f, 0.4f).o (1, "oct", 1).filt (0, "Low-pass 24", 600.0f, 0.3f)
+            .env (1, 1, 250, 0.0f, 100).mod ("Env 2", "Filter 1 Cutoff", 0.6f).env (0, 1, 250, 0.0f, 120).fx (0.2f, true, 0.3f).done());
+        return v;
+    }
+}
+
+} // namespace skweepy::wt

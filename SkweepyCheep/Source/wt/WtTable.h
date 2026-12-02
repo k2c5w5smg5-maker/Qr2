@@ -97,7 +97,7 @@ public:
                     small[(size_t) (size - k)] = std::conj (v);
                 }
                 fft (small.data(), size, true);
-                float* dst = &store[(size_t) f * (size_t) stride + (size_t) off[m] + 1];       // +1: the guard sample before
+                float* dst = &store[(size_t) f * (size_t) stride + (size_t) off[(size_t) m] + 1];       // +1: the guard sample before
                 for (int i = 0; i < size; ++i) dst[i] = (float) (small[(size_t) i].real() * gain);
                 dst[-1] = dst[size - 1];  dst[size] = dst[0];  dst[size + 1] = dst[1];
             }

@@ -72,6 +72,8 @@ namespace detail
     constexpr double twoPi = 6.283185307179586;
 
     inline float clamp01 (float v)               { return std::max (0.0f, std::min (1.0f, v)); }
+    inline bool differs (float a, float b)        { return a < b || b < a; }      // an exact comparison, on purpose (a cache is valid only for the very same value)
+    inline bool isZero (float a)                  { return ! (a < 0.0f || a > 0.0f); }
     inline float clampf (float v, float lo, float hi) { return std::max (lo, std::min (hi, v)); }
     inline double wrap1 (double x)               { return x - std::floor (x); }
     inline float coefFor (double rate, float ms, float k) { return 1.0f - std::exp (-k / std::max (1.0f, 0.001f * ms * (float) rate)); }
@@ -462,7 +464,7 @@ public:
         for (int sl = 0; sl < numSlots; ++sl)
         {
             const auto& q = p.slot[sl];
-            if (q.src == sNone || q.dst == dNone || q.amount == 0.0f) continue;
+            if (q.src == sNone || q.dst == dNone || detail::isZero (q.amount)) continue;
             c.slots[(size_t) c.numActive++] = { q.src, q.dst, q.aux, q.bipolar, q.amount * c.scale[(size_t) q.dst] };
             for (int i = 0; i < numLfo; ++i) if (q.src == sLfo1 + i || q.aux == sLfo1 + i) c.lfoUsed[i] = true;
             for (int i = 1; i < numEnv; ++i) if (q.src == sEnv1 + i || q.aux == sEnv1 + i) c.envUsed[i] = true;
@@ -658,12 +660,12 @@ private:
                     f.amt[w] = clamp01 (op.warpAmt[w] + d[(size_t) oscDest (k, w == 0 ? odWarp1 : odWarp2)]);
                 }
                 f.mipScale = std::min (8.0f, mipFactor (f.warp[0], f.amt[0]) * mipFactor (f.warp[1], f.amt[1]));
-                const float note = baseNote + 12.0f * (float) op.octave + op.semi + (op.fine + d[(size_t) oscDest (k, odFine)]) * 0.01f + d[(size_t) oscDest (k, odPitch)];
-                if (note != osc[k].lastNote) { osc[k].lastNote = note;  osc[k].lastInc = std::min (440.0 * std::exp2 (((double) note - 69.0) / 12.0) / c.osRate, 0.45); }
+                const float noteF = baseNote + 12.0f * (float) op.octave + op.semi + (op.fine + d[(size_t) oscDest (k, odFine)]) * 0.01f + d[(size_t) oscDest (k, odPitch)];
+                if (detail::differs (noteF, osc[k].lastNote)) { osc[k].lastNote = noteF;  osc[k].lastInc = std::min (440.0 * std::exp2 (((double) noteF - 69.0) / 12.0) / c.osRate, 0.45); }
                 f.inc = osc[k].lastInc;
                 f.n = std::max (1, std::min (maxUnison, op.unison));
                 const float det = clamp01 (op.detune + d[(size_t) oscDest (k, odDetune)]);
-                if (det != osc[k].lastDet) { osc[k].lastDet = det;  osc[k].lastRange = 600.0f * std::pow (det, 2.5f); }
+                if (detail::differs (det, osc[k].lastDet)) { osc[k].lastDet = det;  osc[k].lastRange = 600.0f * std::pow (det, 2.5f); }
                 updateUnison (osc[k].uc, f.n, clamp01 (op.blend + d[(size_t) oscDest (k, odBlend)]), clamp01 (op.spread + d[(size_t) oscDest (k, odSpread)]), osc[k].lastRange);
             }
             float noiseLevel = p.noise.on ? clampf (p.noise.level + d[(size_t) dNoise], 0.0f, 1.0f) : 0.0f;
@@ -679,7 +681,7 @@ private:
                 fOn[fi] = fp.on;
                 if (! fp.on) continue;
                 const float oct = d[(size_t) filterDest (fi, 0)] + fp.key * ((float) pitch - 60.0f) / 12.0f;
-                if (oct != fOct[fi] || fp.cutoff != fCut[fi])
+                if (detail::differs (oct, fOct[fi]) || detail::differs (fp.cutoff, fCut[fi]))
                 {
                     fOct[fi] = oct;  fCut[fi] = fp.cutoff;
                     fHz[fi] = clampf (fp.cutoff * std::exp2 (oct), 16.0f, std::min (20000.0f, 0.45f * (float) c.osRate));
@@ -697,7 +699,7 @@ private:
 
             // ---- amplitude -----------------------------------------------------------------------------------------------------------
             const float velScale = (1.0f - p.velocity) + p.velocity * vel;
-            const float amp = envV[0] * velScale * 0.35f * std::max (0.0f, 1.0f + d[dMaster]);
+            const float amp = envV[0] * velScale * 0.8f * std::max (0.0f, 1.0f + d[dMaster]);
 
             // ---- two oversampled samples ----------------------------------------------------------------------------------------------
             for (int sub = 0; sub < c.os; ++sub)
@@ -883,7 +885,7 @@ private:
         for (int s = 0; s < numSlots; ++s)
         {
             const auto& sl = p.slot[s];
-            if (sl.src == sNone || sl.amount == 0.0f) continue;
+            if (sl.src == sNone || detail::isZero (sl.amount)) continue;
             if (sl.dst != dBassLevel && sl.dst != dBassPitch && sl.dst != dBassDrive && sl.dst != dPitchAll && sl.dst != dMaster) continue;
             float v = src[sl.src];
             if (sl.bipolar && ! bip[sl.src]) v = 2.0f * v - 1.0f;
@@ -927,7 +929,7 @@ private:
             bassLp1 += (x - bassLp1) * toneK;  bassLp2 += (bassLp1 - bassLp2) * toneK;       // tone: two poles
             float y = bassLp2;
             bassDcx += (y - bassDcx) * dcK;  y -= bassDcx;                                    // no DC or rumble below 22 Hz
-            y *= bass.env * level * 0.5f * (0.4f + 0.6f * (1.0f - p.velocity + p.velocity * bass.vel));
+            y *= bass.env * level * 1.1f * (0.4f + 0.6f * (1.0f - p.velocity + p.velocity * bass.vel));
             oL[sub] += y;  oR[sub] += y;
         }
     }

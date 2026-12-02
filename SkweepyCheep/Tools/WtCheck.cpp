@@ -165,6 +165,11 @@ int main (int argc, char** argv)
         check (std::abs (getParam (q, "f1_cut") - 1234.0f) < 5.0f && std::abs (getParam (q, "m05_amt") + 0.4f) < 0.01f && q.getCurrentPresetName() == p.getCurrentPresetName(),
                "a saved project restores every setting and the preset name");
 
+        WtProcessor r;
+        const bool startsNormal = getParam (r, "quality") < 0.5f;
+        setParam (r, "quality", 1.0f);  r.loadFactoryPreset (3);  r.loadFactoryPreset (5);
+        check (startsNormal && getParam (r, "quality") > 0.5f, "quality starts at Normal (1x), and a High choice stays when presets change");
+
         p.setUserPresetFolder (temp);
         check (p.saveUserPreset ("My Test Sound").wasOk() && p.getUserPresetNames().contains ("My Test Sound"), "a user preset saves to disk and is listed");
         p.loadFactoryPreset (5);

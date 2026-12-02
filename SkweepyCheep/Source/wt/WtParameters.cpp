@@ -146,7 +146,7 @@ Layout createLayout()
     addI (l, "voices", "Voices", 1, maxVoices, 16);
     addC (l, "vmode", "Voice Mode", voiceModeNames(), 0);
     addC (l, "gmode", "Glide Mode", glideModeNames(), 0);
-    addC (l, "quality", "Quality", { "Normal (1x)", "High (2x)" }, 1);
+    addC (l, "quality", "Quality", { "Normal (1x)", "High (2x)" }, 0);
     addB (l, "delay_on", "Delay On", false);
     addF (l, "delay_time", "Delay Time", skewed (20.0f, 1500.0f, 350.0f), 350.0f, millis);
     addF (l, "delay_fb", "Delay Feedback", unit, 0.35f, percent);

@@ -147,9 +147,10 @@ void WtProcessor::applyValues (const std::vector<std::pair<String, float>>& valu
 {
     loading.store (true);
     for (auto* p : getParameters())
-        p->setValueNotifyingHost (p->getDefaultValue());
+        if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "quality")
+            p->setValueNotifyingHost (p->getDefaultValue());               // the quality is the user's setting, not the preset's: it stays
     for (const auto& [id, value] : values)
-        if (auto* p = apvts.getParameter (id))
+        if (auto* p = apvts.getParameter (id); p != nullptr && id != "quality")
             p->setValueNotifyingHost (p->convertTo0to1 (value));
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }

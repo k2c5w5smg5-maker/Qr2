@@ -2,7 +2,7 @@
 //   three wavetable oscillators (position, two warps each, unison up to 16) + noise, two filters per voice, four envelopes,
 //   four LFOs, four macros, a 24-slot modulation matrix, 16 polyphonic voices (poly / mono / legato, glide), and one extra
 //   oscillator that only plays bass: monophonic whatever the voice mode, with its own envelope, glide, drive and tone.
-// Framework-free, like the rest of the DSP. Oscillators and filters run 2x oversampled.
+// Framework-free, like the rest of the DSP. Oscillators and filters run at the sample rate, or 2x oversampled at High quality.
 #pragma once
 
 #include <algorithm>
@@ -58,7 +58,7 @@ struct Params
     SlotP slot[numSlots];
     float master = 0.5f, tune = 0.0f, bendRange = 2.0f, velocity = 0.6f, glideMs = 0.0f;
     int voices = 16, voiceMode = 0, glideMode = 0;       // voice mode: 0 poly, 1 mono, 2 legato; glide: 0 off, 1 always, 2 legato only
-    int oversample = 2;                                  // 1 or 2: the oscillators and filters run at this multiple of the sample rate
+    int oversample = 1;                                  // 1 (the default) or 2 (High quality): the oscillators and filters run at this multiple of the sample rate
     bool delayOn = false;
     float delayTime = 350.0f, delayFeedback = 0.35f, delayMix = 0.3f;
 

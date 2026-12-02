@@ -90,6 +90,13 @@ struct Params
     float    lfoToPitch  = 0.0f;       // -1..1 -> +/- 12 semitones
     float    lfoToAmp    = 0.0f;       // 0..1 tremolo depth
     float    lfoToPw     = 0.0f;       // 0..1 -> pulse width swept by up to +/- 0.45
+    float    lfoToFm     = 0.0f;       // -1..1 added to the FM amount
+
+    // growl tools: an FM operator (a sine at a ratio of the note) that phase-modulates the oscillators, and grit
+    // (drive and wave-folding after the filter). With the Vowel filter these make talking, growling basses.
+    float fmAmount = 0.0f;             // 0..1 -> up to 4 radians of phase modulation
+    float fmRatio  = 2.0f;             // modulator frequency / note frequency
+    float grit     = 0.0f;             // 0..1
 
     bool  flangerOn = false;
     float flangerRate = 0.35f, flangerDepth = 0.6f, flangerFeedback = 0.5f, flangerMix = 0.5f;
@@ -113,6 +120,7 @@ public:
         flanger.prepare (sr);
         delay.prepare (sr);
         for (auto& player : players) player.prepare (osRate);
+        for (auto& f : filters) f.setSampleRate (osRate);
         reset();
     }
 
@@ -136,6 +144,7 @@ public:
         bendTarget = bend = modTarget = mod = brightness = 0.0f;
         pitch = targetPitch = 60.0;
         for (auto& p : phase) p = 0.0;
+        fmPhase = 0.0;  pmCycles = 0.0;  fmSm = 0.0f;  gritSm = 0.0f;
         lfoPhase = 0.0;
         modLfoPhase = 0.0;  modLfoOut = 0.0f;  modLfoHeld = 0.0f;  modLfoPrevPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
@@ -335,6 +344,7 @@ public:
             brightSm  += (brightness - brightSm) * slowCoef;
             pwSm      += (p.pulseWidth - pwSm) * slowCoef;
             noiseSm   += (p.noiseLevel - noiseSm) * slowCoef;
+            gritSm    += (p.grit - gritSm) * slowCoef;
             const float resStep = (p.resonance - resSm) * slowCoef, driveStep = (p.drive - driveSm) * slowCoef;
             if (std::abs (resStep) > 1.0e-6f || std::abs (driveStep) > 1.0e-6f)
             {
@@ -370,6 +380,10 @@ public:
             if (p.lfoOn && p.lfoToPw > 0.0f)
                 pwSm = std::max (0.05f, std::min (0.95f, p.pulseWidth + modLfoOut * p.lfoToPw * 0.45f));
             const float tremolo = 1.0f - (p.lfoOn ? p.lfoToAmp : 0.0f) * (1.0f - lfoUni);
+            fmSm += (clamp01 (p.fmAmount + modLfoOut * p.lfoToFm) - fmSm) * fastCoef;
+            const double fmInc = std::min (0.45, (double) freq * (double) std::max (0.25f, p.fmRatio) / osRate);
+            const double fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
+            const float gritGain = 1.0f + 4.0f * gritSm, gritNorm = 1.0f / std::tanh (gritGain), foldMix = 0.5f * gritSm;
             const float amp = tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
             const bool  voiceActive = ampEnv.isActive();
 
@@ -394,6 +408,14 @@ public:
                 for (int s = 0; s < 2; ++s)
                 {
                     float x = 0.0f;
+                    if (fmDepth > 1.0e-6)
+                    {
+                        fmPhase += fmInc;
+                        if (fmPhase >= 1.0) fmPhase -= 1.0;
+                        pmCycles = fmDepth * std::sin (twoPi * fmPhase);
+                    }
+                    else
+                        pmCycles = 0.0;
                     for (int k = 0; k < numOscs; ++k)
                     {
                         if (levelSm[k] > 1.0e-4f)
@@ -412,6 +434,11 @@ public:
                         filterFade = std::min (1.0f, filterFade + filterFadeStep);
                     }
                     x = y;
+                    if (gritSm > 1.0e-4f)                                     // drive, then fold the tops over
+                    {
+                        x = std::tanh (gritGain * x) * gritNorm;
+                        x += foldMix * (std::sin (1.2f * pi * x) - x);
+                    }
                     os[s] = x * (prevAmp + (amp - prevAmp) * (s == 0 ? 0.5f : 1.0f));
                 }
             }
@@ -462,7 +489,8 @@ private:
 
     float oscillator (int k, Wave wave, double inc, double sampleRate)
     {
-        const double ph = phase[k];
+        double ph = phase[k] + pmCycles;                 // the FM operator leans on every oscillator's phase
+        ph -= std::floor (ph);
         switch (wave)
         {
             case Wave::sine:
@@ -550,7 +578,8 @@ private:
     float cutoffLog = -1.0f, gainSm = -1.0f, prevAmp = 0.0f;
     bool  smoothPrimed = false;
     float btcSm = 0.0f, envAmtSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
-    float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f;
+    float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f, fmSm = 0.0f, gritSm = 0.0f;
+    double fmPhase = 0.0, pmCycles = 0.0;
     uint32_t rng = 0x12345678u;
 };
 

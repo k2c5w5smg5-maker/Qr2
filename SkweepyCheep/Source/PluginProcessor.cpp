@@ -160,7 +160,8 @@ struct SkweepyProcessor::Index
     int fltAttack, fltDecay, fltSustain, fltRelease, ampAttack, ampDecay, ampSustain, ampRelease;
     int breathSource, dynamics, breathCurve, breathSmooth, mpeMode, mpeBendRange;
     int glideMode, glide, bendRange, vibRate, vibDepth;
-    int lfoOn, lfoShape, lfoRate, lfoSync, lfoRetrigger, lfoToCutoff, lfoToPitch, lfoToAmp, lfoToPw;
+    int lfoOn, lfoShape, lfoRate, lfoSync, lfoRetrigger, lfoToCutoff, lfoToPitch, lfoToAmp, lfoToPw, lfoToFm;
+    int fmAmount, fmRatio, grit;
     int flangerOn, flangerRate, flangerDepth, flangerFeedback, flangerMix;
     int delayOn, delayTime, delayFeedback, delayMix, reverb, gain;
     int macro[numMacros];
@@ -217,7 +218,8 @@ SkweepyProcessor::SkweepyProcessor()
     ix->lfoOn = find (id::lfoOn);                ix->lfoShape = find (id::lfoShape);        ix->lfoRate = find (id::lfoRate);
     ix->lfoSync = find (id::lfoSync);            ix->lfoRetrigger = find (id::lfoRetrigger);
     ix->lfoToCutoff = find (id::lfoToCutoff);    ix->lfoToPitch = find (id::lfoToPitch);
-    ix->lfoToAmp = find (id::lfoToAmp);          ix->lfoToPw = find (id::lfoToPw);
+    ix->lfoToAmp = find (id::lfoToAmp);          ix->lfoToPw = find (id::lfoToPw);          ix->lfoToFm = find (id::lfoToFm);
+    ix->fmAmount = find (id::fmAmount);          ix->fmRatio = find (id::fmRatio);          ix->grit = find (id::grit);
     ix->flangerOn = find (id::flangerOn);        ix->flangerRate = find (id::flangerRate);  ix->flangerDepth = find (id::flangerDepth);
     ix->flangerFeedback = find (id::flangerFeedback);  ix->flangerMix = find (id::flangerMix);
     ix->delayOn = find (id::delayOn);            ix->delayTime = find (id::delayTime);
@@ -343,6 +345,10 @@ void SkweepyProcessor::updateEngineParameters()
     p.lfoToPitch     = value (ix->lfoToPitch);
     p.lfoToAmp       = value (ix->lfoToAmp);
     p.lfoToPw        = value (ix->lfoToPw);
+    p.lfoToFm        = value (ix->lfoToFm);
+    p.fmAmount       = value (ix->fmAmount);
+    p.fmRatio        = value (ix->fmRatio);
+    p.grit           = value (ix->grit);
 
     p.flangerOn = flag (ix->flangerOn);  p.flangerRate = value (ix->flangerRate);  p.flangerDepth = value (ix->flangerDepth);
     p.flangerFeedback = value (ix->flangerFeedback);  p.flangerMix = value (ix->flangerMix);

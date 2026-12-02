@@ -33,7 +33,9 @@ namespace id
     // the LFO (wobble)
     SKWEEPY_PARAM (lfoOn)         SKWEEPY_PARAM (lfoShape)     SKWEEPY_PARAM (lfoRate)      SKWEEPY_PARAM (lfoSync)
     SKWEEPY_PARAM (lfoRetrigger)  SKWEEPY_PARAM (lfoToCutoff)  SKWEEPY_PARAM (lfoToPitch)   SKWEEPY_PARAM (lfoToAmp)
-    SKWEEPY_PARAM (lfoToPw)
+    SKWEEPY_PARAM (lfoToPw)       SKWEEPY_PARAM (lfoToFm)
+    // growl tools
+    SKWEEPY_PARAM (fmAmount)      SKWEEPY_PARAM (fmRatio)      SKWEEPY_PARAM (grit)
     // effects
     SKWEEPY_PARAM (flangerOn)     SKWEEPY_PARAM (flangerRate)  SKWEEPY_PARAM (flangerDepth)
     SKWEEPY_PARAM (flangerFeedback) SKWEEPY_PARAM (flangerMix)
@@ -48,7 +50,7 @@ namespace id
 // Choice lists. The index of each entry is what the engine sees, so only ever append.
 const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample): oscillators 2 and 3
 const juce::StringArray& samplerWaveNames();   // the same plus Sample (plays the loaded recording): oscillator 1, the eye
-const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch
+const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch, Vowel
 const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch, CC20 (UNO)
 const juce::StringArray& dynamicsNames();      // Auto, Breath, Velocity
 const juce::StringArray& mpeModeNames();       // Auto, Off, On

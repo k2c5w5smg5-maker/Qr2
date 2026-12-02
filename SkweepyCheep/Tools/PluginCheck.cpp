@@ -264,7 +264,8 @@ namespace
         // note-offs a hair later than note-ons at the same beat, so touching notes slur like a NuRAD's
         std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b)
         {
-            if (a.beat != b.beat) return a.beat < b.beat;
+            if (a.beat < b.beat) return true;
+            if (b.beat < a.beat) return false;
             return a.message.getVelocity() > b.message.getVelocity();
         });
 
@@ -734,7 +735,10 @@ int main (int argc, char** argv)
             t.run (0.8);
             const float level = t.rmsOfLast (0.3), peak = t.out.getMagnitude (0, t.out.getNumSamples());
             std::cout << "      " << String (all[(size_t) i].name).paddedRight (' ', 16) << " rms " << String (level, 3) << "  peak " << String (peak, 3) << std::endl;
-            ok = ok && level > 0.03f && peak <= 1.0f && t.finite();
+            // a held note is judged by its level; a sound that decays by itself (bell, pluck, drum) by its attack
+            const bool audible = level > 0.03f || peak > 0.3f;
+            if (! audible) std::cout << "      ^ too quiet" << std::endl;
+            ok = ok && audible && peak <= 1.0f && t.finite();
         }
         check (ok, "every factory preset sounds at a sensible level without clipping");
     }

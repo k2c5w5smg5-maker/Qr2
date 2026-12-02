@@ -7,7 +7,7 @@ namespace skweepy
 
 const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom" }; return n; }
 const StringArray& samplerWaveNames()  { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" }; return n; }
-const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch" }; return n; }
+const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch", "Vowel" }; return n; }
 const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch", "CC20 (UNO)" }; return n; }
 const StringArray& dynamicsNames()     { static const StringArray n { "Auto", "Breath", "Velocity" }; return n; }
 const StringArray& mpeModeNames()      { static const StringArray n { "Auto", "Off", "On" }; return n; }
@@ -39,6 +39,7 @@ namespace
     String octaves (float v, int)      { const int o = roundToInt (v); return (o > 0 ? "+" : "") + String (o) + " oct"; }
     String hertz (float v, int)        { return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : (v >= 100.0f ? String (roundToInt (v)) : String (v, 1)) + " Hz"; }
     String rateHz (float v, int)       { return String (v, 2) + " Hz"; }
+    String ratio (float v, int)        { return String (v, 1) + " : 1"; }
     String decibels (float v, int)     { return String (v, 1) + " dB"; }
     String curve (float v, int)        { return String (v, 2); }
     String millis (float v, int)
@@ -137,6 +138,11 @@ Layout createParameterLayout()
     addFloat  (l, id::lfoToPitch,   "LFO to Pitch",   { -1.0f, 1.0f }, 0.0f, signedPercent);
     addFloat  (l, id::lfoToAmp,     "LFO to Volume",  unit, 0.0f, percent);
     addFloat  (l, id::lfoToPw,      "LFO to Pulse Width", unit, 0.0f, percent);
+    addFloat  (l, id::lfoToFm,      "LFO to FM",      { -1.0f, 1.0f }, 0.0f, signedPercent);
+
+    addFloat  (l, id::fmAmount,     "FM Amount",      unit, 0.0f, percent);
+    addFloat  (l, id::fmRatio,      "FM Ratio",       { 0.5f, 8.0f, 0.5f }, 2.0f, ratio);
+    addFloat  (l, id::grit,         "Grit",           unit, 0.0f, percent);
 
     addBool   (l, id::flangerOn,       "Flanger On",       false);
     addFloat  (l, id::flangerRate,     "Flanger Rate",     skewed (0.05f, 8.0f, 0.8f), 0.35f, rateHz);

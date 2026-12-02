@@ -7,6 +7,7 @@ set(SKWEEPY_UI_SOURCES
     Source/ui/OscillatorBank.cpp
     Source/ui/WaveEditor.cpp
     Source/ui/SampleEditor.cpp
+    Source/ui/SoundDesignPage.cpp
     Source/ui/Scope.cpp
     Source/ui/PresetBar.cpp
     Source/ui/SkweepyEditor.cpp

@@ -5,6 +5,7 @@
 #include "CelestialLookAndFeel.h"
 #include "CelestialTopBar.h"
 #include "../SampleEditor.h"
+#include "../SoundDesignPage.h"
 #include "../SkweepyEditor.h"
 #include "../ScreenKeyboard.h"
 #include "../WaveEditor.h"
@@ -200,6 +201,8 @@ struct CelestialView::Parts
     TextButton keysDown, keysUp;
 
     std::vector<FilmKnob*> allKnobs;
+    std::unique_ptr<SoundDesignPage> page;
+    struct BoundMenu : ComboBox { std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> attachment; };
     std::vector<Caption> captions;
 
     std::atomic<float>* filterOnValue = nullptr;
@@ -461,6 +464,51 @@ CelestialView::CelestialView (EditorHost& h)
     if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
         guess *= (float) display->scale;
 
+    // ---- the sound-design page: LFO, tone tools, FM operators (hidden until asked for) ------------------------
+    {
+        SoundDesignPage::Kit kit;
+        kit.knob = [&p] (const String& paramId, const String& name, const String& tip, int size) -> std::unique_ptr<Component>
+        {
+            if (p.context.params.getParameter (paramId) == nullptr) return {};
+            auto k = std::make_unique<FilmKnob> (p.context, p.art, paramId, name, tip, size);
+            p.allKnobs.push_back (k.get());
+            return k;
+        };
+        kit.toggle = [&p] (const String& paramId, const String& name, const String& tip) -> std::unique_ptr<Component>
+        {
+            if (p.context.params.getParameter (paramId) == nullptr) return {};
+            return std::make_unique<OrbSwitch> (p.context, p.art, paramId, name, tip);
+        };
+        kit.menu = [&params] (const String& paramId, const String& tip) -> std::unique_ptr<Component>
+        {
+            auto* choice = dynamic_cast<AudioParameterChoice*> (params.getParameter (paramId));
+            if (choice == nullptr) return {};
+            auto box = std::make_unique<Parts::BoundMenu>();
+            box->addItemList (choice->choices, 1);
+            box->setTooltip (tip);
+            box->setJustificationType (Justification::centredLeft);
+            box->setWantsKeyboardFocus (false);
+            box->attachment = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (params, paramId, *box);
+            return box;
+        };
+        kit.background = [] (Graphics& g, Rectangle<float> r)
+        {
+            g.setColour (colour::night.withAlpha (0.93f));
+            g.fillRoundedRectangle (r.reduced (1.0f), 14.0f);
+            drawGlass (g, r.reduced (1.0f), 14.0f, 1.0f);
+        };
+        kit.label = [] (Graphics& g, const String& text, Rectangle<float> r, bool heading)
+        {
+            g.setColour (heading ? colour::goldLight : colour::ivoryDim);
+            g.setFont (heading ? caps (12.0f, 0.18f) : serif (12.5f));
+            if (heading) g.drawText (text, r, Justification::centredLeft, false);
+            else g.drawFittedText (text, r.toNearestInt(), Justification::topLeft, 6, 0.9f);
+        };
+        kit.knobHeight = [] (int size) { return FilmKnob::heightFor (size); };
+        p.page = std::make_unique<SoundDesignPage> (std::move (kit));
+        addChildComponent (*p.page);
+    }
+
     p.ready = true;
     setSize (design::width, design::height);
     resized();
@@ -548,6 +596,20 @@ void CelestialView::Parts::requestArt (float s)
 }
 
 //==============================================================================
+void CelestialView::setSoundPage (bool visible)
+{
+    if (parts != nullptr && parts->page != nullptr)
+    {
+        parts->page->setVisible (visible);
+        if (visible) parts->page->toFront (false);
+    }
+}
+
+bool CelestialView::isSoundPageVisible() const
+{
+    return parts != nullptr && parts->page != nullptr && parts->page->isVisible();
+}
+
 void CelestialView::resized()
 {
     if (parts == nullptr || ! parts->ready)
@@ -557,6 +619,8 @@ void CelestialView::resized()
     p.captions.clear();
 
     p.topBar.setBounds (getLocalBounds().withHeight (52));
+    if (p.page != nullptr)
+        p.page->setBounds (10, 444, SoundDesignPage::designWidth, SoundDesignPage::designHeight + 10);   // down to the keyboard
     p.topBar.setCapsules (layout::leftCapsule, layout::rightCapsule);
 
     // ---- beings and their own controls --------------------------------------------------------------

@@ -102,6 +102,15 @@ public:
             return true;
         }
 
+        if (state.endsWith ("-page"))                // the sound-design page over a sound that uses it: FM on the left angel, the LFO on
+        {
+            set ("osc2On", 1.0f);  set ("osc2Fm", 1.0f);  set ("osc3On", 1.0f);  set ("osc3Wave", 2.0f);  set ("osc3Spread", 12.0f);
+            set ("lfoOn", 1.0f);  set ("lfoSync", 4.0f);  set ("lfoToCutoff", 0.6f);  set ("lfoDelay", 250.0f);  set ("grit", 0.3f);
+            set ("opBRatio", 2.0f);  set ("fmBA", 0.45f);  set ("fmBB", 0.2f);  set ("opBBreath", 0.8f);  set ("opBDecay", 600.0f);  set ("opBSustain", 0.5f);
+            presetName = "FM Wobble";
+            return true;
+        }
+
         if (state.startsWith ("celestial-") && state != "celestial-sampler")
             return applyState (state.fromFirstOccurrenceOf ("celestial-", false, false));
 
@@ -399,6 +408,8 @@ int main (int argc, char** argv)
         const bool celestial = state.startsWith ("celestial");
         editor.previewShowView (celestial ? skweepy::EditorHost::celestialView : skweepy::EditorHost::trailerView);
 
+        if (state.endsWith ("-page"))
+            editor.previewOpenSoundPage();
         if (state == "mapping")
             editor.previewEnterMapMode (0);
         else if (state == "list")

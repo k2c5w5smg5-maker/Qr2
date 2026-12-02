@@ -22,6 +22,10 @@ public:
 
     void dropRecording (int osc, const juce::File&);   // as if the file had been dropped on that oscillator
 
+    // the sound-design page (LFO, tone, FM operators) over the lower controls
+    void setSoundPage (bool visible);
+    bool isSoundPageVisible() const;
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;

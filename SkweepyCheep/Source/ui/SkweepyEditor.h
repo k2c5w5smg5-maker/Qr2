@@ -27,6 +27,7 @@ public:
     void previewShowMacroTargets (int macroIndex);  // as if the macro's count chip had been pressed
     void previewDropSample (int osc, const juce::File&); // as if the file had been dropped on an oscillator's wave
     void previewShowView (int view);                // EditorHost::celestialView or trailerView
+    void previewOpenSoundPage();                    // as if the FM / LFO button had been pressed
     juce::String previewMeasurements() const;      // the celestial view's memory and timings
 
 private:
@@ -36,6 +37,7 @@ private:
 
     class Content;
     class ViewSwitch;
+    class PageSwitch;
     struct Impl;
 
     EditorHost& host;

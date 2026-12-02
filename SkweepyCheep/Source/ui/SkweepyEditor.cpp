@@ -9,6 +9,7 @@
 #include "TrailerScene.h"
 #include "WaveEditor.h"
 #include "celestial/CelestialView.h"
+#include "SoundDesignPage.h"
 
 using namespace juce;
 
@@ -302,6 +303,43 @@ public:
         addChildComponent (banner);
         addChildComponent (targetsPopup);
 
+        {   // the sound-design page (LFO, tone tools, FM operators), over the lower panels when asked for
+            SoundDesignPage::Kit kit;
+            kit.knob = [this] (const String& paramId, const String& name, const String& tip, int) -> std::unique_ptr<Component>
+            {
+                if (context.params.getParameter (paramId) == nullptr) return {};
+                return std::make_unique<ParamKnob> (context, paramId, name, tip, ParamKnob::Style::nameAbove);
+            };
+            kit.toggle = [this] (const String& paramId, const String& name, const String& tip) -> std::unique_ptr<Component>
+            {
+                if (context.params.getParameter (paramId) == nullptr) return {};
+                return std::make_unique<LampToggle> (context, paramId, name, LampToggle::TextStyle::label, tip);
+            };
+            kit.menu = [this] (const String& paramId, const String& tip) -> std::unique_ptr<Component>
+            {
+                if (context.params.getParameter (paramId) == nullptr) return {};
+                return std::make_unique<ChoiceBox> (context, paramId, String(), tip);
+            };
+            kit.background = [] (Graphics& g, Rectangle<float> r)
+            {
+                r = r.reduced (1.0f);
+                g.setGradientFill (ColourGradient (Colour (0xffe9edf0), r.getX(), r.getY(), Colour (0xffb9c1c8), r.getX(), r.getBottom(), false));
+                g.fillRoundedRectangle (r, 10.0f);
+                g.setColour (palette::ink.withAlpha (0.35f));
+                g.drawRoundedRectangle (r, 10.0f, 1.5f);
+            };
+            kit.label = [] (Graphics& g, const String& text, Rectangle<float> r, bool heading)
+            {
+                g.setColour (heading ? palette::ink : palette::inkSoft);
+                g.setFont (heading ? capsFont (12.0f) : Font (FontOptions (12.5f)));
+                if (heading) g.drawText (text, r, Justification::centredLeft, false);
+                else g.drawFittedText (text, r.toNearestInt(), Justification::topLeft, 6, 0.9f);
+            };
+            kit.knobHeight = [] (int size) { return size + 30; };
+            page = std::make_unique<SoundDesignPage> (std::move (kit));
+            addChildComponent (*page);
+        }
+
         filterOnValue  = context.params.getRawParameterValue (id::filterOn);
         flangerOnValue = context.params.getRawParameterValue (id::flangerOn);
         delayOnValue   = context.params.getRawParameterValue (id::delayOn);
@@ -490,6 +528,8 @@ private:
         keyboard.setLowestVisibleKey (36);
 
         targetsPopup.setBounds (getLocalBounds());
+        if (page != nullptr)
+            page->setBounds (10, 445, SoundDesignPage::designWidth, SoundDesignPage::designHeight);
     }
 
     SceneSpec buildSceneSpec() const
@@ -567,6 +607,12 @@ private:
     ParamKnob reverb, master;
 
     Scope scope;
+    std::unique_ptr<SoundDesignPage> page;
+
+public:
+    void setSoundPage (bool visible)        { if (page != nullptr) { page->setVisible (visible); if (visible) page->toFront (false); } }
+
+private:
     BeltMeter belt;
     TrailerKeyboard keyboard;
     TextButton keysDown, keysUp;
@@ -618,6 +664,32 @@ private:
     int showing = EditorHost::celestialView;
 };
 
+// The button beside it that opens the sound-design page (LFO, tone tools, FM operators) on either face.
+class SkweepyEditor::PageSwitch : public Button
+{
+public:
+    PageSwitch() : Button ("Sound design")
+    {
+        setWantsKeyboardFocus (false);
+        setMouseClickGrabsKeyboardFocus (false);
+        setClickingTogglesState (true);
+        setTooltip ("The LFO, Grit, Spread and the FM operators: open or close the sound-design page.");
+    }
+
+    void paintButton (Graphics& g, bool over, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        const bool on = getToggleState();
+        g.setColour (on ? Colour (0xffffd98a).withAlpha (0.9f) : Colours::black.withAlpha (down ? 0.75f : (over ? 0.6f : 0.45f)));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (Colour (0xffffd98a).withAlpha (over ? 1.0f : 0.8f));
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        g.setColour (on ? Colours::black : Colour (0xffffd98a));
+        g.setFont (capsFont (9.5f));
+        g.drawText (on ? "CLOSE" : "FM  LFO", r, Justification::centred, false);
+    }
+};
+
 struct SkweepyEditor::Impl
 {
     explicit Impl (EditorHost& h) : content (h), celestial (h) {}
@@ -626,6 +698,7 @@ struct SkweepyEditor::Impl
     Content content;
     CelestialView celestial;
     ViewSwitch viewSwitch;
+    PageSwitch pageSwitch;
     TooltipWindow tooltips { &content, 650 };
     TooltipWindow celestialTooltips { &celestial, 650 };
 };
@@ -641,6 +714,13 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
     addChildComponent (impl->content);
     addChildComponent (impl->celestial);
     addAndMakeVisible (impl->viewSwitch);
+    addAndMakeVisible (impl->pageSwitch);
+    impl->pageSwitch.onClick = [this]
+    {
+        const bool open = impl->pageSwitch.getToggleState();
+        impl->content.setSoundPage (open);
+        impl->celestial.setSoundPage (open);
+    };
     impl->viewSwitch.onClick = [this]
     {
         showView (host.getEditorView() == EditorHost::trailerView ? EditorHost::celestialView : EditorHost::trailerView);
@@ -697,6 +777,9 @@ void SkweepyEditor::resized()
     impl->viewSwitch.setTransform (AffineTransform());
     impl->viewSwitch.setBounds (design::width - 78, 4, 72, 22);
     impl->viewSwitch.setTransform (transform);
+    impl->pageSwitch.setTransform (AffineTransform());
+    impl->pageSwitch.setBounds (design::width - 78 - 78, 4, 72, 22);
+    impl->pageSwitch.setTransform (transform);
 
     if (ready)
         host.setEditorScale (jlimit (minScale, maxScale, scale));
@@ -743,6 +826,11 @@ void SkweepyEditor::tick()
         impl->content.tick();
     else
         impl->celestial.tick();
+}
+
+void SkweepyEditor::previewOpenSoundPage()
+{
+    impl->pageSwitch.setToggleState (true, sendNotification);
 }
 
 void SkweepyEditor::previewShowView (int view)            { showView (view); }

@@ -18,7 +18,7 @@ public:
     explicit CelestialView (EditorHost&);
     ~CelestialView() override;
 
-    void tick();                              // ~30 Hz while visible
+    void tick();                              // ~30 Hz while visible: status, controls, what the beings should show
 
     void dropRecording (int osc, const juce::File&);   // as if the file had been dropped on that oscillator
 
@@ -40,12 +40,14 @@ public:
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void animate (bool fromVBlank);           // moves the beings on: at each display refresh, or from tick() without one
 
     struct Parts;
 
     EditorHost& host;
     std::unique_ptr<celestial::CelestialLookAndFeel> lookAndFeel;
     std::unique_ptr<Parts> parts;
+    std::unique_ptr<juce::VBlankAttachment> vblank;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CelestialView)
 };

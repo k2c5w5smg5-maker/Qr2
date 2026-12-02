@@ -60,7 +60,7 @@ private:
     float fractionAt (float x) const;
     Grab grabAt (juce::Point<float>) const;
     void setMarkers (float start, float end);
-    void beginGestures();
+    void writeMarker (juce::RangedAudioParameter&, bool& gestureOpen, float value);
     void endGestures();
     void rebuildWavePath();
     void showMessage (const juce::String&, bool isError);
@@ -90,7 +90,8 @@ private:
     Grab grab = Grab::none;
     float grabStart = 0.0f, grabEnd = 1.0f, grabFraction = 0.0f;
     int grabSource = -1;
-    bool gesturesOpen = false;
+    bool startGestureOpen = false, endGestureOpen = false;     // a gesture opens on a parameter's first change
+    float lastFine = 1.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SampleEditor)
 };

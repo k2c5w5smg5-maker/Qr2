@@ -433,7 +433,7 @@ int main (int argc, char** argv)
             // three seconds of animation with a colourway change every half second, then the timings;
             // each tick repaints the three beings' squares, as the plug-in does
             const int waveCycle[] = { 2, 3, 4, 0, 1, 2 };
-            const juce::Rectangle<int> beingAreas[] = { { 384, 10, 472, 472 }, { 0, 52, 396, 412 }, { 844, 52, 396, 412 } };
+            const juce::Rectangle<int> beingAreas[] = { { 339, 0, 562, 531 }, { 0, 52, 396, 412 }, { 844, 52, 396, 412 } };
             double paintMs = 0.0, worstPaintMs = 0.0;
 
             for (int i = 0; i < 90; ++i)
@@ -458,7 +458,7 @@ int main (int argc, char** argv)
                       << juce::String (paintMs / 90.0, 2) << " ms per tick, worst " << juce::String (worstPaintMs, 2) << " ms\n";
 
             // at rest the halos turn slowly, so most ticks repaint only the beings' own squares (frames blending)
-            const juce::Rectangle<int> beingOnly[] = { { 419, 45, 402, 402 }, { 14, 82, 352, 352 }, { 878, 86, 344, 344 } };
+            const juce::Rectangle<int> beingOnly[] = { { 370, 0, 500, 500 }, { 14, 82, 352, 352 }, { 874, 82, 352, 352 } };
             double restMs = 0.0;
 
             for (int i = 0; i < 60; ++i)

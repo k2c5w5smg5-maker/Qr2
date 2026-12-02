@@ -667,31 +667,41 @@ int ArtLoader::nativeCell (int being) const
     return shared->nativeCells[(size_t) being].load();
 }
 
+namespace
+{
+    // a dimension of an embedded PNG, read from its header (no decoding): width at byte 16, height at 20; or 0
+    int pngDimension (const char* data, int size, int offset)
+    {
+        if (data == nullptr || size < 24)
+            return 0;
+
+        const auto* b = reinterpret_cast<const uint8*> (data) + offset;
+        return (int) (((uint32) b[0] << 24) | ((uint32) b[1] << 16) | ((uint32) b[2] << 8) | (uint32) b[3]);
+    }
+
+    int pngWidth (const char* data, int size)       { return pngDimension (data, size, 16); }
+}
+
 ArtLoader::LoopLayout ArtLoader::loopLayout (int being)
 {
     // THE TABLE of the beings' sprite sheets (columns, rows, frames). A cell that is empty ends the loop early.
     switch (being)
     {
-        case eye:     return { 6, 6, 36 };      // the tongue (eye.png)
+        case eye:
+        {
+            // the tongue (eye.png): 48 frames of 576 px in an 8 x 6 grid (4608 x 3456); the earlier square 6 x 6 sheet
+            // of 36 frames is told apart by its shape
+            const auto asset = beingAsset (eye);
+            const int w = pngDimension (asset.data, asset.size, 16), h = pngDimension (asset.data, asset.size, 20);
+            return w > h ? LoopLayout { 8, 6, 48 } : LoopLayout { 6, 6, 36 };
+        }
+
         case ophan:   return { 6, 6, 36 };
         case seraph:  return { 6, 6, 36 };
         default:      break;
     }
 
     return { 6, 6, 36 };
-}
-
-namespace
-{
-    // the width of an embedded PNG, read from its header (no decoding), or 0
-    int pngWidth (const char* data, int size)
-    {
-        if (data == nullptr || size < 24)
-            return 0;
-
-        const auto* b = reinterpret_cast<const uint8*> (data);
-        return (int) (((uint32) b[16] << 24) | ((uint32) b[17] << 16) | ((uint32) b[18] << 8) | (uint32) b[19]);
-    }
 }
 
 bool ArtLoader::isBusy() const

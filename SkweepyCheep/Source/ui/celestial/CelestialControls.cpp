@@ -412,7 +412,8 @@ WaveGems::WaveGems (UiContext& c, int osc, std::vector<int> waves)
         String tip = "Oscillator " + n + " plays a " + waveName (w).toLowerCase() + " wave.";
 
         if (w == wave::custom)
-            tip = "Oscillator " + n + " plays its own drawn wave: draw it in the window below, or drop a recording there to make one.";
+            tip = osc == 0 ? String ("Oscillator 1 plays its own drawn wave: draw on it in the window below (a recording dropped there goes to the sampler).")
+                           : "Oscillator " + n + " plays its own drawn wave: draw it in the window below, or drop a recording there to make one.";
         else if (w == wave::sample)
             tip = "Oscillator 1 plays the sampler's recording (drop one on the tongue or on the sample window, up to a minute).";
 
@@ -504,30 +505,24 @@ void MacroKnob::resized()
 
 void MacroKnob::paint (Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().withTrimmedTop ((float) FilmKnob::heightFor (knobSize)).reduced (2.0f, 0.0f);
+    // one line under the knob: what the macro moves ("Cutoff +1" when it moves more than one knob)
+    const auto line = Rectangle<float> (2.0f, (float) FilmKnob::heightFor (knobSize) - 1.0f, (float) getWidth() - 4.0f, 13.0f);
     const auto c = palette::macro (macro);
 
     if (targets.isEmpty())
     {
-        drawShadowedText (g, "unmapped", r.withHeight (14.0f), Justification::centred, serif (11.5f).italicised(), colour::ivoryDim.withAlpha (0.8f), 0.8f);
+        drawShadowedText (g, "unmapped", line, Justification::centred, serif (11.5f).italicised(), colour::ivoryDim.withAlpha (0.8f), 0.8f);
         return;
     }
 
-    const int lines = jmin (2, targets.size());
+    const String text = targets[0] + (targets.size() > 1 ? " +" + String (targets.size() - 1) : String());
+    const auto f = serif (11.5f);
+    const float tw = jmin (line.getWidth() - 8.0f, GlyphArrangement::getStringWidth (f, text));
+    const auto textArea = line.withSizeKeepingCentre (tw + 8.0f, line.getHeight());
 
-    for (int i = 0; i < lines; ++i)
-    {
-        auto line = r.removeFromTop (14.0f);
-        const bool more = i == lines - 1 && targets.size() > lines;
-        const String text = more ? "+ " + String (targets.size() - i) + " more" : targets[i];
-        const auto f = serif (11.5f);
-        const float tw = jmin (line.getWidth() - 8.0f, GlyphArrangement::getStringWidth (f, text));
-        const auto textArea = line.withSizeKeepingCentre (tw + 8.0f, line.getHeight());
-
-        g.setColour (c.brighter (0.3f));
-        g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre ({ textArea.getX() + 2.0f, line.getCentreY() }));
-        drawShadowedText (g, text, textArea.withTrimmedLeft (7.0f), Justification::centredLeft, f, colour::ivory.withAlpha (0.9f), 0.9f);
-    }
+    g.setColour (c.brighter (0.3f));
+    g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre ({ textArea.getX() + 2.0f, line.getCentreY() }));
+    drawShadowedText (g, text, textArea.withTrimmedLeft (7.0f), Justification::centredLeft, f, colour::ivory.withAlpha (0.9f), 0.9f);
 }
 
 } // namespace skweepy::ui::celestial

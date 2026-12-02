@@ -5,6 +5,7 @@
 #include "CelestialLookAndFeel.h"
 #include "CelestialTopBar.h"
 #include "../SampleEditor.h"
+#include "../SkweepyEditor.h"
 #include "../ScreenKeyboard.h"
 #include "../WaveEditor.h"
 
@@ -31,7 +32,7 @@ namespace
         const Rectangle<int> leftCapsule (10, 6, 464, 38), rightCapsule (766, 6, 384, 38);
 
         constexpr int knob = 56, knobW = 62, knobH = knob + 32;
-        constexpr int gem = 42, gemsW = gem + 8 + 5 * gem;            // the orb, then five gems
+        constexpr int gem = 42;                                       // the orb, then one gem per wave
 
         // the tongue: gems, the sample window, and its knobs either side of the window
         constexpr int eyeGemsY = 488, eyeWindowY = 532, eyeWindowH = 110, eyeWindowW = 372, eyeKnobsY = 543;
@@ -214,8 +215,10 @@ struct CelestialView::Parts
     int scaleSettleTicks = 0;
 
     double worstTickMs = 0.0, firstPaintWaitMs = 0.0;
-    double paintCost = 0.0, beingSeconds = 0.0;         // the frame-rate governor (see tick)
-    int beingTick = 0;
+    // the beings' animation (see animate): what tick() decided they show, and the cadence
+    std::array<Being::State, (size_t) numOscillators> states {};
+    bool statesReady = false, halfRate = false;
+    double lastAnimate = 0.0, lastVBlank = 0.0, frameCost = 0.0;
 
     // asks for the background and the beings' frames at this many pixels per design unit
     void requestArt (float scale);
@@ -261,7 +264,7 @@ CelestialView::CelestialView (EditorHost& h)
         const String n (i + 1);
 
         o.power = std::make_unique<OrbSwitch> (p.context, p.art, oscParam (i, "On"), String(), "Oscillator " + n + " on/off.");
-        o.gems = std::make_unique<WaveGems> (p.context, i, i == 0 ? std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::sample }
+        o.gems = std::make_unique<WaveGems> (p.context, i, i == 0 ? std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom, wave::sample }
                                                                   : std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom });
         o.level = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Level"), "Level", "Oscillator " + n + " volume in the mix.", layout::knob);
         o.pitch = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Semis"), "Pitch",
@@ -272,7 +275,7 @@ CelestialView::CelestialView (EditorHost& h)
         for (auto* c : std::initializer_list<Component*> { o.power.get(), o.gems.get(), o.level.get(), o.pitch.get(), o.fine.get() })
             addAndMakeVisible (c);
 
-        if (i > 0)
+        // the angels' wave windows; oscillator 1's shows in place of the sample window while it plays its drawn wave
         {
             o.waveEditor = std::make_unique<WaveEditor> (p.context, i);
             WaveEditor::Look look;
@@ -282,7 +285,16 @@ CelestialView::CelestialView (EditorHost& h)
             look.textDim = colour::gold.withSaturation (0.35f);
             look.accent = colour::goldLight;
             o.waveEditor->setLook (look);
-            addAndMakeVisible (*o.waveEditor);
+
+            if (i == 0)
+            {
+                o.waveEditor->setRecordingsGoToSampler (true);
+                addChildComponent (*o.waveEditor);
+            }
+            else
+            {
+                addAndMakeVisible (*o.waveEditor);
+            }
         }
 
         p.allKnobs.insert (p.allKnobs.end(), { o.level.get(), o.pitch.get(), o.fine.get() });
@@ -432,7 +444,7 @@ CelestialView::CelestialView (EditorHost& h)
     p.delayOnValue = params.getRawParameterValue (id::delayOn);
 
     // ---- artwork: start decoding now, at the size we expect to be drawn at --------------------------------
-    float guess = jlimit (0.6f, 2.0f, host.getEditorScale());
+    float guess = SkweepyEditor::openingScale (host);          // the same size the editor is about to open at
     if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
         guess *= (float) display->scale;
 
@@ -443,10 +455,13 @@ CelestialView::CelestialView (EditorHost& h)
     p.requestArt (guess);
 
     host.getContentBroadcaster().addChangeListener (this);
+
+    vblank = std::make_unique<VBlankAttachment> (this, [this] { animate (true); });
 }
 
 CelestialView::~CelestialView()
 {
+    vblank.reset();
     host.getContentBroadcaster().removeChangeListener (this);
     parts.reset();
     setLookAndFeel (nullptr);
@@ -540,14 +555,16 @@ void CelestialView::resized()
 
         const int cx = i == 0 ? roundToInt (s.x) : layout::angelX[i - 1];
         const int gemsY = i == 0 ? layout::eyeGemsY : layout::angelGemsY;
-        const int gx = cx - layout::gemsW / 2;
+        const int numGems = i == 0 ? 6 : 5;
+        const int gx = cx - (layout::gem + 8 + numGems * layout::gem) / 2;
         o.power->setBounds (gx, gemsY, layout::gem, layout::gem);
-        o.gems->setBounds (gx + layout::gem + 8, gemsY, 5 * layout::gem, layout::gem);
+        o.gems->setBounds (gx + layout::gem + 8, gemsY, numGems * layout::gem, layout::gem);
 
         if (i == 0)
         {
             const auto window = Rectangle<int> (cx - layout::eyeWindowW / 2, layout::eyeWindowY, layout::eyeWindowW, layout::eyeWindowH);
             p.sampleEditor.setBounds (window);
+            o.waveEditor->setBounds (window);
 
             const int y = layout::eyeKnobsY;
             o.level->setBounds (window.getX() - 6 - 2 * layout::knobW, y, layout::knobW, layout::knobH);
@@ -625,7 +642,7 @@ void CelestialView::resized()
                   {
                       caption ("MACROS", r.withHeight (layout::captionH));
                       for (size_t i = 0; i < p.macros.size(); ++i)
-                          p.macros[i]->setBounds (r.getX() + (int) i * 64, r.getY() + contentY, 64, 94);
+                          p.macros[i]->setBounds (r.getX() + (int) i * 64, r.getY() + contentY, 64, 96);
                   } } },
               26);
 
@@ -679,11 +696,17 @@ void CelestialView::paint (Graphics& g)
 
     if (! p.everPainted)
     {
-        // the very first paint waits for the artwork (decoded on background threads since the view was made)
+        // the very first paint waits a moment for the artwork (decoded on background threads since the view was made);
+        // what is not ready yet arrives through tick(). Drawn into an image off screen (a snapshot), it waits for all
+        // of it, at the scale it is really drawn at.
         p.everPainted = true;
-        p.requestArt (scale);
+        const bool onScreen = getPeer() != nullptr;
+
+        if (! onScreen)
+            p.requestArt (scale);
+
         const auto start = Time::getMillisecondCounterHiRes();
-        p.art.waitForPending (5000);
+        p.art.waitForPending (onScreen ? 150 : 5000);
         p.firstPaintWaitMs = Time::getMillisecondCounterHiRes() - start;
 
         if (p.art.collect())
@@ -765,17 +788,6 @@ void CelestialView::tick()
         p.scaleSettleTicks = 0;
     }
 
-    // a governor for slow renderers: if painting the beings takes more than about a quarter of a tick, they are
-    // advanced every second (or third) tick instead, so the editor never eats the machine
-    double beingPaintMs = 0.0;
-    for (auto& o : p.oscs)
-        beingPaintMs += o.being->takePaintMs();
-
-    p.paintCost += (beingPaintMs - p.paintCost) * 0.1;
-    const int stride = p.paintCost > 16.0 ? 3 : (p.paintCost > 8.0 ? 2 : 1);
-    p.beingSeconds += dt;
-    const bool advanceBeings = ++p.beingTick >= stride;
-
     const auto status = host.getStatus();
     p.topBar.setStatus (status);
     p.breath = smoothToward (p.breath, jlimit (0.0f, 1.0f, status.level), 10.0f, 3.0f, seconds);
@@ -828,9 +840,7 @@ void CelestialView::tick()
         state.level = o.levelParam != nullptr ? o.levelParam->load() : 1.0f;
         state.breath = p.breath;
         state.activity = i == 0 && w == wave::sample ? p.activity : 0.0f;
-
-        if (advanceBeings)
-            o.being->advance (state, p.beingSeconds);
+        p.states[(size_t) i] = state;
 
         if (const int onNow = on ? 1 : 0; onNow != o.shownOn)
         {
@@ -843,15 +853,28 @@ void CelestialView::tick()
                 p.root.setDimmed (! on);
         }
 
+        if (i == 0 && o.waveEditor != nullptr && o.waveEditor->isVisible() != (w == wave::custom))
+        {
+            // oscillator 1 playing its drawn wave shows that wave (to draw on) where the sample window is
+            const bool drawn = w == wave::custom;
+            o.waveEditor->setVisible (drawn);
+            p.sampleEditor.setVisible (! drawn);
+
+            if (drawn)
+                o.waveEditor->refreshFromHost();
+            else
+                p.sampleEditor.refreshFromHost();
+        }
+
         if (o.waveEditor != nullptr)
             o.waveEditor->refresh();
     }
 
-    if (advanceBeings)
-    {
-        p.beingTick = 0;
-        p.beingSeconds = 0.0;
-    }
+    p.statesReady = true;
+
+    // without display refreshes (an off-screen preview, or a host that does not deliver them) the beings move here
+    if (tickStart - p.lastVBlank > 100.0)
+        animate (false);
 
     p.sampleEditor.refresh (status);
 
@@ -902,6 +925,42 @@ void CelestialView::tick()
     }
 
     p.worstTickMs = jmax (p.worstTickMs, Time::getMillisecondCounterHiRes() - tickStart);
+}
+
+void CelestialView::animate (bool fromVBlank)
+{
+    auto& p = *parts;
+    const auto now = Time::getMillisecondCounterHiRes();
+
+    if (fromVBlank)
+        p.lastVBlank = now;
+
+    if (! p.statesReady)
+        return;
+
+    // a steady cadence: every refresh up to 60 Hz, or a steady 30 Hz when a frame costs too much
+    // (decided on the cost per drawn frame, with some hysteresis, so it does not flip back and forth)
+    const double sinceLast = p.lastAnimate > 0.0 ? now - p.lastAnimate : 1000.0 / 60.0;
+
+    if (fromVBlank && sinceLast < (p.halfRate ? 29.0 : 12.5))
+        return;
+
+    p.lastAnimate = now;
+    const double seconds = jlimit (0.0, 0.25, sinceLast / 1000.0);
+
+    double cost = 0.0;
+    for (auto& o : p.oscs)
+        cost += o.being->takeCostMs();
+
+    p.frameCost += (cost - p.frameCost) * 0.15;
+
+    if (! p.halfRate && p.frameCost > 9.0)
+        p.halfRate = true;
+    else if (p.halfRate && p.frameCost < 5.0)
+        p.halfRate = false;
+
+    for (size_t i = 0; i < p.oscs.size(); ++i)
+        p.oscs[i].being->advance (p.states[i], seconds);
 }
 
 void CelestialView::changeListenerCallback (ChangeBroadcaster*)

@@ -292,9 +292,14 @@ SampleEditor::Grab SampleEditor::grabAt (Point<float> p) const
     const float xs = xOf (shownStart), xe = xOf (shownEnd);
     const bool nearStart = std::abs (p.x - xs) <= grabRadius, nearEnd = std::abs (p.x - xe) <= grabRadius;
 
-    // a tiny region: the start flag is at the top, the end flag at the bottom
+    // a narrow region: the start flag is at the top, the end flag at the bottom, and the middle band slides it
     if (nearStart && nearEnd)
-        return p.y < plotArea().getCentreY() ? Grab::start : Grab::end;
+    {
+        const auto plot = plotArea();
+        const float y = (p.y - plot.getY()) / jmax (1.0f, plot.getHeight());
+        return y < 0.3f ? Grab::start : (y > 0.7f ? Grab::end : Grab::region);
+    }
+
     if (nearStart)
         return Grab::start;
     if (nearEnd)
@@ -312,24 +317,25 @@ void SampleEditor::mouseMove (const MouseEvent& e)
                                       : (g == Grab::none ? MouseCursor::NormalCursor : MouseCursor::LeftRightResizeCursor));
 }
 
-void SampleEditor::beginGestures()
+void SampleEditor::writeMarker (RangedAudioParameter& param, bool& gestureOpen, float value)
 {
-    if (gesturesOpen)
-        return;
+    // each marker's gesture opens with its first actual change, so a host records only what moved
+    if (! gestureOpen)
+    {
+        gestureOpen = true;
+        param.beginChangeGesture();
+    }
 
-    gesturesOpen = true;
-    startParam->beginChangeGesture();
-    endParam->beginChangeGesture();
+    param.setValueNotifyingHost (param.convertTo0to1 (value));
 }
 
 void SampleEditor::endGestures()
 {
-    if (! gesturesOpen)
-        return;
+    if (std::exchange (startGestureOpen, false))
+        startParam->endChangeGesture();
 
-    gesturesOpen = false;
-    startParam->endChangeGesture();
-    endParam->endChangeGesture();
+    if (std::exchange (endGestureOpen, false))
+        endParam->endChangeGesture();
 }
 
 void SampleEditor::setMarkers (float start, float end)
@@ -338,9 +344,9 @@ void SampleEditor::setMarkers (float start, float end)
     end = jlimit (start + minimumGap, 1.0f, end);
 
     if (std::abs (start - startParam->convertFrom0to1 (startParam->getValue())) > 1.0e-6f)
-        startParam->setValueNotifyingHost (startParam->convertTo0to1 (start));
+        writeMarker (*startParam, startGestureOpen, start);
     if (std::abs (end - endParam->convertFrom0to1 (endParam->getValue())) > 1.0e-6f)
-        endParam->setValueNotifyingHost (endParam->convertTo0to1 (end));
+        writeMarker (*endParam, endGestureOpen, end);
 
     shownStart = start;
     shownEnd = end;
@@ -358,7 +364,6 @@ void SampleEditor::mouseDown (const MouseEvent& e)
         return;
 
     grabSource = e.source.getIndex();
-    beginGestures();
 
     const float f = fractionAt (e.position.x);
     const float xs = xOf (shownStart), xe = xOf (shownEnd);
@@ -372,6 +377,7 @@ void SampleEditor::mouseDown (const MouseEvent& e)
     grabStart = shownStart;
     grabEnd = shownEnd;
     grabFraction = f;
+    lastFine = e.mods.isShiftDown() || e.mods.isAltDown() ? 0.1f : 1.0f;
 }
 
 void SampleEditor::mouseDrag (const MouseEvent& e)
@@ -380,6 +386,16 @@ void SampleEditor::mouseDrag (const MouseEvent& e)
         return;
 
     const float fine = e.mods.isShiftDown() || e.mods.isAltDown() ? 0.1f : 1.0f;
+
+    if (std::abs (fine - lastFine) > 0.01f)
+    {
+        // fine moves start from where the marker is now, so pressing or releasing Shift never makes it jump
+        lastFine = fine;
+        grabStart = shownStart;
+        grabEnd = shownEnd;
+        grabFraction = fractionAt (e.position.x);
+    }
+
     const float delta = (fractionAt (e.position.x) - grabFraction) * fine;
 
     switch (grab)
@@ -412,11 +428,10 @@ void SampleEditor::mouseDoubleClick (const MouseEvent& e)
     if (! display.isLoaded() || ! plotArea().expanded (4.0f).contains (e.position))
         return;
 
-    const bool wasOpen = gesturesOpen;
-    beginGestures();
+    const bool inGrab = grab != Grab::none;
     setMarkers (0.0f, 1.0f);
 
-    if (! wasOpen)
+    if (! inGrab)
         endGestures();
 }
 

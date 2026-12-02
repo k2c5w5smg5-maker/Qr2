@@ -192,12 +192,15 @@ bass = level(mono_below(lp(hp(stem('bass'), 35), 3500), 300), -15.0) * pump_b[:,
 for k, p_ in enumerate((-0.6, -0.2, 0.2, 0.6)): music += pan(level(hp(stem('keys%d' % k), 180), -23.5), p_) * pump[:, None]
 for k, p_ in enumerate((-0.7, 0.0, 0.7)): music += pan(level(lp(hp(stem('str%d' % k), 200), 10000), -25.5), p_) * (pump ** 0.8)[:, None]
 music += widen(level(hp(stem('bell'), 400), -24.5), 13.0, 0.7) * (pump ** 0.5)[:, None]
+uke = np.zeros((N, 2))
+for k, p_ in enumerate((-0.5, -0.15, 0.2, 0.55)): uke += pan(hp(stem('uke%d' % k), 300), p_)
+music += widen(level(shelf(uke, 5000, 2.0), -19.5), 9.0, 0.4) * (pump ** 0.4)[:, None]
 lead = widen(level(peq(hp(stem('lead'), 250), 3000, 2.0, 0.9), -16.0), 9.0, 0.35)
 fl = bus('fl'); fs = bus('fs')
 fl = widen(level(shelf(hp(fl, 300), 7000, 1.5), -21.5), 11.0, 0.5); fs = widen(level(hp(fs, 300), -19.0), 11.0, 0.5)
 music += lead + fl + fs + level(hp(stem('gtrh'), 300), -24.0) + level(hp(stem('air'), 200), -29.0)
 drum['clap'] = shelf(hp(drum['clap'], 150), 6000, 2.0); drum['hats'] = hp(drum['hats'], 500); drum['perc'] = hp(drum['perc'], 200); drum['cymbal'] = hp(drum['cymbal'], 300)
-drums = drum['kick'] * db(-1) + drum['clap'] * db(-3) + drum['hats'] * db(-2) + drum['perc'] * db(-2) + drum['cymbal'] * db(-6)
+drums = drum['kick'] * db(-1) + drum['clap'] * db(-3) + drum['hats'] * db(1.5) + drum['perc'] * db(-2) + drum['cymbal'] * db(-6)
 drums = comp(drums, -15, 2.0, 10, 120); drums = level(drums, -13.5)
 pk = 20 * np.log10(np.abs(drums).max()); drums = soft_clip(drums, pk - 3.0)
 verb = reverb(hp(drum['clap'] * db(-3) + music * 0.15, 300)) * db(-15)
@@ -211,7 +214,7 @@ def lp_sweep(t):                                        # the intro opens like a
     if t >= t_out: return 18000 * ((500 / 18000) ** min(1, (t - t_out) / (t_end - t_out)))
     return None
 mixbus = stft_filter(mixbus, lp_sweep, mode='lp', reso_db=3.0)
-m = hp(mixbus, 25, 2); m = mono_below(m, 130); m = shelf(m, 9000, 1.0); m = comp(m, -17, 1.6, 25, 220)
+m = hp(mixbus, 25, 2); m = mono_below(m, 130); m = shelf(m, 7000, 2.0); m = comp(m, -17, 1.6, 25, 220)
 TARGET = -10.0
 il = meter.integrated_loudness(m); m *= db(-12.0 - il); pre = m
 for it in range(6):

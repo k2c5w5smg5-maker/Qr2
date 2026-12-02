@@ -44,6 +44,18 @@ P['bell'] = dict(OFF1, osc2On=1, osc2Fm=1, osc2Level=1.0, osc3On=1, osc3Fm=1, os
          dict(Ratio=1, Out=1, Attack=1, Decay=900, Sustain=0, Release=600), dict(Ratio=5.01, Out=0, Attack=1, Decay=300, Sustain=0, Release=200),
          fmBA=0.42, fmDC=0.3),
     ampAttack=1, ampDecay=400, ampSustain=1, ampRelease=900, reverb=0.4, delayOn=1, delayTime=DOT8, delayFeedback=0.42, delayMix=0.28)
+# ukulele: a short FM pluck (a bright 3:1 modulator that dies fast), four strings strummed down and up
+P['uke'] = dict(OFF1, osc2On=1, osc2Fm=1, osc2Level=1.0, osc3On=1, osc3Fm=1, osc3Level=0.35, osc3Semis=12, dynamics=2,
+    **fm(dict(Ratio=1, Out=1, Attack=1, Decay=520, Sustain=0, Release=180), dict(Ratio=3, Out=0, Attack=1, Decay=70, Sustain=0.04, Release=60, Breath=0.6, Key=-0.3),
+         dict(Ratio=1, Out=1, Attack=1, Decay=260, Sustain=0, Release=120), dict(Ratio=4, Out=0, Attack=1, Decay=40, Sustain=0, Release=40, Breath=0.7),
+         fmBA=0.40, fmDC=0.30),
+    filterOn=1, filterType=1, cutoff=5200, resonance=0.12, breathCutoff=0, keyTrack=0.4, ampAttack=1, ampDecay=400, ampSustain=1, ampRelease=160, reverb=0.22)
+UKE = [(69, 74, 78, 81), (71, 74, 78, 83), (71, 74, 79, 83), (69, 73, 76, 81)]          # D, Bm, G, A in ukulele range
+def strum(bar, vel=96):
+    chord = UKE[bar % 4]
+    for st, down, dv in [(0.0, True, 0), (1.0, True, -8), (1.5, False, -14), (2.5, False, -12), (3.0, True, -4), (3.5, False, -14)]:
+        order = range(4) if down else range(3, -1, -1)
+        for j, k in enumerate(order): ev('uke%d' % k, b(bar, st) + 0.022 * j, 0.42, chord[k], vel + dv - 2 * j)
 P['air'] = dict(OFF1, osc2On=0, noiseLevel=1, filterOn=1, filterType=2, cutoff=900, resonance=0.25, keyTrack=0, breathCutoff=0, dynamics=2,
     lfoOn=1, lfoShape=1, lfoSync=1, lfoToCutoff=0.25, ampAttack=1800, ampDecay=400, ampSustain=1, ampRelease=1500, reverb=0.4)
 FZ = {72: 'C4', 76: 'E4', 81: 'A4', 84: 'C5', 88: 'E5', 93: 'A5', 96: 'C6'}; SAMPLE_OF = {}
@@ -116,28 +128,30 @@ ev('air', b(INTRO + 4), 15.5, 60, 90)
 ev('gtrh', b(INTRO + 7, 2.0), 1.5, 78, 80)
 # ---- A: full house groove, the breath-played lead, flute riffs answering ----------------------------------------
 for bar in range(A, B): comp(bar); bassline(bar)
+for bar in range(A + 4, B): strum(bar, 92)
 phrase(A, MEL_A)
 for bar in range(A + 3, B, 4): riff(bar, RIFF_A)
 for bar in range(A + 1, B, 2): ev('bell', b(bar, 3.0), 0.4, 90, 70); ev('bell', b(bar, 3.5), 0.4, 93, 66)
 # ---- B: strings, bell arps, the melody climbs; the flute doubles the long notes ----------------------------------
-for bar in range(B, BREAK): comp(bar, 94); bassline(bar, 106); pad(bar, 80); bells(bar)
+for bar in range(B, BREAK): comp(bar, 94); bassline(bar, 106); pad(bar, 80); bells(bar); strum(bar, 96)
 phrase(B, MEL_B, peak=110)
 for st, ln, n, _ in MEL_B:
     if ln >= 1.5: flute(b(B) + st + 0.25, ln - 0.3, n + 12 if n < 86 else n, 78)
 for bar in (B + 3, B + 7): riff(bar, RIFF_B)
 # ---- break: no kick; strings, held piano, the lead alone, air rising ---------------------------------------------
-for bar in range(BREAK, C): hold(bar, 76); pad(bar, 86)
+for bar in range(BREAK, C): hold(bar, 76); pad(bar, 86); strum(bar, 84)
 phrase(BREAK, [(0, 3, 86, True), (3, 1, 85, False), (4, 2, 83, True), (6, 2, 81, False), (8, 2, 79, True), (10, 2, 83, False), (12, 3.5, 81, False)], peak=102)
 ev('air', b(BREAK), 15.5, 60, 100)
 for i in range(16): ev('bell', b(C - 1, i * 0.25), 0.2, 74 + [0, 4, 7, 11][i % 4] + 12 * (i // 8), 58 + 3 * i)
 # ---- C: everything; the first melody an octave up with the flute, riffs every other bar --------------------------
-for bar in range(C, OUTRO): comp(bar, 96); bassline(bar, 108); pad(bar, 82); bells(bar, 64, (3, 1, 2, 0, 2, 1, 3, 2))
+for bar in range(C, OUTRO): comp(bar, 96); bassline(bar, 108); pad(bar, 82); bells(bar, 64, (3, 1, 2, 0, 2, 1, 3, 2)); strum(bar, 98)
 phrase(C, MEL_B, peak=112)
 for st, ln, n, _ in MEL_A:
     if ln >= 1.0: flute(b(C) + st, ln - 0.1, n + 12, 76)
 for bar in range(C + 1, OUTRO, 2): riff(bar, RIFF_A if (bar - C) % 4 == 1 else RIFF_B)
 # ---- outro: the groove thins to the last chord -----------------------------------------------------------------------
-for bar in range(OUTRO, OUTRO + 2): comp(bar, 84); bassline(bar, 96)
+for bar in range(OUTRO, OUTRO + 2): comp(bar, 84); bassline(bar, 96); strum(bar, 86)
+for j, n in enumerate((69, 74, 78, 81)): ev('uke%d' % j, b(OUTRO + 3) + 0.05 * j, 3.0, n, 90)
 for bar in range(OUTRO, OUTRO + 3): pad(bar, 72)
 phrase(OUTRO, [(0, 2, 78, True), (2, 2, 81, False), (4, 1, 83, True), (5, 1, 81, True), (6, 2, 78, False), (8, 4, 74, False)], peak=98)
 for k, n in enumerate((62, 69, 73, 76)): ev('keys%d' % k, b(OUTRO + 3) + 0.05 * k, 6.0, n, 78)

@@ -410,6 +410,75 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 30 }, { "octave", -3 },
             { "breathCutoff", 0.0f } },
           0, {} },
+
+        // ---- the angels in FM mode (operators A/B on oscillator 2, C/D on oscillator 3) ----
+        { "FM Piano",   // both angels in FM: a house piano, a tine on the right angel; play harder for a brighter attack
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.5f }, { "osc3Detune", 5 },
+            { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 2 }, { "opADecay", 900 }, { "opASustain", 0.2f }, { "opARelease", 180 },
+            { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 1 }, { "opBDecay", 500 }, { "opBSustain", 0.15f }, { "opBRelease", 180 },
+            { "opBBreath", 0.6f }, { "opBKey", -0.3f }, { "opCRatio", 2 }, { "opCOut", 0.6f }, { "opCAttack", 2 }, { "opCDecay", 700 },
+            { "opCSustain", 0.15f }, { "opCRelease", 180 }, { "opDRatio", 14 }, { "opDOut", 0 }, { "opDAttack", 1 }, { "opDDecay", 110 },
+            { "opDSustain", 0 }, { "opDRelease", 80 }, { "opDBreath", 0.8f }, { "opDKey", -0.4f }, { "fmBA", 0.34f }, { "fmDC", 0.24f },
+            { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 4.6f }, { "lfoToAmp", 0.12f }, { "ampAttack", 2 }, { "ampDecay", 400 },
+            { "ampSustain", 1 }, { "ampRelease", 300 }, { "reverb", 0.3f }, { "octave", 0 } },
+          0, {} },
+
+        { "FM House Bass",   // a round, punchy FM bass (one operator pair and a sine)
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 0 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 },
+            { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 2 }, { "opADecay", 500 }, { "opASustain", 0.5f }, { "opARelease", 90 },
+            { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 1 }, { "opBDecay", 140 }, { "opBSustain", 0.08f }, { "opBRelease", 80 },
+            { "opBBreath", 0.5f }, { "fmBA", 0.46f }, { "fmBB", 0.2f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 900 },
+            { "resonance", 0.1f }, { "breathCutoff", 0 }, { "keyTrack", 0.3f }, { "ampAttack", 3 }, { "ampRelease", 120 }, { "glideMode", 1 },
+            { "glide", 30 }, { "octave", -2 } },
+          0, {} },
+
+        { "FM Wind Lead",   // made for breath: blowing harder brightens it (operator B follows the breath); vibrato fades in
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.3f }, { "osc3Semis", 12 },
+            { "noiseLevel", 0.025f }, { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 25 }, { "opADecay", 400 }, { "opASustain", 1 },
+            { "opARelease", 180 }, { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 40 }, { "opBDecay", 500 }, { "opBSustain", 0.8f },
+            { "opBRelease", 180 }, { "opBBreath", 0.9f }, { "opBKey", -0.2f }, { "opCRatio", 1 }, { "opCOut", 1 }, { "opCAttack", 40 },
+            { "opCDecay", 400 }, { "opCSustain", 1 }, { "opCRelease", 200 }, { "opDRatio", 3 }, { "opDOut", 0 }, { "opDAttack", 10 },
+            { "opDDecay", 300 }, { "opDSustain", 0.5f }, { "opDRelease", 150 }, { "opDBreath", 1.0f }, { "fmBA", 0.33f }, { "fmBB", 0.28f },
+            { "fmDC", 0.18f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.3f }, { "lfoToPitch", 0.012f }, { "lfoDelay", 350 },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1800 }, { "resonance", 0.1f }, { "breathCutoff", 0.35f }, { "keyTrack", 0.5f },
+            { "ampAttack", 20 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 180 }, { "glideMode", 1 }, { "glide", 45 },
+            { "reverb", 0.32f }, { "delayOn", 1 }, { "delayTime", 368.9f }, { "delayFeedback", 0.3f }, { "delayMix", 0.14f }, { "breathSmooth", 14 },
+            { "octave", 1 } },
+          0, {} },
+
+        { "FM Strings",   // two detuned FM pairs with feedback (saw-like), slow bow, delayed vibrato
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc2Detune", -8 }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 1.0f },
+            { "osc3Detune", 9 }, { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 280 }, { "opADecay", 900 }, { "opASustain", 0.9f },
+            { "opARelease", 700 }, { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 350 }, { "opBDecay", 1200 }, { "opBSustain", 0.7f },
+            { "opBRelease", 600 }, { "opBKey", -0.25f }, { "opCRatio", 1 }, { "opCOut", 1 }, { "opCAttack", 320 }, { "opCDecay", 900 },
+            { "opCSustain", 0.9f }, { "opCRelease", 700 }, { "opDRatio", 2 }, { "opDOut", 0 }, { "opDAttack", 400 }, { "opDDecay", 1200 },
+            { "opDSustain", 0.6f }, { "opDRelease", 600 }, { "opDKey", -0.3f }, { "fmBA", 0.3f }, { "fmBB", 0.52f }, { "fmDC", 0.24f },
+            { "fmDD", 0.45f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.0f }, { "lfoToPitch", 0.008f }, { "lfoDelay", 450 },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 2600 }, { "resonance", 0.1f }, { "breathCutoff", 0 }, { "keyTrack", 0.4f },
+            { "ampAttack", 200 }, { "ampDecay", 600 }, { "ampSustain", 1 }, { "ampRelease", 700 }, { "reverb", 0.4f }, { "octave", 0 } },
+          0, {} },
+
+        { "FM Chime",   // an FM bell: 3.5 : 1 and 5 : 1 modulators that ring out
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.3f }, { "osc3Semis", 12 },
+            { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 1 }, { "opADecay", 1600 }, { "opASustain", 0 }, { "opARelease", 900 },
+            { "opBRatio", 3.5f }, { "opBOut", 0 }, { "opBAttack", 1 }, { "opBDecay", 900 }, { "opBSustain", 0 }, { "opBRelease", 600 },
+            { "opBBreath", 0.5f }, { "opCRatio", 1 }, { "opCOut", 1 }, { "opCAttack", 1 }, { "opCDecay", 900 }, { "opCSustain", 0 },
+            { "opCRelease", 600 }, { "opDRatio", 5.01f }, { "opDOut", 0 }, { "opDAttack", 1 }, { "opDDecay", 300 }, { "opDSustain", 0 },
+            { "opDRelease", 200 }, { "fmBA", 0.42f }, { "fmDC", 0.3f }, { "ampAttack", 1 }, { "ampDecay", 400 }, { "ampSustain", 1 },
+            { "ampRelease", 900 }, { "reverb", 0.4f }, { "delayOn", 1 }, { "delayTime", 368.9f }, { "delayFeedback", 0.42f }, { "delayMix", 0.28f },
+            { "octave", 1 } },
+          0, {} },
+
+        { "FM Ukulele",   // a short FM pluck: a bright modulator that dies in a blink
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.35f }, { "osc3Semis", 12 },
+            { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 1 }, { "opADecay", 520 }, { "opASustain", 0 }, { "opARelease", 180 }, { "opBRatio", 3 },
+            { "opBOut", 0 }, { "opBAttack", 1 }, { "opBDecay", 70 }, { "opBSustain", 0.04f }, { "opBRelease", 60 }, { "opBBreath", 0.6f },
+            { "opBKey", -0.3f }, { "opCRatio", 1 }, { "opCOut", 1 }, { "opCAttack", 1 }, { "opCDecay", 260 }, { "opCSustain", 0 },
+            { "opCRelease", 120 }, { "opDRatio", 4 }, { "opDOut", 0 }, { "opDAttack", 1 }, { "opDDecay", 40 }, { "opDSustain", 0 },
+            { "opDRelease", 40 }, { "opDBreath", 0.7f }, { "fmBA", 0.4f }, { "fmDC", 0.3f }, { "filterOn", 1 }, { "filterType", 1 },
+            { "cutoff", 5200 }, { "resonance", 0.12f }, { "breathCutoff", 0 }, { "keyTrack", 0.4f }, { "ampAttack", 1 }, { "ampDecay", 400 },
+            { "ampSustain", 1 }, { "ampRelease", 160 }, { "reverb", 0.22f }, { "octave", 1 } },
+          0, {} },
     };
     return presets;
 }

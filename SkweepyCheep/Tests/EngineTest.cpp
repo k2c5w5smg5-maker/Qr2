@@ -788,6 +788,40 @@ int main()
         }
     }
 
+    {   // granular mode for the sampler
+        const auto sine = [] (double hz, double rate, double seconds)
+        {
+            auto s = std::make_unique<SampleData>(); s->sampleRate = rate; s->data.resize ((size_t) (rate * seconds));
+            for (size_t i = 0; i < s->data.size(); ++i) s->data[i] = (float) (0.8 * std::sin (2.0 * 3.14159265358979 * hz * (double) i / rate));
+            return s;
+        };
+        const auto rec = sine (220.5, 44100.0, 2.0);
+        const auto grains = [&rec] (Rig& t)
+        {
+            t.e.setSample (rec.get());  t.e.params.osc[0].on = true;  t.e.params.osc[0].wave = Wave::sample;  t.e.params.osc[1].on = false;
+            t.e.params.sampleRoot = 57.0f;  t.e.params.grainOn = true;  t.e.setBreath (1.0f);
+        };
+        {   Rig t;  grains (t);  t.e.params.grainSpray = 0.0f;  t.e.params.grainPitch = 0.0f;  t.e.params.grainSizeMs = 120.0f;  t.e.params.grainDensity = 40.0f;
+            t.e.noteOn (57, 1.0f, false);  t.run (1.5);
+            const float hz = pitchHz (t.l, t.at (0.5), sr);
+            std::printf ("      grains on a 220.5 Hz recording, root note: %.1f Hz\n", (double) hz);
+            check (allFinite (t.l) && rms (t.l, t.at (0.3), t.at (1.4)) > 0.05f && closeTo (hz, 220.5f, 3.0f), "grains play the recording at the note's pitch");
+            Rig u;  grains (u);  u.e.params.grainSpray = 0.0f;  u.e.params.grainSizeMs = 120.0f;  u.e.params.grainDensity = 40.0f;
+            u.e.noteOn (69, 1.0f, false);  u.run (1.5);
+            check (closeTo (pitchHz (u.l, u.at (0.5), sr), 441.0f, 6.0f), "an octave up, the grains are an octave up"); }
+        {   // a frozen cloud keeps sounding long after the recording would have ended
+            Rig t;  grains (t);  t.e.params.grainScan = 0.0f;  t.e.params.sampleStart = 0.4f;  t.e.params.sampleEnd = 0.45f;
+            t.e.noteOn (57, 1.0f, false);  t.run (4.0);
+            check (rms (t.l, t.at (3.0), t.at (4.0)) > 0.05f && allFinite (t.l), "Scan at 0 freezes the cloud: it sounds as long as the note"); }
+        {   // the extremes stay finite and within full scale, and the level does not explode with density
+            Rig a;  grains (a);  a.e.params.grainDensity = 150.0f;  a.e.params.grainSizeMs = 500.0f;  a.e.params.grainSpray = 1.0f;  a.e.params.grainPitch = 24.0f;  a.e.params.grainScan = -2.0f;
+            a.e.noteOn (84, 1.0f, false);  a.run (2.0);
+            Rig b2;  grains (b2);  b2.e.params.grainDensity = 2.0f;  b2.e.params.grainSizeMs = 5.0f;
+            b2.e.noteOn (40, 1.0f, false);  b2.run (2.0);
+            std::printf ("      grain extremes: dense rms %.3f peak %.3f; sparse rms %.3f\n", (double) rms (a.l, a.at (0.5), a.at (2.0)), (double) peak (a.l, 0, a.l.size()), (double) rms (b2.l, b2.at (0.5), b2.at (2.0)));
+            check (allFinite (a.l) && allFinite (b2.l) && peak (a.l, 0, a.l.size()) <= 1.0f && peak (b2.l, 0, b2.l.size()) <= 1.0f, "grain extremes stay finite and within full scale"); }
+    }
+
     {   // regressions found in review
         // a long glide at a high sample rate must land exactly on the note (float pitch used to stall)
         {

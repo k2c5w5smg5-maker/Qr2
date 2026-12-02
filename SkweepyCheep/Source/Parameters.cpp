@@ -43,6 +43,8 @@ namespace
     String hertz (float v, int)        { return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : (v >= 100.0f ? String (roundToInt (v)) : String (v, 1)) + " Hz"; }
     String rateHz (float v, int)       { return String (v, 2) + " Hz"; }
     String ratio (float v, int)        { return String (v, 1) + " : 1"; }
+    String perSecond (float v, int)    { return String (v, v < 10.0f ? 1 : 0) + " /s"; }
+    String timesSpeed (float v, int)   { return std::abs (v) < 0.005f ? String ("frozen") : String (v, 2) + " x"; }
     String decibels (float v, int)     { return String (v, 1) + " dB"; }
     String curve (float v, int)        { return String (v, 2); }
     String millis (float v, int)
@@ -156,6 +158,13 @@ Layout createParameterLayout()
 
     // the four-operator FM bank
     addFloat  (l, id::lfoDelay,     "LFO Delay",      skewed (0.0f, 3000.0f, 400.0f), 0.0f, millis);
+
+    addBool   (l, id::grainOn,      "Grains On",      false);
+    addFloat  (l, id::grainSize,    "Grain Size",     skewed (5.0f, 500.0f, 80.0f), 80.0f, millis);
+    addFloat  (l, id::grainDensity, "Grain Density",  skewed (1.0f, 150.0f, 30.0f), 30.0f, perSecond);
+    addFloat  (l, id::grainSpray,   "Grain Spray",    unit, 0.2f, percent);
+    addFloat  (l, id::grainPitch,   "Grain Pitch",    { 0.0f, 24.0f }, 0.0f, plainSemitones);
+    addFloat  (l, id::grainScan,    "Grain Scan",     { -2.0f, 2.0f }, 1.0f, timesSpeed);
     for (int i = 0; i < numFmOperators; ++i)
     {
         const String n = "FM " + String::charToString ((juce_wchar) ('A' + i)) + " ";

@@ -13,6 +13,7 @@
 #include "Effects.h"
 #include "Filters.h"
 #include "FmBank.h"
+#include "Granular.h"
 #include "SampleData.h"
 #include "Wavetable.h"
 
@@ -59,6 +60,9 @@ struct Params
     bool  sampleLoop  = true;
     float sampleStart = 0.0f;      // markers as fractions of the whole recording; may be moved at any time
     float sampleEnd   = 1.0f;
+    // granular mode for the sampler (see Granular.h)
+    bool  grainOn = false;
+    float grainSizeMs = 80.0f, grainDensity = 30.0f, grainSpray = 0.2f, grainPitch = 0.0f, grainScan = 1.0f;
 
 
     bool       filterOn   = false;
@@ -127,6 +131,7 @@ public:
         for (auto& player : players) player.prepare (osRate);
         for (auto& f : filters) f.setSampleRate (osRate);
         fmBank.prepare (sr, osRate);
+        grainCloud.prepare (osRate);
         reset();
     }
 
@@ -154,6 +159,7 @@ public:
         for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = params.osc[k].wave; waveFade[k] = 1.0f; }
         fmPhase = 0.0;  pmCycles = 0.0;  fmSm = 0.0f;  gritSm = 0.0f;
         fmBank.reset();  lfoFade = 1.0f;
+        grainCloud.reset();
         lfoPhase = 0.0;
         modLfoPhase = 0.0;  modLfoOut = 0.0f;  modLfoHeld = 0.0f;  modLfoPrevPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
@@ -191,6 +197,7 @@ public:
             ampEnv.noteOn();
             fltEnv.noteOn();
             fmBank.noteOn();
+            grainCloud.restart();
             lfoFade = params.lfoDelayMs > 1.0f ? 0.0f : 1.0f;
             for (auto& player : players) player.start (! wasSilent);
             if (params.lfoRetrigger && params.lfoSync == 0)
@@ -567,8 +574,11 @@ private:
             case Wave::fm:
                 return k > 0 ? fmBank.pair (k - 1) : 0.0f;
             case Wave::sample:
-                return sample != nullptr ? players[k].tick (*sample, sampleRate, params.sampleLoop, params.sampleStart, params.sampleEnd)
-                                         : 0.0f;
+                if (sample == nullptr) return 0.0f;
+                if (params.grainOn)
+                    return grainCloud.tick (*sample, sampleRate, params.sampleStart, params.sampleEnd, params.grainSizeMs,
+                                            params.grainDensity, params.grainSpray, params.grainPitch, params.grainScan);
+                return players[k].tick (*sample, sampleRate, params.sampleLoop, params.sampleStart, params.sampleEnd);
             default:
                 return 0.0f;
         }
@@ -642,6 +652,7 @@ private:
     float waveFade[numOscs] = { 1.0f, 1.0f, 1.0f };
     bool twinOn[numOscs] = { false, false, false };
     FmBank fmBank;
+    GrainCloud grainCloud;
     float lfoFade = 1.0f;
     uint32_t rng = 0x12345678u;
 };

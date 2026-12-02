@@ -163,6 +163,7 @@ struct SkweepyProcessor::Index
     int glideMode, glide, bendRange, vibRate, vibDepth;
     int lfoOn, lfoShape, lfoRate, lfoSync, lfoRetrigger, lfoToCutoff, lfoToPitch, lfoToAmp, lfoToPw, lfoToFm;
     int fmAmount, fmRatio, grit, lfoDelay;
+    int grainOn, grainSize, grainDensity, grainSpray, grainPitch, grainScan;
     int opRatio[numFmOperators], opOffset[numFmOperators], opOut[numFmOperators], opAttack[numFmOperators], opDecay[numFmOperators],
         opSustain[numFmOperators], opRelease[numFmOperators], opBreath[numFmOperators], opKey[numFmOperators];
     int fmMatrix[numFmOperators][numFmOperators];
@@ -226,6 +227,8 @@ SkweepyProcessor::SkweepyProcessor()
     ix->lfoToAmp = find (id::lfoToAmp);          ix->lfoToPw = find (id::lfoToPw);          ix->lfoToFm = find (id::lfoToFm);
     ix->fmAmount = find (id::fmAmount);          ix->fmRatio = find (id::fmRatio);          ix->grit = find (id::grit);
     ix->lfoDelay = find (id::lfoDelay);
+    ix->grainOn = find (id::grainOn);            ix->grainSize = find (id::grainSize);      ix->grainDensity = find (id::grainDensity);
+    ix->grainSpray = find (id::grainSpray);      ix->grainPitch = find (id::grainPitch);    ix->grainScan = find (id::grainScan);
     for (int k = 0; k < numFmOperators; ++k)
     {
         ix->opRatio[k] = find (opParam (k, "Ratio"));      ix->opOffset[k] = find (opParam (k, "Offset"));    ix->opOut[k] = find (opParam (k, "Out"));
@@ -368,6 +371,12 @@ void SkweepyProcessor::updateEngineParameters()
     p.fmRatio        = value (ix->fmRatio);
     p.grit           = value (ix->grit);
     p.lfoDelayMs     = value (ix->lfoDelay);
+    p.grainOn        = flag (ix->grainOn);
+    p.grainSizeMs    = value (ix->grainSize);
+    p.grainDensity   = value (ix->grainDensity);
+    p.grainSpray     = value (ix->grainSpray);
+    p.grainPitch     = value (ix->grainPitch);
+    p.grainScan      = value (ix->grainScan);
     for (int k = 0; k < numFmOperators; ++k)
     {
         auto& o = p.fm.op[k];

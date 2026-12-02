@@ -115,9 +115,18 @@ void SoundDesignPage::build()
     const int hx = matrixX + 4 * cellSmall + 24;
     add (kit.toggle (oscParam (1, "Fm"), "Angel II FM", "Oscillator 2 plays operators A and B instead of its wave."), { hx, gridY + 4, 150, 30 });
     add (kit.toggle (oscParam (2, "Fm"), "Angel III FM", "Oscillator 3 plays operators C and D instead of its wave."), { hx, gridY + 40, 150, 30 });
-    labels.push_back ({ "Switch an angel to FM, then shape its pair: the operator with Output up is heard, the other "
-                        "modulates it (raise its row in the matrix). Breath on a modulator makes blowing brighter.",
-                        { (float) hx, (float) gridY + 80.0f, (float) (designWidth - hx - 12), 120.0f }, false });
+    // ---- grains: the sampler's granular mode ------------------------------------------------------------------
+    const int gy = gridY + 84;
+    labels.push_back ({ "GRAINS  (the tongue's sampler)", { (float) hx, (float) gy - 6.0f, 320.0f, 18.0f }, true });
+    add (kit.toggle (id::grainOn, "Grains", "The sampler plays a cloud of short grains from the recording instead of playing it straight."),
+         { hx, gy + 14, 110, 30 });
+    const int gcell = 62;
+    int gx = hx;
+    knob (id::grainSize,    "Size",    "Grain length.", small, { gx, gy + 50, gcell, smallH });                                         gx += gcell;
+    knob (id::grainDensity, "Density", "New grains per second.", small, { gx, gy + 50, gcell, smallH });                                gx += gcell;
+    knob (id::grainSpray,   "Spray",   "How far each grain may start from the read position (a share of the marked region).", small, { gx, gy + 50, gcell, smallH });  gx += gcell;
+    knob (id::grainPitch,   "Pitch",   "A random pitch spread for each grain, in semitones either way.", small, { gx, gy + 50, gcell, smallH }); gx += gcell;
+    knob (id::grainScan,    "Scan",    "How fast the read position travels through the marked region: 1 is the recording's own speed, 0 freezes it, negative runs backwards.", small, { gx, gy + 50, gcell, smallH });
 }
 
 void SoundDesignPage::paint (Graphics& g)

@@ -161,7 +161,10 @@ struct SkweepyProcessor::Index
     int breathSource, dynamics, breathCurve, breathSmooth, mpeMode, mpeBendRange;
     int glideMode, glide, bendRange, vibRate, vibDepth;
     int lfoOn, lfoShape, lfoRate, lfoSync, lfoRetrigger, lfoToCutoff, lfoToPitch, lfoToAmp, lfoToPw, lfoToFm;
-    int fmAmount, fmRatio, grit;
+    int fmAmount, fmRatio, grit, lfoDelay;
+    int opRatio[numFmOperators], opOffset[numFmOperators], opOut[numFmOperators], opAttack[numFmOperators], opDecay[numFmOperators],
+        opSustain[numFmOperators], opRelease[numFmOperators], opBreath[numFmOperators], opKey[numFmOperators];
+    int fmMatrix[numFmOperators][numFmOperators];
     int flangerOn, flangerRate, flangerDepth, flangerFeedback, flangerMix;
     int delayOn, delayTime, delayFeedback, delayMix, reverb, gain;
     int macro[numMacros];
@@ -220,6 +223,15 @@ SkweepyProcessor::SkweepyProcessor()
     ix->lfoToCutoff = find (id::lfoToCutoff);    ix->lfoToPitch = find (id::lfoToPitch);
     ix->lfoToAmp = find (id::lfoToAmp);          ix->lfoToPw = find (id::lfoToPw);          ix->lfoToFm = find (id::lfoToFm);
     ix->fmAmount = find (id::fmAmount);          ix->fmRatio = find (id::fmRatio);          ix->grit = find (id::grit);
+    ix->lfoDelay = find (id::lfoDelay);
+    for (int k = 0; k < numFmOperators; ++k)
+    {
+        ix->opRatio[k] = find (opParam (k, "Ratio"));      ix->opOffset[k] = find (opParam (k, "Offset"));    ix->opOut[k] = find (opParam (k, "Out"));
+        ix->opAttack[k] = find (opParam (k, "Attack"));    ix->opDecay[k] = find (opParam (k, "Decay"));      ix->opSustain[k] = find (opParam (k, "Sustain"));
+        ix->opRelease[k] = find (opParam (k, "Release"));  ix->opBreath[k] = find (opParam (k, "Breath"));    ix->opKey[k] = find (opParam (k, "Key"));
+        for (int to = 0; to < numFmOperators; ++to)
+            ix->fmMatrix[k][to] = find (fmMatrixParam (k, to));
+    }
     ix->flangerOn = find (id::flangerOn);        ix->flangerRate = find (id::flangerRate);  ix->flangerDepth = find (id::flangerDepth);
     ix->flangerFeedback = find (id::flangerFeedback);  ix->flangerMix = find (id::flangerMix);
     ix->delayOn = find (id::delayOn);            ix->delayTime = find (id::delayTime);
@@ -302,7 +314,7 @@ void SkweepyProcessor::updateEngineParameters()
     for (int k = 0; k < numOscillators; ++k)
     {
         p.osc[k].on     = flag (ix->oscOn[k]);
-        p.osc[k].wave   = (Wave) choice (ix->oscWave[k]);
+        { const int w = choice (ix->oscWave[k]); p.osc[k].wave = (k > 0 && w == 5) ? Wave::fm : (Wave) w; }   // 5 is Sample on oscillator 1, FM on the angels
         p.osc[k].level  = value (ix->oscLevel[k]);
         p.osc[k].semis  = value (ix->oscSemis[k]);
         p.osc[k].detune = value (ix->oscDetune[k]);
@@ -349,6 +361,16 @@ void SkweepyProcessor::updateEngineParameters()
     p.fmAmount       = value (ix->fmAmount);
     p.fmRatio        = value (ix->fmRatio);
     p.grit           = value (ix->grit);
+    p.lfoDelayMs     = value (ix->lfoDelay);
+    for (int k = 0; k < numFmOperators; ++k)
+    {
+        auto& o = p.fm.op[k];
+        o.ratio = value (ix->opRatio[k]);      o.offset = value (ix->opOffset[k]);    o.out = value (ix->opOut[k]);
+        o.attack = value (ix->opAttack[k]);    o.decay = value (ix->opDecay[k]);      o.sustain = value (ix->opSustain[k]);
+        o.release = value (ix->opRelease[k]);  o.breath = value (ix->opBreath[k]);    o.key = value (ix->opKey[k]);
+        for (int to = 0; to < numFmOperators; ++to)
+            p.fm.matrix[k][to] = value (ix->fmMatrix[k][to]);
+    }
 
     p.flangerOn = flag (ix->flangerOn);  p.flangerRate = value (ix->flangerRate);  p.flangerDepth = value (ix->flangerDepth);
     p.flangerFeedback = value (ix->flangerFeedback);  p.flangerMix = value (ix->flangerMix);

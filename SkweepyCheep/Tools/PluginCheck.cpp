@@ -454,8 +454,8 @@ int main (int argc, char** argv)
         Player t (p);
         auto* osc1 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc1Wave"));
         auto* osc2 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc2Wave"));
-        check (osc1 != nullptr && osc2 != nullptr && osc1->choices.size() == 6 && osc2->choices.size() == 5 && osc1->choices[5] == "Sample",
-               "only oscillator 1 offers the Sample wave");
+        check (osc1 != nullptr && osc2 != nullptr && osc1->choices.size() == 6 && osc2->choices.size() == 6 && osc1->choices[5] == "Sample" && osc2->choices[5] == "FM",
+               "oscillator 1 offers the Sample wave, the angels offer FM");
 
         String description;
         const auto first = p.loadSample (makeSineFile (temp, "Cello A3.wav", 3.0, 44100.0, 220.0), description);

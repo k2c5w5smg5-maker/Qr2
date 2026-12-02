@@ -36,6 +36,8 @@ namespace id
     SKWEEPY_PARAM (lfoToPw)       SKWEEPY_PARAM (lfoToFm)
     // growl tools
     SKWEEPY_PARAM (fmAmount)      SKWEEPY_PARAM (fmRatio)      SKWEEPY_PARAM (grit)
+    // the four-operator FM bank (its per-operator and matrix ids come from opParam() and fmMatrixParam())
+    SKWEEPY_PARAM (lfoDelay)
     // effects
     SKWEEPY_PARAM (flangerOn)     SKWEEPY_PARAM (flangerRate)  SKWEEPY_PARAM (flangerDepth)
     SKWEEPY_PARAM (flangerFeedback) SKWEEPY_PARAM (flangerMix)
@@ -48,7 +50,7 @@ namespace id
 }
 
 // Choice lists. The index of each entry is what the engine sees, so only ever append.
-const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample): oscillators 2 and 3
+const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample), FM (an operator pair): oscillators 2 and 3
 const juce::StringArray& samplerWaveNames();   // the same plus Sample (plays the loaded recording): oscillator 1, the eye
 const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch, Vowel
 const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch, CC20 (UNO)
@@ -63,6 +65,12 @@ inline constexpr int numMacros = 4;
 
 // Parameter id helpers for the numbered groups: oscParam (2, "Wave") == "osc2Wave", macroParam (0) == "macro1".
 juce::String oscParam (int oscIndex, const char* suffix);
+
+// FM operators A-D (A and B play when oscillator 2's wave is FM, C and D when oscillator 3's is): opParam (0, "Ratio") = "opARatio"; suffixes Ratio, Offset, Out, Attack, Decay, Sustain, Release, Breath, Key.
+// fmMatrixParam (from, to) = "fmAB" (how strongly A modulates B; "fmAA" is A's feedback).
+inline constexpr int numFmOperators = 4;
+juce::String opParam (int op, const char* suffix);
+juce::String fmMatrixParam (int from, int to);
 juce::String macroParam (int macroIndex);
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

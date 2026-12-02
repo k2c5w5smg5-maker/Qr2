@@ -656,6 +656,117 @@ int main()
         }
     }
 
+    {   // the LFO, the growl tools (FM operator, Vowel filter, Grit) and the four-operator FM bank
+        const auto mag = [] (Rig& t, double hz) { return magnitudeAt (t.l, t.at (0.5), 24000, hz, sr); };
+
+        {   // LFO to cutoff: the level of a filtered saw moves at the LFO's rate
+            Rig t;
+            t.e.params.osc[0].wave = Wave::saw;  t.e.params.filterOn = true;  t.e.params.cutoffHz = 300.0f;  t.e.params.breathToCutoff = 0.0f;
+            t.e.params.lfoOn = true;  t.e.params.lfoRateHz = 4.0f;  t.e.params.lfoToCutoff = 0.6f;
+            t.e.setBreath (1.0f);  t.e.noteOn (57, 1.0f, false);  t.run (2.0);
+            float lo = 1.0f, hi = 0.0f;
+            for (double at = 0.5; at < 1.9; at += 0.02) { const float r = rms (t.l, t.at (at), t.at (at + 0.02)); lo = std::min (lo, r); hi = std::max (hi, r); }
+            check (allFinite (t.l) && hi > lo * 2.0f, "the LFO wobbles the filter");
+        }
+        {   // tempo sync: a quarter-note LFO at 120 BPM turns twice a second
+            Rig t;
+            t.e.params.lfoOn = true;  t.e.params.lfoSync = 4;  t.e.params.lfoToAmp = 1.0f;  t.e.setTempo (120.0, -1.0);
+            t.e.setBreath (1.0f);  t.e.noteOn (69, 1.0f, false);  t.run (3.0);
+            int dips = 0;  bool low = false;
+            for (double at = 0.5; at < 2.5; at += 0.01)
+            {
+                const bool nowLow = rms (t.l, t.at (at), t.at (at + 0.01)) < 0.05f;
+                if (nowLow && ! low) ++dips;
+                low = nowLow;
+            }
+            check (dips == 4, "a tempo-synced quarter-note LFO follows the host tempo");
+        }
+        {   // FM operator on the oscillators: a sine gains sidebands
+            Rig a, b2;
+            for (auto* t : { &a, &b2 }) { t->e.setBreath (1.0f); }
+            b2.e.params.fmAmount = 0.6f;  b2.e.params.fmRatio = 2.0f;
+            a.e.noteOn (69, 1.0f, false);  a.run (1.2);  b2.e.noteOn (69, 1.0f, false);  b2.run (1.2);
+            check (mag (a, 1320.0) < 0.002f && mag (b2, 1320.0) > 0.02f && allFinite (b2.l), "the FM operator adds sidebands to a sine");
+        }
+        {   // Vowel filter: the mouth position follows the cutoff ("u" has little energy at 2.3 kHz, "i" a lot)
+            const auto vowelAt = [&mag] (float cutoff, double hz)
+            {
+                Rig t;
+                t.e.params.osc[0].wave = Wave::saw;  t.e.params.filterOn = true;  t.e.params.filterType = FilterType::vowel;
+                t.e.params.cutoffHz = cutoff;  t.e.params.breathToCutoff = 0.0f;  t.e.params.keyTrack = 0.0f;  t.e.params.resonance = 0.6f;
+                t.e.setBreath (1.0f);  t.e.noteOn (45, 1.0f, false);  t.run (1.2);          // A2 = 110 Hz: harmonics every 110 Hz
+                float e = 0.0f;
+                for (double h = hz - 220.0; h <= hz + 220.0; h += 110.0) e += mag (t, h);
+                return e;
+            };
+            // "u" has its second formant at 870 Hz and nothing near 3 kHz; "i" has formants at 2.3 and 3 kHz and nothing at 870
+            const float u870 = vowelAt (200.0f, 880.0), i870 = vowelAt (3200.0f, 880.0), u3k = vowelAt (200.0f, 3080.0), i3k = vowelAt (3200.0f, 3080.0);
+            std::printf ("      vowel filter: at 870 Hz u %.4f / i %.4f; at 3 kHz u %.4f / i %.4f\n", (double) u870, (double) i870, (double) u3k, (double) i3k);
+            check (u870 > i870 * 3.0f && i3k > u3k * 2.0f, "the Vowel filter moves its formants with the cutoff");
+        }
+        {   // Grit adds harmonics and never exceeds full scale
+            Rig a, b2;
+            for (auto* t : { &a, &b2 }) t->e.setBreath (1.0f);
+            b2.e.params.grit = 1.0f;
+            a.e.noteOn (57, 1.0f, false);  a.run (1.0);  b2.e.noteOn (57, 1.0f, false);  b2.run (1.0);
+            check (mag (b2, 660.0) > mag (a, 660.0) * 20.0f + 0.01f && peak (b2.l, 0, b2.l.size()) <= 1.0f && allFinite (b2.l), "Grit adds harmonics, safely");
+        }
+        const auto fmRig = [] (Rig& t)
+        {
+            t.e.params.osc[0].on = false;  t.e.params.osc[1].on = true;  t.e.params.osc[1].wave = Wave::fm;  t.e.params.osc[1].level = 1.0f;
+            t.e.params.fm.op[0].ratio = 1.0f;  t.e.params.fm.op[0].out = 1.0f;      // oscillator 2 plays operators A and B
+            t.e.setBreath (1.0f);
+        };
+        {   // one carrier is a plain sine at the note
+            Rig t;  fmRig (t);  t.e.noteOn (69, 1.0f, false);  t.run (1.2);
+            check (closeTo (pitchHz (t.l, t.at (0.5), sr), 440.0f, 0.5f) && mag (t, 880.0) < mag (t, 440.0) * 0.01f, "one FM carrier is a clean sine at the note");
+        }
+        {   // B modulating A at ratio 2 gives odd-ish sidebands (f, 3f, 5f); feedback gives a full series
+            Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 2.0f;  t.e.params.fm.matrix[1][0] = 0.5f;
+            t.e.noteOn (69, 1.0f, false);  t.run (1.2);
+            check (mag (t, 1320.0) > 0.02f && mag (t, 880.0) < mag (t, 1320.0) * 0.2f && allFinite (t.l), "a 2:1 modulator adds the odd sidebands");
+            Rig f;  fmRig (f);  f.e.params.fm.matrix[0][0] = 0.6f;
+            f.e.noteOn (69, 1.0f, false);  f.run (1.2);
+            check (mag (f, 880.0) > 0.02f && mag (f, 1320.0) > 0.01f && allFinite (f.l), "operator feedback bends the sine toward a sawtooth");
+        }
+        {   // a fixed-frequency operator ignores the note
+            Rig t;  fmRig (t);  t.e.params.fm.op[0].ratio = 0.0f;  t.e.params.fm.op[0].offset = 1000.0f;
+            t.e.noteOn (45, 1.0f, false);  t.run (1.2);
+            check (closeTo (pitchHz (t.l, t.at (0.5), sr), 1000.0f, 2.0f), "ratio 0 with an offset is a fixed frequency");
+        }
+        {   // breath sensitivity: blowing harder brightens the tone
+            const auto bright = [&mag, &fmRig] (float breathLevel)
+            {
+                Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 1.0f;  t.e.params.fm.op[1].breath = 1.0f;  t.e.params.fm.matrix[1][0] = 0.6f;
+                t.e.setBreath (breathLevel);  t.e.noteOn (69, 1.0f, false);  t.run (1.2);
+                return mag (t, 2200.0) + mag (t, 2640.0) + mag (t, 3080.0);          // the 5th to 7th harmonics
+            };
+            check (bright (1.0f) > bright (0.3f) * 3.0f, "breath sensitivity on a modulator makes harder blowing brighter");
+        }
+        {   // the two angels are separate FM voices with their own pitch
+            Rig t;  fmRig (t);  t.e.params.osc[2].on = true;  t.e.params.osc[2].wave = Wave::fm;  t.e.params.osc[2].level = 1.0f;  t.e.params.osc[2].semis = 7.0f;
+            t.e.params.fm.op[2].out = 1.0f;
+            t.e.noteOn (69, 1.0f, false);  t.run (1.2);
+            check (mag (t, 440.0) > 0.05f && mag (t, 659.26) > 0.05f, "each angel plays its own FM pair at its own pitch");
+        }
+        {   // a modulator's envelope shapes the tone over time; everything at once stays finite
+            Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 3.0f;  t.e.params.fm.op[1].decay = 80.0f;  t.e.params.fm.op[1].sustain = 0.0f;
+            t.e.params.fm.matrix[1][0] = 0.7f;
+            t.e.noteOn (69, 1.0f, false);  t.run (1.2);
+            const float early = magnitudeAt (t.l, t.at (0.005), 2400, 1760.0, sr), late = magnitudeAt (t.l, t.at (0.8), 2400, 1760.0, sr);
+            check (early > late * 5.0f, "a modulator's own envelope gives a bright attack that mellows");
+            Rig x;  fmRig (x);  x.e.params.osc[2].on = true;  x.e.params.osc[2].wave = Wave::fm;
+            for (int i = 0; i < numFmOps; ++i)
+            {
+                x.e.params.fm.op[i].ratio = 16.0f;  x.e.params.fm.op[i].offset = 4000.0f;  x.e.params.fm.op[i].out = 1.0f;  x.e.params.fm.op[i].key = 1.0f;
+                for (int j = 0; j < numFmOps; ++j) x.e.params.fm.matrix[i][j] = 1.0f;
+            }
+            x.e.params.grit = 1.0f;  x.e.params.fmAmount = 1.0f;  x.e.params.lfoOn = true;  x.e.params.lfoToFm = 1.0f;
+            x.e.noteOn (108, 1.0f, false);  x.run (1.0);
+            check (allFinite (x.l) && peak (x.l, 0, x.l.size()) <= 1.0f, "every FM setting at its extreme stays finite and within full scale");
+        }
+    }
+
     {   // regressions found in review
         // a long glide at a high sample rate must land exactly on the note (float pitch used to stall)
         {

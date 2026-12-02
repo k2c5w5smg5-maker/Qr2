@@ -5,7 +5,7 @@ using namespace juce;
 namespace skweepy
 {
 
-const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom" }; return n; }
+const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "FM" }; return n; }
 const StringArray& samplerWaveNames()  { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" }; return n; }
 const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch", "Vowel" }; return n; }
 const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch", "CC20 (UNO)" }; return n; }
@@ -16,6 +16,9 @@ const StringArray& lfoShapeNames()     { static const StringArray n { "Sine", "T
 const StringArray& lfoSyncNames()      { static const StringArray n { "Free", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }; return n; }
 
 String oscParam (int oscIndex, const char* suffix)   { return "osc" + String (oscIndex + 1) + suffix; }
+
+String opParam (int op, const char* suffix)     { return "op" + String::charToString ((juce_wchar) ('A' + op)) + suffix; }
+String fmMatrixParam (int from, int to)        { return "fm" + String::charToString ((juce_wchar) ('A' + from)) + String::charToString ((juce_wchar) ('A' + to)); }
 String macroParam (int macroIndex)                  { return "macro" + String (macroIndex + 1); }
 
 namespace
@@ -143,6 +146,35 @@ Layout createParameterLayout()
     addFloat  (l, id::fmAmount,     "FM Amount",      unit, 0.0f, percent);
     addFloat  (l, id::fmRatio,      "FM Ratio",       { 0.5f, 8.0f, 0.5f }, 2.0f, ratio);
     addFloat  (l, id::grit,         "Grit",           unit, 0.0f, percent);
+
+    // the four-operator FM bank
+    addFloat  (l, id::lfoDelay,     "LFO Delay",      skewed (0.0f, 3000.0f, 400.0f), 0.0f, millis);
+    for (int i = 0; i < numFmOperators; ++i)
+    {
+        const String n = "FM " + String::charToString ((juce_wchar) ('A' + i)) + " ";
+        const auto add = [&l, i, &n] (const char* suffix, const String& name, NormalisableRange<float> range, float def, String (*text) (float, int))
+        {
+            l.add (std::make_unique<AudioParameterFloat> (ParameterID { opParam (i, suffix), 1 }, n + name, range, def,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction (text)));
+        };
+        add ("Ratio",   "Ratio",    NormalisableRange<float> (0.0f, 16.0f, 0.01f), 1.0f, ratio);
+        add ("Offset",  "Offset",   skewed (0.0f, 4000.0f, 300.0f), 0.0f, hertz);
+        add ("Out",     "Output",   unit, i % 2 == 0 ? 1.0f : 0.0f, percent);        // A and C are the carriers to begin with
+        add ("Attack",  "Attack",   skewed (0.5f, 5000.0f, 100.0f), 2.0f, millis);
+        add ("Decay",   "Decay",    skewed (2.0f, 10000.0f, 400.0f), 300.0f, millis);
+        add ("Sustain", "Sustain",  unit, 1.0f, percent);
+        add ("Release", "Release",  skewed (2.0f, 10000.0f, 400.0f), 120.0f, millis);
+        add ("Breath",  "Breath",   unit, 0.0f, percent);
+        add ("Key",     "Key Scaling", NormalisableRange<float> (-1.0f, 1.0f), 0.0f, signedPercent);
+    }
+    for (int from = 0; from < numFmOperators; ++from)
+        for (int to = 0; to < numFmOperators; ++to)
+        {
+            const String a = String::charToString ((juce_wchar) ('A' + from)), b = String::charToString ((juce_wchar) ('A' + to));
+            l.add (std::make_unique<AudioParameterFloat> (ParameterID { fmMatrixParam (from, to), 1 },
+                                                          from == to ? "FM " + a + " Feedback" : "FM " + a + " > " + b, unit, 0.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction (percent)));
+        }
 
     addBool   (l, id::flangerOn,       "Flanger On",       false);
     addFloat  (l, id::flangerRate,     "Flanger Rate",     skewed (0.05f, 8.0f, 0.8f), 0.35f, rateHz);

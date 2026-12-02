@@ -134,7 +134,7 @@ private:
         std::atomic<float>* raw = nullptr;          // current value in real units
         bool mappable = false;                      // may be driven by a macro
     };
-    static constexpr int maxSlots = 96;
+    static constexpr int maxSlots = 192;
 
     void parameterChanged (const juce::String&, float) override     { presets->markModified(); }
 

@@ -12,13 +12,14 @@
 #include "Adsr.h"
 #include "Effects.h"
 #include "Filters.h"
+#include "FmBank.h"
 #include "SampleData.h"
 #include "Wavetable.h"
 
 namespace skweepy
 {
 
-enum class Wave      { sine = 0, triangle, saw, square, custom, sample };
+enum class Wave      { sine = 0, triangle, saw, square, custom, sample, fm };   // fm: oscillators 2 and 3 only (an FM operator pair)
 enum class Dynamics  { automatic = 0, breath, velocity };
 enum class GlideMode { controller = 0, legato, always };
 enum class LfoShape  { sine = 0, triangle, sawDown, sawUp, square, random };
@@ -98,6 +99,9 @@ struct Params
     float fmRatio  = 2.0f;             // modulator frequency / note frequency
     float grit     = 0.0f;             // 0..1
 
+    FmParams fm;                       // the four-operator FM bank (see FmBank.h)
+    float lfoDelayMs = 0.0f;           // the LFO fades in over this time after each new note (a player's vibrato)
+
     bool  flangerOn = false;
     float flangerRate = 0.35f, flangerDepth = 0.6f, flangerFeedback = 0.5f, flangerMix = 0.5f;
     bool  delayOn = false;
@@ -121,6 +125,7 @@ public:
         delay.prepare (sr);
         for (auto& player : players) player.prepare (osRate);
         for (auto& f : filters) f.setSampleRate (osRate);
+        fmBank.prepare (sr, osRate);
         reset();
     }
 
@@ -145,6 +150,7 @@ public:
         pitch = targetPitch = 60.0;
         for (auto& p : phase) p = 0.0;
         fmPhase = 0.0;  pmCycles = 0.0;  fmSm = 0.0f;  gritSm = 0.0f;
+        fmBank.reset();  lfoFade = 1.0f;
         lfoPhase = 0.0;
         modLfoPhase = 0.0;  modLfoOut = 0.0f;  modLfoHeld = 0.0f;  modLfoPrevPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
@@ -181,6 +187,8 @@ public:
                 pitch = targetPitch;
             ampEnv.noteOn();
             fltEnv.noteOn();
+            fmBank.noteOn();
+            lfoFade = params.lfoDelayMs > 1.0f ? 0.0f : 1.0f;
             for (auto& player : players) player.start (! wasSilent);
             if (params.lfoRetrigger && params.lfoSync == 0)
                 modLfoPhase = 0.0;
@@ -212,6 +220,7 @@ public:
         gate = false;
         ampEnv.noteOff();
         fltEnv.noteOff();
+        fmBank.noteOff();
     }
 
     void setBreath (float v)
@@ -360,7 +369,8 @@ public:
 
             modLfoPhase += modLfoInc;
             if (modLfoPhase >= 1.0) modLfoPhase -= std::floor (modLfoPhase);
-            const float lfo = p.lfoOn ? lfoValue (p.lfoShape) : 0.0f;          // -1..1
+            if (lfoFade < 1.0f) lfoFade = std::min (1.0f, lfoFade + 1.0f / (0.001f * std::max (1.0f, p.lfoDelayMs) * (float) sr));
+            const float lfo = p.lfoOn ? lfoValue (p.lfoShape) * lfoFade * lfoFade : 0.0f;          // -1..1
             modLfoOut += (lfo - modLfoOut) * lfoSlew;
             const float lfoUni = 0.5f + 0.5f * modLfoOut;                       // 0..1
 
@@ -384,6 +394,12 @@ public:
             const double fmInc = std::min (0.45, (double) freq * (double) std::max (0.25f, p.fmRatio) / osRate);
             const double fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
             const float gritGain = 1.0f + 4.0f * gritSm, gritNorm = 1.0f / std::tanh (gritGain), foldMix = 0.5f * gritSm;
+            const bool fmOn = (p.osc[1].wave == Wave::fm && levelSm[1] > 1.0e-4f) || (p.osc[2].wave == Wave::fm && levelSm[2] > 1.0e-4f);
+            if (fmOn)
+            {
+                const float pairHz[2] = { freq * ratio[1], freq * ratio[2] };
+                fmBank.control (p.fm, pairHz, note, dyn, std::max (0.0f, 1.0f + modLfoOut * p.lfoToFm));
+            }
             const float amp = tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
             const bool  voiceActive = ampEnv.isActive();
 
@@ -416,6 +432,8 @@ public:
                     }
                     else
                         pmCycles = 0.0;
+                    if (fmOn)
+                        fmBank.tick();
                     for (int k = 0; k < numOscs; ++k)
                     {
                         if (levelSm[k] > 1.0e-4f)
@@ -509,6 +527,8 @@ private:
             }
             case Wave::custom:
                 return wavetables[k] != nullptr ? wavetables[k]->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
+            case Wave::fm:
+                return k > 0 ? fmBank.pair (k - 1) : 0.0f;
             case Wave::sample:
                 return sample != nullptr ? players[k].tick (*sample, sampleRate, params.sampleLoop, params.sampleStart, params.sampleEnd)
                                          : 0.0f;
@@ -580,6 +600,8 @@ private:
     float btcSm = 0.0f, envAmtSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
     float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f, fmSm = 0.0f, gritSm = 0.0f;
     double fmPhase = 0.0, pmCycles = 0.0;
+    FmBank fmBank;
+    float lfoFade = 1.0f;
     uint32_t rng = 0x12345678u;
 };
 

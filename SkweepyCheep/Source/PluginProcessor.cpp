@@ -155,6 +155,7 @@ namespace
 struct SkweepyProcessor::Index
 {
     int oscOn[numOscillators], oscWave[numOscillators], oscLevel[numOscillators], oscSemis[numOscillators], oscDetune[numOscillators];
+    int oscSpread[numOscillators] = {}, oscFm[numOscillators] = {};
     int pulseWidth, noiseLevel, octave, sampleRoot, sampleLoop, sampleStart, sampleEnd;
     int filterOn, filterType, cutoff, resonance, drive, keyTrack, breathCutoff, fltEnvAmount;
     int fltAttack, fltDecay, fltSustain, fltRelease, ampAttack, ampDecay, ampSustain, ampRelease;
@@ -201,6 +202,7 @@ SkweepyProcessor::SkweepyProcessor()
         ix->oscOn[k] = find (oscParam (k, "On"));        ix->oscWave[k] = find (oscParam (k, "Wave"));
         ix->oscLevel[k] = find (oscParam (k, "Level"));  ix->oscSemis[k] = find (oscParam (k, "Semis"));
         ix->oscDetune[k] = find (oscParam (k, "Detune"));
+        if (k > 0) { ix->oscSpread[k] = find (oscParam (k, "Spread"));  ix->oscFm[k] = find (oscParam (k, "Fm")); }
     }
     for (int m = 0; m < numMacros; ++m) ix->macro[m] = find (macroParam (m));
     ix->pulseWidth = find (id::pulseWidth);      ix->noiseLevel = find (id::noiseLevel);    ix->octave = find (id::octave);
@@ -314,7 +316,11 @@ void SkweepyProcessor::updateEngineParameters()
     for (int k = 0; k < numOscillators; ++k)
     {
         p.osc[k].on     = flag (ix->oscOn[k]);
-        { const int w = choice (ix->oscWave[k]); p.osc[k].wave = (k > 0 && w == 5) ? Wave::fm : (Wave) w; }   // 5 is Sample on oscillator 1, FM on the angels
+        // oscillator 1 (the eye) is only a sampler; each angel is subtractive (its wave) or FM (its operator pair), switchable while playing
+        if (k == 0)                           p.osc[k].wave = Wave::sample;
+        else if (flag (ix->oscFm[k]))         p.osc[k].wave = Wave::fm;
+        else                                  p.osc[k].wave = (Wave) jlimit (0, 4, choice (ix->oscWave[k]));
+        p.osc[k].spread = k > 0 ? value (ix->oscSpread[k]) : 0.0f;
         p.osc[k].level  = value (ix->oscLevel[k]);
         p.osc[k].semis  = value (ix->oscSemis[k]);
         p.osc[k].detune = value (ix->oscDetune[k]);
@@ -715,8 +721,7 @@ Result SkweepyProcessor::loadSample (const File& file, String& description)
 void SkweepyProcessor::clearSample()
 {
     setSampleInternal (nullptr, {}, {});
-    if (choice (ix->oscWave[0]) == (int) Wave::sample)
-        setParameterFromUi (oscParam (0, "Wave"), (float) (int) Wave::sine);     // nothing left to play
+    setParameterFromUi (oscParam (0, "On"), 0.0f);                              // the eye is only a sampler: nothing left to play
     contentChanged();
 }
 

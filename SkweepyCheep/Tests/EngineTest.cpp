@@ -749,6 +749,27 @@ int main()
             t.e.noteOn (69, 1.0f, false);  t.run (1.2);
             check (mag (t, 440.0) > 0.05f && mag (t, 659.26) > 0.05f, "each angel plays its own FM pair at its own pitch");
         }
+        {   // an angel can be switched between subtractive and FM while a note sounds, without a click
+            Rig t;
+            t.e.params.osc[0].on = false;  t.e.params.osc[1].on = true;  t.e.params.osc[1].wave = Wave::saw;  t.e.params.osc[1].level = 1.0f;
+            t.e.params.fm.op[0].out = 1.0f;  t.e.params.fm.op[1].ratio = 2.0f;  t.e.params.fm.matrix[1][0] = 0.4f;
+            t.e.setBreath (1.0f);  t.e.noteOn (57, 1.0f, false);  t.run (0.5);
+            const auto worst = [&t] (size_t from, size_t to) { float w = 0.0f; for (size_t i = from + 1; i < to; ++i) w = std::max (w, std::abs (t.l[i] - t.l[i - 1])); return w; };
+            const float sawStep = worst (t.at (0.2), t.at (0.5));
+            size_t at1 = t.now();  t.e.params.osc[1].wave = Wave::fm;   t.run (0.5);
+            size_t at2 = t.now();  t.e.params.osc[1].wave = Wave::saw;  t.run (0.5);
+            const float toFm = worst (at1 - 10, at1 + 600), toSaw = worst (at2 - 10, at2 + 600);
+            std::printf ("      live switch: saw's own largest step %.3f; switching to FM %.3f, back to saw %.3f\n", (double) sawStep, (double) toFm, (double) toSaw);
+            check (toFm <= sawStep * 1.2f + 0.01f && toSaw <= sawStep * 1.2f + 0.01f && rms (t.l, at1 + 4800, at2) > 0.05f, "switching an angel between subtractive and FM mid-note does not click");
+        }
+        {   // Spread gives an oscillator a detuned twin: two saws beating
+            Rig t;
+            t.e.params.osc[0].on = false;  t.e.params.osc[1].on = true;  t.e.params.osc[1].wave = Wave::saw;  t.e.params.osc[1].level = 1.0f;  t.e.params.osc[1].spread = 20.0f;
+            t.e.setBreath (1.0f);  t.e.noteOn (57, 1.0f, false);  t.run (2.0);
+            float lo = 1.0f, hi = 0.0f;
+            for (double at = 0.3; at < 1.9; at += 0.02) { const float m = magnitudeAt (t.l, t.at (at), 960, 220.0, sr); lo = std::min (lo, m); hi = std::max (hi, m); }
+            check (hi > lo * 3.0f && allFinite (t.l), "Spread adds a detuned twin (the two beat against each other)");
+        }
         {   // a modulator's envelope shapes the tone over time; everything at once stays finite
             Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 3.0f;  t.e.params.fm.op[1].decay = 80.0f;  t.e.params.fm.op[1].sustain = 0.0f;
             t.e.params.fm.matrix[1][0] = 0.7f;

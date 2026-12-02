@@ -50,7 +50,7 @@ namespace id
 }
 
 // Choice lists. The index of each entry is what the engine sees, so only ever append.
-const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample), FM (an operator pair): oscillators 2 and 3
+const juce::StringArray& waveNames();          // Sine, Triangle, Saw, Square, Custom (drawn, or made from a sample): oscillators 2 and 3 (the angels)
 const juce::StringArray& samplerWaveNames();   // the same plus Sample (plays the loaded recording): oscillator 1, the eye
 const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch, Vowel
 const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch, CC20 (UNO)

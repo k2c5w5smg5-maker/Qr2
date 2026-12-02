@@ -334,7 +334,7 @@ int main (int argc, char** argv)
         SkweepyProcessor p;
         Player t (p);
         check (p.getPresets().getCurrentPresetName() == "Init" && ! p.getPresets().isModified(), "starts on the unmodified Init preset");
-        check (is (p, "osc1Wave", 0.0f) && is (p, "osc1On", 1.0f) && is (p, "osc2On", 0.0f)
+        check (is (p, "osc2Wave", 0.0f) && is (p, "osc2On", 1.0f) && is (p, "osc1On", 0.0f) && is (p, "osc3On", 0.0f) && is (p, "osc2Fm", 0.0f)
                && is (p, "filterOn", 0.0f) && is (p, "flangerOn", 0.0f), "Init = one sine oscillator, filter and flanger off");
         t.run (0.2);
         check (t.rmsOfLast (0.2) < 1.0e-9f, "silent until played");
@@ -363,7 +363,7 @@ int main (int argc, char** argv)
     {   // macros
         SkweepyProcessor p;
         Player t (p);
-        setParam (p, "osc1Wave", 2);  setParam (p, "filterOn", 1);  setParam (p, "cutoff", 200);
+        setParam (p, "osc2Wave", 2);  setParam (p, "filterOn", 1);  setParam (p, "cutoff", 200);
         setParam (p, "breathCutoff", 0);  setParam (p, "keyTrack", 0);
         check (p.canMapToMacro ("cutoff") && ! p.canMapToMacro ("filterOn") && ! p.canMapToMacro ("osc1Wave") && ! p.canMapToMacro ("macro2"),
                "knobs can be macro targets; switches, menus and macros cannot");
@@ -390,30 +390,30 @@ int main (int argc, char** argv)
     {   // drawn waves, and waves made from recordings
         SkweepyProcessor p;
         Player t (p);
-        auto shape = p.getCustomWave (0);
+        auto shape = p.getCustomWave (1);
         for (size_t i = 0; i < shape.size(); ++i) shape[i] = i < shape.size() / 2 ? 0.9f : -0.9f;     // draw a square
-        p.setCustomWave (0, shape);
-        setParam (p, "osc1Wave", 4);
+        p.setCustomWave (1, shape);
+        setParam (p, "osc2Wave", 4);
         t.tongue (57, 127);
         t.run (0.6);
         check (t.partial (220.0) > 0.3f && t.partial (660.0) > 0.08f && t.partial (440.0) < 0.01f, "a drawn square wave sounds like a square (odd harmonics)");
-        check (sameWave (p.getCustomWave (0), shape) && p.getPresets().isModified(), "the drawn wave is stored and marks the preset modified");
+        check (sameWave (p.getCustomWave (1), shape) && p.getPresets().isModified(), "the drawn wave is stored and marks the preset modified");
 
         // each oscillator has its own drawing
-        auto second = p.getCustomWave (1);
+        auto second = p.getCustomWave (2);
         for (size_t i = 0; i < second.size(); ++i) second[i] = 1.0f - 2.0f * (float) i / (float) (second.size() - 1);   // falling saw
-        p.setCustomWave (1, second);
-        check (sameWave (p.getCustomWave (0), shape) && sameWave (p.getCustomWave (1), second) && ! sameWave (p.getCustomWave (2), second),
+        p.setCustomWave (2, second);
+        check (sameWave (p.getCustomWave (1), shape) && sameWave (p.getCustomWave (2), second) && ! sameWave (p.getCustomWave (0), second),
                "each oscillator keeps its own drawn wave");
-        setParam (p, "osc1On", 0);  setParam (p, "osc2On", 1);  setParam (p, "osc2Wave", 4);  setParam (p, "osc2Semis", 0);
+        setParam (p, "osc2On", 0);  setParam (p, "osc3On", 1);  setParam (p, "osc3Wave", 4);  setParam (p, "osc3Semis", 0);
         t.run (0.4);
         check (t.partial (220.0) > 0.2f && t.partial (440.0) > 0.08f, "oscillator 2 plays its own drawing (a saw: all harmonics)");
-        setParam (p, "osc1On", 1);  setParam (p, "osc2On", 0);
+        setParam (p, "osc2On", 1);  setParam (p, "osc3On", 0);
         t.stop (57);
         t.run (0.3);
 
         // drop a recording onto oscillator 3: it becomes that oscillator's wave, then it can be redrawn
-        setParam (p, "osc1On", 0);
+        setParam (p, "osc2On", 0);
         setParam (p, "osc3Wave", 2);  setParam (p, "osc3On", 0);  setParam (p, "osc3Semis", 0);
         String description;
         const auto made = p.loadWaveFromSample (2, makeSineFile (temp, "Tone Bell.wav", 2.0, 44100.0), description);
@@ -446,7 +446,7 @@ int main (int argc, char** argv)
         check (p.loadWaveFromSample (0, temp.getChildFile ("missing.wav"), description).failed(), "a bad file gives an error, not a crash");
         check (sameWave (p.getCustomWave (2), edited), "...and leaves the waves alone");
         check (p.loadWaveFromSample (5, makeSineFile (temp, "x.wav", 1.0, 44100.0), description).failed(), "an oscillator that does not exist is refused");
-        setParam (p, "osc1On", 1);
+        setParam (p, "osc2On", 1);
     }
 
     {   // the sampler: oscillator 1 (the tongue) plays a recording between two markers that can move at any time
@@ -454,10 +454,11 @@ int main (int argc, char** argv)
         Player t (p);
         auto* osc1 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc1Wave"));
         auto* osc2 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc2Wave"));
-        check (osc1 != nullptr && osc2 != nullptr && osc1->choices.size() == 6 && osc2->choices.size() == 6 && osc1->choices[5] == "Sample" && osc2->choices[5] == "FM",
-               "oscillator 1 offers the Sample wave, the angels offer FM");
+        check (osc1 != nullptr && osc2 != nullptr && osc1->choices.size() == 6 && osc2->choices.size() == 5 && osc1->choices[5] == "Sample",
+               "only oscillator 1 has the Sample wave");
 
         String description;
+        setParam (p, "osc2On", 0);                                            // only the sampler sounds in these checks
         const auto first = p.loadSample (makeSineFile (temp, "Cello A3.wav", 3.0, 44100.0, 220.0), description);
         const auto display = p.getSampleDisplay();
         std::cout << "      " << description << std::endl;
@@ -547,14 +548,14 @@ int main (int argc, char** argv)
         presets.setUserPresetFolder (temp.getChildFile ("Sampler presets"));
         check (presets.saveUserPreset ("Tongue sampler").wasOk(), "saves a preset that contains a recording");
         presets.initPatch();
-        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 0.0f), "Init removes the recording and goes back to a sine");
+        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1On", 0.0f) && is (p, "osc2On", 1.0f) && is (p, "osc2Wave", 0.0f), "Init removes the recording and goes back to a sine");
         check (presets.loadUserPreset ("Tongue sampler") && p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 5.0f) && is (p, "sampleEnd", 0.9f),
                "loading the preset brings the recording and its markers back");
         p.clearSample();
-        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 0.0f), "clearing the recording puts oscillator 1 back on a sine");
+        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1On", 0.0f), "clearing the recording switches the sampler off");
 
         // a saved sound that asks for the Sample wave but carries no recording is silent, not broken
-        setParam (p, "osc1Wave", 5);
+        setParam (p, "osc1On", 1);  setParam (p, "osc2On", 0);
         t.tongue (60, 120);
         t.run (0.4);
         check (t.finite() && t.rmsOfLast (0.2) < 1.0e-6f, "the Sample wave with no recording is silent");
@@ -595,7 +596,7 @@ int main (int argc, char** argv)
 
         presets.initPatch();
         check (presets.getCurrentPresetName() == "Init" && is (p, "cutoff", 1200.0f) && is (p, "octave", 0.0f)
-               && p.getMacroMappings().empty() && is (p, "osc1Wave", 0.0f) && std::abs (p.getCustomWave (2)[5] + 0.5f) > 0.1f,
+               && p.getMacroMappings().empty() && is (p, "osc2Wave", 0.0f) && is (p, "osc2On", 1.0f) && std::abs (p.getCustomWave (2)[5] + 0.5f) > 0.1f,
                "Init restores every default (sine, default drawn waves, no mappings)");
         check (presets.loadUserPreset (names[0]) && std::abs (getParam (p, "cutoff") - 333.0f) < 0.01f && is (p, "octave", -2.0f)
                && std::abs (p.getCustomWave (2)[5] + 0.5f) < 1.0e-3f && p.getMacroMappings().size() == 3,
@@ -697,13 +698,13 @@ int main (int argc, char** argv)
         check (t.rmsOfLast (0.2) < 1.0e-4f, "reset() releases the held note");
 
         // a damaged wave (NaN) cannot put NaN in the audio
-        auto broken = p.getCustomWave (0);
+        auto broken = p.getCustomWave (1);
         broken[10] = std::numeric_limits<float>::quiet_NaN();
-        p.setCustomWave (0, broken);
-        setParam (p, "osc1Wave", 4);
+        p.setCustomWave (1, broken);
+        setParam (p, "osc2Wave", 4);
         t.tongue (60, 120);
         t.run (0.5);
-        check (t.finite() && std::isfinite (p.getCustomWave (0)[10]), "a NaN in a drawn wave is cleaned up");
+        check (t.finite() && std::isfinite (p.getCustomWave (1)[10]), "a NaN in a drawn wave is cleaned up");
         t.stop (60);
         t.run (0.2);
 

@@ -41,6 +41,7 @@ struct OscParams
     float level  = 1.0f;     // 0..1
     float semis  = 0.0f;     // -24..24
     float detune = 0.0f;     // cents
+    float spread = 0.0f;     // cents between the oscillator and a detuned twin of itself (0 = no twin)
 };
 
 // Defaults are the "Init" patch: one plain sine, filter and effects off.
@@ -149,6 +150,8 @@ public:
         bendTarget = bend = modTarget = mod = brightness = 0.0f;
         pitch = targetPitch = 60.0;
         for (auto& p : phase) p = 0.0;
+        for (auto& p : phase2) p = 0.25;
+        for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = params.osc[k].wave; waveFade[k] = 1.0f; }
         fmPhase = 0.0;  pmCycles = 0.0;  fmSm = 0.0f;  gritSm = 0.0f;
         fmBank.reset();  lfoFade = 1.0f;
         lfoPhase = 0.0;
@@ -206,6 +209,7 @@ public:
 
             if (wasSilent)
             {
+                for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = params.osc[k].wave; waveFade[k] = 1.0f; }
                 if (! noteUsesBreath)
                     dyn = velocity;                 // a key press attacks at once rather than swelling in
                 for (auto& f : filters)
@@ -301,9 +305,19 @@ public:
         }
         const float filterFadeStep = (float) (1.0 / (0.005 * osRate));
 
-        float ratio[numOscs], levelTarget[numOscs];
+        float ratio[numOscs], levelTarget[numOscs], twinUp[numOscs], twinDown[numOscs];
+        const float waveFadeStep = (float) (1.0 / (0.006 * osRate));
         for (int k = 0; k < numOscs; ++k)
         {
+            if (p.osc[k].wave != shownWave[k])
+            {
+                previousWave[k] = shownWave[k];
+                shownWave[k] = p.osc[k].wave;
+                waveFade[k] = ampEnv.isActive() ? 0.0f : 1.0f;
+            }
+            twinOn[k] = p.osc[k].spread > 0.05f;
+            twinUp[k] = std::pow (2.0f, p.osc[k].spread / 2400.0f);
+            twinDown[k] = 1.0f / twinUp[k];
             ratio[k] = std::pow (2.0f, (p.osc[k].semis + p.osc[k].detune * 0.01f) / 12.0f);
             levelTarget[k] = p.osc[k].on ? p.osc[k].level : 0.0f;
             if (! primed) levelSm[k] = levelTarget[k];
@@ -378,12 +392,14 @@ public:
             const float freq = 440.0f * std::pow (2.0f, (note - 69.0f) / 12.0f);
 
             float levelSq = 0.0f;
-            double inc[numOscs];
+            double inc[numOscs], incTwin[numOscs];
             for (int k = 0; k < numOscs; ++k)
             {
                 levelSm[k] += (levelTarget[k] - levelSm[k]) * slowCoef;
                 levelSq += levelSm[k] * levelSm[k];
-                inc[k] = std::min (0.45, (double) (freq * ratio[k]) / osRate);
+                const double base = (double) (freq * ratio[k]) / osRate;
+                inc[k] = std::min (0.45, twinOn[k] ? base * (double) twinUp[k] : base);
+                incTwin[k] = std::min (0.45, base * (double) twinDown[k]);
             }
             const float mixNorm = 1.0f / std::max (1.0f, std::sqrt (levelSq));   // stacking oscillators gets fuller, not just louder
 
@@ -394,7 +410,9 @@ public:
             const double fmInc = std::min (0.45, (double) freq * (double) std::max (0.25f, p.fmRatio) / osRate);
             const double fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
             const float gritGain = 1.0f + 4.0f * gritSm, gritNorm = 1.0f / std::tanh (gritGain), foldMix = 0.5f * gritSm;
-            const bool fmOn = (p.osc[1].wave == Wave::fm && levelSm[1] > 1.0e-4f) || (p.osc[2].wave == Wave::fm && levelSm[2] > 1.0e-4f);
+            bool fmOn = false;
+            for (int k = 1; k < numOscs; ++k)
+                fmOn = fmOn || (levelSm[k] > 1.0e-4f && (shownWave[k] == Wave::fm || (waveFade[k] < 1.0f && previousWave[k] == Wave::fm)));
             if (fmOn)
             {
                 const float pairHz[2] = { freq * ratio[1], freq * ratio[2] };
@@ -437,8 +455,18 @@ public:
                     for (int k = 0; k < numOscs; ++k)
                     {
                         if (levelSm[k] > 1.0e-4f)
-                            x += levelSm[k] * oscillator (k, p.osc[k].wave, inc[k], samplePitch * ratio[k]);
+                        {
+                            float v = voiceOf (k, shownWave[k], inc[k], incTwin[k], samplePitch * ratio[k]);
+                            if (waveFade[k] < 1.0f)                 // a wave or FM switch mid-note crossfades (about 6 ms)
+                            {
+                                if (shownWave[k] != Wave::sample && previousWave[k] != Wave::sample)
+                                    v = voiceOf (k, previousWave[k], inc[k], incTwin[k], 0.0) * (1.0f - waveFade[k]) + v * waveFade[k];
+                                waveFade[k] = std::min (1.0f, waveFade[k] + waveFadeStep);
+                            }
+                            x += levelSm[k] * v;
+                        }
                         advance (phase[k], inc[k]);
+                        advance (phase2[k], incTwin[k]);
                     }
                     x *= mixNorm;
                     if (noiseSm > 1.0e-5f)
@@ -505,9 +533,18 @@ private:
         return 0.0f;
     }
 
-    float oscillator (int k, Wave wave, double inc, double sampleRate)
+    // An oscillator with its detuned twin (Spread), when it has one.
+    float voiceOf (int k, Wave wave, double inc, double incTwin, double sampleRate)
     {
-        double ph = phase[k] + pmCycles;                 // the FM operator leans on every oscillator's phase
+        const float v = oscillator (k, wave, phase[k], inc, sampleRate);
+        if (twinOn[k] && wave != Wave::sample && wave != Wave::fm)
+            return 0.7071f * (v + oscillator (k, wave, phase2[k], incTwin, sampleRate));
+        return v;
+    }
+
+    float oscillator (int k, Wave wave, double phaseNow, double inc, double sampleRate)
+    {
+        double ph = phaseNow + pmCycles;                 // the FM operator leans on every oscillator's phase
         ph -= std::floor (ph);
         switch (wave)
         {
@@ -600,6 +637,10 @@ private:
     float btcSm = 0.0f, envAmtSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
     float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f, fmSm = 0.0f, gritSm = 0.0f;
     double fmPhase = 0.0, pmCycles = 0.0;
+    double phase2[numOscs] = { 0.25, 0.25, 0.25 };
+    Wave shownWave[numOscs] = { Wave::sine, Wave::saw, Wave::square }, previousWave[numOscs] = { Wave::sine, Wave::saw, Wave::square };
+    float waveFade[numOscs] = { 1.0f, 1.0f, 1.0f };
+    bool twinOn[numOscs] = { false, false, false };
     FmBank fmBank;
     float lfoFade = 1.0f;
     uint32_t rng = 0x12345678u;

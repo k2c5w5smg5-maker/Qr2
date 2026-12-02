@@ -5,7 +5,7 @@ using namespace juce;
 namespace skweepy
 {
 
-const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "FM" }; return n; }
+const StringArray& waveNames()         { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom" }; return n; }
 const StringArray& samplerWaveNames()  { static const StringArray n { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" }; return n; }
 const StringArray& filterTypeNames()   { static const StringArray n { "Ladder 24 dB", "Low-pass 12 dB", "Band-pass", "High-pass", "Notch", "Vowel" }; return n; }
 const StringArray& breathSourceNames() { static const StringArray n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74 Brightness", "Aftertouch", "CC20 (UNO)" }; return n; }
@@ -74,9 +74,10 @@ Layout createParameterLayout()
     Layout l;
     const NormalisableRange<float> unit (0.0f, 1.0f);
 
-    // Oscillator 1 is the plain sine; 2 and 3 are ready-made but switched off.
+    // Oscillator 1 is the sampler (the eye): off until a recording is loaded. Oscillator 2 (the left angel) is the plain
+    // sine of the Init sound; oscillator 3 (the right angel) is ready-made but switched off.
     struct OscDefault { bool on; int wave; float level, semis; };
-    const OscDefault oscDefaults[numOscillators] = { { true, 0, 1.0f, 0.0f }, { false, 2, 0.7f, 0.0f }, { false, 3, 0.7f, -12.0f } };
+    const OscDefault oscDefaults[numOscillators] = { { false, 5, 1.0f, 0.0f }, { true, 0, 1.0f, 0.0f }, { false, 3, 0.7f, -12.0f } };
     for (int i = 0; i < numOscillators; ++i)
     {
         const String n = "Osc " + String (i + 1) + " ";
@@ -89,6 +90,12 @@ Layout createParameterLayout()
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (semitones)));
         l.add (std::make_unique<AudioParameterFloat>  (ParameterID { oscParam (i, "Detune"), 1 }, n + "Fine", NormalisableRange<float> (-50.0f, 50.0f), 0.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (cents)));
+        if (i > 0)      // the angels: a detuned twin for width, and the switch between subtractive and FM (operators A/B or C/D)
+        {
+            l.add (std::make_unique<AudioParameterFloat> (ParameterID { oscParam (i, "Spread"), 1 }, n + "Spread", NormalisableRange<float> (0.0f, 50.0f), 0.0f,
+                                                          AudioParameterFloatAttributes().withStringFromValueFunction (cents)));
+            l.add (std::make_unique<AudioParameterBool>  (ParameterID { oscParam (i, "Fm"), 1 }, n + "FM", false));
+        }
     }
     addFloat  (l, id::pulseWidth, "Pulse Width",   { 0.05f, 0.95f }, 0.5f, percent);
     addFloat  (l, id::noiseLevel, "Noise Level",   unit, 0.0f, percent);

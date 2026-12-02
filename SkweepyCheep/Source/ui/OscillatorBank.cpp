@@ -32,9 +32,17 @@ struct OscillatorBank::Row
     {
         wave.getProperties().set (props::insetY, 8);
 
+        if (i > 0)
+        {
+            fm = std::make_unique<LampToggle> (c, oscParam (i, "Fm"), "FM", LampToggle::TextStyle::label,
+                                               "Switch oscillator " + number + " between subtractive (its wave) and FM (operators "
+                                               + String (i == 1 ? "A and B" : "C and D") + "). You can switch while you play.");
+            fmParam = c.params.getRawParameterValue (oscParam (i, "Fm"));
+        }
+
         if (i == 0)
         {
-            // oscillator 1 (the tongue) is also a sampler: its window shows the recording while it plays one
+            // oscillator 1 (the tongue) is only a sampler: its window always shows the recording
             editor.setRecordingsGoToSampler (true);
             sampler = std::make_unique<SampleEditor> (c);
             wave.setTooltip ("Oscillator 1 waveform. Custom plays the wave in the window beside it (draw on it); "
@@ -44,7 +52,7 @@ struct OscillatorBank::Row
 
     bool showsSampler() const
     {
-        return sampler != nullptr && waveParam != nullptr && roundToInt (waveParam->load()) == samplerWaveNames().size() - 1;
+        return sampler != nullptr;                    // oscillator 1 is only a sampler
     }
 
     void setDimmed (bool dimmed)
@@ -56,6 +64,8 @@ struct OscillatorBank::Row
     }
 
     const String number;
+    std::unique_ptr<LampToggle> fm;                     // oscillators 2 and 3
+    std::atomic<float>* fmParam = nullptr;
     LampToggle power;
     ChoiceBox wave;
     ParamKnob level, pitch, fine;
@@ -77,6 +87,8 @@ OscillatorBank::OscillatorBank (UiContext& c)
         auto row = std::make_unique<Row> (context, i);
         addAndMakeVisible (row->power);
         addAndMakeVisible (row->wave);
+        if (i == 0) row->wave.setVisible (false);
+        if (row->fm != nullptr) addAndMakeVisible (*row->fm);
         addAndMakeVisible (row->level);
         addAndMakeVisible (row->pitch);
         addAndMakeVisible (row->fine);
@@ -156,6 +168,7 @@ void OscillatorBank::resized()
         auto& row = *rows[i];
         row.power.setBounds (lampX, y + 6, 52, 40);
         row.wave.setBounds (waveX, y + 50, waveW, 40);
+        if (row.fm != nullptr) row.fm->setBounds (lampX + 54, y + 6, waveW - 54, 40);
         row.editor.setBounds (editorX, y + 4, editorW, rowHeight - 8);
 
         if (row.sampler != nullptr)

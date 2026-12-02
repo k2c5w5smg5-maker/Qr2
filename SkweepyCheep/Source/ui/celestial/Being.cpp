@@ -194,7 +194,11 @@ void Being::advance (const State& s, double dt)
 
     updateComposite (haloMoved);
 
-    if (haloMoved)
+    // FM mode: a ring of light whose outline is itself frequency-modulated, with rings travelling outwards
+    fmFade = first ? (s.fm ? 1.0f : 0.0f) : approach (fmFade, s.fm ? 1.0f : 0.0f, 5.0f, 5.0f, seconds);
+    fmSpin = std::fmod (fmSpin + seconds * (0.6f + 2.2f * s.breath), 1000.0f);
+
+    if (haloMoved || fmFade > 0.01f)
     {
         needsRepaint = false;
         repaint();
@@ -382,6 +386,36 @@ void Being::paint (Graphics& g)
         // switch to the merged image on the next tick if the scale now matches
         if (frames != nullptr && compositedMerged != isMerged())
             compositeValid = false;
+    }
+
+    if (fmFade > 0.01f)
+    {
+        const float radius = diameter * 0.5f;
+        const auto cyan = Colour (0xff7df9ff), magenta = Colour (0xffff8af5);
+        const auto light = cyan.interpolatedWith (magenta, jlimit (0.0f, 1.0f, state.breath));
+
+        Path ring;                                              // r = R (1 + depth sin (7 a + index sin (2 a + t))): FM, drawn
+        const float index = 2.0f + 2.5f * state.breath, depth = 0.028f + 0.02f * state.breath;
+        for (int i = 0; i <= 180; ++i)
+        {
+            const float a = MathConstants<float>::twoPi * (float) i / 180.0f;
+            const float r = radius * 1.01f * (1.0f + depth * std::sin (7.0f * a + index * std::sin (2.0f * a + fmSpin * 3.0f)));
+            const auto pt = centre + Point<float> (std::cos (a), std::sin (a)) * r;
+            if (i == 0) ring.startNewSubPath (pt); else ring.lineTo (pt);
+        }
+        ring.closeSubPath();
+        g.setColour (light.withAlpha (0.16f * fmFade));
+        g.strokePath (ring, PathStrokeType (5.0f, PathStrokeType::curved));
+        g.setColour (light.withAlpha (0.8f * fmFade));
+        g.strokePath (ring, PathStrokeType (1.4f, PathStrokeType::curved));
+
+        for (int j = 0; j < 3; ++j)                             // rings travelling outwards, fading as they go
+        {
+            const float u = std::fmod (fmSpin * 0.35f + (float) j / 3.0f, 1.0f);
+            const float r = radius * (0.66f + 0.4f * u);
+            g.setColour (light.withAlpha (0.45f * fmFade * (1.0f - u) * (state.on ? 1.0f : 0.4f)));
+            g.drawEllipse (centre.x - r, centre.y - r, 2.0f * r, 2.0f * r, 1.2f);
+        }
     }
 
     costMs += Time::getMillisecondCounterHiRes() - paintStart;

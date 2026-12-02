@@ -25,6 +25,7 @@ public:
         float level = 1.0f;                         // the oscillator's level, 0..1
         float breath = 0.0f;                        // smoothed breath / loudness, 0..1
         float activity = 0.0f;                      // 0..1: how lively (a playing recording), for the glow
+        bool fm = false;                            // the angel is in FM mode: it wears a modulated ring of light
     };
 
     void setGeometry (const geometry::Source&, bool crossfade);   // a new halo pattern
@@ -90,6 +91,7 @@ private:
     // animation
     double phase = 0.0;                             // 0..36 frames
     float fps = 12.0f;
+    float fmFade = 0.0f, fmSpin = 0.0f;             // the FM-mode effect: how visible, and its animation phase
     State state;
     bool hasState = false;
 

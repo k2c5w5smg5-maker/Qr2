@@ -141,6 +141,9 @@ struct CelestialView::Parts
         std::unique_ptr<Being> being;
         std::unique_ptr<OrbSwitch> power;
         std::unique_ptr<WaveGems> gems;
+        std::unique_ptr<OrbSwitch> fm;                   // the angels: subtractive or FM
+        std::atomic<float>* fmParam = nullptr;
+        int shownFm = -1;
         std::unique_ptr<WaveEditor> waveEditor;          // the angels
         std::unique_ptr<FilmKnob> level, pitch, fine;
         std::atomic<float>* onParam = nullptr;
@@ -266,6 +269,16 @@ CelestialView::CelestialView (EditorHost& h)
         o.power = std::make_unique<OrbSwitch> (p.context, p.art, oscParam (i, "On"), String(), "Oscillator " + n + " on/off.");
         o.gems = std::make_unique<WaveGems> (p.context, i, i == 0 ? std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom, wave::sample }
                                                                   : std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom });
+        if (i == 0)
+            o.gems->setVisible (false);                  // the centre being is only a sampler: nothing to choose
+        else
+        {
+            o.fm = std::make_unique<OrbSwitch> (p.context, p.art, oscParam (i, "Fm"), "FM",
+                                                "Switch this angel between subtractive (the wave you pick or draw) and FM (its two operators, "
+                                                + String (i == 1 ? "A and B" : "C and D") + "). You can switch while you play.");
+            o.fmParam = params.getRawParameterValue (oscParam (i, "Fm"));
+            addAndMakeVisible (*o.fm);
+        }
         o.level = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Level"), "Level", "Oscillator " + n + " volume in the mix.", layout::knob);
         o.pitch = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Semis"), "Pitch",
                                               "Oscillator " + n + " pitch offset in semitones. +12 is an octave up, +7 a fifth.", layout::knob);
@@ -555,10 +568,15 @@ void CelestialView::resized()
 
         const int cx = i == 0 ? roundToInt (s.x) : layout::angelX[i - 1];
         const int gemsY = i == 0 ? layout::eyeGemsY : layout::angelGemsY;
-        const int numGems = i == 0 ? 6 : 5;
+        const int numGems = i == 0 ? 0 : 5;
         const int gx = cx - (layout::gem + 8 + numGems * layout::gem) / 2;
         o.power->setBounds (gx, gemsY, layout::gem, layout::gem);
         o.gems->setBounds (gx + layout::gem + 8, gemsY, numGems * layout::gem, layout::gem);
+        if (o.fm != nullptr)                             // towards the centre: right of the left angel's gems, left of the right angel's orb
+        {
+            const int w = o.fm->getIdealWidth (layout::gem);
+            o.fm->setBounds (i == 1 ? gx + layout::gem + 8 + numGems * layout::gem + 6 : gx - w - 36, gemsY, w, layout::gem);   // clear of the numeral
+        }
 
         if (i == 0)
         {
@@ -797,7 +815,7 @@ void CelestialView::tick()
     {
         auto& o = p.oscs[(size_t) i];
         const bool on = o.onParam != nullptr && o.onParam->load() >= 0.5f;
-        const int w = o.waveParam != nullptr ? roundToInt (o.waveParam->load()) : 0;
+        const int w = i == 0 ? (int) wave::sample : (o.waveParam != nullptr ? roundToInt (o.waveParam->load()) : 0);
 
         // the halo follows the wave (the drawn wave's mandala and the recording's outline follow their content)
         bool newGeometry = w != o.shownWave;
@@ -839,15 +857,16 @@ void CelestialView::tick()
         state.wave = w;
         state.level = o.levelParam != nullptr ? o.levelParam->load() : 1.0f;
         state.breath = p.breath;
+        state.fm = o.fmParam != nullptr && o.fmParam->load() >= 0.5f;
         state.activity = i == 0 && w == wave::sample ? p.activity : 0.0f;
         p.states[(size_t) i] = state;
 
-        if (const int onNow = on ? 1 : 0; onNow != o.shownOn)
+        if (const int onNow = (on ? 1 : 0) + (state.fm ? 2 : 0); onNow != o.shownOn)
         {
             o.shownOn = onNow;
             for (auto* k : { o.level.get(), o.pitch.get(), o.fine.get() })
                 k->setDimmed (! on);
-            o.gems->setDimmed (! on);
+            o.gems->setDimmed (! on || state.fm);
 
             if (i == 0)
                 p.root.setDimmed (! on);
@@ -856,7 +875,7 @@ void CelestialView::tick()
         if (i == 0 && o.waveEditor != nullptr && o.waveEditor->isVisible() != (w == wave::custom))
         {
             // oscillator 1 playing its drawn wave shows that wave (to draw on) where the sample window is
-            const bool drawn = w == wave::custom;
+            const bool drawn = false;                  // the centre being is only a sampler
             o.waveEditor->setVisible (drawn);
             p.sampleEditor.setVisible (! drawn);
 

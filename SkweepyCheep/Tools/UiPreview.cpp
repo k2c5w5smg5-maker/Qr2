@@ -65,8 +65,7 @@ public:
 
         if (state == "celestial-waves" || state == "celestial-bench")   // all three on, three different waves, one drawn
         {
-            set ("osc1On", 1.0f);  set ("osc1Wave", 1.0f);  set ("osc1Level", 0.8f);
-            set ("osc2On", 1.0f);  set ("osc2Wave", 3.0f);  set ("osc2Level", 0.6f);
+            set ("osc2On", 1.0f);  set ("osc2Wave", 1.0f);  set ("osc2Level", 0.8f);
             set ("osc3On", 1.0f);  set ("osc3Wave", 4.0f);  set ("osc3Level", 0.5f);  set ("osc3Semis", 7.0f);
             set ("filterOn", 1.0f);  set ("flangerOn", 1.0f);  set ("cutoff", 2400.0f);
 
@@ -85,9 +84,17 @@ public:
             return true;
         }
 
+        if (state == "celestial-fm")    // the left angel in FM mode (its ring of light), the right angel subtractive
+        {
+            set ("osc2On", 1.0f);  set ("osc2Fm", 1.0f);  set ("osc2Level", 0.9f);
+            set ("osc3On", 1.0f);  set ("osc3Wave", 3.0f);  set ("osc3Level", 0.6f);
+            status.level = 0.5f;  status.breathDriven = true;  status.breathSource = "CC2";  status.midiActive = true;
+            presetName = "FM Keys";
+            return true;
+        }
+
         if (state == "celestial-off")   // oscillator 2 switched off: a faint ghost
         {
-            set ("osc1On", 1.0f);  set ("osc1Wave", 0.0f);
             set ("osc2On", 0.0f);  set ("osc2Wave", 2.0f);
             set ("osc3On", 1.0f);  set ("osc3Wave", 2.0f);  set ("osc3Level", 0.6f);
             status.level = 0.2f;
@@ -115,8 +122,7 @@ public:
 
         if (state == "bassist" || state == "mapping" || state == "list")
         {
-            set ("osc1On", 1.0f);   set ("osc1Wave", 2.0f);   set ("osc1Level", 0.9f);
-            set ("osc2On", 1.0f);   set ("osc2Wave", 2.0f);   set ("osc2Level", 0.7f);   set ("osc2Detune", 9.0f);
+            set ("osc2On", 1.0f);   set ("osc2Wave", 2.0f);   set ("osc2Level", 0.9f);   set ("osc2Spread", 9.0f);
             set ("osc3On", 1.0f);   set ("osc3Wave", 3.0f);   set ("osc3Level", 0.55f);  set ("osc3Semis", -12.0f);
             set ("pulseWidth", 0.38f);
             set ("octave", -1.0f);
@@ -231,7 +237,7 @@ public:
         return juce::Result::ok();
     }
 
-    void clearSample() override                                    { sample = {}; set ("osc1Wave", 0.0f); }
+    void clearSample() override                                    { sample = {}; set ("osc1On", 0.0f); }
     SampleDisplay getSampleDisplay() const override                { return sample; }
 
     juce::Result loadWaveFromSample (int osc, const juce::File& file, juce::String& description) override

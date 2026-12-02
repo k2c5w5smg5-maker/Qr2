@@ -17,6 +17,12 @@ throughout (FM piano stabs, FM bass, FM strings, FM bells); the lead is an FM wi
 roll picks the instruments for the two melody parts, the bass style, the chords, the arp and the octaves. The drums drop out
 for about ten seconds in the middle.
 
+## Skweepy Pump
+
+`Skweepy Pump.mp3` is simple, pumping French house at 118 BPM (`pump_compose.py`, `pump_mix.py`): no kick for the first
+45 seconds (a ghost sidechain pumps everything anyway), a robot vocoder voice made with the Vowel filter, then the kick and an
+overdriven electric guitar riff that plays the melody, all made in Skweepy.
+
 ## How they were made
 
 

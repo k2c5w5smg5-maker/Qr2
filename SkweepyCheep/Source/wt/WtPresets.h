@@ -134,6 +134,33 @@ namespace presets
         v.push_back (PB ("Organ and Bass").osc (0, "Drawbar Organ", 0.5f, 0.6f).uni (0, 2, 0.1f).bass ("Sine", 0.6f).g ("bass_prio", 1.0f).env (0, 2, 200, 1.0f, 100).fx (0.2f).done());
         v.push_back (PB ("Rave Stab").osc (0, "Basic Shapes", 0.66f, 0.7f).uni (0, 7, 0.6f, 0.9f).osc (1, "Odd to Even", 0.5f, 0.4f).o (1, "oct", 1).filt (0, "Low-pass 24", 600.0f, 0.3f)
             .env (1, 1, 250, 0.0f, 100).mod ("Env 2", "Filter 1 Cutoff", 0.6f).env (0, 1, 250, 0.0f, 120).fx (0.2f, true, 0.3f).done());
+
+        // ---- EDM: a festival set, drums included (every sound here is the wavetable engine) ----------------------------------------
+        v.push_back (PB ("Festival Supersaw").osc (0, "Basic Shapes", 0.66f, 0.6f).uni (0, 9, 0.5f, 0.9f, 0.7f).osc (1, "Basic Shapes", 0.66f, 0.35f).o (1, "oct", 1).uni (1, 7, 0.4f, 1.0f)
+            .osc (2, "Basic Shapes", 0.66f, 0.3f).o (2, "oct", -1).uni (2, 3, 0.2f, 0.4f).filt (0, "Low-pass 24", 9000.0f, 0.15f).mod ("Mod Wheel", "Filter 1 Cutoff", -0.4f)
+            .env (0, 3, 400, 0.85f, 320).fx (0.25f, true, 0.18f).done());
+        v.push_back (PB ("Big Room Pluck").osc (0, "Basic Shapes", 0.66f, 0.7f).uni (0, 7, 0.35f, 0.8f).osc (1, "Basic Shapes", 0.9f, 0.3f).o (1, "oct", 1)
+            .filt (0, "Ladder LP 24", 450.0f, 0.35f, 0.2f).env (1, 0.5f, 170, 0.0f, 120).mod ("Env 2", "Filter 1 Cutoff", 0.75f).env (0, 0.5f, 320, 0.0f, 200)
+            .fx (0.2f, true, 0.3f).done());
+        v.push_back (PB ("Hoover Lead").osc (0, "Pulse Width", 0.25f, 0.7f).uni (0, 7, 0.55f, 0.9f, 0.6f).warp (0, 0, "PWM", 0.35f).lfo (0, "Sine", 0.4f).mod ("LFO 1", "Osc A Warp 1", 0.3f)
+            .osc (1, "Basic Shapes", 0.66f, 0.35f).o (1, "oct", -1).uni (1, 3, 0.3f).filt (0, "Low-pass 12", 6500.0f, 0.2f, 0.3f)
+            .env (0, 4, 300, 0.9f, 250).mono (70).fx (0.2f, true, 0.2f).done());
+        v.push_back (PB ("Pumping Chords").osc (0, "Harmonic Sweep", 0.35f, 0.6f).uni (0, 5, 0.3f, 0.8f).osc (1, "Basic Shapes", 0.66f, 0.4f).uni (1, 7, 0.35f, 0.9f)
+            .filt (0, "Low-pass 24", 3200.0f, 0.2f).lfo (0, "Saw Down", 2.0f, "1/4").mod ("LFO 1", "Master Volume", -0.85f).mod ("Macro 1", "Filter 1 Cutoff", 0.5f)
+            .env (0, 8, 500, 0.9f, 300).fx (0.25f).done());
+        v.push_back (PB ("Drop Growl").osc (0, "Bass Growl", 0.25f, 0.6f).uni (0, 3, 0.15f, 0.5f).warp (0, 0, "Fold", 0.25f).lfo (0, "Sine", 2.0f, "1/8", "Retrigger")
+            .mod ("LFO 1", "Osc A Position", 0.55f).mod ("LFO 1", "Filter 1 Cutoff", 0.35f).filt (0, "Vowel", 900.0f, 0.45f, 0.35f)
+            .bass ("Sine", 0.55f, -1).env (0, 1, 300, 1.0f, 90).mono (25).done());
+        v.push_back (PB ("Sub Drop").osc (0, "Basic Shapes", 0.0f, 0.2f).bass ("Sine + Octave", 0.85f, -1, 0.15f, 900.0f).env (0, 2, 300, 1.0f, 120).mono (35).done());
+        v.push_back (PB ("Wavetable Kick").osc (0, "Basic Shapes", 0.0f, 0.95f).warp (0, 0, "Bend +", 0.15f).env (1, 0.3f, 45, 0.0f, 30).mod ("Env 2", "Pitch (all)", 1.0f)
+            .env (0, 0.2f, 330, 0.0f, 60).g ("vel", 0.3f).done());
+        v.push_back (PB ("Wavetable Clap").osc (0, "Basic Shapes", 0.0f, 0.35f).env (1, 0.3f, 30, 0.0f, 30).mod ("Env 2", "Pitch (all)", 0.6f)
+            .g ("noise_on", 1.0f).g ("noise_level", 0.9f).filt (0, "Band-pass 12", 1900.0f, 0.25f).g (pid::filt (0, "rA"), 0.0f)
+            .env (0, 0.3f, 190, 0.0f, 150).g ("vel", 0.5f).fx (0.18f).done());
+        v.push_back (PB ("Wavetable Hat").osc (0, "Basic Shapes", 0.0f, 0.0f).o (0, "on", 0.0f).g ("noise_on", 1.0f).g ("noise_level", 1.0f).filt (0, "High-pass 12", 8000.0f, 0.15f)
+            .env (0, 0.2f, 55, 0.0f, 40).g ("vel", 0.7f).done());
+        v.push_back (PB ("Noise Riser").osc (0, "Basic Shapes", 0.66f, 0.25f).uni (0, 7, 0.6f, 1.0f).g ("noise_on", 1.0f).g ("noise_level", 0.7f)
+            .filt (0, "Band-pass 12", 500.0f, 0.5f).mod ("Macro 1", "Filter 1 Cutoff", 0.8f).mod ("Macro 1", "Pitch (all)", 0.5f).env (0, 50, 500, 1.0f, 400).fx (0.35f).done());
         return v;
     }
 }

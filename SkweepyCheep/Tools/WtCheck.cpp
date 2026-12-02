@@ -1,8 +1,10 @@
 // Runs the wavetable plug-in headlessly: every factory preset, MIDI handling, state and user presets.
 //   skweepy_wt_check            the checks
 //   skweepy_wt_check --png out.png [preset index]   render the editor to an image
+//   skweepy_wt_check --render score.txt out.wav     play a score through the plug-in (for demo tracks)
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 #include <iostream>
 
@@ -62,11 +64,132 @@ namespace
         auto* prm = p.apvts.getParameter (id);
         return prm->convertFrom0to1 (prm->getValue());
     }
+
+    // ---- the score renderer ------------------------------------------------------------------------------------------------------
+    // Score lines:  bpm <n> | preset <factory name> | factory <index> | param <id> <value> | length <beats>
+    //               note <startBeat> <lengthBeats> <midiNote> <velocity> | cc <beat> <number> <value> | set <beat> <id> <value>
+    // Values are real values (Hz, ms, 0..1); a choice takes its index.
+    struct ScorePlayHead : AudioPlayHead
+    {
+        double bpm = 120.0, ppq = 0.0;
+        Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo info;
+            info.setBpm (bpm);  info.setPpqPosition (ppq);  info.setIsPlaying (true);  info.setTimeSignature (TimeSignature { 4, 4 });
+            return info;
+        }
+    };
+
+    int renderScore (const File& scoreFile, const File& outFile)
+    {
+        constexpr double rate = 44100.0;
+        WtProcessor p;
+        ScorePlayHead head;
+        p.setPlayHead (&head);
+        p.setPlayConfigDetails (0, 2, rate, block);
+        p.prepareToPlay (rate, block);
+
+        struct Event { double beat; MidiMessage message; };
+        struct Change { double beat; RangedAudioParameter* param; float value; };
+        std::vector<Event> events;
+        std::vector<Change> changes;
+        double lengthBeats = 0.0;
+
+        StringArray lines;
+        scoreFile.readLines (lines);
+        for (auto line : lines)
+        {
+            line = line.upToFirstOccurrenceOf ("#", false, false).trim();
+            StringArray t;
+            t.addTokens (line, " \t", "\"");
+            t.removeEmptyStrings();
+            if (t.isEmpty()) continue;
+            const auto& cmd = t[0];
+            if (cmd == "bpm")          head.bpm = t[1].getDoubleValue();
+            else if (cmd == "factory") p.loadFactoryPreset (t[1].getIntValue());
+            else if (cmd == "preset")
+            {
+                const auto name = line.fromFirstOccurrenceOf (" ", false, false).trim().unquoted();
+                int found = -1;
+                for (size_t i = 0; i < p.getFactoryPresets().size(); ++i) if (String (p.getFactoryPresets()[i].name) == name) found = (int) i;
+                if (found < 0) { std::cerr << "no factory preset called " << name << std::endl; return 1; }
+                p.loadFactoryPreset (found);
+            }
+            else if (cmd == "param" || cmd == "set")
+            {
+                const bool timed = cmd == "set";
+                auto* prm = p.apvts.getParameter (t[timed ? 2 : 1]);
+                if (prm == nullptr) { std::cerr << "unknown parameter " << t[timed ? 2 : 1] << std::endl; return 1; }
+                const float v = t[timed ? 3 : 2].getFloatValue();
+                if (timed) changes.push_back ({ t[1].getDoubleValue(), prm, v });
+                else       prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            }
+            else if (cmd == "length")  lengthBeats = t[1].getDoubleValue();
+            else if (cmd == "note")
+            {
+                const double start = t[1].getDoubleValue(), len = t[2].getDoubleValue();
+                const int note = t[3].getIntValue(), vel = jlimit (1, 127, t[4].getIntValue());
+                events.push_back ({ start, MidiMessage::noteOn (1, note, (uint8) vel) });
+                events.push_back ({ start + len, MidiMessage::noteOff (1, note) });
+                lengthBeats = jmax (lengthBeats, start + len);
+            }
+            else if (cmd == "cc")
+                events.push_back ({ t[1].getDoubleValue(), MidiMessage::controllerEvent (1, t[2].getIntValue(), t[3].getIntValue()) });
+        }
+        // at the same beat a note-off comes first, so a repeated note restarts cleanly
+        std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b)
+        {
+            if (a.beat < b.beat) return true;
+            if (b.beat < a.beat) return false;
+            return a.message.isNoteOff() && ! b.message.isNoteOff();
+        });
+        std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
+
+        const double samplesPerBeat = rate * 60.0 / head.bpm;
+        const int total = (int) ((lengthBeats + 4.0) * samplesPerBeat);
+        AudioBuffer<float> out (2, total);
+        out.clear();
+        size_t next = 0, nextChange = 0;
+        for (int pos = 0; pos < total; pos += block)
+        {
+            const int n = jmin (block, total - pos);
+            MidiBuffer midi;
+            while (next < events.size() && (int) (events[next].beat * samplesPerBeat) < pos + n)
+            {
+                midi.addEvent (events[next].message, jmax (0, (int) (events[next].beat * samplesPerBeat) - pos));
+                ++next;
+            }
+            while (nextChange < changes.size() && changes[nextChange].beat * samplesPerBeat < (double) (pos + n))
+            {
+                auto& c = changes[nextChange++];
+                c.param->setValueNotifyingHost (c.param->convertTo0to1 (c.value));
+            }
+            head.ppq = pos / samplesPerBeat;
+            AudioBuffer<float> buffer (2, n);
+            buffer.clear();
+            p.processBlock (buffer, midi);
+            out.copyFrom (0, pos, buffer, 0, 0, n);
+            out.copyFrom (1, pos, buffer, 1, 0, n);
+        }
+
+        outFile.deleteFile();
+        WavAudioFormat wav;
+        auto stream = std::make_unique<FileOutputStream> (outFile);
+        std::unique_ptr<AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2u, 24, StringPairArray(), 0));
+        if (writer == nullptr) return 1;
+        stream.release();
+        writer->writeFromAudioSampleBuffer (out, 0, total);
+        std::cout << "rendered " << outFile.getFullPathName() << " (" << String (total / rate, 1) << " s, peak " << String (out.getMagnitude (0, total), 3) << ")" << std::endl;
+        return 0;
+    }
 }
 
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
+
+    if (argc == 4 && String (argv[1]) == "--render")
+        return renderScore (File::getCurrentWorkingDirectory().getChildFile (argv[2]), File::getCurrentWorkingDirectory().getChildFile (argv[3]));
 
     if (argc >= 3 && String (argv[1]) == "--png")
     {

@@ -612,6 +612,28 @@ int main (int argc, char** argv)
         demo (4, "demo-skweep-lead.wav");
         demo (9, "demo-random-flange.wav");
         demo (10, "demo-grit-flange.wav");
+
+        // the sampler: a recording given as the second argument, played by the tongue (oscillator 1)
+        if (argc > 2)
+        {
+            const File recording (File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+            const auto sampler = [&] (bool loop, float start, float end, const String& fileName)
+            {
+                SkweepyProcessor p;
+                Player t (p);
+                String description;
+                check (p.loadSample (recording, description).wasOk(), "loaded " + recording.getFileName() + ": " + description);
+                setParam (p, "sampleLoop", loop ? 1.0f : 0.0f);
+                setParam (p, "sampleStart", start);
+                setParam (p, "sampleEnd", end);
+                setParam (p, "reverb", 0.2f);
+                t.run (0.2);
+                playPhrase (t, line, count, 0.45);
+                check (t.writeWav (folder.getChildFile (fileName)), "wrote " + folder.getChildFile (fileName).getFullPathName());
+            };
+            sampler (true, 0.15f, 0.55f, "demo-sampler-loop.wav");
+            sampler (false, 0.0f, 0.12f, "demo-sampler-oneshot.wav");
+        }
     }
 
     temp.deleteRecursively();

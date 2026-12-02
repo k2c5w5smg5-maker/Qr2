@@ -610,6 +610,8 @@ int main (int argc, char** argv)
         demo (-1, "demo-init-sine.wav");
         demo (0, "demo-bassist.wav");
         demo (4, "demo-skweep-lead.wav");
+        demo (9, "demo-random-flange.wav");
+        demo (10, "demo-grit-flange.wav");
     }
 
     temp.deleteRecursively();

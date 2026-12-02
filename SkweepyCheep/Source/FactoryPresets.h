@@ -111,6 +111,30 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc1Wave", 4 }, { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 0.4f }, { "osc2Semis", 12 },
             { "ampAttack", 8 }, { "ampRelease", 120 }, { "reverb", 0.25f } },
           1, {} },
+
+        { "Random Flange", // a randomly rolled patch (triangle, saw a fifth up, square sub, resonant ladder) through the flanger
+          { { "osc1Wave", 1 }, { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 0.4f }, { "osc2Semis", 7 }, { "osc2Detune", 13 },
+            { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.37f }, { "osc3Semis", -12 }, { "pulseWidth", 0.2f }, { "noiseLevel", 0.05f },
+            { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 800 }, { "resonance", 0.49f }, { "breathCutoff", 0.35f },
+            { "fltEnvAmount", 0.38f }, { "fltDecay", 501 }, { "ampAttack", 23 }, { "ampRelease", 238 },
+            { "glideMode", 1 }, { "glide", 115 },
+            { "flangerOn", 1 }, { "flangerRate", 0.44f }, { "flangerDepth", 0.75f }, { "flangerFeedback", 0.48f }, { "flangerMix", 0.5f },
+            { "reverb", 0.29f } },
+          0,
+          { { 0, "flangerRate", 0.4f }, { 1, "cutoff", 0.4f } } },
+
+        { "Grit Flange",   // gritty: hard-detuned saws and a square sub, the ladder overdriven, noise for grain, a slow metallic flanger
+          { { "osc1Wave", 2 }, { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 0.85f }, { "osc2Detune", -22 },
+            { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", -12 }, { "pulseWidth", 0.3f },
+            { "noiseLevel", 0.14f }, { "octave", -1 },
+            { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 650 }, { "resonance", 0.55f }, { "drive", 1.0f },
+            { "keyTrack", 0.4f }, { "breathCutoff", 0.45f }, { "fltEnvAmount", 0.35f },
+            { "fltAttack", 1 }, { "fltDecay", 260 }, { "fltSustain", 0.3f },
+            { "ampAttack", 3 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "glide", 70 },
+            { "flangerOn", 1 }, { "flangerRate", 0.12f }, { "flangerDepth", 0.9f }, { "flangerFeedback", 0.8f }, { "flangerMix", 0.55f },
+            { "reverb", 0.12f } },
+          0,
+          { { 0, "drive", 0.0f }, { 0, "resonance", 0.3f }, { 1, "flangerFeedback", 0.15f } } },
     };
     return presets;
 }

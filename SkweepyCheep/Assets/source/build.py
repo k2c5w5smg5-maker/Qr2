@@ -8,7 +8,7 @@ RAW, OUT = sys.argv[1], sys.argv[2]
 WANT = sys.argv[3:] or ['knob', 'orb', 'fader', 'eye', 'ophan', 'seraph']
 os.makedirs(OUT, exist_ok=True)
 LIMIT = 3_990_000
-LIMITS = {'eye.png': 7_900_000, 'ophan.png': 7_900_000, 'seraph.png': 7_900_000}   # big loop sheets: ~8 MB budget
+LIMITS = {'eye.png': 11_000_000, 'ophan.png': 7_900_000, 'seraph.png': 11_000_000}   # per-sheet byte budgets
 
 
 def radial_fade(rgba, cx, cy, r0, r1):
@@ -54,6 +54,16 @@ def write(arr_f, path, limit=None, cell=None):
     data = _png_bytes(im)
     note = 'truecolour RGBA'
     limit = limit or LIMITS.get(os.path.basename(path), LIMIT)
+    if len(data) > limit:
+        # lossless first: zopfli deflate (keeps 8-bit RGBA when the image has more than 256 colours)
+        try:
+            import zopfli.png
+            zd = zopfli.png.optimize(data, num_iterations=5, num_iterations_large=2)
+            if len(zd) < len(data):
+                data = zd
+                note = 'truecolour RGBA (zopfli)'
+        except ImportError:
+            pass
     if len(data) > limit and cell:
         # first try a separate 256-colour palette per frame (keeps many distinct hues clean)
         import imagequant

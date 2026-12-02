@@ -12,7 +12,7 @@ RAW=$WORK/raw
 mkdir -p "$RAW"
 if [ ! -x "$WORK/venv/bin/python" ]; then
   python3 -m venv "$WORK/venv"
-  "$WORK/venv/bin/pip" install -q numpy Pillow OpenEXR scipy imagequant
+  "$WORK/venv/bin/pip" install -q numpy Pillow OpenEXR scipy imagequant zopfli
 fi
 PY=$WORK/venv/bin/python
 B="blender -b --factory-startup -P"

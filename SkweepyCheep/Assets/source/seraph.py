@@ -1,5 +1,6 @@
 """seraph.png: Angel Two, a six-winged Seraph covered with eyes, around a flame-crowned eye,
-in front of a rotating Metatron's-cube ring.  blender -b --factory-startup -P seraph.py -- <outdir> [frames] [samples]
+every feather its own colour with a polished silver lining, every eye a different iris colour,
+in front of a rotating Metatron's-cube ring.  blender -b --factory-startup -P seraph.py -- <outdir> [frames] [samples] [res] [nframes]
 Seamless loop: wing beat / feather spread / flame flicker are sums of sines with integer cycles per loop,
 the Metatron ring turns 60 degrees (its 6-fold symmetry), the core eye blinks once mid-loop."""
 import sys, os, random
@@ -11,7 +12,7 @@ from eyes import *
 
 a = args()
 OUT = a[0]
-NF = 36
+NF = int(a[4]) if len(a) > 4 else 36          # frames per loop (5th argument)
 FR = list(range(NF)) if len(a) < 2 or a[1] == 'all' else [int(x) for x in a[1].split(',')]
 SAMPLES = int(a[2]) if len(a) > 2 else 128
 RES = int(a[3]) if len(a) > 3 else 448
@@ -56,30 +57,40 @@ def no_shadow(ob):
     return ob
 
 # ------------------------------------------------------------------ feathers
+silver_m = gold("Silver", (0.95, 0.96, 0.98), rough=0.08)
+silver_m.node_tree.nodes["Principled BSDF"].inputs['Specular Tint'].default_value = (1, 1, 1, 1)
 fm = bpy.data.materials.new("Feather"); fm.use_nodes = True
 nt = fm.node_tree; Pf = nt.nodes["Principled BSDF"]; b = NB(nt)
 uvn = b.n('ShaderNodeUVMap'); uvn.uv_map = "UV"
 u, v, _ = b.sep(uvn.outputs['UV'])
 d = b.math('MULTIPLY', b.math('ABSOLUTE', b.math('SUBTRACT', v, 0.5)), 2.0)
-shaft = b.maprange(d, 0.09, 0.03)
-edge = b.maprange(d, 0.72, 0.96)
-rootg = b.maprange(u, 0.30, 0.08)
+shaft = b.maprange(d, 0.07, 0.025)
+edge = b.maprange(d, 0.70, 0.84)                     # the silver lining along the whole vane edge
 barbs = b.math('SINE', b.math('MULTIPLY', b.math('SUBTRACT', b.math('MULTIPLY', u, 26.0), b.math('MULTIPLY', d, 7.0)), TAU))
-base = b.mix(b.maprange(u, 0.2, 1.0), (0.80, 0.74, 0.62), (0.90, 0.87, 0.80))
-base = b.mix(b.math('MULTIPLY', edge, 0.8), base, (1.0, 0.76, 0.40))
-base = b.mix(rootg, base, (1.0, 0.72, 0.34))
-base = b.mix(shaft, base, (1.0, 0.80, 0.45))
+oi = b.n('ShaderNodeObjectInfo')                      # per-feather colour lives in object.color
+hue = oi.outputs['Color']
+deep = b.mix(1.0, hue, (0.45, 0.45, 0.45), 'MULTIPLY')
+base = b.mix(b.maprange(u, 0.05, 0.55), deep, hue)    # deeper toward the quill
+base = b.mix(b.math('MULTIPLY', b.maprange(u, 0.55, 1.0), 0.10), base, (1.0, 1.0, 1.0))   # slightly lighter tip
+vane = base
+SILVER = (0.93, 0.94, 0.96)
+base = b.mix(edge, base, SILVER)
+base = b.mix(b.math('MULTIPLY', shaft, 0.9), base, SILVER)
 b._in(Pf.inputs['Base Color'], base)
-met = b.math('MAXIMUM', b.math('MAXIMUM', shaft, b.math('MULTIPLY', edge, 0.75)), rootg)
+met = b.math('MAXIMUM', b.math('MULTIPLY', shaft, 0.9), edge)
 b._in(Pf.inputs['Metallic'], met)
-b._in(Pf.inputs['Roughness'], b.math('ADD', 0.22, b.math('MULTIPLY', b.math('SUBTRACT', 1.0, met), 0.25)))
-Pf.inputs['Sheen Weight'].default_value = 0.6
-Pf.inputs['Sheen Tint'].default_value = (1.0, 0.95, 0.85, 1)
-Pf.inputs['Subsurface Weight'].default_value = 0.15
-Pf.inputs['Subsurface Radius'].default_value = (1.0, 0.8, 0.6)
+b._in(Pf.inputs['Roughness'], b.math('ADD', 0.07, b.math('MULTIPLY', b.math('SUBTRACT', 1.0, met), 0.38)))
+Pf.inputs['Specular Tint'].default_value = (1, 1, 1, 1)
+Pf.inputs['Sheen Weight'].default_value = 0.2
+Pf.inputs['Sheen Tint'].default_value = (1.0, 1.0, 1.0, 1)
+Pf.inputs['Subsurface Weight'].default_value = 0.12
+Pf.inputs['Subsurface Radius'].default_value = (1.0, 1.0, 1.0)
 Pf.inputs['Subsurface Scale'].default_value = 0.01
+# a little self-light in the vane keeps the colours rich in shadow (stained-glass feel)
+b._in(Pf.inputs['Emission Color'], vane)
+b._in(Pf.inputs['Emission Strength'], b.math('MULTIPLY', b.math('SUBTRACT', 1.0, met), 0.22))
 bump = b.n('ShaderNodeBump'); bump.inputs['Strength'].default_value = 0.12; bump.inputs['Distance'].default_value = 0.002
-b._in(bump.inputs['Height'], b.math('MULTIPLY', barbs, b.math('SUBTRACT', 1.0, shaft)))
+b._in(bump.inputs['Height'], b.math('MULTIPLY', barbs, b.math('SUBTRACT', 1.0, b.math('MAXIMUM', shaft, edge))))
 b._in(Pf.inputs['Normal'], bump.outputs['Normal'])
 
 _FEATHER_CACHE = {}
@@ -144,6 +155,7 @@ for ob in [wproto['root']] + list(wproto['root'].children_recursive):
 rng = random.Random(11)
 ALL_EYES = []
 FEATHERS = []        # (pivot, base_angle, spread_sign, row)
+FEATHER_OBS = []     # (feather object, length)
 
 
 def arm_point(s_):
@@ -182,6 +194,7 @@ def build_wing(name, dir_deg, mirror, z, phase):
             fo = feather("%s_F%d_%d" % (name, ri_, i), L, W, fp)
             fo.location = (-0.01, 0, 0)
             FEATHERS.append((fp, ang * mirror, ri_, phase))
+            FEATHER_OBS.append((fo, L))
             if i in eye_idx:
                 E = clone_eye(wproto, "%s_E%d_%d" % (name, ri_, i))
                 E['root'].parent = fo
@@ -201,7 +214,7 @@ def build_wing(name, dir_deg, mirror, z, phase):
         p.co = (ap.x, ap.y * mirror, 0.10, 1)
         p.radius = 1.0 - 0.75 * max(0.0, s_)
     bone = bpy.data.objects.new(name + "_Bone", cu); link(bone); bone.parent = beat
-    cu.materials.append(gold_b)
+    cu.materials.append(silver_m)
     pivot.rotation_euler = (0, 0, math.radians(dir_deg))
     return pivot, beat, dir_deg, mirror, phase
 
@@ -211,6 +224,103 @@ for side in (+1, -1):
     for k, (deg, z, ph) in enumerate([(62.0, 0.00, 0.00), (4.0, -0.16, 0.06), (-54.0, -0.32, 0.12)]):
         d = deg if side > 0 else 180.0 - deg
         WINGS.append(build_wing("W%d%s" % (k, 'R' if side > 0 else 'L'), d, side, z, ph))
+
+# ------------------------------------------------------------------ colours: one hue per feather, one iris per eye
+import colorsys
+
+
+def s2l(c):
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
+
+
+def hue_dist(a_, b_):
+    d_ = abs(a_ - b_) % 1.0
+    return min(d_, 1.0 - d_)
+
+
+def assign(points, values, dist_fn, radius, seed, cap):
+    """Hill-climb a permutation of `values` over `points` so that close neighbours differ most."""
+    n_ = len(points)
+    nb = [[] for _ in range(n_)]
+    for i in range(n_):
+        for j in range(i + 1, n_):
+            dd = (points[i] - points[j]).length
+            if dd < radius:
+                w = 1.0 - dd / radius
+                nb[i].append((j, w)); nb[j].append((i, w))
+    r_ = random.Random(seed)
+    perm = list(range(len(values)))
+    r_.shuffle(perm)
+    perm = perm[:n_]
+
+    def local(i, vi):
+        return sum(w * min(dist_fn(values[vi], values[perm[j]]), cap) for j, w in nb[i])
+    for it in range(40000):
+        i, j = r_.sample(range(n_), 2)
+        before = local(i, perm[i]) + local(j, perm[j])
+        perm[i], perm[j] = perm[j], perm[i]
+        after = local(i, perm[i]) + local(j, perm[j])
+        if after < before:
+            perm[i], perm[j] = perm[j], perm[i]
+    worst = min((dist_fn(values[perm[i]], values[perm[j]]), i, j) for i in range(n_) for j, w in nb[i] if w > 0.5) \
+        if any(w > 0.5 for i in range(n_) for j, w in nb[i]) else (1.0, 0, 0)
+    return perm, worst[0]
+
+
+bpy.context.view_layer.update()
+NFE = len(FEATHER_OBS)
+fpts = [fo.matrix_world @ Vector((L * 0.55, 0, 0)) for fo, L in FEATHER_OBS]
+HUES = [((k * 0.6180339887) + 0.03) % 1.0 for k in range(NFE)]
+fperm, fworst = assign(fpts, HUES, hue_dist, 0.16, 3, 0.22)
+for k, (fo, L) in enumerate(FEATHER_OBS):
+    h = HUES[fperm[k]]
+    sat = 0.80 + 0.15 * ((k * 0.377) % 1.0)
+    val = 0.66 + 0.20 * ((k * 0.531) % 1.0)
+    fo.color = (*s2l(colorsys.hsv_to_rgb(h, sat, val)), 1.0)
+print("feathers: %d, closest overlapping neighbours differ by %.0f degrees of hue" % (NFE, fworst * 360))
+
+EYE_COLOURS = [("sapphire", (0.08, 0.28, 0.88)), ("emerald", (0.02, 0.66, 0.28)), ("violet", (0.55, 0.18, 0.92)),
+               ("crimson", (0.86, 0.04, 0.14)), ("teal", (0.00, 0.60, 0.62)), ("hazel", (0.58, 0.46, 0.14)),
+               ("ice blue", (0.55, 0.86, 1.00)), ("rose", (1.00, 0.42, 0.64)), ("jade", (0.30, 0.78, 0.48)),
+               ("magenta", (0.92, 0.10, 0.78)), ("copper", (0.86, 0.38, 0.14)), ("cobalt", (0.12, 0.22, 0.72)),
+               ("chartreuse", (0.62, 0.92, 0.08)), ("turquoise", (0.12, 0.86, 0.80)), ("lilac", (0.76, 0.58, 0.98)),
+               ("orange", (1.00, 0.42, 0.00)), ("ruby", (0.66, 0.00, 0.26)), ("aquamarine", (0.42, 0.96, 0.76)),
+               ("indigo", (0.30, 0.12, 0.68)), ("honey", (0.74, 0.48, 0.12)), ("silver", (0.66, 0.72, 0.78)),
+               ("scarlet", (1.00, 0.18, 0.08)), ("coral", (1.00, 0.50, 0.40)), ("plum", (0.52, 0.16, 0.40))]
+
+
+def lab(c):
+    r, g, b2 = s2l(c)
+    X = 0.4124 * r + 0.3576 * g + 0.1805 * b2
+    Y = 0.2126 * r + 0.7152 * g + 0.0722 * b2
+    Z = 0.0193 * r + 0.1192 * g + 0.9505 * b2
+    f = lambda q: q ** (1 / 3) if q > 0.008856 else 7.787 * q + 16 / 116
+    fx, fy, fz = f(X / 0.9505), f(Y), f(Z / 1.089)
+    return Vector((116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)))
+
+
+def iris_stops(c):
+    c = s2l(c)
+    return [(0.00, tuple(0.03 * x for x in c)), (0.10, tuple(0.35 * x for x in c)), (0.30, c),
+            (0.55, tuple(0.80 * x for x in c)), (0.80, tuple(0.35 * x for x in c)), (0.92, tuple(0.08 * x for x in c)),
+            (1.00, (0.010, 0.008, 0.008))]
+
+
+assert len(EYE_COLOURS) >= len(ALL_EYES)
+epts = [E['root'].matrix_world.translation.copy() for E in ALL_EYES]
+ELABS = [lab(c) for _, c in EYE_COLOURS]
+eperm, eworst = assign(epts, list(range(len(EYE_COLOURS))), lambda a_, b_: (ELABS[a_] - ELABS[b_]).length, 0.45, 5, 70.0)
+W_PUPILS = []
+for k, E in enumerate(ALL_EYES):
+    nm_, col = EYE_COLOURS[eperm[k]]
+    m_, pn, _ = eye_material("WingIris_%s" % nm_, RE_W, ri=0.54, rp=0.22, fibres=False, veins=False, glow=1.6,
+                             sclera=(0.84, 0.81, 0.76), iris_stops=iris_stops(col))
+    for ch in E['ball'].children:
+        ch.material_slots[0].link = 'OBJECT'
+        ch.material_slots[0].material = m_
+    W_PUPILS.append((pn, rng.uniform(0, TAU)))
+    E['colour'] = nm_
+print("wing eyes: %d, closest neighbours differ by dE %.0f" % (len(ALL_EYES), eworst))
 
 # ------------------------------------------------------------------ Metatron's cube ring (behind)
 met_m = gold("MetGold", (1.0, 0.78, 0.42), rough=0.12)
@@ -297,7 +407,20 @@ hbm = bmesh.new(); bmesh.ops.create_circle(hbm, cap_ends=True, segments=96, radi
 bgh = mesh_object("BackHalo", hbm, bg_m, smooth=False); bgh.parent = root; bgh.location = (0, 0, -0.9)
 no_shadow(bgh)
 
-CORE_BLINK = {23: 0.5, 24: 1.0, 25: 0.8, 26: 0.4, 27: 0.1}
+CORE_PROFILE = [0.5, 1.0, 0.8, 0.4, 0.1]          # core-eye blink, frames 23-27 of 36
+def blink_at(t, start36, profile):
+    """Lid closure at loop time t for a blink that starts at frame `start36` of a 36-frame loop; the
+    profile is given per 36-loop frame and interpolated, so any frame count gives the same motion."""
+    k = t * 36.0 - start36
+    pts = [0.0] + list(profile) + [0.0]
+    x = k + 1.0
+    if x <= 0.0 or x >= len(pts) - 1:
+        return 0.0
+    i = int(math.floor(x))
+    f = x - i
+    return pts[i] * (1 - f) + pts[i + 1] * f
+
+
 CL = [0.5, 1.0, 0.75, 0.35, 0.08]
 cam_dir = Vector((0, -1, 0))
 for fr in FR:
@@ -322,13 +445,14 @@ for fr in FR:
         fp.rotation_euler = (0, 0, math.radians(ang + 4.0 * math.sin(TAU * k2 * t + p1)))
     c_rot.outputs[0].default_value = 0.0
     c_pupil.outputs[0].default_value = 0.17 + 0.03 * math.sin(TAU * t)
-    w_pupil.outputs[0].default_value = 0.22 + 0.03 * math.sin(TAU * t + 1.0)
-    CE['close'](CORE_BLINK.get(fr, 0.0))
+    for pn, ph in W_PUPILS:
+        pn.outputs[0].default_value = 0.22 + 0.03 * math.sin(TAU * t + ph)
+    CE['close'](blink_at(t, 23, CORE_PROFILE))
     bpy.context.view_layer.update()
     for E in ALL_EYES:
         c = 0.0
-        if E['blink'] is not None and 0 <= fr - E['blink'] < len(CL):
-            c = CL[fr - E['blink']]
+        if E['blink'] is not None:
+            c = blink_at(t, E['blink'], CL)
         E['close'](c)
         aim_ball(E, cam_dir, 32.0)
     render_to(os.path.join(OUT, "f_%04d.exr" % fr))

@@ -1,6 +1,6 @@
 """ophan.png: Angel One, an Ophan - three nested tumbling golden wheels around a core of light, each
 wheel lined with free-sliding eyes, every eye with a different iris colour.
-blender -b --factory-startup -P ophan.py -- <outdir> [frames] [samples] [res]
+blender -b --factory-startup -P ophan.py -- <outdir> [frames] [samples] [res] [nframes]
 
 Seamless loop (36 frames):
 * every wheel turns a full 360 degrees per loop about an axis lying in its own plane (a half turn would
@@ -21,7 +21,7 @@ from eyes import *
 
 a = args()
 OUT = a[0]
-NF = 36
+NF = int(a[4]) if len(a) > 4 else 36          # frames per loop (5th argument)
 FR = list(range(NF)) if len(a) < 2 or a[1] == 'all' else [int(x) for x in a[1].split(',')]
 SAMPLES = int(a[2]) if len(a) > 2 else 128
 RES = int(a[3]) if len(a) > 3 else 448
@@ -314,6 +314,19 @@ for v in hbm.verts:
 halo = mesh_object("Halo", hbm, halo_m, smooth=False); halo.parent = root
 halo.visible_shadow = False; halo.visible_diffuse = False; halo.visible_glossy = False
 
+def blink_at(t, start36, profile):
+    """Lid closure at loop time t for a blink that starts at frame `start36` of a 36-frame loop; the
+    profile is given per 36-loop frame and interpolated, so any frame count gives the same motion."""
+    k = t * 36.0 - start36
+    pts = [0.0] + list(profile) + [0.0]
+    x = k + 1.0
+    if x <= 0.0 or x >= len(pts) - 1:
+        return 0.0
+    i = int(math.floor(x))
+    f = x - i
+    return pts[i] * (1 - f) + pts[i + 1] * f
+
+
 CL = [0.5, 1.0, 0.75, 0.35, 0.08]
 cam_dir = Vector((0, -1, 0))
 for fr in FR:
@@ -334,8 +347,8 @@ for fr in FR:
                                     math.radians(ay_ * math.sin(TAU * mm * t + p2)),
                                     math.radians(rz + 6.0 * math.sin(TAU * t + p2)))
         c = 0.0
-        if E['blink'] is not None and 0 <= fr - E['blink'] < len(CL):
-            c = CL[fr - E['blink']]
+        if E['blink'] is not None:
+            c = blink_at(t, E['blink'], CL)
         E['close'](c)
     bpy.context.view_layer.update()
     for E in EYES:

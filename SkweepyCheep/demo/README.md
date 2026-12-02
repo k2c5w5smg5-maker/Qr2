@@ -62,6 +62,16 @@ its own tempo, key and four to eight factory presets, 59 in all; in the electro 
 (Kick Drum, Snare, Hand Clap, Hi-Hat, Cowbell). Four of the songs are four-on-the-floor. Every score sets Octave to 0 and
 writes notes at the pitch they sound, each song is mixed to the same loudness, and each cut fades in 3 ms.
 
+## Skweepy Grit
+
+`Skweepy Grit.mp3` is gritty dubstep at 140 BPM in A minor (`grit_compose.py`, `grit_mix.py`, `presets.py`). The two drops
+are call and response between 17 growl presets (FM Growl, Vowel Yoi, Neuro Bass, FM Talk, Scream Wah, Gargle, Robot Step,
+Machine Code, Vowel Wobble, Wub Bass, Triplet Chatter, Yoi Talk Bass, FM Wobble, Gated Reese, Grit Flange, Rise Wobble,
+Deep Wobble), a different one almost every slot, each with its Grit turned up; their tempo-synced LFOs change speed inside
+the notes. Screeches, a screaming lead and beeps answer on top, and the intro and break use Dark Drone, Church Bell,
+Music Box, Ghost Pad, Singing Bowl, Deep Vocal Synth and Sub Wobble. The bass is kept between 75 and 200 Hz: the sine sub
+doubles each growl at 78-196 Hz, the kick's weight is at 90 Hz, and the mix is cut below 62 Hz.
+
 ## How they were made
 
 

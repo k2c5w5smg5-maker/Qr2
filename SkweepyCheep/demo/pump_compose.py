@@ -6,7 +6,7 @@ BPM = 118
 D = os.path.dirname(os.path.abspath(__file__)); SC = os.path.join(D, 'scores')
 FL = os.path.join(D, '..', 'track4', 'flutes', 'ready'); GT = os.path.join(D, '..', 'track4', 'guitars', 'ready')
 DOT8 = round(60000.0 / BPM * 0.75, 1)
-KICK, END = 22, 48                               # the kick (and the guitar) arrive at bar 22 = 44.7 s
+KICK, END = 22, 54                               # the kick (and the guitar) arrive at bar 22 = 44.7 s
 def b(bar, beat=0.0): return bar * 4 + beat
 CH = [dict(keys=(54, 57, 61, 64), bass=38), dict(keys=(54, 57, 59, 62), bass=35), dict(keys=(54, 55, 59, 62), bass=31), dict(keys=(52, 55, 57, 62), bass=33)]
 def ch(bar): return CH[bar % 4]
@@ -204,25 +204,117 @@ def bassline(bar, vel=106, kick=False):
     if kick: pat = [(0.0, 0.2, 0)] + pat + [(2.0, 0.2, 0)]
     for st, ln, iv in pat: ev('hbass', b(bar, st), ln, r + iv, vel)
 
-# ---- 0:00 - 0:45, no kick: filtered pad, off-beat piano, bass, the melody on the robot voice ------------------
-for bar in range(0, KICK): pad(bar, 78)
-for bar in range(4, KICK - 1): stabs(bar, 86 if bar < 8 else 92)
-for bar in range(8, KICK - 1): bassline(bar, 100)
-talk(6, MEL_1); talk(10, MEL_2); talk(14, MEL_1, 12, 100); talk(18, MEL_2, 12, 104)
+
+P['horn'] = dict(OFF1, osc2On=1, osc2Fm=1, osc2Level=1.0, osc3On=1, osc3Fm=1, osc3Level=0.6, osc3Detune=6, dynamics=2,
+    **fm(dict(Ratio=1, Out=1, Attack=30, Decay=500, Sustain=1, Release=140), dict(Ratio=1, Out=0, Attack=60, Decay=500, Sustain=0.85, Release=140, Breath=0.9, Key=-0.25),
+         dict(Ratio=1, Out=1, Attack=35, Decay=500, Sustain=1, Release=140), dict(Ratio=2, Out=0, Attack=50, Decay=400, Sustain=0.7, Release=140, Breath=1.0, Key=-0.3),
+         fmBA=0.42, fmBB=0.15, fmDC=0.30),
+    lfoOn=1, lfoShape=0, lfoRate=5.0, lfoToPitch=0.006, lfoDelay=300, glideMode=1, glide=25, reverb=0.28, delayOn=1, delayTime=DOT8, delayFeedback=0.2, delayMix=0.1)
+P['chip'] = dict(OFF1, osc2On=1, osc2Wave=3, pulseWidth=0.25, osc3On=1, osc3Wave=3, osc3Semis=12, osc3Level=0.35, lfoOn=1, lfoShape=1, lfoRate=5.0,
+                 lfoToPw=0.5, ampAttack=1, ampDecay=90, ampSustain=0.5, ampRelease=40, reverb=0.08, dynamics=2)
+P['sine'] = dict(OFF1, osc2On=1, osc2Wave=0, osc3On=1, osc3Wave=0, osc3Semis=12, osc3Level=0.45, dynamics=2, fmAmount=0.08, fmRatio=1, lfoOn=1, lfoShape=0,
+                 lfoSync=4, lfoToAmp=0.8, lfoToPitch=0.05, lfoToFm=0.3, grit=0.25, ampAttack=6, ampRelease=120, glideMode=2, glide=140)
+for k_ in ('keys', 'str', 'uke', 'bass', 'bell'): P[k_] = dict(P[k_], dynamics=2)
+fades = {}                                      # part -> list of (beat, gain 0..1): volume automation, applied in the mix
+def fade(part, beat, gain): fades.setdefault(part, []).append((beat, gain))
+def talk_slide(part, t0, n_from, n_to, ln, glide_ms):
+    """a long, slow slide between two notes (the robot voice sinking or rising)"""
+    setp(part, t0 - 0.05, 'glide', glide_ms)
+    ev(part, t0, 0.3, n_from, 100); ev(part, t0 + 0.2, ln, n_to, 100)
+    breath_note(part, t0, ln + 0.2, peak=100, start=80, end=70)
+    setp(part, t0 + ln + 0.3, 'glide', 28)
+def chords(inst, bar, vel=92):
+    v = cc_(bar)['v']
+    if inst == 'keys':
+        for st in (0.5, 1.5, 2.5, 3.5):
+            for k, n in enumerate(v): ev('keys%d' % k, b(bar, st) + 0.01 * k, 0.3, n + 12, vel - 3 * k)
+    elif inst == 'uke':
+        for st, down, dv in [(0.0, True, 0), (1.0, True, -8), (1.5, False, -14), (2.5, False, -12), (3.0, True, -4), (3.5, False, -14)]:
+            order = range(4) if down else range(3, -1, -1)
+            for j, k in enumerate(order): ev('uke%d' % k, b(bar, st) + 0.022 * j, 0.42, v[k] + 12, vel + dv - 2 * j)
+    elif inst == 'str':
+        for k, n in enumerate(v[1:]): ev('str%d' % k, b(bar) + 0.02, 3.96, n + 12, vel - 8)
+    elif inst == 'pad':
+        for k, n in enumerate(v): ev('wpad%d' % k, b(bar) + 0.02, 3.96, n, vel - 12)
+def bassline2(inst, bar, vel=106, kick=False):
+    r = cc_(bar)['bass'] + 12
+    if inst == 'sine':
+        t = b(bar); ev('sine', t, 2.0, r, 116); ev('sine', t + 1.9, 1.1, r + 7, 116); ev('sine', t + 2.9, 0.6, r - 5, 116); ev('sine', t + 3.4, 0.5, r, 116); return
+    pat = [(0.5, 0.35, 0), (1.5, 0.35, 0), (2.5, 0.35, 0), (3.5, 0.35, 12 if bar % 2 else 7)]
+    if kick: pat = [(0.0, 0.2, 0)] + pat + [(2.0, 0.2, 0)]
+    for st, ln, iv in pat: ev(inst, b(bar, st), ln, r + iv, vel)
+def riff(inst, bar0, mel, transpose=0, vel=110):
+    if inst == 'guitar': guitar(bar0, mel, vel); return
+    for st, ln, n in mel: ev(inst, b(bar0) + st, ln - 0.03, n + transpose, vel)
+
+
+# ---- two long, opposite melodies (8 bars each), always one after the other --------------------------------------
+# A climbs and leaps, with syncopated pickups, high and bright
+MEL_A = [(0.5, .5, 76), (1.0, 1.5, 84), (2.5, .5, 83), (3.0, 1.0, 81),
+         (4.0, .5, 79), (4.5, .5, 81), (5.0, 2.0, 84), (7.0, 1.0, 76),
+         (8.5, .5, 76), (9.0, 1.5, 86), (10.5, .5, 84), (11.0, 1.0, 79),
+         (12.0, 1.0, 81), (13.0, 1.0, 83), (14.0, 2.0, 86),
+         (16.5, .5, 76), (17.0, 1.5, 88), (18.5, .5, 86), (19.0, 1.0, 84),
+         (20.0, .5, 81), (20.5, .5, 84), (21.0, 2.0, 89), (23.0, 1.0, 88),
+         (24.0, 1.0, 86), (25.0, 1.0, 84), (26.0, 1.0, 83), (27.0, 1.0, 79),
+         (28.0, 1.0, 79), (29.0, 3.0, 81)]
+# B falls step by step in long held notes, low and calm
+MEL_B = [(0.0, 2.0, 72), (2.0, 2.0, 71),
+         (4.0, 3.0, 69), (7.0, 1.0, 67),
+         (8.0, 2.0, 64), (10.0, 1.0, 67), (11.0, 1.0, 64),
+         (12.0, 4.0, 62),
+         (16.0, 2.0, 64), (18.0, 2.0, 60),
+         (20.0, 3.0, 57), (23.0, 1.0, 60),
+         (24.0, 2.0, 55), (26.0, 2.0, 64),
+         (28.0, 4.0, 62)]
+def shifted(mel, by_bar):                         # transpose two-bar chunks: by_bar[i] semitones for bars 2i, 2i + 1
+    return [(st, ln, n + by_bar[int(st // 8)]) for st, ln, n in mel]
+
+# ===== 0:00 - 0:45: no kick ======================================================================================
+for bar in range(0, KICK): chords('pad', bar, 92)
+for bar in range(4, 12): chords('keys', bar, 88)
+for bar in range(12, 16): chords('uke', bar, 92)
+for bar in range(16, 18): chords('str', bar, 96)
+for bar in range(18, KICK - 1): chords('keys', bar, 92)
+for bar in range(8, 12): bassline2('hbass', bar, 100)
+for bar in range(14, 16): bassline2('hbass', bar, 100)
+for bar in range(16, KICK - 1): bassline2('bass', bar, 104)                    # bars 12-13: the robot voice is the bass
+# melody A on the robot voice, sinking an octave every two bars into the bass octave, with slow slides down
+sink = [-12, -24, -36, -48]
+talk(6, shifted(MEL_A, sink))
+for i, (bar, a, z) in enumerate([(7, 81 - 12, 79 - 24), (9, 86 - 24, 81 - 36), (11, 86 - 36, 76 - 48)]):
+    talk_slide('talk', b(bar, 3.3), a, z, 0.6, 700 + 200 * i)
+# then melody B, back up high: one long climb from the bass, then B two octaves up, falling in long notes
+talk_slide('talk', b(13, 2.0), 33, 84, 1.9, 1900)
+talk(14, MEL_B, 24, 104)
+fade('talk', b(6) - 0.01, 0.0); fade('talk', b(7, 2.0), 1.0)                  # fades in
+fade('talk', b(21, 2.0), 1.0); fade('talk', b(21, 3.6), 0.0)                   # and out into the stop
 ev('air', b(KICK - 4), 15.5, 60, 100)
 for i in range(16): ev('bell', b(KICK - 1, i * 0.25), 0.2, 69 + [0, 3, 7, 10][i % 4] + 12 * (i // 8), 58 + 3 * i)
-# ---- 0:45 - the kick lands with the electric guitar riff playing the melody --------------------------------
-for bar in range(KICK, END - 2): pad(bar, 76); stabs(bar, 94); bassline(bar, 108, kick=True)
-guitar(KICK, MEL_1); guitar(KICK + 4, MEL_2); guitar(KICK + 8, MEL_1); guitar(KICK + 12, MEL_2)
-talk(KICK + 8, MEL_1, 12, 96); talk(KICK + 12, MEL_2, 12, 100)                                   # the robot joins, an octave up
-guitar(KICK + 16, MEL_1, 114); guitar(KICK + 20, MEL_2, 116)
-talk(KICK + 16, [(st, ln, n - 3 if n not in (76, 81) else n - 4) for st, ln, n in MEL_1], 12, 96, part='talk2')    # a harmony a third below
-talk(KICK + 20, [(st, ln, n - 3 if n not in (76, 81) else n - 4) for st, ln, n in MEL_2], 12, 100, part='talk2')
-P['talk2'] = dict(P['talk'])
-# ---- the end ------------------------------------------------------------------------------------------------------
+# ===== 0:45: the kick, and the electric guitar riff plays melody A =========================================
+for bar in range(KICK, KICK + 8): chords('keys', bar, 94); bassline2('hbass', bar, 108, kick=True)
+riff('guitar', KICK, [(st, ln, n - 12) for st, ln, n in MEL_A])
+fade('egtr', b(KICK) - 0.01, 1.0); fade('egtr', b(KICK + 7, 2.0), 1.0); fade('egtr', b(KICK + 8, 0.5), 0.0)
+# 1:01: melody B on FM brass; the guitar only chugs underneath; ukulele chords and the big sine bass
+for bar in range(KICK + 8, KICK + 16): chords('uke', bar, 96); bassline2('sine', bar)
+riff('horn', KICK + 8, MEL_B, 12)
+for b0 in (KICK + 8, KICK + 12):
+    for q in range(64):
+        if q % 2 == 0 or q % 4 == 3: ev('egtrm', b(b0) + q * 0.25, 0.12, cc_(b0 + q // 16)['bass'] + 24, 80 + (8 if q % 4 == 0 else 0))
+fade('horn', b(KICK + 8) - 0.01, 0.0); fade('horn', b(KICK + 9), 1.0); fade('horn', b(KICK + 15, 2.0), 1.0); fade('horn', b(KICK + 16), 0.0)
+# 1:17: melody A again on the guitar, FM strings, FM house bass
+for bar in range(KICK + 16, KICK + 24): chords('str', bar, 94); bassline2('bass', bar, 108, kick=True)
+riff('guitar', KICK + 16, [(st, ln, n - 12) for st, ln, n in MEL_A], vel=116)
+fade('egtr', b(KICK + 16) - 0.01, 0.0); fade('egtr', b(KICK + 17), 1.0); fade('egtr', b(KICK + 23, 2.0), 1.0); fade('egtr', b(KICK + 24, 0.5), 0.0)
+# 1:34: melody B closes on the robot voice, high, over warm pad and piano
+for bar in range(KICK + 24, END - 2): chords('pad', bar, 96); chords('keys', bar, 90); bassline2('hbass', bar, 104, kick=True)
+talk(KICK + 24, MEL_B, 24, 104)
+fade('talk', b(KICK + 24) - 0.01, 0.0); fade('talk', b(KICK + 25), 1.0); fade('talk', b(END - 3, 2.0), 1.0); fade('talk', b(END - 2, 2.0), 0.0)
+# the end
 for k, n in enumerate((57, 64, 67, 71)): ev('wpad%d' % k, b(END - 2), 7.5, n, 80)
-ev('egtr', b(END - 2), 6.0, 81, 116); ev('egtrlo', b(END - 2), 6.0, 69, 110); ev('egtr5', b(END - 2), 6.0, 76, 104)
+ev('egtr', b(END - 2), 6.0, 69, 116); ev('egtrlo', b(END - 2), 6.0, 57, 110); ev('egtr5', b(END - 2), 6.0, 64, 104)
 ev('hbass', b(END - 2), 4.0, 33 + 12, 104)
+fade('egtr', b(END - 2) + 2.0, 1.0); fade('egtr', b(END) + 3.5, 0.0)
 
 for name, notes in parts.items():
     base = name if name in P else name.rstrip('0123456789')
@@ -236,5 +328,5 @@ for name, notes in parts.items():
         for (beat, num, val) in sorted(ccs.get(name, [])): f.write('cc %.4f %d %d\n' % (beat, num, val))
         for (st, ln, n, v) in sorted(notes): f.write('note %.4f %.4f %d %d\n' % (st, ln, n, v))
         f.write('length %d\n' % ((END + 1) * 4))
-json.dump({'bpm': BPM, 'sections': dict(START=0, KICK=KICK, END=END, TAIL=END + 2), 'gap': [0, 0], 'parts': sorted(parts)}, open(os.path.join(D, 'song.json'), 'w'), indent=1)
+json.dump({'bpm': BPM, 'sections': dict(START=0, KICK=KICK, END=END, TAIL=END + 2), 'gap': [0, 0], 'fades': fades, 'parts': sorted(parts)}, open(os.path.join(D, 'song.json'), 'w'), indent=1)
 print('parts:', ', '.join('%s(%d)' % (k, len(v)) for k, v in sorted(parts.items())))

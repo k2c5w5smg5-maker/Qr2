@@ -218,6 +218,8 @@ namespace detail
     {
         std::array<uint32_t, maxUnison> ph {};            // 32-bit fixed-point phases
         float last = 0.0f;
+        float lastDet = -1.0f, lastRange = 0.0f, lastNote = -1.0e9f;
+        double lastInc = 0.0;
         UniCache uc;
     };
     // the values of one oscillator for this sample (parameters plus modulation)
@@ -457,6 +459,14 @@ public:
         c.sr = sr;  c.osRate = osRate;  c.os = os;
         for (int k = 0; k < numOsc; ++k) c.table[k] = &Library::get().table (p.osc[k].table);
         for (int d = 0; d < numDests; ++d) c.scale[(size_t) d] = destScale (d);
+        for (int sl = 0; sl < numSlots; ++sl)
+        {
+            const auto& q = p.slot[sl];
+            if (q.src == sNone || q.dst == dNone || q.amount == 0.0f) continue;
+            c.slots[(size_t) c.numActive++] = { q.src, q.dst, q.aux, q.bipolar, q.amount * c.scale[(size_t) q.dst] };
+            for (int i = 0; i < numLfo; ++i) if (q.src == sLfo1 + i || q.aux == sLfo1 + i) c.lfoUsed[i] = true;
+            for (int i = 1; i < numEnv; ++i) if (q.src == sEnv1 + i || q.aux == sEnv1 + i) c.envUsed[i] = true;
+        }
         const float slow = detail::coefFor (sr, 8.0f, 1.0f);
         c.glideCoef = p.glideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) p.glideMs / 3.0 * sr)) : 1.0;
         c.bassGlideCoef = p.bass.glide > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) p.bass.glide / 3.0 * osRate)) : 1.0;
@@ -498,6 +508,11 @@ private:
         float macro[numMacro] = {};
         float glfo[numLfo] = {};
         double glfoInc[numLfo] = {};
+        struct Active { int src, dst, aux; bool bip; float k; };          // a slot that does something; k = amount x destination scale
+        std::array<Active, numSlots> slots {};
+        int numActive = 0;
+        bool lfoUsed[numLfo] = {};                                         // an LFO nothing reads is not run at all
+        bool envUsed[numEnv] = { true, false, false, false };              // env 1 is the amplitude; the others run only when a slot reads them
     };
 
     // ---- one voice ---------------------------------------------------------------------------------------------------------------
@@ -513,6 +528,7 @@ private:
         detail::OscState osc[numOsc];
         detail::WtFilter filt[numFilters][2];
         float fRes[numFilters] = { -1.0f, -1.0f }, fDrive[numFilters] = { -1.0f, -1.0f };
+        float fOct[numFilters] = { -1.0e9f, -1.0e9f }, fCut[numFilters] = { 0.0f, 0.0f }, fHz[numFilters] = { 0.0f, 0.0f }, fG[numFilters] = { 0.0f, 0.0f };
         float prevAmp = 0.0f, noiseL[3] = {}, noiseR[3] = {};
         uint32_t rng = 1u;
         std::array<float, numDests> lastD {};
@@ -580,10 +596,11 @@ private:
             // ---- envelopes and LFOs --------------------------------------------------------------------------------------------
             float src[numSources] = {};  bool bip[numSources] = {};
             float envV[numEnv];
-            for (int i = 0; i < numEnv; ++i) { envV[i] = env[i].tick(); src[sEnv1 + i] = envV[i]; }
+            for (int i = 0; i < numEnv; ++i) { envV[i] = c.envUsed[i] ? env[i].tick() : 0.0f; src[sEnv1 + i] = envV[i]; }
             if (! env[0].active()) { active = false; return; }
             for (int i = 0; i < numLfo; ++i)
             {
+                if (! c.lfoUsed[i]) continue;
                 const auto& lp = p.lfo[i];
                 float val;
                 if (lp.mode == 0) val = c.glfo[i];                                  // free: shared by every voice
@@ -610,14 +627,13 @@ private:
             // ---- the modulation matrix -----------------------------------------------------------------------------------------
             std::array<float, numDests>& d = lastD;
             d.fill (0.0f);
-            for (int s = 0; s < numSlots; ++s)
+            for (int q = 0; q < c.numActive; ++q)
             {
-                const auto& sl = p.slot[s];
-                if (sl.src == sNone || sl.dst == dNone || sl.amount == 0.0f) continue;
+                const auto& sl = c.slots[(size_t) q];
                 float v = src[sl.src];
-                if (sl.bipolar && ! bip[sl.src]) v = 2.0f * v - 1.0f;
+                if (sl.bip && ! bip[sl.src]) v = 2.0f * v - 1.0f;
                 if (sl.aux != sNone) v *= src[sl.aux];
-                d[(size_t) sl.dst] += v * sl.amount * c.scale[(size_t) sl.dst];
+                d[(size_t) sl.dst] += v * sl.k;
             }
 
             // ---- pitch ------------------------------------------------------------------------------------------------------------
@@ -643,12 +659,12 @@ private:
                 }
                 f.mipScale = std::min (8.0f, mipFactor (f.warp[0], f.amt[0]) * mipFactor (f.warp[1], f.amt[1]));
                 const float note = baseNote + 12.0f * (float) op.octave + op.semi + (op.fine + d[(size_t) oscDest (k, odFine)]) * 0.01f + d[(size_t) oscDest (k, odPitch)];
-                f.inc = 440.0 * std::exp2 (((double) note - 69.0) / 12.0) / c.osRate;
-                f.inc = std::min (f.inc, 0.45);
+                if (note != osc[k].lastNote) { osc[k].lastNote = note;  osc[k].lastInc = std::min (440.0 * std::exp2 (((double) note - 69.0) / 12.0) / c.osRate, 0.45); }
+                f.inc = osc[k].lastInc;
                 f.n = std::max (1, std::min (maxUnison, op.unison));
                 const float det = clamp01 (op.detune + d[(size_t) oscDest (k, odDetune)]);
-                updateUnison (osc[k].uc, f.n, clamp01 (op.blend + d[(size_t) oscDest (k, odBlend)]), clamp01 (op.spread + d[(size_t) oscDest (k, odSpread)]),
-                              600.0f * std::pow (det, 2.5f));
+                if (det != osc[k].lastDet) { osc[k].lastDet = det;  osc[k].lastRange = 600.0f * std::pow (det, 2.5f); }
+                updateUnison (osc[k].uc, f.n, clamp01 (op.blend + d[(size_t) oscDest (k, odBlend)]), clamp01 (op.spread + d[(size_t) oscDest (k, odSpread)]), osc[k].lastRange);
             }
             float noiseLevel = p.noise.on ? clampf (p.noise.level + d[(size_t) dNoise], 0.0f, 1.0f) : 0.0f;
             const float nPan = p.noise.pan;
@@ -663,8 +679,13 @@ private:
                 fOn[fi] = fp.on;
                 if (! fp.on) continue;
                 const float oct = d[(size_t) filterDest (fi, 0)] + fp.key * ((float) pitch - 60.0f) / 12.0f;
-                fcHz[fi] = clampf (fp.cutoff * std::exp2 (oct), 16.0f, std::min (20000.0f, 0.45f * (float) c.osRate));
-                g[fi] = std::tan (pi * fcHz[fi] / (float) c.osRate);
+                if (oct != fOct[fi] || fp.cutoff != fCut[fi])
+                {
+                    fOct[fi] = oct;  fCut[fi] = fp.cutoff;
+                    fHz[fi] = clampf (fp.cutoff * std::exp2 (oct), 16.0f, std::min (20000.0f, 0.45f * (float) c.osRate));
+                    fG[fi] = std::tan (pi * fHz[fi] / (float) c.osRate);
+                }
+                fcHz[fi] = fHz[fi];  g[fi] = fG[fi];
                 const float res = clamp01 (fp.res + d[(size_t) filterDest (fi, 1)]), drive = clamp01 (fp.drive + d[(size_t) filterDest (fi, 2)]);
                 if (std::abs (res - fRes[fi]) > 0.002f || std::abs (drive - fDrive[fi]) > 0.002f)
                 {
@@ -740,6 +761,7 @@ private:
         {
             const auto& lp = p.lfo[i];
             const double beats = lfoSyncBeats (lp.sync);
+            if (! c.lfoUsed[i]) { c.glfoInc[i] = beats > 0.0 ? hostBpm / 60.0 / beats / sr : (double) std::max (0.001f, lp.rate) / sr; continue; }     // nothing reads it: not run
             const double inc = beats > 0.0 ? hostBpm / 60.0 / beats / sr : (double) std::max (0.001f, lp.rate) / sr;
             c.glfoInc[i] = inc;
             if (beats > 0.0 && hostPpq >= 0.0)               // locked to the song position

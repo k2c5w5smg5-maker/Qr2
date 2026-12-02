@@ -50,7 +50,7 @@ public:
 
     // timings, for measurements and for the view's frame-rate governor
     double getWorstCompositeMs() const noexcept     { return worstCompositeMs; }
-    double takePaintMs() noexcept                   { return std::exchange (paintMs, 0.0); }   // painting since the last call
+    double takeCostMs() noexcept                    { return std::exchange (costMs, 0.0); }    // compositing and painting since the last call
 
 private:
     struct Halo
@@ -106,7 +106,7 @@ private:
 
     float paintedScale = 0.0f;
     bool dragOver = false;
-    double worstCompositeMs = 0.0, paintMs = 0.0;
+    double worstCompositeMs = 0.0, costMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Being)
 };

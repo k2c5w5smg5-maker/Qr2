@@ -156,9 +156,9 @@ void Being::advance (const State& s, double dt)
     }
 
     // speed: about 12 frames a second, faster with level and breath; a slow drift when off
-    const float targetFps = s.on ? 7.0f + 5.0f * s.level + 14.0f * s.breath : 2.5f;
+    const float targetFps = s.on ? 6.0f + 5.0f * s.level + 10.0f * s.breath : 2.5f;
     fps = first ? targetFps : approach (fps, targetFps, 3.0f, 1.5f, seconds);
-    const int frameCount = frames != nullptr && ! frames->frames.empty() ? (int) frames->frames.size() : ArtLoader::defaultLoopFrames;
+    const int frameCount = frames != nullptr && ! frames->frames.empty() ? (int) frames->frames.size() : ArtLoader::loopLayout (artIndex).frames;
     phase = std::fmod (phase + (double) (fps * seconds), (double) frameCount);
 
     // the halo turns slowly (each being its own way), brighter with breath, dim when off
@@ -182,7 +182,7 @@ void Being::advance (const State& s, double dt)
     const bool fading = ! previousHalo.lines.isEmpty();
     const float haloAlpha = haloBrightness * (fading ? smooth01 (haloMix) : 1.0f);
     const float rimMovement = std::abs (haloAngle - shownHaloAngle) * haloRadius;
-    const bool haloMoved = rimMovement > 0.75f || std::abs (haloAlpha - shownHaloAlpha) > 0.008f || fading || haloDirty;
+    const bool haloMoved = rimMovement > 1.0f || std::abs (haloAlpha - shownHaloAlpha) > 0.02f || fading || haloDirty;
 
     if (haloMoved)
     {
@@ -223,7 +223,14 @@ void Being::renderHaloLayer (float scale)
     const int w = jmax (1, (int) std::ceil ((float) getWidth() * scale)), h = jmax (1, (int) std::ceil ((float) getHeight() * scale));
 
     if (haloLayer.isNull() || haloLayer.getWidth() != w || haloLayer.getHeight() != h)
+    {
+       #if JUCE_WINDOWS
+        // composited on the CPU, so it stays off Direct2D (no GPU read-backs each time it is redrawn)
+        haloLayer = Image (Image::ARGB, w, h, true, SoftwareImageType());
+       #else
         haloLayer = Image (Image::ARGB, w, h, true);
+       #endif
+    }
     else
         haloLayer.clear (haloLayer.getBounds());
 
@@ -298,7 +305,11 @@ void Being::updateComposite (bool haloMoved)
     }
 
     if (merged && (haloDirty || haloLayer.isNull() || std::abs (haloLayerScale - k) > 0.001f))
+    {
+        const auto haloStart = Time::getMillisecondCounterHiRes();
         renderHaloLayer (k);
+        costMs += Time::getMillisecondCounterHiRes() - haloStart;
+    }
 
     auto layer = [this, origin] (int i)
     {
@@ -317,7 +328,9 @@ void Being::updateComposite (bool haloMoved)
     const auto start = Time::getMillisecondCounterHiRes();
     composite (composited, layer (i0), layer (i1), (float) mix / 64.0f, matrix, glowMask.get(), glowWord,
                merged ? &haloLayer : nullptr, region);
-    worstCompositeMs = jmax (worstCompositeMs, Time::getMillisecondCounterHiRes() - start);
+    const auto spent = Time::getMillisecondCounterHiRes() - start;
+    worstCompositeMs = jmax (worstCompositeMs, spent);
+    costMs += spent;
 
     needsRepaint = true;
     shownFrame = i0;
@@ -371,7 +384,7 @@ void Being::paint (Graphics& g)
             compositeValid = false;
     }
 
-    paintMs += Time::getMillisecondCounterHiRes() - paintStart;
+    costMs += Time::getMillisecondCounterHiRes() - paintStart;
 
     if (dragOver)
     {

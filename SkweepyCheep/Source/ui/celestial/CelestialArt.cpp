@@ -532,7 +532,11 @@ KeepMask colourKeepMask (const Image& frame, KeepRule rule, Point<float> centre,
                 float hue = redIsMax ? std::fmod ((g - b) / range + 6.0f, 6.0f) : (greenIsMax ? (b - r) / range + 2.0f : (r - g) / range + 4.0f);
                 hue *= 60.0f;
                 const float distance = std::abs (std::fmod (hue - goldHue + 540.0f, 360.0f) - 180.0f);
-                gold = smoothStep (0.16f, 0.32f, range / mx) * (1.0f - smoothStep (12.0f, 24.0f, distance));
+                // the metal is a pale gold (saturation about 0.15 to 0.35); strongly coloured pixels near the same hue
+                // (orange and yellow feathers, a red tongue) are not metal
+                const float saturation = range / mx;
+                gold = smoothStep (0.12f, 0.24f, saturation) * (1.0f - smoothStep (0.45f, 0.62f, saturation))
+                     * (1.0f - smoothStep (12.0f, 24.0f, distance));
             }
 
             const auto v = (uint8) roundToInt (jlimit (0.0f, 1.0f, inside * (1.0f - gold)) * 255.0f);
@@ -663,10 +667,31 @@ int ArtLoader::nativeCell (int being) const
     return shared->nativeCells[(size_t) being].load();
 }
 
-int ArtLoader::loopColumns (int being)
+ArtLoader::LoopLayout ArtLoader::loopLayout (int being)
 {
-    ignoreUnused (being);       // all three sheets are 6 x 6 today; a sheet with another grid only needs its entry here
-    return 6;
+    // THE TABLE of the beings' sprite sheets (columns, rows, frames). A cell that is empty ends the loop early.
+    switch (being)
+    {
+        case eye:     return { 6, 6, 36 };      // the tongue (eye.png)
+        case ophan:   return { 6, 6, 36 };
+        case seraph:  return { 6, 6, 36 };
+        default:      break;
+    }
+
+    return { 6, 6, 36 };
+}
+
+namespace
+{
+    // the width of an embedded PNG, read from its header (no decoding), or 0
+    int pngWidth (const char* data, int size)
+    {
+        if (data == nullptr || size < 24)
+            return 0;
+
+        const auto* b = reinterpret_cast<const uint8*> (data);
+        return (int) (((uint32) b[16] << 24) | ((uint32) b[17] << 16) | ((uint32) b[18] << 8) | (uint32) b[19]);
+    }
 }
 
 bool ArtLoader::isBusy() const
@@ -702,14 +727,25 @@ void ArtLoader::requestSprites()
 
 void ArtLoader::requestBeing (int being, int cellPixels)
 {
-    if (! isPositiveAndBelow (being, (int) numBeings) || requestedCell[(size_t) being] == cellPixels)
+    if (! isPositiveAndBelow (being, (int) numBeings))
         return;
 
-    requestedCell[(size_t) being] = cellPixels;
     const auto asset = beingAsset (being);
 
     if (asset.data == nullptr)
         return;
+
+    // the art's own frame size is known from the sheet's header, so a request larger than it asks for the same frames
+    if (shared->nativeCells[(size_t) being].load() <= 0)
+        shared->nativeCells[(size_t) being] = pngWidth (asset.data, asset.size) / loopLayout (being).columns;
+
+    if (const int native = shared->nativeCells[(size_t) being].load(); native > 0)
+        cellPixels = cellPixels <= 0 ? native : jlimit (16, native, cellPixels);
+
+    if (requestedCell[(size_t) being] == cellPixels)
+        return;
+
+    requestedCell[(size_t) being] = cellPixels;
 
     auto s = shared;
     ++s->pending;
@@ -723,9 +759,10 @@ void ArtLoader::requestBeing (int being, int cellPixels)
             if (sheet.isNull() || s->cancelled)
                 return nullptr;
 
-            const int columns = loopColumns (being);
+            const auto grid = loopLayout (being);
+            const int columns = grid.columns;
             const int native = sheet.getWidth() / columns;           // the frame size comes from the sheet
-            const int rows = jmax (1, sheet.getHeight() / jmax (1, native));
+            const int rows = jmin (grid.rows, jmax (1, sheet.getHeight() / jmax (1, native)));
             constexpr float ringInside = 0.86f;                      // the inner edge of a being's ring, as a fraction of its radius
             s->nativeCells[(size_t) being] = native;
 
@@ -737,7 +774,7 @@ void ArtLoader::requestBeing (int being, int cellPixels)
 
             std::vector<Rectangle<int>> placed;
 
-            for (int i = 0; i < columns * rows; ++i)
+            for (int i = 0; i < jmin (grid.frames, columns * rows); ++i)
             {
                 if (s->cancelled)
                     return nullptr;

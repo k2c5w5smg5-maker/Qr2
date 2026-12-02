@@ -154,11 +154,10 @@ public:
 
     static constexpr int knobColumns = 10, knobFrames = 101;
 
-    // The beings' loops: square cells, left to right, top to bottom. The number of columns of each sheet is set in
-    // loopColumns() (CelestialArt.cpp); the frame size and the number of frames come from the sheet itself (the frames
-    // are the cells up to the first empty one). defaultLoopFrames is only used before a sheet has been read.
-    static int loopColumns (int being);
-    static constexpr int defaultLoopFrames = 36;
+    // The beings' loops: square cells, left to right, top to bottom. THE TABLE: loopLayout() in CelestialArt.cpp gives
+    // each sheet's columns, rows and frame count; the frame size comes from the sheet (its width / columns).
+    struct LoopLayout { int columns, rows, frames; };
+    static LoopLayout loopLayout (int being);
 
 private:
     struct Shared;

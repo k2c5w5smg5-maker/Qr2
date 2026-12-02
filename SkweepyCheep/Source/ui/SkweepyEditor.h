@@ -17,6 +17,10 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // The scale the editor opens at (the saved scale, shrunk to fit the screen), as the editor's real width / design width.
+    // The celestial view uses it to decode its artwork at the right size before the window exists.
+    static float openingScale (EditorHost&);
+
     // Hooks for Tools/UiPreview.cpp, which renders the editor without a message loop. Not used by the plug-in.
     void previewRefresh();                          // what the 30 Hz timer does
     void previewEnterMapMode (int macroIndex);      // as if "Map" had been pressed
@@ -27,6 +31,7 @@ public:
 
 private:
     void timerCallback() override;
+    void tick();
     void showView (int view);
 
     class Content;

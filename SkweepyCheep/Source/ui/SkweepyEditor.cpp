@@ -388,6 +388,13 @@ public:
     }
 
 private:
+    // drawn waves may have changed in the celestial view, which does not broadcast while drawing
+    void visibilityChanged() override
+    {
+        if (isVisible())
+            changeListenerCallback (nullptr);
+    }
+
     void changeListenerCallback (ChangeBroadcaster*) override
     {
         hub.refresh();
@@ -647,18 +654,7 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio ((double) design::width / (double) design::height);
 
-    float scale = jlimit (minScale, maxScale, host.getEditorScale());
-
-    // never open taller or wider than the screen (laptops); the user can still enlarge it
-    if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
-    {
-        const auto area = display->userArea;
-        const float fits = jmin ((float) area.getHeight() * 0.9f / (float) design::height,
-                                 (float) area.getWidth() * 0.95f / (float) design::width);
-        if (fits > 0.0f)
-            scale = jlimit (minScale, maxScale, jmin (scale, fits));
-    }
-
+    const float scale = openingScale (host);
     setSize (roundToInt ((float) design::width * scale), roundToInt ((float) design::height * scale));
 
     ready = true;
@@ -716,7 +712,32 @@ void SkweepyEditor::showView (int view)
     impl->viewSwitch.toFront (false);
 }
 
+float SkweepyEditor::openingScale (EditorHost& h)
+{
+    float scale = jlimit (minScale, maxScale, h.getEditorScale());
+
+    // never open taller or wider than the screen (laptops); the user can still enlarge it
+    if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        const auto area = display->userArea;
+        const float fits = jmin ((float) area.getHeight() * 0.9f / (float) design::height,
+                                 (float) area.getWidth() * 0.95f / (float) design::width);
+        if (fits > 0.0f)
+            scale = jlimit (minScale, maxScale, jmin (scale, fits));
+    }
+
+    // what resized() will see once the size is rounded to whole pixels
+    const int w = roundToInt ((float) design::width * scale), hgt = roundToInt ((float) design::height * scale);
+    return jmin ((float) w / (float) design::width, (float) hgt / (float) design::height);
+}
+
 void SkweepyEditor::timerCallback()
+{
+    if (isShowing())                // nothing to animate while minimised or hidden by the host
+        tick();
+}
+
+void SkweepyEditor::tick()
 {
     if (impl->content.isVisible())
         impl->content.tick();
@@ -733,7 +754,7 @@ String SkweepyEditor::previewMeasurements() const
          + " MB; worst blend+tint " + String (m.worstCompositeMs, 2) + " ms; worst tick " + String (m.worstTickMs, 2)
          + " ms; first paint waited " + String (m.firstPaintWaitMs, 1) + " ms";
 }
-void SkweepyEditor::previewRefresh()                      { timerCallback(); }
+void SkweepyEditor::previewRefresh()                      { tick(); }   // the preview's editor is never on screen
 void SkweepyEditor::previewEnterMapMode (int macro)       { impl->content.enterMapMode (macro); }
 void SkweepyEditor::previewShowMacroTargets (int macro)   { impl->content.showMacroTargets (macro); }
 void SkweepyEditor::previewDropSample (int osc, const File& file)

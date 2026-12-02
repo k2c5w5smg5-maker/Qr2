@@ -1,9 +1,18 @@
-# Skweepy Drop (demo track)
+# Demo tracks
+
+## Skweepy Drop
 
 `Skweepy Drop.mp3` is a 1:15 demo at 110 BPM in F minor. Every synthesized sound in it is Skweepy Cheep,
 rendered through the plug-in itself. The synth palette changes every 15 seconds (five 7-bar sections).
 
-How it was made:
+## Skweepy Dawn
+
+`Skweepy Dawn.mp3` is 1:19 of warm deep house at 122 BPM in D major (`dawn_compose.py`, `dawn_mix.py`). Both angels play FM
+throughout (FM piano stabs, FM bass, FM strings, FM bells); the lead is an FM wind voice played with breath
+(CC 2 swells, delayed vibrato), as a NuRAD would; the sampler plays a real flute.
+
+## How they were made
+
 
 - `compose.py` writes one score per part (notes, the patch for each sound, timed parameter changes).
 - Each score is rendered through the plug-in: `skweepy_plugin_check --render <part>.score <part>.wav`.

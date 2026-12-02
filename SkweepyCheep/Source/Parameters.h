@@ -30,6 +30,10 @@ namespace id
     // pitch
     SKWEEPY_PARAM (glideMode)     SKWEEPY_PARAM (glide)        SKWEEPY_PARAM (bendRange)
     SKWEEPY_PARAM (vibRate)       SKWEEPY_PARAM (vibDepth)
+    // the LFO (wobble)
+    SKWEEPY_PARAM (lfoOn)         SKWEEPY_PARAM (lfoShape)     SKWEEPY_PARAM (lfoRate)      SKWEEPY_PARAM (lfoSync)
+    SKWEEPY_PARAM (lfoRetrigger)  SKWEEPY_PARAM (lfoToCutoff)  SKWEEPY_PARAM (lfoToPitch)   SKWEEPY_PARAM (lfoToAmp)
+    SKWEEPY_PARAM (lfoToPw)
     // effects
     SKWEEPY_PARAM (flangerOn)     SKWEEPY_PARAM (flangerRate)  SKWEEPY_PARAM (flangerDepth)
     SKWEEPY_PARAM (flangerFeedback) SKWEEPY_PARAM (flangerMix)
@@ -48,6 +52,8 @@ const juce::StringArray& filterTypeNames();    // Ladder 24 dB, Low-pass 12 dB, 
 const juce::StringArray& breathSourceNames();  // Auto, CC2 Breath, CC11 Expression, CC7 Volume, CC1 Mod Wheel, CC74 Brightness, Aftertouch, CC20 (UNO)
 const juce::StringArray& dynamicsNames();      // Auto, Breath, Velocity
 const juce::StringArray& mpeModeNames();       // Auto, Off, On
+const juce::StringArray& lfoShapeNames();      // Sine, Triangle, Saw Down, Saw Up, Square, Random
+const juce::StringArray& lfoSyncNames();       // Free, 2 Bars, 1 Bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/16 T, 1/32
 const juce::StringArray& glideModeNames();     // Controller (bite / CC5+CC65), Legato, Always
 
 inline constexpr int numOscillators = 3;

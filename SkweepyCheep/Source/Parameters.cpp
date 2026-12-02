@@ -12,6 +12,8 @@ const StringArray& breathSourceNames() { static const StringArray n { "Auto", "C
 const StringArray& dynamicsNames()     { static const StringArray n { "Auto", "Breath", "Velocity" }; return n; }
 const StringArray& mpeModeNames()      { static const StringArray n { "Auto", "Off", "On" }; return n; }
 const StringArray& glideModeNames()    { static const StringArray n { "Controller", "Legato", "Always" }; return n; }
+const StringArray& lfoShapeNames()     { static const StringArray n { "Sine", "Triangle", "Saw Down", "Saw Up", "Square", "Random" }; return n; }
+const StringArray& lfoSyncNames()      { static const StringArray n { "Free", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }; return n; }
 
 String oscParam (int oscIndex, const char* suffix)   { return "osc" + String (oscIndex + 1) + suffix; }
 String macroParam (int macroIndex)                  { return "macro" + String (macroIndex + 1); }
@@ -125,6 +127,16 @@ Layout createParameterLayout()
     addFloat  (l, id::bendRange,  "Bend Range",     { 0.0f, 24.0f, 1.0f }, 2.0f, plainSemitones);
     addFloat  (l, id::vibRate,    "Vibrato Rate",   { 0.5f, 12.0f }, 5.5f, rateHz);
     addFloat  (l, id::vibDepth,   "Vibrato Depth",  { 0.0f, 100.0f }, 35.0f, cents);
+
+    addBool   (l, id::lfoOn,        "LFO On",         false);
+    addChoice (l, id::lfoShape,     "LFO Shape",      lfoShapeNames(), 0);
+    addFloat  (l, id::lfoRate,      "LFO Rate",       skewed (0.05f, 20.0f, 2.0f), 2.0f, rateHz);
+    addChoice (l, id::lfoSync,      "LFO Sync",       lfoSyncNames(), 0);
+    addBool   (l, id::lfoRetrigger, "LFO Retrigger",  false);
+    addFloat  (l, id::lfoToCutoff,  "LFO to Cutoff",  { -1.0f, 1.0f }, 0.0f, signedPercent);
+    addFloat  (l, id::lfoToPitch,   "LFO to Pitch",   { -1.0f, 1.0f }, 0.0f, signedPercent);
+    addFloat  (l, id::lfoToAmp,     "LFO to Volume",  unit, 0.0f, percent);
+    addFloat  (l, id::lfoToPw,      "LFO to Pulse Width", unit, 0.0f, percent);
 
     addBool   (l, id::flangerOn,       "Flanger On",       false);
     addFloat  (l, id::flangerRate,     "Flanger Rate",     skewed (0.05f, 8.0f, 0.8f), 0.35f, rateHz);

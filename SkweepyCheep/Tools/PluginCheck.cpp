@@ -176,8 +176,142 @@ namespace
     }
 }
 
+// ---- part renderer: plays a little score through the plug-in, for demo tracks ----------------------------
+// skweepy_plugin_check --render <score.txt> <out.wav>
+// Score lines:  bpm <n> | factory <index> | sample <file> | param <id> <value> | length <beats>
+//               note <startBeat> <lengthBeats> <midiNote> <velocity> | cc <beat> <number> <value>
+//               set <beat> <id> <value>  (a parameter change at that beat, e.g. a new wobble rate)
+// A note that starts before the previous one ends is a slur (glide, no new attack), as a wind controller sends it.
+namespace
+{
+    struct ScorePlayHead : AudioPlayHead
+    {
+        double bpm = 120.0, ppq = 0.0;
+        Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo info;
+            info.setBpm (bpm);
+            info.setPpqPosition (ppq);
+            info.setIsPlaying (true);
+            info.setTimeSignature (TimeSignature { 4, 4 });
+            return info;
+        }
+    };
+
+    int renderScore (const File& scoreFile, const File& outFile)
+    {
+        constexpr double rate = 44100.0;
+        constexpr int blockSize = 256;
+        SkweepyProcessor p;
+        ScorePlayHead head;
+        p.setPlayHead (&head);
+        p.setPlayConfigDetails (0, 2, rate, blockSize);
+        p.prepareToPlay (rate, blockSize);
+
+        struct Event { double beat; MidiMessage message; };
+        std::vector<Event> events;
+        struct Change { double beat; RangedAudioParameter* param; float value; };
+        std::vector<Change> changes;
+        double lengthBeats = 0.0;
+
+        StringArray lines;
+        scoreFile.readLines (lines);
+        for (auto line : lines)
+        {
+            line = line.upToFirstOccurrenceOf ("#", false, false).trim();
+            StringArray t;
+            t.addTokens (line, " \t", "\"");
+            t.removeEmptyStrings();
+            if (t.isEmpty()) continue;
+            const auto& cmd = t[0];
+            if (cmd == "bpm")          head.bpm = t[1].getDoubleValue();
+            else if (cmd == "factory") p.getPresets().loadFactoryPreset (t[1].getIntValue());
+            else if (cmd == "sample")
+            {
+                String description;
+                if (p.loadSample (File::getCurrentWorkingDirectory().getChildFile (t[1].unquoted()), description).failed())
+                    { std::cerr << "cannot load sample " << t[1] << std::endl; return 1; }
+            }
+            else if (cmd == "param")
+            {
+                auto* param = p.getParameters().getParameter (t[1]);
+                if (param == nullptr) { std::cerr << "unknown parameter " << t[1] << std::endl; return 1; }
+                param->setValueNotifyingHost (param->convertTo0to1 (t[2].getFloatValue()));
+            }
+            else if (cmd == "length")  lengthBeats = t[1].getDoubleValue();
+            else if (cmd == "note")
+            {
+                const double start = t[1].getDoubleValue(), len = t[2].getDoubleValue();
+                const int note = t[3].getIntValue(), vel = jlimit (1, 127, t[4].getIntValue());
+                events.push_back ({ start, MidiMessage::noteOn (1, note, (uint8) vel) });
+                events.push_back ({ start + len, MidiMessage::noteOn (1, note, (uint8) 0) });
+            }
+            else if (cmd == "set")
+            {
+                auto* param = dynamic_cast<RangedAudioParameter*> (p.getParameters().getParameter (t[2]));
+                if (param == nullptr) { std::cerr << "unknown parameter " << t[2] << std::endl; return 1; }
+                changes.push_back ({ t[1].getDoubleValue(), param, t[3].getFloatValue() });
+            }
+            else if (cmd == "cc")
+                events.push_back ({ t[1].getDoubleValue(), MidiMessage::controllerEvent (1, t[2].getIntValue(), t[3].getIntValue()) });
+        }
+
+        // note-offs a hair later than note-ons at the same beat, so touching notes slur like a NuRAD's
+        std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b)
+        {
+            if (a.beat != b.beat) return a.beat < b.beat;
+            return a.message.getVelocity() > b.message.getVelocity();
+        });
+
+        const double samplesPerBeat = rate * 60.0 / head.bpm;
+        const int total = (int) ((lengthBeats + 4.0) * samplesPerBeat);
+        AudioBuffer<float> out (2, total);
+        out.clear();
+        size_t next = 0, nextChange = 0;
+        std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
+        for (int pos = 0; pos < total; pos += blockSize)
+        {
+            const int n = jmin (blockSize, total - pos);
+            MidiBuffer midi;
+            while (next < events.size() && (int) (events[next].beat * samplesPerBeat) < pos + n)
+            {
+                midi.addEvent (events[next].message, jmax (0, (int) (events[next].beat * samplesPerBeat) - pos));
+                ++next;
+            }
+            while (nextChange < changes.size() && changes[nextChange].beat * samplesPerBeat <= (double) pos)
+            {
+                auto& c = changes[nextChange++];
+                c.param->setValueNotifyingHost (c.param->convertTo0to1 (c.value));
+            }
+            head.ppq = pos / samplesPerBeat;
+            AudioBuffer<float> buffer (2, n);
+            buffer.clear();
+            p.processBlock (buffer, midi);
+            out.copyFrom (0, pos, buffer, 0, 0, n);
+            out.copyFrom (1, pos, buffer, 1, 0, n);
+        }
+
+        outFile.deleteFile();
+        WavAudioFormat wav;
+        auto stream = std::make_unique<FileOutputStream> (outFile);
+        std::unique_ptr<AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2u, 24, StringPairArray(), 0));
+        if (writer == nullptr) return 1;
+        stream.release();
+        writer->writeFromAudioSampleBuffer (out, 0, total);
+        std::cout << "rendered " << outFile.getFullPathName() << " (" << String (total / rate, 1) << " s, peak "
+                  << String (out.getMagnitude (0, total), 3) << ")" << std::endl;
+        return 0;
+    }
+}
+
 int main (int argc, char** argv)
 {
+    if (argc == 4 && String (argv[1]) == "--render")
+    {
+        ScopedJuceInitialiser_GUI juce;
+        return renderScore (File::getCurrentWorkingDirectory().getChildFile (argv[2]), File::getCurrentWorkingDirectory().getChildFile (argv[3]));
+    }
+
     ScopedJuceInitialiser_GUI gui;
     const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_check_" + String (Time::getMillisecondCounter()));
     temp.createDirectory();

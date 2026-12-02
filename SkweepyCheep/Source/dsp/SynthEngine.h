@@ -21,6 +21,15 @@ namespace skweepy
 enum class Wave      { sine = 0, triangle, saw, square, custom, sample };
 enum class Dynamics  { automatic = 0, breath, velocity };
 enum class GlideMode { controller = 0, legato, always };
+enum class LfoShape  { sine = 0, triangle, sawDown, sawUp, square, random };
+
+// LFO sync: Free (rate in Hz) or a note length at the host's tempo. Index = parameter choice.
+inline constexpr int lfoSyncCount = 10;
+inline double lfoSyncBeats (int sync)          // length of one LFO cycle in quarter notes (0 = free)
+{
+    static constexpr double beats[lfoSyncCount] = { 0.0, 8.0, 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
+    return sync > 0 && sync < lfoSyncCount ? beats[sync] : 0.0;
+}
 
 inline constexpr int numOscs = 3;
 
@@ -71,6 +80,17 @@ struct Params
     float vibratoRateHz  = 5.5f;
     float vibratoDepth   = 35.0f;      // cents at full mod wheel / lip sensor
 
+    // the LFO (wobble): one shape, free or tempo-synced, sent to cutoff / pitch / volume / pulse width
+    bool     lfoOn       = false;
+    LfoShape lfoShape    = LfoShape::sine;
+    float    lfoRateHz   = 2.0f;       // when Sync is Free
+    int      lfoSync     = 0;          // 0 Free, else a note length (see lfoSyncBeats)
+    bool     lfoRetrigger = false;     // each new (tongued) note restarts the cycle
+    float    lfoToCutoff = 0.0f;       // -1..1 -> +/- 5 octaves
+    float    lfoToPitch  = 0.0f;       // -1..1 -> +/- 12 semitones
+    float    lfoToAmp    = 0.0f;       // 0..1 tremolo depth
+    float    lfoToPw     = 0.0f;       // 0..1 -> pulse width swept by up to +/- 0.45
+
     bool  flangerOn = false;
     float flangerRate = 0.35f, flangerDepth = 0.6f, flangerFeedback = 0.5f, flangerMix = 0.5f;
     bool  delayOn = false;
@@ -117,6 +137,7 @@ public:
         pitch = targetPitch = 60.0;
         for (auto& p : phase) p = 0.0;
         lfoPhase = 0.0;
+        modLfoPhase = 0.0;  modLfoOut = 0.0f;  modLfoHeld = 0.0f;  modLfoPrevPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
         for (auto& player : players) player.stop();
         primed = false;
@@ -152,6 +173,8 @@ public:
             ampEnv.noteOn();
             fltEnv.noteOn();
             for (auto& player : players) player.start (! wasSilent);
+            if (params.lfoRetrigger && params.lfoSync == 0)
+                modLfoPhase = 0.0;
 
             const bool recentBreath = samplesSinceBreath < 0.3 * sr;
             noteUsesBreath = params.dynamics == Dynamics::breath
@@ -192,6 +215,13 @@ public:
     }
 
     void setPitchBendSemitones (float semis)       { bendTarget = semis; }
+    // The host's tempo and position (quarter notes since the song start), for a tempo-synced LFO.
+    // Call before render; ppq < 0 = the transport is stopped (the LFO then runs freely at the synced rate).
+    void setTempo (double bpm, double ppqAtBlockStart)
+    {
+        hostBpm = bpm > 1.0 && bpm < 1000.0 ? bpm : 120.0;
+        hostPpq = ppqAtBlockStart;
+    }
     void setBreathExpected (bool expected)         { breathExpected = expected; }   // a breath source has been identified
     void setMod (float v)                          { modTarget = clamp01 (v); }      // vibrato depth
     void setBrightness (float v)                   { brightness = clamp01 (v); }     // opens the filter further
@@ -263,6 +293,14 @@ public:
         primed = true;
 
         const double lfoInc = p.vibratoRateHz / sr;
+
+        // the modulation LFO: a tempo-synced LFO with a running transport locks to the song position
+        const double syncBeats = lfoSyncBeats (p.lfoSync);
+        const double modLfoHz = syncBeats > 0.0 ? hostBpm / 60.0 / syncBeats : (double) std::max (0.01f, p.lfoRateHz);
+        const double modLfoInc = modLfoHz / sr;
+        if (syncBeats > 0.0 && hostPpq >= 0.0)
+            modLfoPhase = std::fmod (hostPpq / syncBeats, 1.0);
+        const float lfoSlew = onePole (1.5f);       // takes the click out of square / random steps
         const float  cutoffTarget = std::log2 (std::max (16.0f, p.cutoffHz));
         if (cutoffLog < 0.0f) cutoffLog = cutoffTarget;
         if (gainSm < 0.0f)    gainSm = p.gain;
@@ -309,7 +347,14 @@ public:
             lfoPhase += lfoInc;
             if (lfoPhase >= 1.0) lfoPhase -= 1.0;
             const float vibrato = std::sin ((float) (twoPi * lfoPhase)) * p.vibratoDepth * 0.01f * mod;
-            const float note = (float) pitch + 12.0f * (float) p.octave + bend + vibrato;
+
+            modLfoPhase += modLfoInc;
+            if (modLfoPhase >= 1.0) modLfoPhase -= std::floor (modLfoPhase);
+            const float lfo = p.lfoOn ? lfoValue (p.lfoShape) : 0.0f;          // -1..1
+            modLfoOut += (lfo - modLfoOut) * lfoSlew;
+            const float lfoUni = 0.5f + 0.5f * modLfoOut;                       // 0..1
+
+            const float note = (float) pitch + 12.0f * (float) p.octave + bend + vibrato + modLfoOut * p.lfoToPitch * 12.0f;
             const float freq = 440.0f * std::pow (2.0f, (note - 69.0f) / 12.0f);
 
             float levelSq = 0.0f;
@@ -322,7 +367,10 @@ public:
             }
             const float mixNorm = 1.0f / std::max (1.0f, std::sqrt (levelSq));   // stacking oscillators gets fuller, not just louder
 
-            const float amp = ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
+            if (p.lfoOn && p.lfoToPw > 0.0f)
+                pwSm = std::max (0.05f, std::min (0.95f, p.pulseWidth + modLfoOut * p.lfoToPw * 0.45f));
+            const float tremolo = 1.0f - (p.lfoOn ? p.lfoToAmp : 0.0f) * (1.0f - lfoUni);
+            const float amp = tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
             const bool  voiceActive = ampEnv.isActive();
 
             const bool fading = filterFade < 1.0f;
@@ -332,7 +380,8 @@ public:
                 const float octaves = btcSm * 7.0f * dyn
                                     + envAmtSm * 6.0f * fltE
                                     + keySm * (note - 60.0f) / 12.0f
-                                    + brightSm * 3.0f;
+                                    + brightSm * 3.0f
+                                    + modLfoOut * p.lfoToCutoff * 5.0f;
                 const float fc = std::max (16.0f, std::min (maxCutoff, std::pow (2.0f, cutoffLog + octaves)));
                 g = std::tan (pi * fc / fos);
             }
@@ -378,6 +427,9 @@ public:
         }
 
         for (auto& f : filters) f.flushDenormals();
+
+        if (hostPpq >= 0.0)                         // the next slice of this block continues from here
+            hostPpq += (double) numSamples * hostBpm / 60.0 / sr;
     }
 
 private:
@@ -467,6 +519,33 @@ private:
     double pitch = 60.0, targetPitch = 60.0;
     double phase[numOscs] = { 0.0, 0.0, 0.0 };
     double lfoPhase = 0.0;
+    double modLfoPhase = 0.0, modLfoPrevPhase = 0.0, hostBpm = 120.0, hostPpq = -1.0;
+    float  modLfoOut = 0.0f, modLfoHeld = 0.0f;
+    uint32_t lfoRng = 0x5eed1234u;
+
+    float lfoValue (LfoShape shape)
+    {
+        const double ph = modLfoPhase;
+        switch (shape)
+        {
+            case LfoShape::triangle: return (float) (ph < 0.5 ? 4.0 * ph - 1.0 : 3.0 - 4.0 * ph);
+            case LfoShape::sawDown:  return (float) (1.0 - 2.0 * ph);
+            case LfoShape::sawUp:    return (float) (2.0 * ph - 1.0);
+            case LfoShape::square:   return ph < 0.5 ? 1.0f : -1.0f;
+            case LfoShape::random:
+            {
+                if (ph < modLfoPrevPhase)               // a new cycle: a new random level
+                {
+                    lfoRng = lfoRng * 1664525u + 1013904223u;
+                    modLfoHeld = (float) (int32_t) lfoRng * (1.0f / 2147483648.0f);
+                }
+                modLfoPrevPhase = ph;
+                return modLfoHeld;
+            }
+            case LfoShape::sine:
+            default:                 return (float) std::sin (twoPi * ph);
+        }
+    }
     float levelSm[numOscs] = { 0.0f, 0.0f, 0.0f };
     float cutoffLog = -1.0f, gainSm = -1.0f, prevAmp = 0.0f;
     bool  smoothPrimed = false;

@@ -160,6 +160,7 @@ struct SkweepyProcessor::Index
     int fltAttack, fltDecay, fltSustain, fltRelease, ampAttack, ampDecay, ampSustain, ampRelease;
     int breathSource, dynamics, breathCurve, breathSmooth, mpeMode, mpeBendRange;
     int glideMode, glide, bendRange, vibRate, vibDepth;
+    int lfoOn, lfoShape, lfoRate, lfoSync, lfoRetrigger, lfoToCutoff, lfoToPitch, lfoToAmp, lfoToPw;
     int flangerOn, flangerRate, flangerDepth, flangerFeedback, flangerMix;
     int delayOn, delayTime, delayFeedback, delayMix, reverb, gain;
     int macro[numMacros];
@@ -213,6 +214,10 @@ SkweepyProcessor::SkweepyProcessor()
     ix->mpeMode = find (id::mpeMode);            ix->mpeBendRange = find (id::mpeBendRange);
     ix->glideMode = find (id::glideMode);        ix->glide = find (id::glide);              ix->bendRange = find (id::bendRange);
     ix->vibRate = find (id::vibRate);            ix->vibDepth = find (id::vibDepth);
+    ix->lfoOn = find (id::lfoOn);                ix->lfoShape = find (id::lfoShape);        ix->lfoRate = find (id::lfoRate);
+    ix->lfoSync = find (id::lfoSync);            ix->lfoRetrigger = find (id::lfoRetrigger);
+    ix->lfoToCutoff = find (id::lfoToCutoff);    ix->lfoToPitch = find (id::lfoToPitch);
+    ix->lfoToAmp = find (id::lfoToAmp);          ix->lfoToPw = find (id::lfoToPw);
     ix->flangerOn = find (id::flangerOn);        ix->flangerRate = find (id::flangerRate);  ix->flangerDepth = find (id::flangerDepth);
     ix->flangerFeedback = find (id::flangerFeedback);  ix->flangerMix = find (id::flangerMix);
     ix->delayOn = find (id::delayOn);            ix->delayTime = find (id::delayTime);
@@ -329,6 +334,15 @@ void SkweepyProcessor::updateEngineParameters()
     p.glideMs        = value (ix->glide);
     p.vibratoRateHz  = value (ix->vibRate);
     p.vibratoDepth   = value (ix->vibDepth);
+    p.lfoOn          = flag (ix->lfoOn);
+    p.lfoShape       = (LfoShape) choice (ix->lfoShape);
+    p.lfoRateHz      = value (ix->lfoRate);
+    p.lfoSync        = choice (ix->lfoSync);
+    p.lfoRetrigger   = flag (ix->lfoRetrigger);
+    p.lfoToCutoff    = value (ix->lfoToCutoff);
+    p.lfoToPitch     = value (ix->lfoToPitch);
+    p.lfoToAmp       = value (ix->lfoToAmp);
+    p.lfoToPw        = value (ix->lfoToPw);
 
     p.flangerOn = flag (ix->flangerOn);  p.flangerRate = value (ix->flangerRate);  p.flangerDepth = value (ix->flangerDepth);
     p.flangerFeedback = value (ix->flangerFeedback);  p.flangerMix = value (ix->flangerMix);
@@ -397,6 +411,17 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);   // on-screen and computer-key notes join in
 
     updateEngineParameters();
+    {
+        double bpm = 120.0, ppq = -1.0;                     // a tempo-synced LFO follows the host
+        if (auto* head = getPlayHead())
+            if (const auto pos = head->getPosition())
+            {
+                if (const auto b = pos->getBpm()) bpm = *b;
+                if (pos->getIsPlaying())
+                    if (const auto q = pos->getPpqPosition()) ppq = *q;
+            }
+        engine.setTempo (bpm, ppq);
+    }
     for (int k = 0; k < numOscillators; ++k)
         engine.setWavetable (k, wavetableHandoffs[(size_t) k].get());
     engine.setSample (sampleHandoff.get());

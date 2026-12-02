@@ -180,7 +180,7 @@ def group(prefix, pans, eq, target):
         f = os.path.join(D, 'stems', '%s%s.wav' % (prefix, k))
         if os.path.exists(f): y += pan(eq(stem('%s%s' % (prefix, k))), p_)
     return level(y, target)
-bass = level(mono_below(lp(hp(stem('bass'), 35), 4000), 200), -15.5) * pumpb
+bass = level(mono_below(peq(lp(hp(stem('bass'), 55), 4000), 700, 2.0, 0.8), 200), -16.0) * pumpb
 organ = widen(level(peq(hp(stem('organ'), 120), 900, 1.5, 0.8), -17.0), 8.0, 0.4) * pump
 piano = widen(group('piano', {0: -0.35, 1: -0.12, 2: 0.12, 3: 0.35}, lambda x: hp(x, 180), -16.5), 10.0, 0.4) * pump
 pad = widen(group('pad', {0: -0.6, 1: 0.0, 2: 0.6}, lambda x: hp(x, 220), -21.0), 14.0, 0.7) * pump

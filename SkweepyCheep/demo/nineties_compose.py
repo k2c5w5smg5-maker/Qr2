@@ -26,7 +26,7 @@ def setp(part, beat, pid, val): sets.setdefault(part, []).append((beat, pid, val
 ROLE = {}                                  # part -> preset name (or 'chop')
 def part(name, role): ROLE[name] = PICK[role] if role in PICK else role; return name
 # chords: Am7 - Fmaj7 - Dm7 - Em7 (one bar each)
-CH = [dict(v=(57, 60, 64, 67), r=33), dict(v=(53, 57, 60, 64), r=29), dict(v=(57, 60, 62, 65), r=38), dict(v=(55, 59, 62, 64), r=28)]
+CH = [dict(v=(57, 60, 64, 67), r=33), dict(v=(53, 57, 60, 64), r=29), dict(v=(57, 60, 62, 65), r=26), dict(v=(55, 59, 62, 64), r=28)]
 def ch(bar): return CH[bar % 4]
 STABS = [(0.0, 0.35), (0.75, 0.22), (1.5, 0.35), (2.5, 0.3), (3.0, 0.3), (3.75, 0.22)]
 def piano(bar, vel=96):
@@ -91,6 +91,7 @@ for name, notes in parts.items():
             f.write('factory %d\n' % IDX[role])
             f.write('param poly 0\n')                 # one note per part: every voice of a chord has its own part
             f.write('param dynamics 2\n')             # played by velocity (no breath controller in a score)
+            if name == 'bass': f.write('param octave 0\n')   # the preset sits two octaves down; this line is written at pitch (73-110 Hz)
         f.write('param gain -6\n')
         for (beat, pid, val) in sorted(sets.get(name, []), key=lambda t: t[0]): f.write('set %.4f %s %s\n' % (beat, pid, val))
         for (st, ln, n, v) in sorted(notes): f.write('note %.4f %.4f %d %d\n' % (st, ln, n, v))

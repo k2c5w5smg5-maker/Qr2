@@ -181,6 +181,7 @@ namespace
 // Score lines:  bpm <n> | factory <index> | sample <file> | param <id> <value> | length <beats>
 //               note <startBeat> <lengthBeats> <midiNote> <velocity> | cc <beat> <number> <value>
 //               set <beat> <id> <value>  (a parameter change at that beat, e.g. a new wobble rate)
+//               samplesw <beat> <file>   (load another recording into the sampler at that beat; later 'set' lines still apply)
 // A note that starts before the previous one ends is a slur (glide, no new attack), as a wind controller sends it.
 namespace
 {
@@ -212,6 +213,8 @@ namespace
         std::vector<Event> events;
         struct Change { double beat; RangedAudioParameter* param; float value; };
         std::vector<Change> changes;
+        struct SampleSwitch { double beat; File file; };
+        std::vector<SampleSwitch> switches;
         double lengthBeats = 0.0;
 
         StringArray lines;
@@ -246,6 +249,8 @@ namespace
                 events.push_back ({ start, MidiMessage::noteOn (1, note, (uint8) vel) });
                 events.push_back ({ start + len, MidiMessage::noteOn (1, note, (uint8) 0) });
             }
+            else if (cmd == "samplesw")
+                switches.push_back ({ t[1].getDoubleValue(), File::getCurrentWorkingDirectory().getChildFile (t[2].unquoted()) });
             else if (cmd == "set")
             {
                 auto* param = dynamic_cast<RangedAudioParameter*> (p.getParameters().getParameter (t[2]));
@@ -267,7 +272,8 @@ namespace
         const int total = (int) ((lengthBeats + 4.0) * samplesPerBeat);
         AudioBuffer<float> out (2, total);
         out.clear();
-        size_t next = 0, nextChange = 0;
+        size_t next = 0, nextChange = 0, nextSwitch = 0;
+        std::stable_sort (switches.begin(), switches.end(), [] (const SampleSwitch& a, const SampleSwitch& b) { return a.beat < b.beat; });
         std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
         for (int pos = 0; pos < total; pos += blockSize)
         {
@@ -278,7 +284,14 @@ namespace
                 midi.addEvent (events[next].message, jmax (0, (int) (events[next].beat * samplesPerBeat) - pos));
                 ++next;
             }
-            while (nextChange < changes.size() && changes[nextChange].beat * samplesPerBeat <= (double) pos)
+            while (nextSwitch < switches.size() && switches[nextSwitch].beat * samplesPerBeat < (double) (pos + n))
+            {
+                String description;
+                if (p.loadSample (switches[nextSwitch].file, description).failed())
+                    std::cerr << "cannot load " << switches[nextSwitch].file.getFullPathName() << std::endl;
+                ++nextSwitch;
+            }
+            while (nextChange < changes.size() && changes[nextChange].beat * samplesPerBeat < (double) (pos + n))
             {
                 auto& c = changes[nextChange++];
                 c.param->setValueNotifyingHost (c.param->convertTo0to1 (c.value));

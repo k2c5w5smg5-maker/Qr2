@@ -1,0 +1,21 @@
+# Skweepy Drop (demo track)
+
+`Skweepy Drop.mp3` is a 1:15 demo at 110 BPM in F minor. Every synthesized sound in it is Skweepy Cheep,
+rendered through the plug-in itself. The synth palette changes every 15 seconds (five 7-bar sections).
+
+How it was made:
+
+- `compose.py` writes one score per part (notes, the patch for each sound, timed parameter changes).
+- Each score is rendered through the plug-in: `skweepy_plugin_check --render <part>.score <part>.wav`.
+- `mix.py` sequences the drums, balances the stems, adds the sidechain pump, the filter sweeps, the
+  whole-beat stutters, granular layers and bit-crushing, and masters to about -9 LUFS, -1 dBTP.
+
+Recordings (all CC0 / public domain; not stored in this repository):
+
+- Violin section and flute: VSCO 2 Community Edition (github.com/sgossner/VSCO-2-CE), played through
+  Skweepy's sampler.
+- Guitar, choir and all drums: the Sonic Pi sample set (github.com/sonic-pi-net/sonic-pi, etc/samples),
+  originally from freesound.org. The guitar and choir are played through Skweepy's sampler too.
+
+The scripts expect those samples and a Python with numpy, scipy and pyloudnorm; the paths inside them
+point at the folder layout they were written in and need adjusting to re-run.

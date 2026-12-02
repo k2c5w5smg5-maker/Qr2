@@ -189,6 +189,12 @@ and presets built on glides (808s, acid, leads) come with Poly off. The **MOD** 
 adds vibrato; on the sound page, its LFO, Cutoff and FM amounts let it bring in the wobble, open the filter or add FM.
 A hardware mod wheel (CC1) does the same, and the on-screen wheel shows where it is.
 
+**Response time.** The plug-in adds no latency. A key press is heard within 1.3 ms and breath within 2.5 ms
+(measured to half level; the automated tests fail above 3 ms). What you feel beyond that is Live's audio buffer: in
+Settings, Audio, set **Buffer Size** to 128 samples or less (128 samples at 48 kHz is 2.7 ms) and keep the track's monitoring
+on In or Auto. Sounds that swell in on purpose (strings, pads, some winds) have longer attacks: shorten **Attack** in the amp
+envelope to make them speak at once. Raise **Smooth** in Breath & MIDI if a breath controller sounds steppy.
+
 ## 10. Troubleshooting
 
 | Symptom | Fix |

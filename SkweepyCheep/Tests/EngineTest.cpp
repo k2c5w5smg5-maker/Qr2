@@ -15,7 +15,10 @@ namespace
 
     struct Rig
     {
-        Engine e;
+        // the engine lives on the heap: with eight voices it is about 19 KB, and dozens of rigs as locals of main()
+        // overflow the 1 MB stack that Windows gives a program
+        std::unique_ptr<Engine> owned = std::make_unique<Engine>();
+        Engine& e = *owned;
         std::vector<float> l, r;
 
         Rig()                               { e.prepare (sr); }
@@ -994,6 +997,47 @@ int main()
         Rig t;                                             // a hardware wheel (CC1) and the on-screen wheel: the higher one counts
         t.e.params.modWheel = 0.3f;  t.e.setMod (0.8f);  t.run (0.3);
         check (closeTo (t.e.currentMod(), 0.8f, 0.01f), "the higher of CC1 and the on-screen wheel drives the modulation");
+    }
+
+    {   // response time: how long after the event the sound reaches half its level (Init patch, a high note so the
+        // level can be read within a fraction of a millisecond)
+        auto msToHalf = [] (int which)
+        {
+            Rig t;
+            auto& p = t.e.params;
+            size_t event = 0;
+            if (which == 0)                                // a key press, no wind controller
+            {
+                t.run (0.1);  event = t.now();
+                t.e.noteOn (100, 1.0f, false);
+            }
+            else if (which == 1)                           // a wind controller: the note is fingered, then the breath arrives
+            {
+                t.e.setBreathExpected (true);  t.e.setBreath (0.0f);
+                t.run (0.05);
+                t.e.noteOn (100, 1.0f, false);
+                t.run (0.05);  event = t.now();
+                t.e.setBreath (1.0f);
+            }
+            else                                           // a key press after a wind controller has gone quiet
+            {
+                t.e.setBreathExpected (true);  t.e.setBreath (0.0f);
+                t.run (1.0);  event = t.now();
+                t.e.noteOn (100, 1.0f, false);
+            }
+            t.run (0.3);
+            (void) p;
+            const float steady = peak (t.l, t.now() - t.at (0.05), t.now());
+            for (size_t i = event; i < t.now(); ++i)
+                if (std::abs (t.l[i]) >= 0.5f * steady)
+                    return 1000.0 * (double) (i - event) / sr;
+            return 1.0e9;
+        };
+        const double key = msToHalf (0), wind = msToHalf (1), keyAfterWind = msToHalf (2);
+        std::printf ("      response to half level: key %.2f ms, breath %.2f ms, key after a wind controller %.2f ms\n", key, wind, keyAfterWind);
+        check (key <= 3.0, "a key press sounds within 3 ms");
+        check (wind <= 3.0, "breath sounds within 3 ms");
+        check (keyAfterWind <= 12.0 + 3.0, "a key press after a wind controller went quiet waits 12 ms for breath (no blip on soft attacks), then sounds");
     }
 
     return finish();

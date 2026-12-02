@@ -79,7 +79,7 @@ struct Params
 
     Dynamics dynamics    = Dynamics::automatic;
     float breathCurve    = 1.0f;       // exponent: below 1 = sensitive, above 1 = needs more air
-    float breathSmoothMs = 8.0f;       // irons out the 7-bit steps of a breath CC
+    float breathSmoothMs = 3.0f;       // irons out the 7-bit steps of a breath CC (3 ms keeps the response under 3 ms)
 
     GlideMode glideMode  = GlideMode::controller;
     float glideMs        = 250.0f;
@@ -210,12 +210,13 @@ public:
 
             // A breath controller is known but has been quiet: with a fixed velocity the NuRAD sends the
             // note-on before its breath, so wait a moment for it instead of blasting the velocity level.
-            // If none comes, this is a keyboard note after all and plays by velocity.
+            // If none comes within 12 ms, this is a keyboard note after all and plays by velocity. The wait never delays
+            // breath playing (the sound starts when the breath arrives), only a key pressed after a wind controller went quiet.
             v.provisionalSamples = (params.dynamics == Dynamics::automatic && ! recentBreath && breathExpected)
                                       ? (int) (0.012 * sr) : 0;
             v.gate = true;
-            if (wasSilent && ! v.noteUsesBreath)
-                v.dyn = v.velocity;                 // a key press attacks at once rather than swelling in
+            if (wasSilent)                          // a key press attacks at once rather than swelling in; a breath note
+                v.dyn = v.noteUsesBreath ? std::min (v.dyn, breath) : v.velocity;   // starts from the breath, not a stale level
         }
         hasPlayed = true;
     }

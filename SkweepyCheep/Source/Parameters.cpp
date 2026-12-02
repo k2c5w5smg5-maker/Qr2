@@ -131,7 +131,7 @@ Layout createParameterLayout()
     addChoice (l, id::breathSource, "Breath Source", breathSourceNames(), 0);
     addChoice (l, id::dynamics,     "Dynamics",      dynamicsNames(), 0);
     addFloat  (l, id::breathCurve,  "Breath Curve",  skewed (0.3f, 3.0f, 1.0f), 1.0f, curve);
-    addFloat  (l, id::breathSmooth, "Breath Smoothing", skewed (1.0f, 60.0f, 12.0f), 8.0f, millis);
+    addFloat  (l, id::breathSmooth, "Breath Smoothing", skewed (1.0f, 60.0f, 12.0f), 3.0f, millis);   // 3 ms: breath is heard within 3 ms
     addChoice (l, id::mpeMode,      "MPE",           mpeModeNames(), 0);
     addFloat  (l, id::mpeBendRange, "MPE Note Bend Range", { 1.0f, 96.0f, 1.0f }, 48.0f, plainSemitones);
 

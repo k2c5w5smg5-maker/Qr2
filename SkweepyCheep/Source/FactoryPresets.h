@@ -450,7 +450,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "fmDC", 0.18f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.3f }, { "lfoToPitch", 0.012f }, { "lfoDelay", 350 },
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1800 }, { "resonance", 0.1f }, { "breathCutoff", 0.35f }, { "keyTrack", 0.5f },
             { "ampAttack", 20 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 180 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 45 },
-            { "reverb", 0.32f }, { "delayOn", 1 }, { "delayTime", 368.9f }, { "delayFeedback", 0.3f }, { "delayMix", 0.14f }, { "breathSmooth", 14 },
+            { "reverb", 0.32f }, { "delayOn", 1 }, { "delayTime", 368.9f }, { "delayFeedback", 0.3f }, { "delayMix", 0.14f }, { "breathSmooth", 3 },
             { "octave", 1 } },
           0, {} },
 

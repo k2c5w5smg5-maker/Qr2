@@ -375,6 +375,47 @@ int main (int argc, char** argv)
         check (p.supportsMPE() && p.acceptsMidi() && ! p.producesMidi(), "advertises MIDI in and MPE");
     }
 
+    {   // key response: from a note-on to sound, through the whole plug-in
+        SkweepyProcessor p;
+        Player t (p);
+        check (p.getLatencySamples() == 0, "the plug-in adds no latency of its own");
+        t.run (0.1);
+        const int event = t.out.getNumSamples() + 37;
+        t.pending.addEvent (MidiMessage::noteOn (1, 96, (uint8) 110), 37);      // mid-block: MIDI lands on its exact sample
+        t.run (0.3);
+        const float steady = t.out.getMagnitude (0, t.out.getNumSamples() - 2400, 2400);
+        double ms = 1.0e9;
+        for (int i = event; i < t.out.getNumSamples(); ++i)
+            if (std::abs (t.out.getSample (0, i)) >= 0.5f * steady) { ms = 1000.0 * (i - event) / sr; break; }
+        std::cout << "      key press to half level: " << String (ms, 2) << " ms" << std::endl;
+        check (ms <= 3.0, "a key press is heard within 3 ms");
+        t.off (96);  t.run (0.3);
+
+        // every factory preset: how long after a key press the sound is clearly there (a tenth of its own peak).
+        // Bowed, blown and pad sounds swell in on purpose; they are listed, not failed.
+        const auto names = p.getPresets().getFactoryPresetNames();
+        StringArray slow;
+        int fast = 0;
+        for (int i = 0; i < names.size(); ++i)
+        {
+            p.getPresets().loadFactoryPreset (i);
+            t.out.setSize (2, 0);
+            t.run (0.3);
+            const int at = t.out.getNumSamples();
+            t.on (72, 110);
+            t.run (1.0);
+            const float top = t.out.getMagnitude (0, at, t.out.getNumSamples() - at);
+            double onset = 1.0e9;
+            for (int k = at; k < t.out.getNumSamples(); ++k)
+                if (std::abs (t.out.getSample (0, k)) >= 0.1f * top) { onset = 1000.0 * (k - at) / sr; break; }
+            if (onset <= 3.0) ++fast; else slow.add (names[i] + " " + String (roundToInt (onset)) + " ms");
+            t.off (72);
+            t.run (0.4);
+        }
+        std::cout << "      presets heard within 3 ms of a key press: " << fast << " of " << names.size() << std::endl;
+        std::cout << "      slower (they swell in by design): " << slow.joinIntoString (", ") << std::endl;
+    }
+
     {   // polyphony: keys on a keyboard play chords (angel II and the tongue), one line for a wind controller
         SkweepyProcessor p;
         Player t (p);

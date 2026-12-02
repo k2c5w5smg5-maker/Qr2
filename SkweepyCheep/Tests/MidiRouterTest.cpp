@@ -3,6 +3,8 @@
 #include "midi/MidiRouter.h"
 #include "TestUtil.h"
 
+#include <memory>
+
 using namespace skweepy;
 using namespace test;
 
@@ -12,7 +14,8 @@ namespace
 
     struct Rig
     {
-        Engine e;
+        std::unique_ptr<Engine> owned = std::make_unique<Engine>();   // on the heap: see EngineTest.cpp
+        Engine& e = *owned;
         MidiRouter m;
         MidiRouter::Settings settings;
         std::vector<float> l, r;

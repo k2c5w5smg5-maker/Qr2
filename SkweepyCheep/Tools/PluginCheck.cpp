@@ -182,6 +182,7 @@ namespace
 //               note <startBeat> <lengthBeats> <midiNote> <velocity> | cc <beat> <number> <value>
 //               set <beat> <id> <value>  (a parameter change at that beat, e.g. a new wobble rate)
 //               samplesw <beat> <file>   (load another recording into the sampler at that beat; later 'set' lines still apply)
+//               wave <beat> <osc 0-2> <128 values>  (a drawn wave for that oscillator, from that beat on)
 // A note that starts before the previous one ends is a slur (glide, no new attack), as a wind controller sends it.
 namespace
 {
@@ -214,6 +215,8 @@ namespace
         struct Change { double beat; RangedAudioParameter* param; float value; };
         std::vector<Change> changes;
         struct SampleSwitch { double beat; File file; };
+        struct WaveSwitch { double beat; int osc; skweepy::EditorHost::WaveShape shape; };
+        std::vector<WaveSwitch> waveSwitches;
         std::vector<SampleSwitch> switches;
         double lengthBeats = 0.0;
 
@@ -249,6 +252,12 @@ namespace
                 events.push_back ({ start, MidiMessage::noteOn (1, note, (uint8) vel) });
                 events.push_back ({ start + len, MidiMessage::noteOn (1, note, (uint8) 0) });
             }
+            else if (cmd == "wave" && t.size() >= 3 + skweepy::EditorHost::numWavePoints)
+            {
+                WaveSwitch w { t[1].getDoubleValue(), t[2].getIntValue(), {} };
+                for (int i = 0; i < skweepy::EditorHost::numWavePoints; ++i) w.shape[(size_t) i] = t[3 + i].getFloatValue();
+                waveSwitches.push_back (w);
+            }
             else if (cmd == "samplesw")
                 switches.push_back ({ t[1].getDoubleValue(), File::getCurrentWorkingDirectory().getChildFile (t[2].unquoted()) });
             else if (cmd == "set")
@@ -273,7 +282,8 @@ namespace
         const int total = (int) ((lengthBeats + 4.0) * samplesPerBeat);
         AudioBuffer<float> out (2, total);
         out.clear();
-        size_t next = 0, nextChange = 0, nextSwitch = 0;
+        size_t next = 0, nextChange = 0, nextSwitch = 0, nextWave = 0;
+        std::stable_sort (waveSwitches.begin(), waveSwitches.end(), [] (const WaveSwitch& a, const WaveSwitch& b) { return a.beat < b.beat; });
         std::stable_sort (switches.begin(), switches.end(), [] (const SampleSwitch& a, const SampleSwitch& b) { return a.beat < b.beat; });
         std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
         for (int pos = 0; pos < total; pos += blockSize)
@@ -284,6 +294,11 @@ namespace
             {
                 midi.addEvent (events[next].message, jmax (0, (int) (events[next].beat * samplesPerBeat) - pos));
                 ++next;
+            }
+            while (nextWave < waveSwitches.size() && waveSwitches[nextWave].beat * samplesPerBeat < (double) (pos + n))
+            {
+                p.setCustomWave (waveSwitches[nextWave].osc, waveSwitches[nextWave].shape);
+                ++nextWave;
             }
             while (nextSwitch < switches.size() && switches[nextSwitch].beat * samplesPerBeat < (double) (pos + n))
             {

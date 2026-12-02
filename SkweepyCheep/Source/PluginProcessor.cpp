@@ -952,7 +952,10 @@ ValueTree SkweepyProcessor::makeFactorySound (int index) const
 
     ValueTree wave (waveType);
     for (int k = 0; k < numOscillators; ++k)
-        wave.setProperty (wavePointsId (k), encodeWave (factoryWave (preset != nullptr ? preset->drawnWave : 0)), nullptr);
+    {
+        const int which = preset == nullptr ? 0 : (k == 2 && preset->drawnWaveOsc3 >= 0 ? preset->drawnWaveOsc3 : preset->drawnWave);
+        wave.setProperty (wavePointsId (k), encodeWave (factoryWave (which)), nullptr);
+    }
     sound.appendChild (wave, nullptr);
 
     ValueTree macros (macrosType);

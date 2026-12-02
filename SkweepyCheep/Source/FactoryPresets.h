@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "EditorHost.h"
+#include "FactoryWaves.h"
 #include "Parameters.h"
 
 namespace skweepy
@@ -15,14 +16,21 @@ struct FactoryPreset
 {
     const char* name;
     std::vector<std::pair<const char*, float>> values;     // parameter id -> value in real units (menus: item index)
-    int drawnWave = 0;                                      // which shape to put in the wave editor (see factoryWave)
+    int drawnWave = 0;                                      // which shape to put in the wave editors (see factoryWave)
     std::vector<EditorHost::MacroMapping> macros;
+    int drawnWaveOsc3 = -1;                                 // a different shape for oscillator 3 (-1: the same)
 };
 
-// 0 = sine, 1 = drawbar-organ mix, 2 = hollow / formant shape
+// 0 = sine, 1 = drawbar-organ mix, 2 = hollow / formant shape, 3 and up = extraWaves (FactoryWaves.h)
 inline EditorHost::WaveShape factoryWave (int which)
 {
     EditorHost::WaveShape shape {};
+    if (which >= 3 && which < 3 + numExtraWaves)
+    {
+        for (int i = 0; i < EditorHost::numWavePoints; ++i)
+            shape[(size_t) i] = 0.95f * extraWaves[which - 3][i * 128 / EditorHost::numWavePoints];
+        return shape;
+    }
     const float twoPi = 6.2831853f;
     for (int i = 0; i < EditorHost::numWavePoints; ++i)
     {
@@ -479,6 +487,92 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "cutoff", 5200 }, { "resonance", 0.12f }, { "breathCutoff", 0 }, { "keyTrack", 0.4f }, { "ampAttack", 1 }, { "ampDecay", 400 },
             { "ampSustain", 1 }, { "ampRelease", 160 }, { "reverb", 0.22f }, { "octave", 1 } },
           0, {} },
+
+        // ---- new drawn waves (FactoryWaves.h) and FM percussion ----
+        { "House Organ",   // drawn drawbar waves: 8 ft + harmonics on the left angel, a 4 ft wave on the right; rotary wobble
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Level", 0.45f }, { "osc3Semis", 0 },
+            { "noiseLevel", 0.015f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 6500 }, { "resonance", 0.1f }, { "breathCutoff", 0 },
+            { "keyTrack", 0.2f }, { "ampAttack", 1.5f }, { "ampDecay", 180 }, { "ampSustain", 0.75f }, { "ampRelease", 70 }, { "lfoOn", 1 },
+            { "lfoShape", 0 }, { "lfoRate", 6.4f }, { "lfoToPitch", 0.004f }, { "lfoToAmp", 0.08f }, { "flangerOn", 1 }, { "flangerRate", 0.9f },
+            { "flangerDepth", 0.35f }, { "flangerFeedback", 0.1f }, { "flangerMix", 0.25f }, { "reverb", 0.18f }, { "octave", 0 } },
+          3, {}, 5 },
+
+        { "Gospel Organ",   // a rounder drawn organ wave, slower rotary
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Level", 0.45f }, { "osc3Semis", 0 },
+            { "noiseLevel", 0.015f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 6500 }, { "resonance", 0.1f }, { "breathCutoff", 0 },
+            { "keyTrack", 0.2f }, { "ampAttack", 1.5f }, { "ampDecay", 180 }, { "ampSustain", 0.75f }, { "ampRelease", 70 }, { "lfoOn", 1 },
+            { "lfoShape", 0 }, { "lfoRate", 5.0f }, { "lfoToPitch", 0.004f }, { "lfoToAmp", 0.08f }, { "flangerOn", 1 }, { "flangerRate", 0.6f },
+            { "flangerDepth", 0.35f }, { "flangerFeedback", 0.1f }, { "flangerMix", 0.25f }, { "reverb", 0.18f }, { "octave", 0 } },
+          4, {}, 4 },
+
+        { "Reese Bass",   // two wide-spread saws through a slowly breathing ladder filter; slides on overlapping notes
+          { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 1.0f }, { "osc2Spread", 28 }, { "osc3On", 1 }, { "osc3Wave", 2 }, { "osc3Level", 0.8f },
+            { "osc3Semis", 0 }, { "osc3Spread", 20 }, { "osc3Detune", -6 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 520 },
+            { "resonance", 0.25f }, { "drive", 0.5f }, { "keyTrack", 0.4f }, { "breathCutoff", 0 }, { "fltEnvAmount", 0.2f }, { "fltDecay", 300 },
+            { "fltSustain", 0.6f }, { "lfoOn", 1 }, { "lfoShape", 1 }, { "lfoSync", 2 }, { "lfoToCutoff", 0.22f }, { "grit", 0.2f },
+            { "ampAttack", 4 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 80 }, { "glideMode", 1 }, { "glide", 55 },
+            { "flangerOn", 1 }, { "flangerRate", 0.15f }, { "flangerDepth", 0.6f }, { "flangerFeedback", 0.5f }, { "flangerMix", 0.3f },
+            { "octave", -1 } },
+          0, {}, 0 },
+
+        { "Sharkfin Pluck",   // a drawn sharkfin wave with a glass wave an octave up, plucked, with echo
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Semis", 12 }, { "osc3Level", 0.35f },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 2400 }, { "resonance", 0.3f }, { "keyTrack", 0.5f }, { "breathCutoff", 0 },
+            { "fltEnvAmount", 0.4f }, { "fltDecay", 180 }, { "fltSustain", 0.2f }, { "ampAttack", 1 }, { "ampDecay", 260 }, { "ampSustain", 0.3f },
+            { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.35f }, { "delayMix", 0.22f }, { "reverb", 0.25f },
+            { "glideMode", 1 }, { "glide", 20 }, { "octave", 0 } },
+          6, {}, 10 },
+
+        { "Stair Step",   // a stepped, bit-reduced sine: an 8-bit-ish lead
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Semis", 12 }, { "osc3Level", 0.25f },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 6000 }, { "resonance", 0.3f }, { "keyTrack", 0.5f }, { "breathCutoff", 0 },
+            { "fltEnvAmount", 0.1f }, { "fltDecay", 180 }, { "fltSustain", 0.2f }, { "ampAttack", 1 }, { "ampDecay", 600 }, { "ampSustain", 0.7f },
+            { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.35f }, { "delayMix", 0.22f }, { "reverb", 0.25f },
+            { "glideMode", 1 }, { "glide", 20 }, { "octave", 0 } },
+          7, {}, 7 },
+
+        { "Formant Pad",   // a drawn "ah" formant wave, slow and wide
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Level", 0.45f }, { "osc3Semis", 0 },
+            { "noiseLevel", 0.015f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 6500 }, { "resonance", 0.1f }, { "breathCutoff", 0 },
+            { "keyTrack", 0.2f }, { "ampAttack", 400 }, { "ampDecay", 800 }, { "ampSustain", 0.9f }, { "ampRelease", 900 }, { "lfoOn", 1 },
+            { "lfoShape", 0 }, { "lfoRate", 0.3f }, { "lfoToPitch", 0.004f }, { "lfoToAmp", 0.05f }, { "flangerOn", 1 }, { "flangerRate", 0.9f },
+            { "flangerDepth", 0.35f }, { "flangerFeedback", 0.1f }, { "flangerMix", 0.35f }, { "reverb", 0.4f }, { "osc2Spread", 14 }, { "octave", 0 } },
+          9, {}, 9 },
+
+        { "Bounce Pluck",   // a drawn decaying-burst wave: rubbery plucks
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Semis", 12 }, { "osc3Level", 0.35f },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 3500 }, { "resonance", 0.3f }, { "keyTrack", 0.5f }, { "breathCutoff", 0 },
+            { "fltEnvAmount", 0.4f }, { "fltDecay", 180 }, { "fltSustain", 0.2f }, { "ampAttack", 1 }, { "ampDecay", 200 }, { "ampSustain", 0.1f },
+            { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.35f }, { "delayMix", 0.22f }, { "reverb", 0.25f },
+            { "glideMode", 1 }, { "glide", 20 }, { "octave", 0 } },
+          11, {}, 8 },
+
+        { "Hollow Pulse Bass",   // a drawn hollow pulse wave as a bass
+          { { "osc2On", 1 }, { "osc2Wave", 4 }, { "osc2Level", 1.0f }, { "osc2Spread", 6 }, { "osc3On", 1 }, { "osc3Wave", 4 }, { "osc3Level", 0.8f },
+            { "osc3Semis", 0 }, { "osc3Spread", 0 }, { "osc3Detune", -6 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 900 },
+            { "resonance", 0.25f }, { "drive", 0.5f }, { "keyTrack", 0.4f }, { "breathCutoff", 0 }, { "fltEnvAmount", 0.2f }, { "fltDecay", 300 },
+            { "fltSustain", 0.6f }, { "lfoOn", 1 }, { "lfoShape", 1 }, { "lfoSync", 2 }, { "lfoToCutoff", 0.0f }, { "grit", 0.1f }, { "ampAttack", 4 },
+            { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 80 }, { "glideMode", 1 }, { "glide", 55 }, { "flangerOn", 1 },
+            { "flangerRate", 0.15f }, { "flangerDepth", 0.6f }, { "flangerFeedback", 0.5f }, { "flangerMix", 0.3f }, { "octave", -1 } },
+          12, {}, 8 },
+
+        { "FM Hat",   // a fixed-frequency FM operator driven into noise by feedback: a closed hi-hat
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1.0f }, { "osc3On", 0 }, { "opARatio", 0 }, { "opAOffset", 7000 }, { "opAOut", 1 },
+            { "opAAttack", 0.5f }, { "opADecay", 45 }, { "opASustain", 0 }, { "opARelease", 30 }, { "opBRatio", 0 }, { "opBOffset", 11300 },
+            { "opBOut", 0 }, { "opBAttack", 0.5f }, { "opBDecay", 45 }, { "opBSustain", 0 }, { "opBRelease", 30 }, { "fmBA", 0.9f }, { "fmAA", 0.95f },
+            { "filterOn", 1 }, { "filterType", 3 }, { "cutoff", 6000 }, { "resonance", 0.1f }, { "keyTrack", 0 }, { "breathCutoff", 0 },
+            { "ampAttack", 0.5f }, { "ampDecay", 60 }, { "ampSustain", 0 }, { "ampRelease", 30 }, { "octave", 0 } },
+          0, {}, 0 },
+
+        { "FM Snare",   // an FM body plus a noisy operator pair: a snare
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 0.8f }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 1.0f }, { "opARatio", 0 },
+            { "opAOffset", 190 }, { "opAOut", 1 }, { "opAAttack", 0.5f }, { "opADecay", 110 }, { "opASustain", 0 }, { "opARelease", 50 },
+            { "opBRatio", 0 }, { "opBOffset", 310 }, { "opBOut", 0 }, { "opBAttack", 0.5f }, { "opBDecay", 60 }, { "opBSustain", 0 },
+            { "opBRelease", 40 }, { "opCRatio", 0 }, { "opCOffset", 2600 }, { "opCOut", 1 }, { "opCAttack", 0.5f }, { "opCDecay", 170 },
+            { "opCSustain", 0 }, { "opCRelease", 80 }, { "opDRatio", 0 }, { "opDOffset", 4900 }, { "opDOut", 0 }, { "opDAttack", 0.5f },
+            { "opDDecay", 170 }, { "opDSustain", 0 }, { "opDRelease", 80 }, { "fmBA", 0.5f }, { "fmDC", 0.95f }, { "fmCC", 0.9f },
+            { "ampAttack", 0.5f }, { "ampDecay", 200 }, { "ampSustain", 0 }, { "ampRelease", 80 }, { "reverb", 0.15f }, { "octave", 0 } },
+          0, {}, 0 },
     };
     return presets;
 }

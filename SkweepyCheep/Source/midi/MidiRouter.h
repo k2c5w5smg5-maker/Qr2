@@ -100,6 +100,7 @@ public:
         numHeld = 0;
         pendingOff = false;
         engine.noteOff();
+        engine.allNotesOff();
     }
 
     // One channel-voice message. System messages (status >= 0xF0) are ignored.
@@ -199,11 +200,13 @@ private:
 
         resolveBreathSource (engine);
         engine.noteOn (note, (float) velocity / 127.0f, ! fresh);
+        engine.keyDown (note, (float) velocity / 127.0f);      // with poly on, every key gets a voice
         updatePerNote (engine);
     }
 
     void noteOff (int ch, int note, Engine& engine)
     {
+        engine.keyUp (note);
         if (numHeld == 0) return;
         const bool wasTop = top().note == note && top().channel == ch;
         if (! removeHeld (ch, note)) return;

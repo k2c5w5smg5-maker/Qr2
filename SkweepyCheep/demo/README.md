@@ -37,6 +37,15 @@ four-to-the-floor build, all from Skweepy Cheep.
 - `Skweepy Trap Dark.mp3`: the slow version made darker: Phrygian chords (Cm, Db, Ab, G), a low drone, bells, choir and
   vocal synth an octave or two lower, darker FM timbres and a darker master (`trap_dark_compose.py`, `trap_dark_mix.py`).
 
+## Skweepy Country
+
+`Skweepy Country.mp3` is country at 112 BPM in G (`country_compose.py`, `country_mix.py`). Every instrument is a real
+recording played through Skweepy's sampler (the tongue), loading one recording per note (nearest pitch, dynamic layer, a
+fresh take): two acoustic guitars strummed string by string, a solo-violin fiddle, an electric guitar played as a pedal
+steel (volume swells from the amp envelope, bar slides from the glide) and as the lead, an upright bass and an upright
+piano. The fiddle is glitched by the tongue itself: stutters, granular freezes, pitch jumps and a tape stop.
+Recordings: Karoryfer "Shinyguitar" (CC0) and VSCO 2 Community Edition (CC0; its upright piano by Ivy Audio).
+
 ## How they were made
 
 

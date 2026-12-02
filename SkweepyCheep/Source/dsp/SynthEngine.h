@@ -1,4 +1,4 @@
-// Skweepy Cheep's voice: a monophonic, breath-driven synth.
+// Skweepy Cheep's engine: a breath-driven synth with up to 8 voices (oscillators 1 and 2 polyphonic, 3 the newest note's).
 //   3 oscillators (sine / triangle / saw / square / hand-drawn wavetable / sampler) + noise
 //   -> switchable filter (24 dB ladder or 12 dB state-variable types) -> amp
 //   -> flanger -> ping-pong delay -> master volume.
@@ -113,7 +113,19 @@ struct Params
     float delayTimeMs = 350.0f, delayFeedback = 0.35f, delayMix = 0.3f;
 
     float gain = 0.5f;                 // master volume, linear
+
+    // polyphony: with poly on, oscillator 1 (the sampler) and oscillator 2 play every held key, each in its own voice
+    // (its own envelopes and filter); the newest key also carries oscillator 3 and the noise. A wind controller (breath)
+    // still plays one legato line, as with poly off.
+    bool  poly = false;
+    // the mod wheel: the on-screen wheel (or CC1, whichever is higher) adds vibrato (vibratoDepth) and these
+    float modWheel    = 0.0f;          // 0..1, the on-screen wheel
+    float modToLfo    = 0.0f;          // 0..1: how much of the LFO waits for the wheel (1 = none until the wheel is up)
+    float modToCutoff = 0.0f;          // -1..1 -> +/- 4 octaves at full wheel
+    float modToFm     = 0.0f;          // 0..1 -> adds to both FM amounts at full wheel
 };
+
+inline constexpr int maxVoices = 8;
 
 class Engine
 {
@@ -124,50 +136,35 @@ public:
     {
         sr = sampleRate;
         osRate = 2.0 * sampleRate;
-        ampEnv.setSampleRate (sr);
-        fltEnv.setSampleRate (sr);
         flanger.prepare (sr);
         delay.prepare (sr);
-        for (auto& player : players) player.prepare (osRate);
-        for (auto& f : filters) f.setSampleRate (osRate);
-        fmBank.prepare (sr, osRate);
-        grainCloud.prepare (osRate);
+        for (int v = 0; v < maxVoices; ++v)
+            voices[v].prepare (sr, osRate, 0x12345678u + 0x9e3779b9u * (uint32_t) v);
         reset();
     }
 
     void reset()
     {
-        ampEnv.reset();
-        fltEnv.reset();
-        for (auto& f : filters) f.reset();
-        filterSlots[0] = filterSlots[1] = FilterSlot();
-        currentFilter = 0;
-        filterFade = 1.0f;
+        for (auto& v : voices) v.reset (params);
+        lead = 0;
         smoothPrimed = false;
         decimator.reset();
         flanger.reset();
         delay.reset();
-        gate = hasPlayed = noteUsesBreath = false;
-        dyn = 0.0f;
+        hasPlayed = false;
         breath = 0.0f;
         samplesSinceBreath = 1.0e12;
-        provisionalSamples = 0;
         bendTarget = bend = modTarget = mod = brightness = 0.0f;
-        pitch = targetPitch = 60.0;
-        for (auto& p : phase) p = 0.0;
-        for (auto& p : phase2) p = 0.25;
-        for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = params.osc[k].wave; waveFade[k] = 1.0f; }
-        fmPhase = 0.0;  pmCycles = 0.0;  fmSm = 0.0f;  gritSm = 0.0f;
-        fmBank.reset();  lfoFade = 1.0f;
-        grainCloud.reset();
+        lfoFade = 1.0f;
         lfoPhase = 0.0;
         modLfoPhase = 0.0;  modLfoOut = 0.0f;  modLfoHeld = 0.0f;  modLfoPrevPhase = 0.0;
         for (auto& l : levelSm) l = 0.0f;
-        for (auto& player : players) player.stop();
         primed = false;
         cutoffLog = -1.0f;
         gainSm = -1.0f;
-        prevAmp = 0.0f;
+        fmSm = gritSm = 0.0f;
+        now = 0.0;
+        stamp = 0;
     }
 
     // Each oscillator's drawn wavetable and the sampler's recording are owned elsewhere and must outlive their use here.
@@ -177,70 +174,124 @@ public:
         if (newSample == sample)
             return;
         sample = newSample;
-        // a different recording while a note is held: begin it from its start marker, not at a stale position
-        if (ampEnv.isActive())
-            for (auto& player : players) player.start (false);
+        // a different recording while notes are held: begin it from its start marker, not at a stale position
+        for (auto& v : voices)
+            if (v.ampEnv.isActive())
+                for (auto& player : v.players) player.start (false);
     }
 
     // ---- performance input (already interpreted by the MIDI router) -------
-    // legato = another note was still held: no envelope retrigger, and this is where glide happens.
+    // The router calls both: noteOn / noteOff describe the one melodic line (last-note priority, legato = another
+    // note was still held), keyDown / keyUp every key. With poly on and no wind controller, the keys play the voices;
+    // otherwise the line does, in voice 1, exactly as a monophonic synth.
     void noteOn (int note, float velocity01, bool legato)
     {
-        targetPitch = (double) note;
-        velocity = std::max (0.0f, std::min (1.0f, velocity01));
+        if (keysPlay())
+            return;
+        auto& v = voices[0];
+        if (lead != 0)
+            for (auto& o : voices) if (&o != &v && o.fromKey) o.release();     // poly notes give way to the line
+        lead = 0;
+        v.fromKey = false;
+        v.note = note;
+        v.targetPitch = (double) note;
+        v.velocity = clamp01 (velocity01);
 
         if (! legato)
         {
-            const bool wasSilent = ! ampEnv.isActive();
+            const bool wasSilent = ! v.ampEnv.isActive();
             if (params.glideMode != GlideMode::always || ! hasPlayed)
-                pitch = targetPitch;
-            ampEnv.noteOn();
-            fltEnv.noteOn();
-            fmBank.noteOn();
-            grainCloud.restart();
-            lfoFade = params.lfoDelayMs > 1.0f ? 0.0f : 1.0f;
-            for (auto& player : players) player.start (! wasSilent);
-            if (params.lfoRetrigger && params.lfoSync == 0)
-                modLfoPhase = 0.0;
+                v.pitch = v.targetPitch;
+            startCommon (v, wasSilent);
 
             const bool recentBreath = samplesSinceBreath < 0.3 * sr;
-            noteUsesBreath = params.dynamics == Dynamics::breath
-                          || (params.dynamics == Dynamics::automatic && (recentBreath || breathExpected));
+            v.noteUsesBreath = params.dynamics == Dynamics::breath
+                            || (params.dynamics == Dynamics::automatic && (recentBreath || breathExpected));
 
             // A breath controller is known but has been quiet: with a fixed velocity the NuRAD sends the
             // note-on before its breath, so wait a moment for it instead of blasting the velocity level.
             // If none comes, this is a keyboard note after all and plays by velocity.
-            provisionalSamples = (params.dynamics == Dynamics::automatic && ! recentBreath && breathExpected)
-                                    ? (int) (0.012 * sr) : 0;
-            gate = true;
-
-            if (wasSilent)
-            {
-                for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = params.osc[k].wave; waveFade[k] = 1.0f; }
-                if (! noteUsesBreath)
-                    dyn = velocity;                 // a key press attacks at once rather than swelling in
-                for (auto& f : filters)
-                    f.reset();                      // no ringing left over from an earlier note
-            }
+            v.provisionalSamples = (params.dynamics == Dynamics::automatic && ! recentBreath && breathExpected)
+                                      ? (int) (0.012 * sr) : 0;
+            v.gate = true;
+            if (wasSilent && ! v.noteUsesBreath)
+                v.dyn = v.velocity;                 // a key press attacks at once rather than swelling in
         }
         hasPlayed = true;
     }
 
     void noteOff()
     {
-        gate = false;
-        ampEnv.noteOff();
-        fltEnv.noteOff();
-        fmBank.noteOff();
+        if (! voices[0].fromKey)
+            voices[0].release();
+    }
+
+    void keyDown (int note, float velocity01)
+    {
+        if (! keysPlay())
+            return;
+        Voice* chosen = nullptr;
+        for (auto& v : voices)                                  // the same key again: the same voice
+            if (v.fromKey && v.note == note && v.ampEnv.isActive()) { chosen = &v; break; }
+        if (chosen == nullptr)
+            for (auto& v : voices)
+                if (! v.ampEnv.isActive()) { chosen = &v; break; }
+        if (chosen == nullptr)                                  // all busy: the oldest released voice, else the oldest
+        {
+            for (auto& v : voices)
+                if (! v.gate && (chosen == nullptr || v.stamp < chosen->stamp)) chosen = &v;
+            if (chosen == nullptr)
+                for (auto& v : voices)
+                    if (chosen == nullptr || v.stamp < chosen->stamp) chosen = &v;
+        }
+        auto& v = *chosen;
+
+        // portamento: from the newest note when another key is held (a key pressed within 30 ms of the last one
+        // belongs to the same chord and does not glide), or after any note with glide set to Always
+        bool othersHeld = false;
+        for (auto& o : voices)
+            othersHeld = othersHeld || (&o != &v && o.gate && now - o.startedAt > 0.03 * sr);
+        const bool glide = (params.glideMode == GlideMode::always && hasPlayed) || othersHeld;
+        const double from = voices[lead].pitch;
+
+        const bool wasSilent = ! v.ampEnv.isActive();
+        v.fromKey = true;
+        v.note = note;
+        v.targetPitch = (double) note;
+        v.pitch = glide ? from : v.targetPitch;
+        v.velocity = clamp01 (velocity01);
+        startCommon (v, wasSilent);
+        v.noteUsesBreath = params.dynamics == Dynamics::breath;
+        v.provisionalSamples = 0;
+        v.gate = true;
+        if (wasSilent && ! v.noteUsesBreath)
+            v.dyn = v.velocity;
+        lead = (int) (&v - voices);
+        hasPlayed = true;
+    }
+
+    void keyUp (int note)
+    {
+        for (auto& v : voices)
+            if (v.fromKey && v.gate && v.note == note)
+                v.release();
+    }
+
+    void allNotesOff()
+    {
+        for (auto& v : voices) v.release();
     }
 
     void setBreath (float v)
     {
         breath = clamp01 (v);
         samplesSinceBreath = 0.0;
-        provisionalSamples = 0;
-        if (gate && params.dynamics == Dynamics::automatic)
-            noteUsesBreath = true;          // a wind controller is clearly driving this note
+        for (auto& voice : voices)
+        {
+            voice.provisionalSamples = 0;
+            if (voice.gate && params.dynamics == Dynamics::automatic)
+                voice.noteUsesBreath = true;    // a wind controller is clearly driving this note
+        }
     }
 
     void setPitchBendSemitones (float semis)       { bendTarget = semis; }
@@ -252,38 +303,58 @@ public:
         hostPpq = ppqAtBlockStart;
     }
     void setBreathExpected (bool expected)         { breathExpected = expected; }   // a breath source has been identified
-    void setMod (float v)                          { modTarget = clamp01 (v); }      // vibrato depth
+    void setMod (float v)                          { modTarget = clamp01 (v); }      // the mod wheel / lip sensor (CC1)
     void setBrightness (float v)                   { brightness = clamp01 (v); }     // opens the filter further
     // Glide requested by the controller (bite sensor: CC65 on + CC5 amount).
     void setControllerGlide (bool active, float amount01) { ctlGlide = active; ctlGlideAmount = clamp01 (amount01); }
 
     // ---- status for the UI ---------------------------------------------------
-    float currentLevel() const                     { return dyn * ampEnv.current(); }
-
-    // Where the sampler is in the recording (0..1 of the whole sample), or -1 when it is silent.
+    float currentLevel() const
+    {
+        float l = 0.0f;
+        for (auto& v : voices) l = std::max (l, v.dyn * v.ampEnv.current());
+        return l;
+    }
+    // Where the sampler is in the recording (0..1 of the whole sample) in the newest sounding voice, or -1 when silent.
     float samplePlayhead() const
     {
-        if (sample == nullptr || ! ampEnv.isActive())
+        if (sample == nullptr)
             return -1.0f;
         for (int k = 0; k < numOscs; ++k)
             if (params.osc[k].on && params.osc[k].wave == Wave::sample)
-                return players[k].position01 (*sample);
+            {
+                const Voice* best = voices[lead].ampEnv.isActive() ? &voices[lead] : nullptr;
+                for (auto& v : voices)
+                    if (best == nullptr && v.ampEnv.isActive()) best = &v;
+                return best != nullptr ? best->players[k].position01 (*sample) : -1.0f;
+            }
         return -1.0f;
     }
-    bool  isBreathDriven() const                   { return noteUsesBreath; }
+    bool  isBreathDriven() const                   { return voices[lead].noteUsesBreath; }
+    float currentMod() const                       { return mod; }
+    int   soundingVoices() const
+    {
+        int n = 0;
+        for (auto& v : voices) n += v.ampEnv.isActive() ? 1 : 0;
+        return n;
+    }
 
     // ---- audio ---------------------------------------------------------------
     void render (float* left, float* right, int numSamples)
     {
         const Params& p = params;
-        const float fos = (float) osRate;
+        Ctl c;
+        c.fos = (float) osRate;
 
-        ampEnv.set (p.ampAttack, p.ampDecay, p.ampSustain, p.ampRelease);
-        fltEnv.set (p.fltAttack, p.fltDecay, p.fltSustain, p.fltRelease);
-        const float breathCoef = onePole (std::max (0.5f, p.breathSmoothMs));
-        const float fastCoef   = onePole (1.0f);
-        const float bendCoef   = onePole (4.0f);
-        const float slowCoef   = onePole (8.0f);
+        for (auto& v : voices)
+        {
+            v.ampEnv.set (p.ampAttack, p.ampDecay, p.ampSustain, p.ampRelease);
+            v.fltEnv.set (p.fltAttack, p.fltDecay, p.fltSustain, p.fltRelease);
+        }
+        c.breathCoef = onePole (std::max (0.5f, p.breathSmoothMs));
+        c.fastCoef   = onePole (1.0f);
+        const float bendCoef = onePole (4.0f);
+        c.slowCoef   = onePole (8.0f);
 
         float glideMs = 0.0f;
         switch (p.glideMode)
@@ -293,41 +364,45 @@ public:
             case GlideMode::always:
             default:                    glideMs = p.glideMs; break;
         }
+        // portamento on keys in controller mode follows the Glide knob (there is no bite sensor on a keyboard)
+        float keyGlideMs = p.glideMode == GlideMode::controller ? (ctlGlide ? glideMs : 0.0f) : glideMs;
         // pitch is smoothed in double: in float a long glide stalls short of the note (up to half a semitone)
-        const double glideCoef = glideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) glideMs / 3.0 * sr)) : 1.0;
+        c.glideCoef    = glideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) glideMs / 3.0 * sr)) : 1.0;
+        c.keyGlideCoef = keyGlideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) keyGlideMs / 3.0 * sr)) : 1.0;
 
         // Breath / Velocity chosen by hand apply straight away, even mid-note
-        if (p.dynamics == Dynamics::breath)        noteUsesBreath = true;
-        else if (p.dynamics == Dynamics::velocity) noteUsesBreath = false;
+        for (auto& v : voices)
+        {
+            if (p.dynamics == Dynamics::breath)        v.noteUsesBreath = true;
+            else if (p.dynamics == Dynamics::velocity) v.noteUsesBreath = false;
+        }
 
         // filter on/off or type changes crossfade into a freshly reset second filter (no clicks)
         const FilterSlot wanted { p.filterOn, p.filterType };
-        if (! (wanted == filterSlots[currentFilter]))
-        {
-            previousFilter = currentFilter;
-            currentFilter = 1 - currentFilter;
-            filters[currentFilter].reset();
-            filterSlots[currentFilter] = wanted;
-            filterFade = smoothPrimed ? 0.0f : 1.0f;
-        }
-        const float filterFadeStep = (float) (1.0 / (0.005 * osRate));
+        for (auto& v : voices) v.checkFilter (wanted, smoothPrimed);
+        c.filterFadeStep = (float) (1.0 / (0.005 * osRate));
 
-        float ratio[numOscs], levelTarget[numOscs], twinUp[numOscs], twinDown[numOscs];
-        const float waveFadeStep = (float) (1.0 / (0.006 * osRate));
+        c.waveFadeStep = (float) (1.0 / (0.006 * osRate));
+        float levelTarget[numOscs];
         for (int k = 0; k < numOscs; ++k)
         {
-            if (p.osc[k].wave != shownWave[k])
-            {
-                previousWave[k] = shownWave[k];
-                shownWave[k] = p.osc[k].wave;
-                waveFade[k] = ampEnv.isActive() ? 0.0f : 1.0f;
-            }
-            twinOn[k] = p.osc[k].spread > 0.05f;
-            twinUp[k] = std::pow (2.0f, p.osc[k].spread / 2400.0f);
-            twinDown[k] = 1.0f / twinUp[k];
-            ratio[k] = std::pow (2.0f, (p.osc[k].semis + p.osc[k].detune * 0.01f) / 12.0f);
+            c.twinOn[k] = p.osc[k].spread > 0.05f;
+            c.twinUp[k] = std::pow (2.0f, p.osc[k].spread / 2400.0f);
+            c.twinDown[k] = 1.0f / c.twinUp[k];
+            c.ratio[k] = std::pow (2.0f, (p.osc[k].semis + p.osc[k].detune * 0.01f) / 12.0f);
             levelTarget[k] = p.osc[k].on ? p.osc[k].level : 0.0f;
             if (! primed) levelSm[k] = levelTarget[k];
+        }
+        // the newest voice carries everything; with poly on, the others carry oscillators 1 and 2 only
+        for (int vi = 0; vi < maxVoices; ++vi)
+        {
+            auto& v = voices[vi];
+            const bool isLead = vi == lead;
+            for (int k = 0; k < numOscs; ++k)
+                v.levelTarget[k] = (isLead || k < 2) ? levelTarget[k] : 0.0f;
+            v.noiseTarget = isLead ? 1.0f : 0.0f;
+            v.checkWaves (p, ! primed);
+            if (! primed) for (int k = 0; k < numOscs; ++k) v.levelSm[k] = v.levelTarget[k];
         }
         primed = true;
 
@@ -347,43 +422,38 @@ public:
         {
             btcSm = p.breathToCutoff;  envAmtSm = p.filterEnvAmount;  keySm = p.keyTrack;  brightSm = brightness;
             pwSm = p.pulseWidth;  noiseSm = p.noiseLevel;  resSm = p.resonance;  driveSm = p.drive;
-            for (auto& f : filters) f.setCharacter (resSm, driveSm);
+            for (auto& v : voices) v.setCharacter (resSm, driveSm);
             smoothPrimed = true;
         }
-        const float maxCutoff = std::min (20000.0f, 0.45f * fos);
-        const double sampleRateRatio = sample != nullptr ? sample->sampleRate / osRate : 1.0;
+        c.maxCutoff = std::min (20000.0f, 0.45f * c.fos);
+        c.sampleRateRatio = sample != nullptr ? sample->sampleRate / osRate : 1.0;
+        c.sample = sample;
+        c.wavetables = wavetables;
+        c.osRate = osRate;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            // ---- control signals, once per output sample ----------------------
+            // ---- control signals shared by every voice, once per output sample ----
             samplesSinceBreath += 1.0;
-            if (provisionalSamples > 0 && --provisionalSamples == 0)
-                noteUsesBreath = false;             // no breath arrived after the note-on: a key press
-            const float ampE = ampEnv.tick();
-            const float fltE = fltEnv.tick();
-
-            const float expression = noteUsesBreath ? breath : velocity;
-            dyn  += (expression - dyn) * (noteUsesBreath ? breathCoef : fastCoef);
             bend += (bendTarget - bend) * bendCoef;
-            mod  += (modTarget - mod) * slowCoef;
-            cutoffLog += (cutoffTarget - cutoffLog) * slowCoef;
-            gainSm    += (p.gain - gainSm) * slowCoef;
-            btcSm     += (p.breathToCutoff - btcSm) * slowCoef;      // modulation amounts glide too:
-            envAmtSm  += (p.filterEnvAmount - envAmtSm) * slowCoef;  // automation and macros arrive in
-            keySm     += (p.keyTrack - keySm) * slowCoef;            // per-block steps
-            brightSm  += (brightness - brightSm) * slowCoef;
-            pwSm      += (p.pulseWidth - pwSm) * slowCoef;
-            noiseSm   += (p.noiseLevel - noiseSm) * slowCoef;
-            gritSm    += (p.grit - gritSm) * slowCoef;
-            const float resStep = (p.resonance - resSm) * slowCoef, driveStep = (p.drive - driveSm) * slowCoef;
+            mod  += (std::max (modTarget, clamp01 (p.modWheel)) - mod) * c.slowCoef;
+            cutoffLog += (cutoffTarget - cutoffLog) * c.slowCoef;
+            gainSm    += (p.gain - gainSm) * c.slowCoef;
+            btcSm     += (p.breathToCutoff - btcSm) * c.slowCoef;      // modulation amounts glide too:
+            envAmtSm  += (p.filterEnvAmount - envAmtSm) * c.slowCoef;  // automation and macros arrive in
+            keySm     += (p.keyTrack - keySm) * c.slowCoef;            // per-block steps
+            brightSm  += (brightness - brightSm) * c.slowCoef;
+            pwSm      += (p.pulseWidth - pwSm) * c.slowCoef;
+            noiseSm   += (p.noiseLevel - noiseSm) * c.slowCoef;
+            gritSm    += (p.grit - gritSm) * c.slowCoef;
+            const float resStep = (p.resonance - resSm) * c.slowCoef, driveStep = (p.drive - driveSm) * c.slowCoef;
             if (std::abs (resStep) > 1.0e-6f || std::abs (driveStep) > 1.0e-6f)
             {
                 resSm += resStep;
                 driveSm += driveStep;
-                for (auto& f : filters) f.setCharacter (resSm, driveSm);
+                for (auto& v : voices) v.setCharacter (resSm, driveSm);
             }
 
-            pitch += (targetPitch - pitch) * glideCoef;
             lfoPhase += lfoInc;
             if (lfoPhase >= 1.0) lfoPhase -= 1.0;
             const float vibrato = std::sin ((float) (twoPi * lfoPhase)) * p.vibratoDepth * 0.01f * mod;
@@ -391,111 +461,41 @@ public:
             modLfoPhase += modLfoInc;
             if (modLfoPhase >= 1.0) modLfoPhase -= std::floor (modLfoPhase);
             if (lfoFade < 1.0f) lfoFade = std::min (1.0f, lfoFade + 1.0f / (0.001f * std::max (1.0f, p.lfoDelayMs) * (float) sr));
-            const float lfo = p.lfoOn ? lfoValue (p.lfoShape) * lfoFade * lfoFade : 0.0f;          // -1..1
+            const float wheelLfo = 1.0f - clamp01 (p.modToLfo) * (1.0f - mod);    // the wheel brings the LFO in
+            const float lfo = p.lfoOn ? lfoValue (p.lfoShape) * lfoFade * lfoFade * wheelLfo : 0.0f;   // -1..1
             modLfoOut += (lfo - modLfoOut) * lfoSlew;
             const float lfoUni = 0.5f + 0.5f * modLfoOut;                       // 0..1
 
-            const float note = (float) pitch + 12.0f * (float) p.octave + bend + vibrato + modLfoOut * p.lfoToPitch * 12.0f;
-            const float freq = 440.0f * std::pow (2.0f, (note - 69.0f) / 12.0f);
+            c.pitchOffset = 12.0f * (float) p.octave + bend + vibrato + modLfoOut * p.lfoToPitch * 12.0f;
 
             float levelSq = 0.0f;
-            double inc[numOscs], incTwin[numOscs];
             for (int k = 0; k < numOscs; ++k)
             {
-                levelSm[k] += (levelTarget[k] - levelSm[k]) * slowCoef;
+                levelSm[k] += (levelTarget[k] - levelSm[k]) * c.slowCoef;
                 levelSq += levelSm[k] * levelSm[k];
-                const double base = (double) (freq * ratio[k]) / osRate;
-                inc[k] = std::min (0.45, twinOn[k] ? base * (double) twinUp[k] : base);
-                incTwin[k] = std::min (0.45, base * (double) twinDown[k]);
             }
-            const float mixNorm = 1.0f / std::max (1.0f, std::sqrt (levelSq));   // stacking oscillators gets fuller, not just louder
+            c.mixNorm = 1.0f / std::max (1.0f, std::sqrt (levelSq));   // stacking oscillators gets fuller, not just louder
 
             if (p.lfoOn && p.lfoToPw > 0.0f)
                 pwSm = std::max (0.05f, std::min (0.95f, p.pulseWidth + modLfoOut * p.lfoToPw * 0.45f));
-            const float tremolo = 1.0f - (p.lfoOn ? p.lfoToAmp : 0.0f) * (1.0f - lfoUni);
-            fmSm += (clamp01 (p.fmAmount + modLfoOut * p.lfoToFm) - fmSm) * fastCoef;
-            const double fmInc = std::min (0.45, (double) freq * (double) std::max (0.25f, p.fmRatio) / osRate);
-            const double fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
-            const float gritGain = 1.0f + 4.0f * gritSm, gritNorm = 1.0f / std::tanh (gritGain), foldMix = 0.5f * gritSm;
-            bool fmOn = false;
-            for (int k = 1; k < numOscs; ++k)
-                fmOn = fmOn || (levelSm[k] > 1.0e-4f && (shownWave[k] == Wave::fm || (waveFade[k] < 1.0f && previousWave[k] == Wave::fm)));
-            if (fmOn)
-            {
-                const float pairHz[2] = { freq * ratio[1], freq * ratio[2] };
-                fmBank.control (p.fm, pairHz, note, dyn, std::max (0.0f, 1.0f + modLfoOut * p.lfoToFm));
-            }
-            const float amp = tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
-            const bool  voiceActive = ampEnv.isActive();
+            c.pw = pwSm;
+            c.tremolo = 1.0f - (p.lfoOn ? p.lfoToAmp : 0.0f) * (1.0f - lfoUni);
+            const float wheelFm = mod * clamp01 (p.modToFm);
+            fmSm += (clamp01 (p.fmAmount + modLfoOut * p.lfoToFm + wheelFm) - fmSm) * c.fastCoef;
+            c.fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
+            c.fmRatio = std::max (0.25f, p.fmRatio);
+            c.fmIndexScale = std::max (0.0f, 1.0f + modLfoOut * p.lfoToFm + 2.0f * wheelFm);
+            c.gritSm = gritSm;
+            c.gritGain = 1.0f + 4.0f * gritSm;  c.gritNorm = 1.0f / std::tanh (c.gritGain);  c.foldMix = 0.5f * gritSm;
+            c.noise = noiseSm;
+            c.breath = breath;
+            c.cutoffLog = cutoffLog;
+            c.btc = btcSm;  c.envAmt = envAmtSm;  c.key = keySm;
+            c.extraOctaves = brightSm * 3.0f + modLfoOut * p.lfoToCutoff * 5.0f + mod * p.modToCutoff * 4.0f;
 
-            const bool fading = filterFade < 1.0f;
-            float g = 0.0f;
-            if (voiceActive && (filterSlots[currentFilter].on || (fading && filterSlots[previousFilter].on)))
-            {
-                const float octaves = btcSm * 7.0f * dyn
-                                    + envAmtSm * 6.0f * fltE
-                                    + keySm * (note - 60.0f) / 12.0f
-                                    + brightSm * 3.0f
-                                    + modLfoOut * p.lfoToCutoff * 5.0f;
-                const float fc = std::max (16.0f, std::min (maxCutoff, std::pow (2.0f, cutoffLog + octaves)));
-                g = std::tan (pi * fc / fos);
-            }
-
-            // ---- oscillators + filter + amp, twice per output sample ----------
             float os[2] = { 0.0f, 0.0f };
-            if (voiceActive)
-            {
-                const double samplePitch = sampleRateRatio * std::pow (2.0, (double) (note - p.sampleRoot) / 12.0);
-                for (int s = 0; s < 2; ++s)
-                {
-                    float x = 0.0f;
-                    if (fmDepth > 1.0e-6)
-                    {
-                        fmPhase += fmInc;
-                        if (fmPhase >= 1.0) fmPhase -= 1.0;
-                        pmCycles = fmDepth * std::sin (twoPi * fmPhase);
-                    }
-                    else
-                        pmCycles = 0.0;
-                    if (fmOn)
-                        fmBank.tick();
-                    for (int k = 0; k < numOscs; ++k)
-                    {
-                        if (levelSm[k] > 1.0e-4f)
-                        {
-                            float v = voiceOf (k, shownWave[k], inc[k], incTwin[k], samplePitch * ratio[k]);
-                            if (waveFade[k] < 1.0f)                 // a wave or FM switch mid-note crossfades (about 6 ms)
-                            {
-                                if (shownWave[k] != Wave::sample && previousWave[k] != Wave::sample)
-                                    v = voiceOf (k, previousWave[k], inc[k], incTwin[k], 0.0) * (1.0f - waveFade[k]) + v * waveFade[k];
-                                waveFade[k] = std::min (1.0f, waveFade[k] + waveFadeStep);
-                            }
-                            x += levelSm[k] * v;
-                        }
-                        advance (phase[k], inc[k]);
-                        advance (phase2[k], incTwin[k]);
-                    }
-                    x *= mixNorm;
-                    if (noiseSm > 1.0e-5f)
-                        x += whiteNoise() * noiseSm * 0.5f;
-
-                    float y = runFilter (currentFilter, x, g);
-                    if (filterFade < 1.0f)
-                    {
-                        const float old = runFilter (previousFilter, x, g);
-                        y = old + (y - old) * filterFade;
-                        filterFade = std::min (1.0f, filterFade + filterFadeStep);
-                    }
-                    x = y;
-                    if (gritSm > 1.0e-4f)                                     // drive, then fold the tops over
-                    {
-                        x = std::tanh (gritGain * x) * gritNorm;
-                        x += foldMix * (std::sin (1.2f * pi * x) - x);
-                    }
-                    os[s] = x * (prevAmp + (amp - prevAmp) * (s == 0 ? 0.5f : 1.0f));
-                }
-            }
-            prevAmp = amp;
+            for (auto& v : voices)
+                v.tick (p, c, os);
             const float voice = decimator.process (os[0], os[1]);
 
             // ---- effects and master volume -------------------------------------
@@ -506,7 +506,8 @@ public:
             right[i] = softLimit (r * gainSm);
         }
 
-        for (auto& f : filters) f.flushDenormals();
+        for (auto& v : voices) v.flushDenormals();
+        now += (double) numSamples;
 
         if (hostPpq >= 0.0)                         // the next slice of this block continues from here
             hostPpq += (double) numSamples * hostBpm / 60.0 / sr;
@@ -523,96 +524,345 @@ private:
         bool operator== (const FilterSlot& o) const   { return on == o.on && (! on || type == o.type); }
     };
 
-    float runFilter (int slot, float x, float g)
+    // what every voice needs from the engine for one output sample
+    struct Ctl
     {
-        const auto& s = filterSlots[slot];
-        return s.on ? filters[slot].process (s.type, x, g) : x;
+        float fos = 88200.0f, maxCutoff = 20000.0f;
+        double osRate = 88200.0, sampleRateRatio = 1.0;
+        const SampleData* sample = nullptr;
+        const Wavetable* const* wavetables = nullptr;
+        float breathCoef = 1.0f, fastCoef = 1.0f, slowCoef = 1.0f, waveFadeStep = 1.0f, filterFadeStep = 1.0f;
+        double glideCoef = 1.0, keyGlideCoef = 1.0;
+        float ratio[numOscs] = {}, twinUp[numOscs] = {}, twinDown[numOscs] = {};
+        bool  twinOn[numOscs] = {};
+        float pitchOffset = 0.0f, mixNorm = 1.0f, pw = 0.5f, tremolo = 1.0f;
+        double fmDepth = 0.0;
+        float fmRatio = 2.0f, fmIndexScale = 1.0f;
+        float gritSm = 0.0f, gritGain = 1.0f, gritNorm = 1.0f, foldMix = 0.0f, noise = 0.0f, breath = 0.0f;
+        float cutoffLog = 10.0f, btc = 0.0f, envAmt = 0.0f, key = 0.0f, extraOctaves = 0.0f;
+    };
+
+    // One voice: its own pitch, envelopes, oscillators, FM bank, sampler read heads, grains and filter.
+    struct Voice
+    {
+        Adsr ampEnv, fltEnv;
+        VoiceFilter filters[2];
+        FilterSlot filterSlots[2];
+        int currentFilter = 0, previousFilter = 0;
+        float filterFade = 1.0f;
+        SamplePlayer players[numOscs];
+        FmBank fmBank;
+        GrainCloud grainCloud;
+
+        bool  gate = false, noteUsesBreath = false, fromKey = false;
+        int   note = 60, provisionalSamples = 0;
+        uint64_t stamp = 0;
+        double startedAt = -1.0e12;
+        float velocity = 1.0f, dyn = 0.0f, prevAmp = 0.0f;
+        double pitch = 60.0, targetPitch = 60.0;
+        double phase[numOscs] = { 0.0, 0.0, 0.0 }, phase2[numOscs] = { 0.25, 0.25, 0.25 };
+        double fmPhase = 0.0, pmCycles = 0.0;
+        float levelSm[numOscs] = { 0.0f, 0.0f, 0.0f }, levelTarget[numOscs] = { 0.0f, 0.0f, 0.0f };
+        float noiseSm = 1.0f, noiseTarget = 1.0f;
+        Wave shownWave[numOscs] = { Wave::sine, Wave::saw, Wave::square }, previousWave[numOscs] = { Wave::sine, Wave::saw, Wave::square };
+        float waveFade[numOscs] = { 1.0f, 1.0f, 1.0f };
+        uint32_t rng = 0x12345678u;
+
+        void prepare (double sr, double osRate, uint32_t seed)
+        {
+            ampEnv.setSampleRate (sr);
+            fltEnv.setSampleRate (sr);
+            for (auto& pl : players) pl.prepare (osRate);
+            for (auto& f : filters) f.setSampleRate (osRate);
+            fmBank.prepare (sr, osRate);
+            grainCloud.prepare (osRate);
+            rng = seed;
+        }
+
+        void reset (const Params& p)
+        {
+            ampEnv.reset();
+            fltEnv.reset();
+            for (auto& f : filters) f.reset();
+            filterSlots[0] = filterSlots[1] = FilterSlot();
+            currentFilter = 0;
+            filterFade = 1.0f;
+            gate = noteUsesBreath = fromKey = false;
+            dyn = 0.0f;
+            provisionalSamples = 0;
+            pitch = targetPitch = 60.0;
+            for (auto& ph : phase) ph = 0.0;
+            for (auto& ph : phase2) ph = 0.25;
+            for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = p.osc[k].wave; waveFade[k] = 1.0f; levelSm[k] = 0.0f; }
+            fmPhase = 0.0;  pmCycles = 0.0;
+            fmBank.reset();
+            grainCloud.reset();
+            for (auto& pl : players) pl.stop();
+            prevAmp = 0.0f;
+            noiseSm = noiseTarget = 1.0f;
+            stamp = 0;
+            startedAt = -1.0e12;
+        }
+
+        void release()
+        {
+            gate = false;
+            ampEnv.noteOff();
+            fltEnv.noteOff();
+            fmBank.noteOff();
+        }
+
+        void setCharacter (float res, float drive)    { for (auto& f : filters) f.setCharacter (res, drive); }
+        void flushDenormals()                         { for (auto& f : filters) f.flushDenormals(); }
+
+        void checkFilter (const FilterSlot& wanted, bool crossfade)
+        {
+            if (! (wanted == filterSlots[currentFilter]))
+            {
+                previousFilter = currentFilter;
+                currentFilter = 1 - currentFilter;
+                filters[currentFilter].reset();
+                filterSlots[currentFilter] = wanted;
+                filterFade = crossfade ? 0.0f : 1.0f;
+            }
+        }
+
+        void checkWaves (const Params& p, bool first)
+        {
+            for (int k = 0; k < numOscs; ++k)
+                if (p.osc[k].wave != shownWave[k])
+                {
+                    previousWave[k] = shownWave[k];
+                    shownWave[k] = p.osc[k].wave;
+                    waveFade[k] = (! first && ampEnv.isActive()) ? 0.0f : 1.0f;
+                }
+        }
+
+        float runFilter (int slot, float x, float g)
+        {
+            const auto& s = filterSlots[slot];
+            return s.on ? filters[slot].process (s.type, x, g) : x;
+        }
+
+        float whiteNoise()
+        {
+            rng = rng * 1664525u + 1013904223u;
+            return (float) (int32_t) rng * (1.0f / 2147483648.0f);
+        }
+
+        static float polyBlep (double t, double dt)
+        {
+            if (t < dt)        { const double x = t / dt;         return (float) (x + x - x * x - 1.0); }
+            if (t > 1.0 - dt)  { const double x = (t - 1.0) / dt; return (float) (x * x + x + x + 1.0); }
+            return 0.0f;
+        }
+        static void advance (double& ph, double inc)   { ph += inc; if (ph >= 1.0) ph -= 1.0; }
+
+        float oscillator (const Params& p, const Ctl& c, int k, Wave wave, double phaseNow, double inc, double sampleRate)
+        {
+            double ph = phaseNow + pmCycles;                 // the FM operator leans on every oscillator's phase
+            ph -= std::floor (ph);
+            switch (wave)
+            {
+                case Wave::sine:
+                    return std::sin ((float) (twoPi * ph));
+                case Wave::triangle:
+                    return (float) (4.0 * std::abs (ph - 0.5) - 1.0);
+                case Wave::saw:
+                    return (float) (2.0 * ph - 1.0) - polyBlep (ph, inc);
+                case Wave::square:
+                {
+                    const double pw = c.pw;
+                    double ph2 = ph + 1.0 - pw;
+                    if (ph2 >= 1.0) ph2 -= 1.0;
+                    return (ph < pw ? 1.0f : -1.0f) + polyBlep (ph, inc) - polyBlep (ph2, inc)
+                         - (float) (2.0 * pw - 1.0);       // keep narrow pulses centred around zero
+                }
+                case Wave::custom:
+                    return c.wavetables[k] != nullptr ? c.wavetables[k]->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
+                case Wave::fm:
+                    return k > 0 ? fmBank.pair (k - 1) : 0.0f;
+                case Wave::sample:
+                    if (c.sample == nullptr) return 0.0f;
+                    if (p.grainOn)
+                        return grainCloud.tick (*c.sample, sampleRate, p.sampleStart, p.sampleEnd, p.grainSizeMs,
+                                                p.grainDensity, p.grainSpray, p.grainPitch, p.grainScan);
+                    return players[k].tick (*c.sample, sampleRate, p.sampleLoop, p.sampleStart, p.sampleEnd);
+                default:
+                    return 0.0f;
+            }
+        }
+
+        // An oscillator with its detuned twin (Spread), when it has one.
+        float voiceOf (const Params& p, const Ctl& c, int k, Wave wave, double inc, double incTwin, double sampleRate)
+        {
+            const float v = oscillator (p, c, k, wave, phase[k], inc, sampleRate);
+            if (c.twinOn[k] && wave != Wave::sample && wave != Wave::fm)
+                return 0.7071f * (v + oscillator (p, c, k, wave, phase2[k], incTwin, sampleRate));
+            return v;
+        }
+
+        void tick (const Params& p, const Ctl& c, float os[2])
+        {
+            if (provisionalSamples > 0 && --provisionalSamples == 0)
+                noteUsesBreath = false;             // no breath arrived after the note-on: a key press
+            const float ampE = ampEnv.tick();
+            const float fltE = fltEnv.tick();
+
+            const float expression = noteUsesBreath ? c.breath : velocity;
+            dyn  += (expression - dyn) * (noteUsesBreath ? c.breathCoef : c.fastCoef);
+            pitch += (targetPitch - pitch) * (fromKey ? c.keyGlideCoef : c.glideCoef);
+            noiseSm += (noiseTarget - noiseSm) * c.slowCoef;
+
+            const bool active = ampEnv.isActive();
+            for (int k = 0; k < numOscs; ++k)
+                levelSm[k] += (levelTarget[k] - levelSm[k]) * c.slowCoef;
+            if (! active)
+            {
+                prevAmp = 0.0f;
+                return;
+            }
+
+            const float note = (float) pitch + c.pitchOffset;
+            const float freq = 440.0f * std::pow (2.0f, (note - 69.0f) / 12.0f);
+
+            double inc[numOscs], incTwin[numOscs];
+            for (int k = 0; k < numOscs; ++k)
+            {
+                const double base = (double) (freq * c.ratio[k]) / c.osRate;
+                inc[k] = std::min (0.45, c.twinOn[k] ? base * (double) c.twinUp[k] : base);
+                incTwin[k] = std::min (0.45, base * (double) c.twinDown[k]);
+            }
+            const double fmInc = std::min (0.45, (double) freq * (double) c.fmRatio / c.osRate);
+            bool fmOn = false;
+            for (int k = 1; k < numOscs; ++k)
+                fmOn = fmOn || (levelSm[k] > 1.0e-4f && (shownWave[k] == Wave::fm || (waveFade[k] < 1.0f && previousWave[k] == Wave::fm)));
+            if (fmOn)
+            {
+                const float pairHz[2] = { freq * c.ratio[1], freq * c.ratio[2] };
+                fmBank.control (p.fm, pairHz, note, dyn, c.fmIndexScale);
+            }
+            const float amp = c.tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
+
+            const bool fading = filterFade < 1.0f;
+            float g = 0.0f;
+            if (filterSlots[currentFilter].on || (fading && filterSlots[previousFilter].on))
+            {
+                const float octaves = c.btc * 7.0f * dyn
+                                    + c.envAmt * 6.0f * fltE
+                                    + c.key * (note - 60.0f) / 12.0f
+                                    + c.extraOctaves;
+                const float fc = std::max (16.0f, std::min (c.maxCutoff, std::pow (2.0f, c.cutoffLog + octaves)));
+                g = std::tan (pi * fc / c.fos);
+            }
+
+            // ---- oscillators + filter + amp, twice per output sample ----------
+            const double samplePitch = c.sampleRateRatio * std::pow (2.0, (double) (note - p.sampleRoot) / 12.0);
+            const float noiseAmount = c.noise * noiseSm;
+            for (int s = 0; s < 2; ++s)
+            {
+                float x = 0.0f;
+                if (c.fmDepth > 1.0e-6)
+                {
+                    fmPhase += fmInc;
+                    if (fmPhase >= 1.0) fmPhase -= 1.0;
+                    pmCycles = c.fmDepth * std::sin (twoPi * fmPhase);
+                }
+                else
+                    pmCycles = 0.0;
+                if (fmOn)
+                    fmBank.tick();
+                for (int k = 0; k < numOscs; ++k)
+                {
+                    if (levelSm[k] > 1.0e-4f)
+                    {
+                        float v = voiceOf (p, c, k, shownWave[k], inc[k], incTwin[k], samplePitch * c.ratio[k]);
+                        if (waveFade[k] < 1.0f)                 // a wave or FM switch mid-note crossfades (about 6 ms)
+                        {
+                            if (shownWave[k] != Wave::sample && previousWave[k] != Wave::sample)
+                                v = voiceOf (p, c, k, previousWave[k], inc[k], incTwin[k], 0.0) * (1.0f - waveFade[k]) + v * waveFade[k];
+                            waveFade[k] = std::min (1.0f, waveFade[k] + c.waveFadeStep);
+                        }
+                        x += levelSm[k] * v;
+                    }
+                    advance (phase[k], inc[k]);
+                    advance (phase2[k], incTwin[k]);
+                }
+                x *= c.mixNorm;
+                if (noiseAmount > 1.0e-5f)
+                    x += whiteNoise() * noiseAmount * 0.5f;
+
+                float y = runFilter (currentFilter, x, g);
+                if (filterFade < 1.0f)
+                {
+                    const float old = runFilter (previousFilter, x, g);
+                    y = old + (y - old) * filterFade;
+                    filterFade = std::min (1.0f, filterFade + c.filterFadeStep);
+                }
+                x = y;
+                if (c.gritSm > 1.0e-4f)                                     // drive, then fold the tops over
+                {
+                    x = std::tanh (c.gritGain * x) * c.gritNorm;
+                    x += c.foldMix * (std::sin (1.2f * pi * x) - x);
+                }
+                os[s] += x * (prevAmp + (amp - prevAmp) * (s == 0 ? 0.5f : 1.0f));
+            }
+            prevAmp = amp;
+        }
+    };
+
+    // the parts of a note's start that the line and the keys share
+    void startCommon (Voice& v, bool wasSilent)
+    {
+        v.ampEnv.noteOn();
+        v.fltEnv.noteOn();
+        v.fmBank.noteOn();
+        v.grainCloud.restart();
+        lfoFade = params.lfoDelayMs > 1.0f ? 0.0f : 1.0f;
+        for (auto& player : v.players) player.start (! wasSilent);
+        if (params.lfoRetrigger && params.lfoSync == 0)
+            modLfoPhase = 0.0;
+        v.stamp = ++stamp;
+        v.startedAt = now;
+        if (wasSilent)
+        {
+            for (int k = 0; k < numOscs; ++k) { v.shownWave[k] = v.previousWave[k] = params.osc[k].wave; v.waveFade[k] = 1.0f; }
+            for (auto& f : v.filters)
+                f.reset();                      // no ringing left over from an earlier note
+            for (int k = 0; k < numOscs; ++k) v.levelSm[k] = v.levelTarget[k];
+            v.noiseSm = v.noiseTarget;
+        }
+    }
+
+    // the keys play the voices: poly on, and no wind controller in charge
+    bool keysPlay() const
+    {
+        if (! params.poly) return false;
+        if (params.dynamics == Dynamics::breath) return false;
+        if (params.dynamics == Dynamics::automatic && (breathExpected || samplesSinceBreath < 0.3 * sr)) return false;
+        return true;
     }
 
     static float clamp01 (float v)                 { return std::max (0.0f, std::min (1.0f, v)); }
     float onePole (float ms) const                 { return 1.0f - std::exp (-1.0f / (0.001f * ms * (float) sr)); }
-    static void advance (double& ph, double inc)   { ph += inc; if (ph >= 1.0) ph -= 1.0; }
-
-    static float polyBlep (double t, double dt)
-    {
-        if (t < dt)        { const double x = t / dt;         return (float) (x + x - x * x - 1.0); }
-        if (t > 1.0 - dt)  { const double x = (t - 1.0) / dt; return (float) (x * x + x + x + 1.0); }
-        return 0.0f;
-    }
-
-    // An oscillator with its detuned twin (Spread), when it has one.
-    float voiceOf (int k, Wave wave, double inc, double incTwin, double sampleRate)
-    {
-        const float v = oscillator (k, wave, phase[k], inc, sampleRate);
-        if (twinOn[k] && wave != Wave::sample && wave != Wave::fm)
-            return 0.7071f * (v + oscillator (k, wave, phase2[k], incTwin, sampleRate));
-        return v;
-    }
-
-    float oscillator (int k, Wave wave, double phaseNow, double inc, double sampleRate)
-    {
-        double ph = phaseNow + pmCycles;                 // the FM operator leans on every oscillator's phase
-        ph -= std::floor (ph);
-        switch (wave)
-        {
-            case Wave::sine:
-                return std::sin ((float) (twoPi * ph));
-            case Wave::triangle:
-                return (float) (4.0 * std::abs (ph - 0.5) - 1.0);
-            case Wave::saw:
-                return (float) (2.0 * ph - 1.0) - polyBlep (ph, inc);
-            case Wave::square:
-            {
-                const double pw = pwSm;
-                double ph2 = ph + 1.0 - pw;
-                if (ph2 >= 1.0) ph2 -= 1.0;
-                return (ph < pw ? 1.0f : -1.0f) + polyBlep (ph, inc) - polyBlep (ph2, inc)
-                     - (float) (2.0 * pw - 1.0);       // keep narrow pulses centred around zero
-            }
-            case Wave::custom:
-                return wavetables[k] != nullptr ? wavetables[k]->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
-            case Wave::fm:
-                return k > 0 ? fmBank.pair (k - 1) : 0.0f;
-            case Wave::sample:
-                if (sample == nullptr) return 0.0f;
-                if (params.grainOn)
-                    return grainCloud.tick (*sample, sampleRate, params.sampleStart, params.sampleEnd, params.grainSizeMs,
-                                            params.grainDensity, params.grainSpray, params.grainPitch, params.grainScan);
-                return players[k].tick (*sample, sampleRate, params.sampleLoop, params.sampleStart, params.sampleEnd);
-            default:
-                return 0.0f;
-        }
-    }
-
-    float whiteNoise()
-    {
-        rng = rng * 1664525u + 1013904223u;
-        return (float) (int32_t) rng * (1.0f / 2147483648.0f);
-    }
 
     double sr = 44100.0, osRate = 88200.0;
 
-    Adsr ampEnv, fltEnv;
-    VoiceFilter filters[2];
-    FilterSlot filterSlots[2];
-    int currentFilter = 0, previousFilter = 0;
-    float filterFade = 1.0f;
+    Voice voices[maxVoices];
+    int lead = 0;
     Decimator2x decimator;
     Flanger flanger;
     PingPongDelay delay;
     const Wavetable* wavetables[numOscs] = { nullptr, nullptr, nullptr };
-    SamplePlayer players[numOscs];
     const SampleData* sample = nullptr;
 
-    bool  gate = false, hasPlayed = false, noteUsesBreath = false, primed = false, breathExpected = false;
-    int   provisionalSamples = 0;
-    float velocity = 1.0f, breath = 0.0f, dyn = 0.0f;
-    double samplesSinceBreath = 1.0e12;
+    bool  hasPlayed = false, primed = false, breathExpected = false;
+    float breath = 0.0f;
+    double samplesSinceBreath = 1.0e12, now = 0.0;
+    uint64_t stamp = 0;
     float bendTarget = 0.0f, bend = 0.0f, modTarget = 0.0f, mod = 0.0f, brightness = 0.0f;
     bool  ctlGlide = false;
     float ctlGlideAmount = 0.0f;
-    double pitch = 60.0, targetPitch = 60.0;
-    double phase[numOscs] = { 0.0, 0.0, 0.0 };
     double lfoPhase = 0.0;
     double modLfoPhase = 0.0, modLfoPrevPhase = 0.0, hostBpm = 120.0, hostPpq = -1.0;
     float  modLfoOut = 0.0f, modLfoHeld = 0.0f;
@@ -642,19 +892,11 @@ private:
         }
     }
     float levelSm[numOscs] = { 0.0f, 0.0f, 0.0f };
-    float cutoffLog = -1.0f, gainSm = -1.0f, prevAmp = 0.0f;
+    float cutoffLog = -1.0f, gainSm = -1.0f;
     bool  smoothPrimed = false;
     float btcSm = 0.0f, envAmtSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
     float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f, fmSm = 0.0f, gritSm = 0.0f;
-    double fmPhase = 0.0, pmCycles = 0.0;
-    double phase2[numOscs] = { 0.25, 0.25, 0.25 };
-    Wave shownWave[numOscs] = { Wave::sine, Wave::saw, Wave::square }, previousWave[numOscs] = { Wave::sine, Wave::saw, Wave::square };
-    float waveFade[numOscs] = { 1.0f, 1.0f, 1.0f };
-    bool twinOn[numOscs] = { false, false, false };
-    FmBank fmBank;
-    GrainCloud grainCloud;
     float lfoFade = 1.0f;
-    uint32_t rng = 0x12345678u;
 };
 
 } // namespace skweepy

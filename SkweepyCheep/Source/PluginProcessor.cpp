@@ -163,6 +163,7 @@ struct SkweepyProcessor::Index
     int glideMode, glide, bendRange, vibRate, vibDepth;
     int lfoOn, lfoShape, lfoRate, lfoSync, lfoRetrigger, lfoToCutoff, lfoToPitch, lfoToAmp, lfoToPw, lfoToFm;
     int fmAmount, fmRatio, grit, lfoDelay;
+    int poly, modWheel, modToLfo, modToCutoff, modToFm;
     int grainOn, grainSize, grainDensity, grainSpray, grainPitch, grainScan;
     int opRatio[numFmOperators], opOffset[numFmOperators], opOut[numFmOperators], opAttack[numFmOperators], opDecay[numFmOperators],
         opSustain[numFmOperators], opRelease[numFmOperators], opBreath[numFmOperators], opKey[numFmOperators];
@@ -227,6 +228,8 @@ SkweepyProcessor::SkweepyProcessor()
     ix->lfoToAmp = find (id::lfoToAmp);          ix->lfoToPw = find (id::lfoToPw);          ix->lfoToFm = find (id::lfoToFm);
     ix->fmAmount = find (id::fmAmount);          ix->fmRatio = find (id::fmRatio);          ix->grit = find (id::grit);
     ix->lfoDelay = find (id::lfoDelay);
+    ix->poly = find (id::poly);  ix->modWheel = find (id::modWheel);  ix->modToLfo = find (id::modToLfo);
+    ix->modToCutoff = find (id::modToCutoff);  ix->modToFm = find (id::modToFm);
     ix->grainOn = find (id::grainOn);            ix->grainSize = find (id::grainSize);      ix->grainDensity = find (id::grainDensity);
     ix->grainSpray = find (id::grainSpray);      ix->grainPitch = find (id::grainPitch);    ix->grainScan = find (id::grainScan);
     for (int k = 0; k < numFmOperators; ++k)
@@ -371,6 +374,11 @@ void SkweepyProcessor::updateEngineParameters()
     p.fmRatio        = value (ix->fmRatio);
     p.grit           = value (ix->grit);
     p.lfoDelayMs     = value (ix->lfoDelay);
+    p.poly           = flag (ix->poly);
+    p.modWheel       = value (ix->modWheel);
+    p.modToLfo       = value (ix->modToLfo);
+    p.modToCutoff    = value (ix->modToCutoff);
+    p.modToFm        = value (ix->modToFm);
     p.grainOn        = flag (ix->grainOn);
     p.grainSizeMs    = value (ix->grainSize);
     p.grainDensity   = value (ix->grainDensity);
@@ -536,6 +544,8 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     statusBreathDriven.store (engine.isBreathDriven(), std::memory_order_relaxed);
     statusBreathSource.store ((int) router.activeBreathSource(), std::memory_order_relaxed);
     statusMpe.store (router.mpeActive(), std::memory_order_relaxed);
+    statusMod.store (engine.currentMod(), std::memory_order_relaxed);
+    statusVoices.store (engine.soundingVoices(), std::memory_order_relaxed);
     if (sawMidi)
         midiActivity.store ((int) (0.5 * getSampleRate()), std::memory_order_relaxed);
     else if (midiActivity.load (std::memory_order_relaxed) > 0)
@@ -564,6 +574,8 @@ EditorHost::Status SkweepyProcessor::getStatus() const
     s.mpeActive = statusMpe.load (std::memory_order_relaxed);
     s.midiActive = midiActivity.load (std::memory_order_relaxed) > 0;
     s.samplePlayhead = statusPlayhead.load (std::memory_order_relaxed);
+    s.modWheel = statusMod.load (std::memory_order_relaxed);
+    s.voices = statusVoices.load (std::memory_order_relaxed);
     return s;
 }
 

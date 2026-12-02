@@ -59,6 +59,8 @@ public:
         bool  mpeActive = false;
         bool  midiActive = false;       // MIDI received in the last half second
         float samplePlayhead = -1.0f;   // where the sampler is in the recording (0..1), or -1 when it is silent
+        float modWheel = 0.0f;          // the mod wheel as heard (the on-screen wheel or CC1, whichever is higher)
+        int   voices = 0;               // voices sounding now
     };
     virtual Status getStatus() const = 0;
 

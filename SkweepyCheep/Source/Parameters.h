@@ -38,6 +38,9 @@ namespace id
     SKWEEPY_PARAM (fmAmount)      SKWEEPY_PARAM (fmRatio)      SKWEEPY_PARAM (grit)
     // the four-operator FM bank (its per-operator and matrix ids come from opParam() and fmMatrixParam())
     SKWEEPY_PARAM (lfoDelay)
+    // polyphony and the mod wheel
+    SKWEEPY_PARAM (poly)          SKWEEPY_PARAM (modWheel)     SKWEEPY_PARAM (modToLfo)     SKWEEPY_PARAM (modToCutoff)
+    SKWEEPY_PARAM (modToFm)
     // granular mode for the sampler
     SKWEEPY_PARAM (grainOn)       SKWEEPY_PARAM (grainSize)    SKWEEPY_PARAM (grainDensity) SKWEEPY_PARAM (grainSpray)
     SKWEEPY_PARAM (grainPitch)    SKWEEPY_PARAM (grainScan)

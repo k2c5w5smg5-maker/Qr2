@@ -33,6 +33,13 @@ computer keys.
 
 ![Skweepy Cheep](docs/screenshot.png)
 
+## Poly and the mod wheel
+
+Angel II and the tongue (the sampler) are polyphonic with **Poly** on: each held key gets its own voice with its own
+envelopes and filter, up to eight. Angel III and the noise follow the newest note. A wind controller still plays one legato
+line. The **MOD** wheel beside the keyboard (or CC1) adds vibrato and, as set on the sound page, brings in the LFO, opens the
+filter or adds FM.
+
 ## Guides
 
 - [Using it in Ableton Live](docs/ABLETON.md): install, set up, troubleshoot.

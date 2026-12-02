@@ -186,6 +186,8 @@ private:
     // audio thread -> UI
     std::atomic<float> statusLevel { 0.0f }, statusPlayhead { -1.0f };
     std::atomic<bool>  statusBreathDriven { false }, statusMpe { false };
+    std::atomic<float> statusMod { 0.0f };          // the mod wheel as the engine hears it (the wheel or CC1)
+    std::atomic<int>   statusVoices { 0 };
     std::atomic<int>   statusBreathSource { 0 }, midiActivity { 0 };
     static constexpr int scopeSize = 8192;
     std::array<float, scopeSize> scope {};

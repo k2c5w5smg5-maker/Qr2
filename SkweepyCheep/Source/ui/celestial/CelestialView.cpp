@@ -8,6 +8,7 @@
 #include "../SoundDesignPage.h"
 #include "../SkweepyEditor.h"
 #include "../ScreenKeyboard.h"
+#include "../ModWheel.h"
 #include "../WaveEditor.h"
 
 using namespace juce;
@@ -173,7 +174,9 @@ struct CelestialView::Parts
           delayOn (context, art, id::delayOn, {}, "Delay on/off: echoes of what you play."),
           reverb (context, art, id::reverb, "Reverb", "Reverb amount: places the sound in a room.", layout::knob),
           master (context, art, id::gain, "Master", "Master volume of the whole instrument.", 58),
-          keyboard (h.getKeyboardState())
+          keyboard (h.getKeyboardState()),
+          modWheel (*h.getParameters().getParameter (id::modWheel), [&h] { return h.getStatus().modWheel; },
+                    { Colour (0xff0b0a0e), Colour (0xff17141c), Colour (0xff4a3f2a), Colour (0xff070609), Colour (0xffe9c46a), Colour (0xffe9d9a8) })
     {
     }
 
@@ -199,6 +202,7 @@ struct CelestialView::Parts
 
     CelestialKeyboard keyboard;
     TextButton keysDown, keysUp;
+    ModWheel modWheel;
 
     std::vector<FilmKnob*> allKnobs;
     std::unique_ptr<SoundDesignPage> page;
@@ -438,7 +442,7 @@ CelestialView::CelestialView (EditorHost& h)
     for (auto& m : p.macros)        addAndMakeVisible (*m);
 
     for (auto* c : std::initializer_list<Component*> { &p.filterOn, &p.filterType, &p.glideMode, &p.flangerOn, &p.delayOn,
-                                                       &p.reverb, &p.master, &p.keyboard })
+                                                       &p.reverb, &p.master, &p.keyboard, &p.modWheel })
         addAndMakeVisible (c);
 
     auto setUpOctaveButton = [this] (TextButton& b, const char* glyph, const char* tip, int direction)
@@ -762,6 +766,7 @@ void CelestialView::resized()
     p.master.setBounds (8, design::height - FilmKnob::heightFor (58) - 2, 100, FilmKnob::heightFor (58));
 
     auto keys = Rectangle<int> (114, layout::keysY, design::width - 114 - 6, design::height - layout::keysY - 2);
+    p.modWheel.setBounds (keys.removeFromLeft (30));
     p.keysDown.setBounds (keys.removeFromLeft (32));
     p.keysUp.setBounds (keys.removeFromRight (32));
     p.keyboard.setBounds (keys.reduced (3, 0));

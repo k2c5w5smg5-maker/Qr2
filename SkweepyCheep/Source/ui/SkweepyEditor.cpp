@@ -6,6 +6,7 @@
 #include "PresetBar.h"
 #include "Scope.h"
 #include "ScreenKeyboard.h"
+#include "ModWheel.h"
 #include "TrailerScene.h"
 #include "WaveEditor.h"
 #include "celestial/CelestialView.h"
@@ -260,6 +261,8 @@ public:
           master (context, id::gain, "MASTER", "Master volume of the whole instrument."),
           scope (h),
           keyboard (h.getKeyboardState()),
+          modWheel (*h.getParameters().getParameter (id::modWheel), [&h] { return h.getStatus().modWheel; },
+                    { Colour (0xff15110d), Colour (0xff2b231c), Colour (0xff6a5644), Colour (0xff0e0b08), Colour (0xffffb347), Colour (0xffe8dcc0) }),
           banner (hub),
           targetsPopup (context)
     {
@@ -293,7 +296,7 @@ public:
                                                            &filterOn, &filterType, &filterKnobs, &filterEnvView, &filterEnvKnobs,
                                                            &ampEnvView, &ampEnvKnobs, &breathSource, &dynamics, &mpeMode, &breathKnobs, &breathCurve,
                                                            &glideMode, &pitchKnobs, &flangerOn, &flangerKnobs, &delayOn, &delayKnobs,
-                                                           &reverb, &master, &scope, &belt, &keyboard })
+                                                           &reverb, &master, &scope, &belt, &keyboard, &modWheel })
             addAndMakeVisible (*c);
 
         // the title lights overlap the (inert) name line of the first knob, for a taller touch target
@@ -521,6 +524,7 @@ private:
         // five octaves (C to C) between the two octave buttons
         const int octaveButtonWidth = 36;
         auto keys = l.keyboard;
+        modWheel.setBounds (keys.removeFromLeft (30));
         keysDown.setBounds (keys.removeFromLeft (octaveButtonWidth));
         keysUp.setBounds (keys.removeFromRight (octaveButtonWidth));
         keyboard.setBounds (keys.reduced (2, 0));
@@ -616,6 +620,7 @@ private:
     BeltMeter belt;
     TrailerKeyboard keyboard;
     TextButton keysDown, keysUp;
+    ModWheel modWheel;
     MapBanner banner;
     MacroTargetsPopup targetsPopup;
 

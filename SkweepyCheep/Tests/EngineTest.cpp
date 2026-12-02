@@ -914,5 +914,87 @@ int main()
         check (ok, "extreme settings stay finite and never exceed full scale");
     }
 
+    {   // polyphony: with poly on, every key gets a voice (angel II and the tongue); off, one note at a time
+        auto chord = [] (bool poly, bool breathController)
+        {
+            auto t = std::make_unique<Rig>();
+            auto& p = t->e.params;
+            p.poly = poly;  p.dynamics = Dynamics::automatic;
+            p.osc[0].on = false;  p.osc[1].on = true;  p.osc[1].wave = Wave::saw;  p.osc[1].level = 0.8f;  p.osc[2].on = false;
+            p.ampRelease = 20.0f;
+            t->e.setBreathExpected (breathController);
+            if (breathController) t->e.setBreath (0.8f);
+            const int notes[] = { 60, 64, 67 };
+            for (int i = 0; i < 3; ++i)                    // as the router sends them: the line, then the key
+            {
+                t->e.noteOn (notes[i], 0.8f, i > 0);
+                t->e.keyDown (notes[i], 0.8f);
+                t->run (0.05);
+            }
+            t->run (0.4);
+            return std::make_pair (t->e.soundingVoices(), rms (t->l, t->at (0.3), t->at (0.5)));
+        };
+        const auto polyChord = chord (true, false), monoChord = chord (false, false), windChord = chord (true, true);
+        std::printf ("      voices: poly %d, mono %d, wind %d; level poly %.3f mono %.3f\n", polyChord.first, monoChord.first, windChord.first,
+                     (double) polyChord.second, (double) monoChord.second);
+        check (polyChord.first == 3 && polyChord.second > monoChord.second * 1.3f, "poly on: a held chord sounds every note");
+        check (monoChord.first == 1, "poly off: one note at a time");
+        check (windChord.first == 1, "a wind controller still plays one line with poly on");
+    }
+
+    {   // angel III follows the newest key only; releasing a key releases only its voice
+        Rig t;
+        auto& p = t.e.params;
+        p.poly = true;  p.dynamics = Dynamics::velocity;  p.ampRelease = 10.0f;
+        p.osc[0].on = false;  p.osc[1].on = false;  p.osc[2].on = true;  p.osc[2].wave = Wave::sine;  p.osc[2].semis = 0.0f;  p.osc[2].level = 1.0f;
+        t.e.keyDown (57, 0.8f);  t.run (0.3);
+        t.e.keyDown (69, 0.8f);  t.run (0.5);
+        check (closeTo (pitchHz (t.l, t.at (0.45), sr), 440.0f, 2.0f), "angel III plays only the newest held key");
+        p.osc[1].on = true;  p.osc[1].wave = Wave::sine;
+        t.run (0.2);
+        t.e.keyUp (57);  t.run (0.3);
+        check (t.e.soundingVoices() == 1, "letting go of one key releases only its voice");
+        t.e.keyUp (69);  t.run (0.3);
+        check (t.e.soundingVoices() == 0 && rms (t.l, t.now() - t.at (0.05), t.now()) < 1.0e-4f, "and the last key releases to silence");
+    }
+
+    {   // the mod wheel: vibrato, and (as set) the LFO waits for it, and it opens the filter
+        auto wobble = [] (float wheel)
+        {
+            Rig t;
+            auto& p = t.e.params;
+            p.dynamics = Dynamics::velocity;  p.vibratoDepth = 0.0f;
+            p.lfoOn = true;  p.lfoShape = LfoShape::sine;  p.lfoRateHz = 4.0f;  p.lfoToAmp = 1.0f;  p.modToLfo = 1.0f;  p.modWheel = wheel;
+            t.e.noteOn (69, 1.0f, false);
+            t.run (1.5);
+            float lo = 1.0f, hi = 0.0f;
+            for (double s = 0.5; s < 1.45; s += 0.025)
+            {
+                const float r = rms (t.l, t.at (s), t.at (s + 0.025));
+                lo = std::min (lo, r);  hi = std::max (hi, r);
+            }
+            return hi - lo;
+        };
+        const float still = wobble (0.0f), moving = wobble (1.0f);
+        check (still < 0.01f && moving > 0.1f, "with Wheel to LFO up, the LFO waits for the mod wheel");
+
+        auto brightness = [] (float wheel)
+        {
+            Rig t;
+            auto& p = t.e.params;
+            p.dynamics = Dynamics::velocity;  p.osc[0].wave = Wave::saw;
+            p.filterOn = true;  p.filterType = FilterType::lowPass12;  p.cutoffHz = 200.0f;  p.keyTrack = 0.0f;  p.breathToCutoff = 0.0f;
+            p.modToCutoff = 1.0f;  p.modWheel = wheel;
+            t.e.noteOn (45, 1.0f, false);
+            t.run (0.6);
+            return magnitudeAt (t.l, t.at (0.3), t.at (0.25), 1100.0, sr);      // the saw's tenth harmonic
+        };
+        check (brightness (1.0f) > brightness (0.0f) * 10.0f, "the mod wheel opens the filter when Wheel to Cutoff is up");
+
+        Rig t;                                             // a hardware wheel (CC1) and the on-screen wheel: the higher one counts
+        t.e.params.modWheel = 0.3f;  t.e.setMod (0.8f);  t.run (0.3);
+        check (closeTo (t.e.currentMod(), 0.8f, 0.01f), "the higher of CC1 and the on-screen wheel drives the modulation");
+    }
+
     return finish();
 }

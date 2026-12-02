@@ -65,6 +65,16 @@ void SoundDesignPage::build()
     knob (id::lfoToPw,     "Pulse W", "How far the LFO sweeps the Square wave's pulse width.", big, { x, y, cellBig, bigH });             x += cellBig;
     knob (id::lfoToFm,     "FM",      "How far the LFO moves the FM amounts (the oscillators' FM and the FM bank's modulation).", big, { x, y, cellBig, bigH });
 
+    // ---- row 1, middle: what the mod wheel does (besides vibrato) --------------------------------------------
+    {
+        int wx = x + cellBig + 8;
+        const int cellW = 54;
+        labels.push_back ({ "MOD WHEEL", { (float) wx, 4.0f, 170.0f, 18.0f }, true });
+        knob (id::modToLfo,    "LFO",    "How much of the LFO waits for the mod wheel: at 100 % the LFO is silent until the wheel is up.", small, { wx, y + 4, cellW, smallH });  wx += cellW;
+        knob (id::modToCutoff, "Cutoff", "How far the mod wheel moves the filter (up to four octaves either way).", small, { wx, y + 4, cellW, smallH });  wx += cellW;
+        knob (id::modToFm,     "FM",     "How much FM the mod wheel adds (both the oscillators' FM and the FM bank).", small, { wx, y + 4, cellW, smallH });
+    }
+
     // ---- row 1, right: tone tools ---------------------------------------------------------------------------------
     int tx = designWidth - 16 - 5 * cellBig;
     labels.push_back ({ "TONE", { (float) tx, 4.0f, 300.0f, 18.0f }, true });
@@ -115,6 +125,8 @@ void SoundDesignPage::build()
     const int hx = matrixX + 4 * cellSmall + 24;
     add (kit.toggle (oscParam (1, "Fm"), "Angel II FM", "Oscillator 2 plays operators A and B instead of its wave."), { hx, gridY + 4, 150, 30 });
     add (kit.toggle (oscParam (2, "Fm"), "Angel III FM", "Oscillator 3 plays operators C and D instead of its wave."), { hx, gridY + 40, 150, 30 });
+    add (kit.toggle (id::poly, "Poly", "Poly: angel II and the tongue (the sampler) play every key you hold, for chords; angel III follows the newest note. "
+                                       "A wind controller still plays one legato line. Off: one note at a time, gliding between them."), { hx + 170, gridY + 4, 110, 30 });
     // ---- grains: the sampler's granular mode ------------------------------------------------------------------
     const int gy = gridY + 84;
     labels.push_back ({ "GRAINS  (the tongue's sampler)", { (float) hx, (float) gy - 6.0f, 320.0f, 18.0f }, true });

@@ -159,6 +159,13 @@ Layout createParameterLayout()
     // the four-operator FM bank
     addFloat  (l, id::lfoDelay,     "LFO Delay",      skewed (0.0f, 3000.0f, 400.0f), 0.0f, millis);
 
+    // polyphony (angel II and the tongue play every held key) and the mod wheel
+    addBool   (l, id::poly,         "Poly",           true);
+    addFloat  (l, id::modWheel,     "Mod Wheel",      unit, 0.0f, percent);
+    addFloat  (l, id::modToLfo,     "Wheel to LFO",   unit, 0.0f, percent);
+    addFloat  (l, id::modToCutoff,  "Wheel to Cutoff", { -1.0f, 1.0f }, 0.0f, signedPercent);
+    addFloat  (l, id::modToFm,      "Wheel to FM",    unit, 0.0f, percent);
+
     addBool   (l, id::grainOn,      "Grains On",      false);
     addFloat  (l, id::grainSize,    "Grain Size",     skewed (5.0f, 500.0f, 80.0f), 80.0f, millis);
     addFloat  (l, id::grainDensity, "Grain Density",  skewed (1.0f, 150.0f, 30.0f), 30.0f, perSecond);

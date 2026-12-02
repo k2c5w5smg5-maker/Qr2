@@ -80,13 +80,13 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc2On", 1 }, { "osc2Wave", 3 }, { "osc2Level", 1.0f }, { "osc2Semis", 0 }, { "osc2Detune", 0.0f }, { "osc2Spread", 0.0f },
             { "osc3On", 0 }, { "pulseWidth", 0.42f }, { "octave", -1 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 180 },
             { "resonance", 0.62f }, { "drive", 0.3f }, { "breathCutoff", 0.35f }, { "fltEnvAmount", 0.55f }, { "fltDecay", 160 }, { "fltSustain", 0 },
-            { "glideMode", 1 }, { "glide", 60 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 60 } },
           0, { { 0, "resonance", 0.3f } } },
         { "Skweep Lead",   // resonant sweep that follows the breath
           { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 1.0f }, { "osc2Semis", 0 }, { "osc2Detune", 0.0f }, { "osc2Spread", 0.0f },
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.4f }, { "osc3Semis", 12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 400 }, { "resonance", 0.72f }, { "drive", 0.3f }, { "breathCutoff", 0.45f },
-            { "fltEnvAmount", 0.3f }, { "fltDecay", 400 }, { "keyTrack", 0.7f }, { "glideMode", 1 }, { "glide", 90 }, { "delayOn", 1 },
+            { "fltEnvAmount", 0.3f }, { "fltDecay", 400 }, { "keyTrack", 0.7f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 90 }, { "delayOn", 1 },
             { "delayTime", 330 }, { "delayFeedback", 0.3f }, { "delayMix", 0.22f }, { "reverb", 0.15f } },
           0, { { 0, "cutoff", 0.4f }, { 1, "delayMix", 0.5f } } },
         { "Breath Lead",
@@ -115,7 +115,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc2On", 1 }, { "osc2Wave", 1 }, { "osc2Level", 1.0f }, { "osc2Semis", 0 }, { "osc2Detune", 0.0f }, { "osc2Spread", 0.0f },
             { "osc3On", 1 }, { "osc3Wave", 2 }, { "osc3Level", 0.4f }, { "osc3Semis", 7 }, { "osc3Detune", 13.0f }, { "osc3Spread", 0.0f },
             { "pulseWidth", 0.2f }, { "noiseLevel", 0.05f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 800 }, { "resonance", 0.49f },
-            { "breathCutoff", 0.35f }, { "fltEnvAmount", 0.38f }, { "fltDecay", 501 }, { "ampAttack", 23 }, { "ampRelease", 238 }, { "glideMode", 1 },
+            { "breathCutoff", 0.35f }, { "fltEnvAmount", 0.38f }, { "fltDecay", 501 }, { "ampAttack", 23 }, { "ampRelease", 238 }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 115 }, { "flangerOn", 1 }, { "flangerRate", 0.44f }, { "flangerDepth", 0.75f }, { "flangerFeedback", 0.48f },
             { "flangerMix", 0.5f }, { "reverb", 0.29f } },
           0, { { 0, "flangerRate", 0.4f }, { 1, "cutoff", 0.4f } } },
@@ -124,7 +124,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", -12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "pulseWidth", 0.3f }, { "noiseLevel", 0.14f }, { "octave", -1 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 650 },
             { "resonance", 0.55f }, { "drive", 1.0f }, { "keyTrack", 0.4f }, { "breathCutoff", 0.45f }, { "fltEnvAmount", 0.35f }, { "fltAttack", 1 },
-            { "fltDecay", 260 }, { "fltSustain", 0.3f }, { "ampAttack", 3 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "glide", 70 },
+            { "fltDecay", 260 }, { "fltSustain", 0.3f }, { "ampAttack", 3 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 70 },
             { "flangerOn", 1 }, { "flangerRate", 0.12f }, { "flangerDepth", 0.9f }, { "flangerFeedback", 0.8f }, { "flangerMix", 0.55f },
             { "reverb", 0.12f } },
           0, { { 0, "drive", 0.0f }, { 0, "resonance", 0.3f }, { 1, "flangerFeedback", 0.15f } } },
@@ -134,7 +134,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 190 }, { "resonance", 0.45f }, { "drive", 0.55f }, { "keyTrack", 0.3f },
             { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToCutoff", 0.72f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.0f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -143,7 +143,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 800 }, { "resonance", 0.55f }, { "drive", 0.55f }, { "keyTrack", 0.3f },
             { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToCutoff", 0.4f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.2f }, { "grit", 0.25f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -152,7 +152,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 220 }, { "resonance", 0.5f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 0 }, { "lfoSync", 6 }, { "lfoToCutoff", 0.68f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.1f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -161,7 +161,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 260 }, { "resonance", 0.5f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 3 }, { "lfoSync", 3 }, { "lfoToCutoff", 0.7f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.1f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -170,7 +170,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 120 }, { "resonance", 0.4f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 0 }, { "lfoSync", 3 }, { "lfoToCutoff", 0.6f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.0f }, { "octave", -3 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -179,7 +179,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 600 }, { "resonance", 0.5f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 1 }, { "lfoSync", 4 }, { "lfoToCutoff", 0.35f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.1f }, { "grit", 0.15f }, { "octave", -3 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -188,7 +188,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 2 }, { "cutoff", 900 }, { "resonance", 0.65f }, { "drive", 0.55f }, { "keyTrack", 0.3f },
             { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 5 }, { "lfoToCutoff", 0.45f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.2f }, { "octave", -1 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -197,7 +197,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 240 }, { "resonance", 0.55f }, { "drive", 0.55f }, { "keyTrack", 0.3f },
             { "lfoOn", 1 }, { "lfoShape", 4 }, { "lfoSync", 5 }, { "lfoToCutoff", 0.6f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.0f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -206,7 +206,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 260 }, { "resonance", 0.7f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 1 }, { "lfoSync", 5 }, { "lfoToCutoff", 0.62f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.1f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -215,7 +215,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 300 }, { "resonance", 0.55f }, { "drive", 0.55f }, { "keyTrack", 0.3f },
             { "lfoOn", 1 }, { "lfoShape", 5 }, { "lfoSync", 7 }, { "lfoToCutoff", 0.55f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.0f }, { "grit", 0.15f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -224,7 +224,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 750 }, { "resonance", 0.6f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToCutoff", 0.45f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.3f }, { "grit", 0.2f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -233,7 +233,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 900 }, { "resonance", 0.5f }, { "drive", 0.55f }, { "keyTrack", 0.3f }, { "lfoOn", 1 },
             { "lfoShape", 1 }, { "lfoSync", 5 }, { "lfoToCutoff", 0.4f }, { "fmRatio", 2 }, { "ampAttack", 2 }, { "ampDecay", 200 },
-            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
+            { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "flangerOn", 1 }, { "flangerRate", 0.18f },
             { "flangerDepth", 0.5f }, { "flangerFeedback", 0.45f }, { "flangerMix", 0.2f }, { "fmAmount", 0.5f }, { "grit", 0.3f }, { "octave", -2 },
             { "breathCutoff", 0.15f } },
           0, {} },
@@ -251,7 +251,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 0 }, { "osc3Level", 0.5f }, { "osc3Semis", -12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "fmAmount", 0.12f }, { "fmRatio", 1 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToFm", 0.6f }, { "filterOn", 1 },
             { "filterType", 1 }, { "cutoff", 2600 }, { "resonance", 0.2f }, { "keyTrack", 0.3f }, { "grit", 0.15f }, { "ampAttack", 3 },
-            { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 70 }, { "glideMode", 1 }, { "glide", 30 }, { "flangerOn", 1 },
+            { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 70 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 30 }, { "flangerOn", 1 },
             { "flangerRate", 0.15f }, { "flangerDepth", 0.4f }, { "flangerFeedback", 0.3f }, { "flangerMix", 0.2f }, { "octave", -1 } },
           0, {} },
         { "FM Bell",   // a metallic bell from the FM operator at 3.5 : 1
@@ -272,7 +272,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 2 }, { "osc3Level", 0.45f }, { "osc3Semis", 0 }, { "osc3Detune", 7.0f }, { "osc3Spread", 0.0f },
             { "fmAmount", 0.5f }, { "fmRatio", 1 }, { "grit", 0.25f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1500 },
             { "resonance", 0.2f }, { "keyTrack", 0.5f }, { "fltEnvAmount", 0.4f }, { "fltAttack", 40 }, { "fltDecay", 300 }, { "fltSustain", 0.6f },
-            { "ampAttack", 12 }, { "ampDecay", 300 }, { "ampSustain", 0.9f }, { "ampRelease", 120 }, { "glideMode", 1 }, { "glide", 25 },
+            { "ampAttack", 12 }, { "ampDecay", 300 }, { "ampSustain", 0.9f }, { "ampRelease", 120 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 },
             { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 409.1f }, { "delayFeedback", 0.25f }, { "delayMix", 0.14f }, { "octave", 0 },
             { "breathCutoff", 0.3f } },
           0, {} },
@@ -289,7 +289,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "filterOn", 1 }, { "filterType", 2 }, { "cutoff", 900 }, { "resonance", 0.55f }, { "keyTrack", 0.6f }, { "drive", 0.35f },
             { "fltEnvAmount", 0.25f }, { "fltAttack", 30 }, { "fltDecay", 250 }, { "fltSustain", 0.4f }, { "lfoOn", 1 }, { "lfoShape", 1 },
             { "lfoSync", 3 }, { "lfoToCutoff", 0.18f }, { "ampAttack", 3 }, { "ampDecay", 300 }, { "ampSustain", 0.8f }, { "ampRelease", 90 },
-            { "glideMode", 1 }, { "glide", 35 }, { "flangerOn", 1 }, { "flangerRate", 0.2f }, { "flangerDepth", 0.4f }, { "flangerFeedback", 0.3f },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 35 }, { "flangerOn", 1 }, { "flangerRate", 0.2f }, { "flangerDepth", 0.4f }, { "flangerFeedback", 0.3f },
             { "flangerMix", 0.2f }, { "delayOn", 1 }, { "delayTime", 409.1f }, { "delayFeedback", 0.28f }, { "delayMix", 0.16f }, { "reverb", 0.18f },
             { "octave", 0 }, { "breathCutoff", 0.2f } },
           0, {} },
@@ -298,20 +298,20 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.5f }, { "osc3Semis", -12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 330 }, { "resonance", 0.35f }, { "drive", 0.5f }, { "keyTrack", 0.4f },
             { "fltEnvAmount", 0.42f }, { "fltAttack", 1 }, { "fltDecay", 180 }, { "fltSustain", 0.22f }, { "ampAttack", 1 }, { "ampDecay", 300 },
-            { "ampSustain", 0.7f }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 25 }, { "octave", -2 }, { "breathCutoff", 0.25f } },
+            { "ampSustain", 0.7f }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "octave", -2 }, { "breathCutoff", 0.25f } },
           0, {} },
         { "Sine Wobble",   // a low sine whose volume wobbles on quarter notes
           { { "osc2On", 1 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc2Semis", 0 }, { "osc2Detune", 0.0f }, { "osc2Spread", 0.0f },
             { "osc3On", 1 }, { "osc3Wave", 0 }, { "osc3Level", 0.3f }, { "osc3Semis", 12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToAmp", 0.85f }, { "lfoToPitch", 0.02f }, { "ampAttack", 8 },
-            { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "glide", 40 }, { "octave", -2 } },
+            { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 40 }, { "octave", -2 } },
           0, {} },
         { "Yoi Talk Bass",   // a band-pass bass that says yoi with its filter envelope
           { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 1.0f }, { "osc2Semis", 0 }, { "osc2Detune", 0.0f }, { "osc2Spread", 0.0f },
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.7f }, { "osc3Semis", 0 }, { "osc3Detune", 8.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 2 }, { "cutoff", 330 }, { "resonance", 0.68f }, { "drive", 0.55f }, { "keyTrack", 0.35f },
             { "fltEnvAmount", 0.45f }, { "fltAttack", 90 }, { "fltDecay", 260 }, { "fltSustain", 0.25f }, { "ampAttack", 2 }, { "ampDecay", 250 },
-            { "ampSustain", 0.85f }, { "ampRelease", 70 }, { "glideMode", 1 }, { "glide", 60 }, { "flangerOn", 1 }, { "flangerRate", 0.3f },
+            { "ampSustain", 0.85f }, { "ampRelease", 70 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 60 }, { "flangerOn", 1 }, { "flangerRate", 0.3f },
             { "flangerDepth", 0.55f }, { "flangerFeedback", 0.6f }, { "flangerMix", 0.25f }, { "octave", -2 }, { "breathCutoff", 0.15f } },
           0, {} },
         { "Metal Screech",   // a narrow pulse through a ringing band-pass and a heavy flanger
@@ -319,7 +319,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 2 }, { "osc3Level", 0.5f }, { "osc3Semis", 12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "pulseWidth", 0.2f }, { "filterOn", 1 }, { "filterType", 2 }, { "cutoff", 1700 }, { "resonance", 0.78f }, { "drive", 0.4f },
             { "keyTrack", 0.4f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToPw", 0.6f }, { "lfoToCutoff", 0.22f },
-            { "ampAttack", 1 }, { "ampDecay", 200 }, { "ampSustain", 0.9f }, { "ampRelease", 50 }, { "glideMode", 1 }, { "glide", 90 },
+            { "ampAttack", 1 }, { "ampDecay", 200 }, { "ampSustain", 0.9f }, { "ampRelease", 50 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 90 },
             { "flangerOn", 1 }, { "flangerRate", 0.4f }, { "flangerDepth", 0.8f }, { "flangerFeedback", 0.88f }, { "flangerMix", 0.5f },
             { "octave", -1 }, { "breathCutoff", 0.1f } },
           0, {} },
@@ -362,14 +362,14 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.35f }, { "osc3Semis", -12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "pulseWidth", 0.35f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 700 }, { "resonance", 0.2f }, { "drive", 0.3f },
             { "keyTrack", 0.5f }, { "fltEnvAmount", 0.55f }, { "fltAttack", 70 }, { "fltDecay", 350 }, { "fltSustain", 0.45f }, { "ampAttack", 22 },
-            { "ampDecay", 300 }, { "ampSustain", 0.85f }, { "ampRelease", 160 }, { "glideMode", 1 }, { "glide", 20 }, { "reverb", 0.3f },
+            { "ampDecay", 300 }, { "ampSustain", 0.85f }, { "ampRelease", 160 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 20 }, { "reverb", 0.3f },
             { "octave", 0 }, { "breathCutoff", 0.3f } },
           0, {} },
         { "Timpani",   // a pitched drum hit with a short fall
           { { "osc2On", 1 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc2Semis", 0 }, { "osc2Detune", 0.0f }, { "osc2Spread", 0.0f },
             { "osc3On", 1 }, { "osc3Wave", 1 }, { "osc3Level", 0.25f }, { "osc3Semis", 12 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "noiseLevel", 0.06f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 900 }, { "resonance", 0.1f }, { "keyTrack", 0.5f },
-            { "ampAttack", 1 }, { "ampDecay", 900 }, { "ampSustain", 0 }, { "ampRelease", 250 }, { "glideMode", 2 }, { "glide", 70 },
+            { "ampAttack", 1 }, { "ampDecay", 900 }, { "ampSustain", 0 }, { "ampRelease", 250 }, { "glideMode", 2 }, { "poly", 0 }, { "glide", 70 },
             { "reverb", 0.35f }, { "octave", -2 } },
           0, {} },
         { "Harp",   // a plucked triangle with echo
@@ -415,7 +415,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3On", 1 }, { "osc3Wave", 1 }, { "osc3Level", 0.3f }, { "osc3Semis", 0 }, { "osc3Detune", 0.0f }, { "osc3Spread", 0.0f },
             { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 160 }, { "resonance", 0.15f }, { "drive", 0.05f }, { "keyTrack", 0.5f },
             { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoToAmp", 0.65f }, { "lfoToCutoff", 0.5f }, { "ampAttack", 4 },
-            { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "glide", 30 }, { "octave", -3 },
+            { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 60 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 30 }, { "octave", -3 },
             { "breathCutoff", 0.0f } },
           0, {} },
 
@@ -436,7 +436,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 2 }, { "opADecay", 500 }, { "opASustain", 0.5f }, { "opARelease", 90 },
             { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 1 }, { "opBDecay", 140 }, { "opBSustain", 0.08f }, { "opBRelease", 80 },
             { "opBBreath", 0.5f }, { "fmBA", 0.46f }, { "fmBB", 0.2f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 900 },
-            { "resonance", 0.1f }, { "breathCutoff", 0 }, { "keyTrack", 0.3f }, { "ampAttack", 3 }, { "ampRelease", 120 }, { "glideMode", 1 },
+            { "resonance", 0.1f }, { "breathCutoff", 0 }, { "keyTrack", 0.3f }, { "ampAttack", 3 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 30 }, { "octave", -2 } },
           0, {} },
 
@@ -449,7 +449,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opDDecay", 300 }, { "opDSustain", 0.5f }, { "opDRelease", 150 }, { "opDBreath", 1.0f }, { "fmBA", 0.33f }, { "fmBB", 0.28f },
             { "fmDC", 0.18f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.3f }, { "lfoToPitch", 0.012f }, { "lfoDelay", 350 },
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1800 }, { "resonance", 0.1f }, { "breathCutoff", 0.35f }, { "keyTrack", 0.5f },
-            { "ampAttack", 20 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 180 }, { "glideMode", 1 }, { "glide", 45 },
+            { "ampAttack", 20 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 180 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 45 },
             { "reverb", 0.32f }, { "delayOn", 1 }, { "delayTime", 368.9f }, { "delayFeedback", 0.3f }, { "delayMix", 0.14f }, { "breathSmooth", 14 },
             { "octave", 1 } },
           0, {} },
@@ -510,7 +510,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Semis", 0 }, { "osc3Spread", 20 }, { "osc3Detune", -6 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 520 },
             { "resonance", 0.25f }, { "drive", 0.5f }, { "keyTrack", 0.4f }, { "breathCutoff", 0 }, { "fltEnvAmount", 0.2f }, { "fltDecay", 300 },
             { "fltSustain", 0.6f }, { "lfoOn", 1 }, { "lfoShape", 1 }, { "lfoSync", 2 }, { "lfoToCutoff", 0.22f }, { "grit", 0.2f },
-            { "ampAttack", 4 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 80 }, { "glideMode", 1 }, { "glide", 55 },
+            { "ampAttack", 4 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 80 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 55 },
             { "flangerOn", 1 }, { "flangerRate", 0.15f }, { "flangerDepth", 0.6f }, { "flangerFeedback", 0.5f }, { "flangerMix", 0.3f },
             { "octave", -1 } },
           0, {}, 0 },
@@ -520,7 +520,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 2400 }, { "resonance", 0.3f }, { "keyTrack", 0.5f }, { "breathCutoff", 0 },
             { "fltEnvAmount", 0.4f }, { "fltDecay", 180 }, { "fltSustain", 0.2f }, { "ampAttack", 1 }, { "ampDecay", 260 }, { "ampSustain", 0.3f },
             { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.35f }, { "delayMix", 0.22f }, { "reverb", 0.25f },
-            { "glideMode", 1 }, { "glide", 20 }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 20 }, { "octave", 0 } },
           6, {}, 10 },
 
         { "Stair Step",   // a stepped, bit-reduced sine: an 8-bit-ish lead
@@ -528,7 +528,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 6000 }, { "resonance", 0.3f }, { "keyTrack", 0.5f }, { "breathCutoff", 0 },
             { "fltEnvAmount", 0.1f }, { "fltDecay", 180 }, { "fltSustain", 0.2f }, { "ampAttack", 1 }, { "ampDecay", 600 }, { "ampSustain", 0.7f },
             { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.35f }, { "delayMix", 0.22f }, { "reverb", 0.25f },
-            { "glideMode", 1 }, { "glide", 20 }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 20 }, { "octave", 0 } },
           7, {}, 7 },
 
         { "Formant Pad",   // a drawn "ah" formant wave, slow and wide
@@ -544,7 +544,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 3500 }, { "resonance", 0.3f }, { "keyTrack", 0.5f }, { "breathCutoff", 0 },
             { "fltEnvAmount", 0.4f }, { "fltDecay", 180 }, { "fltSustain", 0.2f }, { "ampAttack", 1 }, { "ampDecay", 200 }, { "ampSustain", 0.1f },
             { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.35f }, { "delayMix", 0.22f }, { "reverb", 0.25f },
-            { "glideMode", 1 }, { "glide", 20 }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 20 }, { "octave", 0 } },
           11, {}, 8 },
 
         { "Hollow Pulse Bass",   // a drawn hollow pulse wave as a bass
@@ -552,7 +552,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Semis", 0 }, { "osc3Spread", 0 }, { "osc3Detune", -6 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 900 },
             { "resonance", 0.25f }, { "drive", 0.5f }, { "keyTrack", 0.4f }, { "breathCutoff", 0 }, { "fltEnvAmount", 0.2f }, { "fltDecay", 300 },
             { "fltSustain", 0.6f }, { "lfoOn", 1 }, { "lfoShape", 1 }, { "lfoSync", 2 }, { "lfoToCutoff", 0.0f }, { "grit", 0.1f }, { "ampAttack", 4 },
-            { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 80 }, { "glideMode", 1 }, { "glide", 55 }, { "flangerOn", 1 },
+            { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 80 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 55 }, { "flangerOn", 1 },
             { "flangerRate", 0.15f }, { "flangerDepth", 0.6f }, { "flangerFeedback", 0.5f }, { "flangerMix", 0.3f }, { "octave", -1 } },
           12, {}, 8 },
 
@@ -611,7 +611,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opDRatio", 3 }, { "opDOut", 0 }, { "opDAttack", 1 }, { "opDDecay", 800 }, { "opDSustain", 0 }, { "opDRelease", 600 }, { "fmBA", 0.42f },
             { "fmAA", 0.55f }, { "fmDC", 0.2f }, { "filterOn", 1 }, { "filterType", 2 }, { "cutoff", 1900 }, { "resonance", 0.55f },
             { "keyTrack", 0.6f }, { "breathCutoff", 0.2f }, { "fltEnvAmount", 0.35f }, { "fltAttack", 1 }, { "fltDecay", 500 }, { "fltSustain", 0.3f },
-            { "grit", 0.15f }, { "ampAttack", 0.5f }, { "ampDecay", 2500 }, { "ampSustain", 0.2f }, { "ampRelease", 700 }, { "glideMode", 1 },
+            { "grit", 0.15f }, { "ampAttack", 0.5f }, { "ampDecay", 2500 }, { "ampSustain", 0.2f }, { "ampRelease", 700 }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 180 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.5f }, { "lfoToPitch", 0.01f }, { "lfoDelay", 600 }, { "reverb", 0.3f },
             { "octave", 0 } },
           0, {} },
@@ -621,7 +621,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opAOut", 1 }, { "opAAttack", 0.5f }, { "opADecay", 1100 }, { "opASustain", 0 }, { "opARelease", 400 }, { "opBRatio", 3 },
             { "opBOut", 0 }, { "opBAttack", 0.5f }, { "opBDecay", 90 }, { "opBSustain", 0 }, { "opBRelease", 80 }, { "opBBreath", 0.7f },
             { "opBKey", -0.3f }, { "fmBA", 0.45f }, { "fmAA", 0.2f }, { "ampAttack", 0.5f }, { "ampDecay", 1200 }, { "ampSustain", 0 },
-            { "ampRelease", 400 }, { "glideMode", 1 }, { "glide", 90 }, { "reverb", 0.3f }, { "octave", 0 } },
+            { "ampRelease", 400 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 90 }, { "reverb", 0.3f }, { "octave", 0 } },
           0, {} },
 
         { "Kalimba",   // a thumb piano: soft tine with a woody knock
@@ -649,7 +649,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opCRatio", 0 }, { "opCOffset", 180 }, { "opCOut", 0.5f }, { "opCAttack", 0.5f }, { "opCDecay", 160 }, { "opCSustain", 0 },
             { "opCRelease", 100 }, { "opDRatio", 0 }, { "opDOffset", 900 }, { "opDOut", 0 }, { "opDAttack", 0.5f }, { "opDDecay", 30 },
             { "opDSustain", 0 }, { "opDRelease", 20 }, { "fmBA", 0.45f }, { "fmDC", 0.6f }, { "ampAttack", 0.5f }, { "ampDecay", 500 },
-            { "ampSustain", 0 }, { "ampRelease", 200 }, { "glideMode", 1 }, { "glide", 140 }, { "reverb", 0.2f }, { "octave", 0 } },
+            { "ampSustain", 0 }, { "ampRelease", 200 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 140 }, { "reverb", 0.2f }, { "octave", 0 } },
           0, {} },
 
         { "Conga",   // a conga: a round open tone with a slap on top
@@ -673,7 +673,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opAOut", 1 }, { "opAAttack", 0.5f }, { "opADecay", 500 }, { "opASustain", 0 }, { "opARelease", 200 }, { "opBRatio", 1.13f },
             { "opBOut", 0 }, { "opBAttack", 0.5f }, { "opBDecay", 80 }, { "opBSustain", 0 }, { "opBRelease", 60 }, { "opBBreath", 0.8f },
             { "fmBA", 0.4f }, { "noiseLevel", 0.05f }, { "ampAttack", 0.5f }, { "ampDecay", 550 }, { "ampSustain", 0 }, { "ampRelease", 200 },
-            { "glideMode", 2 }, { "glide", 60 }, { "reverb", 0.25f }, { "octave", -2 } },
+            { "glideMode", 2 }, { "poly", 0 }, { "glide", 60 }, { "reverb", 0.25f }, { "octave", -2 } },
           0, {} },
 
         { "Brass Section",   // a bright FM brass section; blow harder for more bite
@@ -684,7 +684,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opCSustain", 1 }, { "opCRelease", 140 }, { "opDRatio", 2 }, { "opDOut", 0 }, { "opDAttack", 50 }, { "opDDecay", 400 },
             { "opDSustain", 0.7f }, { "opDRelease", 140 }, { "opDBreath", 1.0f }, { "opDKey", -0.3f }, { "fmBA", 0.42f }, { "fmBB", 0.15f },
             { "fmDC", 0.3f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.0f }, { "lfoToPitch", 0.006f }, { "lfoDelay", 300 },
-            { "glideMode", 1 }, { "glide", 25 }, { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 25 }, { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
             { "delayMix", 0.1f }, { "octave", 0 } },
           0, {} },
 
@@ -696,7 +696,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opCSustain", 1 }, { "opCRelease", 140 }, { "opDRatio", 2 }, { "opDOut", 0 }, { "opDAttack", 50 }, { "opDDecay", 400 },
             { "opDSustain", 0.7f }, { "opDRelease", 140 }, { "opDBreath", 1.0f }, { "opDKey", -0.3f }, { "fmBA", 0.28f }, { "fmBB", 0.15f },
             { "fmDC", 0.18f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.0f }, { "lfoToPitch", 0.006f }, { "lfoDelay", 300 },
-            { "glideMode", 1 }, { "glide", 40 }, { "reverb", 0.4f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 40 }, { "reverb", 0.4f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
             { "delayMix", 0.1f }, { "octave", -1 } },
           0, {} },
 
@@ -706,7 +706,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opBAttack", 40 }, { "opBDecay", 400 }, { "opBSustain", 0.8f }, { "opBRelease", 120 }, { "opBBreath", 1.0f }, { "opBKey", -0.2f },
             { "fmBA", 0.4f }, { "fmBB", 0.45f }, { "noiseLevel", 0.05f }, { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 700 },
             { "resonance", 0.4f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.45f }, { "grit", 0.15f }, { "lfoOn", 1 }, { "lfoShape", 0 },
-            { "lfoRate", 5.2f }, { "lfoToPitch", 0.01f }, { "lfoDelay", 300 }, { "glideMode", 1 }, { "glide", 40 }, { "ampAttack", 20 },
+            { "lfoRate", 5.2f }, { "lfoToPitch", 0.01f }, { "lfoDelay", 300 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 40 }, { "ampAttack", 20 },
             { "ampSustain", 1 }, { "ampRelease", 120 }, { "reverb", 0.25f }, { "octave", 0 } },
           0, {} },
 
@@ -718,7 +718,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opCSustain", 1 }, { "opCRelease", 140 }, { "opDRatio", 2 }, { "opDOut", 0 }, { "opDAttack", 50 }, { "opDDecay", 400 },
             { "opDSustain", 0.7f }, { "opDRelease", 140 }, { "opDBreath", 1.0f }, { "opDKey", -0.3f }, { "fmBA", 0.36f }, { "fmBB", 0.15f },
             { "fmDC", 0.3f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.0f }, { "lfoToPitch", 0.006f }, { "lfoDelay", 300 },
-            { "glideMode", 1 }, { "glide", 160 }, { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 160 }, { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
             { "delayMix", 0.1f }, { "octave", -1 } },
           0, {} },
 
@@ -733,7 +733,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
         { "Hoover",   // the 90s rave hoover: detuned saws diving in pitch, through a resonant filter
           { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Spread", 40 }, { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Semis", -12 }, { "osc3Level", 0.7f },
             { "osc3Spread", 20 }, { "pulseWidth", 0.2f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 2200 }, { "resonance", 0.3f },
-            { "drive", 0.4f }, { "keyTrack", 0.3f }, { "breathCutoff", 0.2f }, { "glideMode", 2 }, { "glide", 180 }, { "lfoOn", 1 }, { "lfoShape", 3 },
+            { "drive", 0.4f }, { "keyTrack", 0.3f }, { "breathCutoff", 0.2f }, { "glideMode", 2 }, { "poly", 0 }, { "glide", 180 }, { "lfoOn", 1 }, { "lfoShape", 3 },
             { "lfoRate", 6.5f }, { "lfoToPw", 0.5f }, { "ampAttack", 8 }, { "ampRelease", 200 }, { "flangerOn", 1 }, { "flangerRate", 0.3f },
             { "flangerDepth", 0.8f }, { "flangerFeedback", 0.6f }, { "flangerMix", 0.5f }, { "reverb", 0.2f }, { "octave", 0 } },
           0, {} },
@@ -741,7 +741,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
         { "Acid 303",   // squelchy acid bass: a resonant ladder snapping shut; slide by overlapping notes
           { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc3On", 0 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 260 }, { "resonance", 0.82f },
             { "drive", 0.5f }, { "keyTrack", 0.3f }, { "breathCutoff", 0.35f }, { "fltEnvAmount", 0.6f }, { "fltAttack", 1 }, { "fltDecay", 180 },
-            { "fltSustain", 0.0f }, { "ampAttack", 1 }, { "ampDecay", 300 }, { "ampSustain", 0.8f }, { "ampRelease", 40 }, { "glideMode", 1 },
+            { "fltSustain", 0.0f }, { "ampAttack", 1 }, { "ampDecay", 300 }, { "ampSustain", 0.8f }, { "ampRelease", 40 }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 60 }, { "grit", 0.2f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.3f }, { "delayMix", 0.15f },
             { "octave", -1 } },
           0, {} },
@@ -749,7 +749,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
         { "Moog Lead",   // a fat mono lead: saw and square through the ladder, glide on slurs
           { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.6f }, { "osc3Detune", 7 }, { "filterOn", 1 },
             { "filterType", 0 }, { "cutoff", 900 }, { "resonance", 0.35f }, { "drive", 0.45f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.45f },
-            { "fltEnvAmount", 0.3f }, { "fltDecay", 400 }, { "fltSustain", 0.5f }, { "glideMode", 1 }, { "glide", 70 }, { "lfoOn", 1 },
+            { "fltEnvAmount", 0.3f }, { "fltDecay", 400 }, { "fltSustain", 0.5f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 70 }, { "lfoOn", 1 },
             { "lfoShape", 0 }, { "lfoRate", 5.5f }, { "lfoToPitch", 0.01f }, { "lfoDelay", 400 }, { "ampAttack", 3 }, { "ampRelease", 120 },
             { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.25f }, { "delayMix", 0.12f }, { "octave", 0 } },
           0, {} },
@@ -784,7 +784,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
         { "Trap 808",   // a gliding 808: a sine with grit; overlap notes to slide
           { { "osc2On", 1 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Wave", 1 }, { "osc3Level", 0.15f }, { "grit", 0.35f },
             { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1400 }, { "resonance", 0.1f }, { "keyTrack", 0.2f }, { "breathCutoff", 0 },
-            { "ampAttack", 1 }, { "ampDecay", 1400 }, { "ampSustain", 0.55f }, { "ampRelease", 220 }, { "glideMode", 1 }, { "glide", 90 },
+            { "ampAttack", 1 }, { "ampDecay", 1400 }, { "ampSustain", 0.55f }, { "ampRelease", 220 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 90 },
             { "octave", -1 } },
           0, {} },
 
@@ -802,7 +802,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 0 }, { "osc3Semis", -12 }, { "osc3Level", 0.7f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 300 },
             { "resonance", 0.45f }, { "keyTrack", 0.3f }, { "breathCutoff", 0.2f }, { "drive", 0.3f }, { "fltEnvAmount", 0.5f }, { "fltAttack", 1 },
             { "fltDecay", 140 }, { "fltSustain", 0.0f }, { "ampAttack", 1 }, { "ampDecay", 300 }, { "ampSustain", 0.6f }, { "ampRelease", 60 },
-            { "glideMode", 1 }, { "glide", 30 }, { "octave", -1 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 30 }, { "octave", -1 } },
           0, {} },
 
         { "Wobble Sub",   // a sub wobble locked to 1/8 notes
@@ -841,7 +841,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 0 }, { "osc3Semis", 0 }, { "osc3Level", 0.5f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 700 },
             { "resonance", 0.2f }, { "keyTrack", 0.4f }, { "breathCutoff", 0.4f }, { "drive", 0.0f }, { "ampAttack", 10 }, { "ampDecay", 500 },
             { "ampSustain", 0.8f }, { "ampRelease", 150 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5 }, { "lfoSync", 0 }, { "lfoDelay", 400 },
-            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.008f }, { "glideMode", 1 }, { "glide", 120 }, { "octave", -1 } },
+            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.008f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 120 }, { "octave", -1 } },
           0, {} },
 
         { "Synth Pop Bass",   // an 80s octave-jumping bass: saw and square, short and punchy
@@ -866,7 +866,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 0 }, { "osc3Semis", -12 }, { "osc3Level", 0.9f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 260 },
             { "resonance", 0.2f }, { "keyTrack", 0.2f }, { "breathCutoff", 0.0f }, { "drive", 0.35f }, { "lfoOn", 1 }, { "lfoShape", 0 },
             { "lfoRate", 1 }, { "lfoSync", 3 }, { "lfoDelay", 0 }, { "lfoRetrigger", 0 }, { "lfoToCutoff", 0.18f }, { "ampAttack", 8 },
-            { "ampDecay", 400 }, { "ampSustain", 1 }, { "ampRelease", 200 }, { "osc2Spread", 14 }, { "grit", 0.2f }, { "glideMode", 1 },
+            { "ampDecay", 400 }, { "ampSustain", 1 }, { "ampRelease", 200 }, { "osc2Spread", 14 }, { "grit", 0.2f }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 60 }, { "octave", -1 } },
           0, {} },
 
@@ -881,7 +881,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
             { "osc3Wave", 1 }, { "osc3Semis", 0 }, { "osc3Level", 0.2f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1600 },
             { "resonance", 0.1f }, { "keyTrack", 0.2f }, { "breathCutoff", 0.0f }, { "drive", 0.0f }, { "ampAttack", 1 }, { "ampDecay", 1500 },
-            { "ampSustain", 0.6f }, { "ampRelease", 250 }, { "grit", 0.45f }, { "glideMode", 2 }, { "glide", 130 }, { "octave", -1 } },
+            { "ampSustain", 0.6f }, { "ampRelease", 250 }, { "grit", 0.45f }, { "glideMode", 2 }, { "poly", 0 }, { "glide", 130 }, { "octave", -1 } },
           0, {} },
 
         { "Deep Vocal Synth",   // a deep "ooh-aah" voice: saw and sub through the Vowel filter; breath opens the mouth
@@ -891,7 +891,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "ampSustain", 1 }, { "ampRelease", 260 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 4.8f }, { "lfoSync", 0 }, { "lfoDelay", 450 },
             { "lfoRetrigger", 0 }, { "lfoToPitch", 0.014f }, { "flangerOn", 1 }, { "flangerRate", 0.18f }, { "flangerDepth", 0.4f },
             { "flangerFeedback", 0.25f }, { "flangerMix", 0.2f }, { "delayOn", 1 }, { "delayTime", 375.0f }, { "delayFeedback", 0.28f },
-            { "delayMix", 0.14f }, { "reverb", 0.38f }, { "osc2Spread", 5 }, { "pulseWidth", 0.35f }, { "noiseLevel", 0.04f }, { "glideMode", 1 },
+            { "delayMix", 0.14f }, { "reverb", 0.38f }, { "osc2Spread", 5 }, { "pulseWidth", 0.35f }, { "noiseLevel", 0.04f }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 90 }, { "octave", -1 } },
           0, {} },
 
@@ -905,7 +905,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
         { "Whistle",   // a pure whistled tune: sine, air and a late vibrato
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc3On", 0 }, { "ampAttack", 30 },
             { "ampDecay", 200 }, { "ampSustain", 1 }, { "ampRelease", 100 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.5f }, { "lfoSync", 0 },
-            { "lfoDelay", 300 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.012f }, { "noiseLevel", 0.03f }, { "reverb", 0.3f }, { "glideMode", 1 },
+            { "lfoDelay", 300 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.012f }, { "noiseLevel", 0.03f }, { "reverb", 0.3f }, { "glideMode", 1 }, { "poly", 0 },
             { "glide", 50 }, { "octave", 1 } },
           0, {} },
 
@@ -913,7 +913,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
             { "osc3Wave", 2 }, { "osc3Semis", 7 }, { "osc3Level", 0.5f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 1400 },
             { "resonance", 0.7f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.5f }, { "drive", 0.6f }, { "ampAttack", 2 }, { "ampDecay", 300 },
-            { "ampSustain", 1 }, { "ampRelease", 120 }, { "grit", 0.7f }, { "glideMode", 1 }, { "glide", 40 }, { "delayOn", 1 },
+            { "ampSustain", 1 }, { "ampRelease", 120 }, { "grit", 0.7f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 40 }, { "delayOn", 1 },
             { "delayTime", 375.0f }, { "delayFeedback", 0.2f }, { "delayMix", 0.1f }, { "octave", 0 } },
           0, {} },
 
@@ -923,21 +923,21 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opARelease", 100 }, { "opABreath", 0.0f }, { "opAKey", 0.0f }, { "opBRatio", 2.5f }, { "opBOffset", 0.0f }, { "opBOut", 0 },
             { "opBAttack", 2 }, { "opBDecay", 300 }, { "opBSustain", 0.7f }, { "opBRelease", 100 }, { "opBBreath", 1.0f }, { "opBKey", 0.0f },
             { "ampAttack", 2 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 100 }, { "fmBA", 0.55f }, { "fmBB", 0.2f },
-            { "glideMode", 1 }, { "glide", 30 }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 30 }, { "octave", 0 } },
           0, {} },
 
         { "G-Funk Whine",   // the West Coast portamento sine lead
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
             { "osc3Wave", 1 }, { "osc3Semis", 12 }, { "osc3Level", 0.15f }, { "ampAttack", 15 }, { "ampDecay", 200 }, { "ampSustain", 1 },
             { "ampRelease", 200 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.8f }, { "lfoSync", 0 }, { "lfoDelay", 200 },
-            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.018f }, { "glideMode", 2 }, { "glide", 110 }, { "reverb", 0.25f }, { "octave", 1 } },
+            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.018f }, { "glideMode", 2 }, { "poly", 0 }, { "glide", 110 }, { "reverb", 0.25f }, { "octave", 1 } },
           0, {} },
 
         { "Theremin",   // a theremin: wide vibrato and slow glides
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 0 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
             { "osc3Wave", 1 }, { "osc3Semis", 0 }, { "osc3Level", 0.1f }, { "ampAttack", 120 }, { "ampDecay", 200 }, { "ampSustain", 1 },
             { "ampRelease", 300 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 6.2f }, { "lfoSync", 0 }, { "lfoDelay", 100 },
-            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.03f }, { "glideMode", 2 }, { "glide", 250 }, { "reverb", 0.4f }, { "octave", 1 } },
+            { "lfoRetrigger", 0 }, { "lfoToPitch", 0.03f }, { "glideMode", 2 }, { "poly", 0 }, { "glide", 250 }, { "reverb", 0.4f }, { "octave", 1 } },
           0, {} },
 
         { "Trance Lead",   // a bright trance lead: stacked saws an octave apart, long echo
@@ -952,7 +952,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 1.0f }, { "osc3On", 1 }, { "osc3Fm", 0 },
             { "osc3Wave", 3 }, { "osc3Semis", 0 }, { "osc3Level", 0.5f }, { "filterOn", 1 }, { "filterType", 5 }, { "cutoff", 500 },
             { "resonance", 0.6f }, { "keyTrack", 0.0f }, { "breathCutoff", 0.9f }, { "drive", 0.2f }, { "ampAttack", 10 }, { "ampDecay", 300 },
-            { "ampSustain", 1 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "glide", 40 }, { "reverb", 0.2f }, { "octave", 0 } },
+            { "ampSustain", 1 }, { "ampRelease", 120 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 40 }, { "reverb", 0.2f }, { "octave", 0 } },
           0, {} },
 
         { "Laser Lead",   // a sci-fi lead whose pitch zaps down at the start of every note
@@ -1181,7 +1181,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opARelease", 200 }, { "opABreath", 0.0f }, { "opAKey", 0.0f }, { "opBRatio", 3 }, { "opBOffset", 0.0f }, { "opBOut", 0 },
             { "opBAttack", 0.5f }, { "opBDecay", 120 }, { "opBSustain", 0 }, { "opBRelease", 80 }, { "opBBreath", 0.8f }, { "opBKey", 0.0f },
             { "ampAttack", 0.5f }, { "ampDecay", 900 }, { "ampSustain", 0 }, { "ampRelease", 200 }, { "fmBA", 0.5f }, { "fmAA", 0.4f },
-            { "glideMode", 1 }, { "glide", 70 }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 70 }, { "octave", 0 } },
           0, {} },
 
         { "Guzheng",   // a Chinese zither: bright pluck, bends between legato notes, deep vibrato
@@ -1191,7 +1191,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opBAttack", 0.5f }, { "opBDecay", 250 }, { "opBSustain", 0 }, { "opBRelease", 150 }, { "opBBreath", 0.6f }, { "opBKey", 0.0f },
             { "ampAttack", 0.5f }, { "ampDecay", 1800 }, { "ampSustain", 0.05f }, { "ampRelease", 500 }, { "fmBA", 0.35f }, { "lfoOn", 1 },
             { "lfoShape", 0 }, { "lfoRate", 5.5f }, { "lfoSync", 0 }, { "lfoDelay", 350 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.02f },
-            { "glideMode", 1 }, { "glide", 150 }, { "reverb", 0.35f }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 150 }, { "reverb", 0.35f }, { "octave", 0 } },
           0, {} },
 
         { "Oud",   // an oud: dark, round, woody
@@ -1202,7 +1202,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "opCRatio", 0 }, { "opCOffset", 240 }, { "opCOut", 0.2f }, { "opCAttack", 0.5f }, { "opCDecay", 200 }, { "opCSustain", 0 },
             { "opCRelease", 100 }, { "opCBreath", 0 }, { "opCKey", 0 }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 2200 },
             { "resonance", 0.2f }, { "keyTrack", 0.4f }, { "breathCutoff", 0.2f }, { "drive", 0.0f }, { "ampAttack", 0.5f }, { "ampDecay", 1200 },
-            { "ampSustain", 0 }, { "ampRelease", 300 }, { "fmBA", 0.45f }, { "glideMode", 1 }, { "glide", 90 }, { "octave", 0 } },
+            { "ampSustain", 0 }, { "ampRelease", 300 }, { "fmBA", 0.45f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 90 }, { "octave", 0 } },
           0, {} },
 
         { "Bouzouki",   // a bouzouki: doubled metal strings an octave apart
@@ -1250,7 +1250,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 1 }, { "osc3Semis", 12 }, { "osc3Level", 0.1f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1800 },
             { "resonance", 0.2f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.6f }, { "drive", 0.0f }, { "ampAttack", 60 }, { "ampDecay", 300 },
             { "ampSustain", 1 }, { "ampRelease", 200 }, { "noiseLevel", 0.12f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 4.5f },
-            { "lfoSync", 0 }, { "lfoDelay", 500 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.015f }, { "glideMode", 1 }, { "glide", 80 },
+            { "lfoSync", 0 }, { "lfoDelay", 500 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.015f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 80 },
             { "reverb", 0.45f }, { "octave", 0 } },
           0, {} },
 
@@ -1266,7 +1266,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 1 }, { "osc3Semis", 0 }, { "osc3Level", 0.2f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 2000 },
             { "resonance", 0.1f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.6f }, { "drive", 0.0f }, { "ampAttack", 50 }, { "ampDecay", 300 },
             { "ampSustain", 1 }, { "ampRelease", 200 }, { "noiseLevel", 0.07f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5 }, { "lfoSync", 0 },
-            { "lfoDelay", 600 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.012f }, { "glideMode", 1 }, { "glide", 140 }, { "reverb", 0.4f },
+            { "lfoDelay", 600 }, { "lfoRetrigger", 0 }, { "lfoToPitch", 0.012f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 140 }, { "reverb", 0.4f },
             { "octave", 0 } },
           0, {} },
 
@@ -1281,7 +1281,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
           { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 3 }, { "osc2Level", 1.0f }, { "osc3On", 0 }, { "filterOn", 1 },
             { "filterType", 1 }, { "cutoff", 900 }, { "resonance", 0.15f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.7f }, { "drive", 0.0f },
             { "ampAttack", 30 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 120 }, { "pulseWidth", 0.5f }, { "noiseLevel", 0.02f },
-            { "glideMode", 1 }, { "glide", 30 }, { "reverb", 0.3f }, { "octave", 0 } },
+            { "glideMode", 1 }, { "poly", 0 }, { "glide", 30 }, { "reverb", 0.3f }, { "octave", 0 } },
           0, {} },
 
         { "Oboe",   // an oboe: nasal and reedy
@@ -1313,7 +1313,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 2 }, { "osc3Semis", 0 }, { "osc3Level", 0.4f }, { "filterOn", 1 }, { "filterType", 2 }, { "cutoff", 1000 },
             { "resonance", 0.45f }, { "keyTrack", 0.4f }, { "breathCutoff", 0.8f }, { "drive", 0.0f }, { "ampAttack", 20 }, { "ampDecay", 200 },
             { "ampSustain", 1 }, { "ampRelease", 100 }, { "pulseWidth", 0.3f }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoRate", 5.5f },
-            { "lfoSync", 0 }, { "lfoDelay", 300 }, { "lfoRetrigger", 0 }, { "lfoToAmp", 0.2f }, { "glideMode", 1 }, { "glide", 60 },
+            { "lfoSync", 0 }, { "lfoDelay", 300 }, { "lfoRetrigger", 0 }, { "lfoToAmp", 0.2f }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 60 },
             { "reverb", 0.2f }, { "octave", 0 } },
           0, {} },
 
@@ -1630,7 +1630,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "osc3Wave", 3 }, { "osc3Semis", -12 }, { "osc3Level", 0.8f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 450 },
             { "resonance", 0.35f }, { "keyTrack", 0.4f }, { "breathCutoff", 0.3f }, { "drive", 0.5f }, { "fltEnvAmount", 0.35f }, { "fltAttack", 1 },
             { "fltDecay", 250 }, { "fltSustain", 0.2f }, { "ampAttack", 2 }, { "ampDecay", 400 }, { "ampSustain", 0.8f }, { "ampRelease", 80 },
-            { "osc3Detune", 6 }, { "glideMode", 1 }, { "glide", 50 }, { "octave", -1 } },
+            { "osc3Detune", 6 }, { "glideMode", 1 }, { "poly", 0 }, { "glide", 50 }, { "octave", -1 } },
           0, {} },
 
         { "M1 House Organ",   // the 90s house organ from the House Organ wave

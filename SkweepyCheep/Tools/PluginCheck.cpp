@@ -375,6 +375,36 @@ int main (int argc, char** argv)
         check (p.supportsMPE() && p.acceptsMidi() && ! p.producesMidi(), "advertises MIDI in and MPE");
     }
 
+    {   // polyphony: keys on a keyboard play chords (angel II and the tongue), one line for a wind controller
+        SkweepyProcessor p;
+        Player t (p);
+        check (is (p, "poly", 1.0f), "poly is on out of the box");
+        for (int n : { 60, 64, 67 }) p.getKeyboardState().noteOn (1, n, 0.8f);
+        t.run (0.6);
+        check (p.getStatus().voices == 3 && t.partial (261.63) > 0.05f && t.partial (329.63) > 0.05f && t.partial (392.0) > 0.05f,
+               "a chord on the keyboard sounds all three notes");
+        for (int n : { 60, 64, 67 }) p.getKeyboardState().noteOff (1, n, 0.0f);
+        t.run (0.6);
+        String description;
+        setParam (p, "osc2On", 0);
+        check (p.loadSample (makeSineFile (temp, "Poly A3.wav", 3.0, 44100.0, 220.0), description).wasOk(), "a recording for the tongue");
+        for (int n : { 57, 61, 64 }) p.getKeyboardState().noteOn (1, n, 0.8f);
+        t.run (0.6);
+        check (p.getStatus().voices == 3 && t.partial (220.0) > 0.05f && t.partial (277.18) > 0.05f && t.partial (329.63) > 0.05f,
+               "the tongue plays the recording as a chord");
+        for (int n : { 57, 61, 64 }) p.getKeyboardState().noteOff (1, n, 0.0f);
+        t.run (0.6);
+        setParam (p, "poly", 0);
+        for (int n : { 57, 61, 64 }) p.getKeyboardState().noteOn (1, n, 0.8f);
+        t.run (0.6);
+        check (p.getStatus().voices == 1, "poly off: one note at a time");
+        for (int n : { 57, 61, 64 }) p.getKeyboardState().noteOff (1, n, 0.0f);
+        t.run (0.3);
+        setParam (p, "modWheel", 0.7f);
+        t.run (0.2);
+        check (std::abs (p.getStatus().modWheel - 0.7f) < 0.02f, "the on-screen mod wheel reaches the synth");
+    }
+
     {   // macros
         SkweepyProcessor p;
         Player t (p);

@@ -181,7 +181,13 @@ port in Link, Tempo & MIDI. Then right-click the Skweepy Cheep device's title ba
 "..." button) and choose **Enable MPE Mode**. The device header then shows "MPE", and the
 **MPE** lamp in the trailer lights. Per-note bend uses the trailer's **MPE Bend** range (48
 semitones, the MPE standard, which is also what Live's tuning systems assume). Per-note pressure
-acts as breath, and slide brightens the filter. Skweepy Cheep is monophonic, so the newest note sounds.
+acts as breath, and slide brightens the filter. With MPE the synth plays one line: the newest note sounds.
+
+**Chords and the mod wheel.** With **Poly** on (the sound page, the default), angel II and the tongue play every key
+you hold, so a keyboard plays chords; angel III follows the newest note. A wind controller still plays one legato line,
+and presets built on glides (808s, acid, leads) come with Poly off. The **MOD** wheel left of the on-screen keyboard
+adds vibrato; on the sound page, its LFO, Cutoff and FM amounts let it bring in the wobble, open the filter or add FM.
+A hardware mod wheel (CC1) does the same, and the on-screen wheel shows where it is.
 
 ## 10. Troubleshooting
 

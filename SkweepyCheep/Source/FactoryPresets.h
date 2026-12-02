@@ -1778,15 +1778,16 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "lfoRetrigger", 1 }, { "lfoToAmp", 0.06f }, { "lfoToCutoff", 0.12f }, { "drive", 0.1f } },
           0, {} },
 
-        { "Trumpet Wobble Lead",   // a trumpet-like lead with a slow quarter-note wobble on pitch, filter and volume
-          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1 }, { "osc3On", 0 }, { "osc3Fm", 1 }, { "osc3Level", 0.6f },
+        { "Trumpet Wobble Lead",   // two different synths in unison (an FM trumpet on angel II, a detuned analogue saw on angel III), a slow quarter-note wobble, and a big reverb for a hall-like tail
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1 }, { "osc3On", 1 }, { "osc3Fm", 0 }, { "osc3Level", 0.55f },
             { "opARatio", 1 }, { "opAOffset", 0 }, { "opAOut", 1 }, { "opAAttack", 20 }, { "opADecay", 300 }, { "opASustain", 1 },
             { "opARelease", 100 }, { "opABreath", 0 }, { "opAKey", 0 }, { "opBRatio", 1 }, { "opBOffset", 0 }, { "opBOut", 0 }, { "opBAttack", 25 },
             { "opBDecay", 300 }, { "opBSustain", 0.9f }, { "opBRelease", 100 }, { "opBBreath", 1 }, { "opBKey", 0 }, { "filterOn", 1 },
             { "filterType", 1 }, { "cutoff", 3600 }, { "resonance", 0.25f }, { "keyTrack", 0.5f }, { "breathCutoff", 0.25f }, { "drive", 0.15f },
             { "ampAttack", 6 }, { "ampDecay", 300 }, { "ampSustain", 1 }, { "ampRelease", 100 }, { "fmBA", 0.45f }, { "fmBB", 0.3f },
-            { "reverb", 0.3f }, { "octave", 0 }, { "poly", 0 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoRetrigger", 0 },
-            { "lfoToPitch", 0.012f }, { "lfoToCutoff", 0.5f }, { "lfoToAmp", 0.12f }, { "grit", 0.05f } },
+            { "reverb", 0.4f }, { "octave", 0 }, { "poly", 0 }, { "lfoOn", 1 }, { "lfoShape", 0 }, { "lfoSync", 4 }, { "lfoRetrigger", 0 },
+            { "lfoToPitch", 0.012f }, { "lfoToCutoff", 0.5f }, { "lfoToAmp", 0.12f }, { "grit", 0.05f }, { "osc3Wave", 2 }, { "osc3Semis", 0 },
+            { "osc3Detune", 7 }, { "osc3Spread", 12 } },
           0, {} },
 
         { "Punchy Brass",   // a brass section with a hard attack and a quick filter snap, for stabs and chords

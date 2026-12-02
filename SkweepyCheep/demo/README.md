@@ -46,6 +46,13 @@ steel (volume swells from the amp envelope, bar slides from the glide) and as th
 piano. The fiddle is glitched by the tongue itself: stutters, granular freezes, pitch jumps and a tape stop.
 Recordings: Karoryfer "Shinyguitar" (CC0) and VSCO 2 Community Edition (CC0; its upright piano by Ivy Audio).
 
+## Skweepy 90s
+
+`Skweepy 90s.mp3` is pumping 90s house at 124 BPM in A minor (`nineties_compose.py`, `nineties_mix.py`). Each role
+(organ riff, piano chords, bass, strings, stabs, hook, acid, riser) is a factory preset picked at random:
+House Organ, DX7 E.Piano, FM House Bass, Seventies Strings, Brass Stab, Trance Lead (Future Pluck in the last drop),
+Acid 303 and Noise Riser, with choir chops in the sampler and a heavy sidechain pump.
+
 ## How they were made
 
 

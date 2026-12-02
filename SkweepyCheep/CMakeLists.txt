@@ -18,7 +18,7 @@ endif()
 
 # --- sound-engine and MIDI tests (plain C++, no JUCE needed) ------------------
 enable_testing()
-foreach(test_name EngineTest MidiRouterTest)
+foreach(test_name EngineTest MidiRouterTest WtTest)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test_name}.cpp)
         add_executable(skweepy_${test_name} Tests/${test_name}.cpp)
         target_include_directories(skweepy_${test_name} PRIVATE Source)

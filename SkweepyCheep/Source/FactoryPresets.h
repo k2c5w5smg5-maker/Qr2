@@ -1833,6 +1833,24 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "ampAttack", 1 }, { "ampDecay", 650 }, { "ampSustain", 0.1f }, { "ampRelease", 260 }, { "poly", 1 }, { "lfoOn", 0 },
             { "reverb", 0.22f }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.25f }, { "delayMix", 0.14f }, { "octave", 0 } },
           0, {} },
+        { "Dew Keys",   // glassy FM electric keys for half-time chords: a 3.5x tine that rings and fades, a slow tremolo
+          { { "osc2On", 1 }, { "osc2Fm", 1 }, { "osc2Level", 1 }, { "osc3On", 1 }, { "osc3Fm", 1 }, { "osc3Level", 0.5f }, { "osc3Detune", 5 },
+            { "opARatio", 1 }, { "opAOut", 1 }, { "opAAttack", 2 }, { "opADecay", 1600 }, { "opASustain", 0.05f }, { "opARelease", 180 },
+            { "opBRatio", 1 }, { "opBOut", 0 }, { "opBAttack", 1 }, { "opBDecay", 500 }, { "opBSustain", 0.15f }, { "opBRelease", 180 },
+            { "opBBreath", 0.6f }, { "opBKey", -0.3f }, { "opCRatio", 3.5f }, { "opCOut", 0.45f }, { "opCAttack", 2 }, { "opCDecay", 1100 },
+            { "opCSustain", 0 }, { "opCRelease", 180 }, { "opDRatio", 7 }, { "opDOut", 0 }, { "opDAttack", 1 }, { "opDDecay", 110 },
+            { "opDSustain", 0 }, { "opDRelease", 80 }, { "opDBreath", 0.8f }, { "opDKey", -0.4f }, { "fmBA", 0.22f }, { "fmDC", 0.3f }, { "lfoOn", 1 },
+            { "lfoShape", 0 }, { "lfoRate", 3.2f }, { "lfoToAmp", 0.08f }, { "ampAttack", 2 }, { "ampDecay", 1500 }, { "ampSustain", 0 },
+            { "ampRelease", 500 }, { "reverb", 0.35f }, { "octave", 0 } },
+          0, {} },
+        { "Spark Chirp",   // a short sci-fi chirp: a sine that zaps two octaves down in a blink, with a dotted echo
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 0 }, { "osc2Level", 1 }, { "osc3On", 1 }, { "osc3Fm", 0 },
+            { "osc3Wave", 3 }, { "osc3Semis", 12 }, { "osc3Level", 0.25f }, { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 5200 },
+            { "resonance", 0.4f }, { "keyTrack", 0.4f }, { "breathCutoff", 0.3f }, { "drive", 0 }, { "ampAttack", 1 }, { "ampDecay", 110 },
+            { "ampSustain", 0 }, { "ampRelease", 70 }, { "lfoOn", 1 }, { "lfoShape", 3 }, { "lfoRate", 14 }, { "lfoSync", 0 }, { "lfoDelay", 0 },
+            { "lfoRetrigger", 1 }, { "lfoToPitch", 0.8f }, { "delayOn", 1 }, { "delayTime", 500 }, { "delayFeedback", 0.45f }, { "delayMix", 0.25f },
+            { "octave", 0 } },
+          0, {} },
     };
     return presets;
 }

@@ -427,6 +427,59 @@ namespace presets
             .filt (0, "Low-pass 12", 4000.0f, 0.2f, 0.2f).env (0, 1, 260, 0.0f, 150).fx (0.25f, true, 0.2f).g ("delay_sync", 7).done());
         v.push_back (PB ("Shimmer Hit").osc (0, "Glass", 0.9f, 0.5f).uni (0, 7, 0.4f, 1.0f).o (0, "oct", 1).osc (1, "Random Phase", 0.5f, 0.3f).g ("noise_on", 1).g ("noise_level", 0.3f)
             .filt (0, "High-pass 12", 600.0f, 0.1f).env (0, 1, 2500, 0.0f, 2500).fx (0.7f, true, 0.3f).g ("delay_sync", 8).g ("reverb_size", 0.95f).done());
+
+        // ---- the glitch hop set: half-time sounds for slow, detailed bass music -----------------------------------------------------
+        // bass: a mono sine that flips into a gritty square (a unipolar square LFO on the table position, rounded so it doesn't click),
+        // with the filter drive following the flip so only the square gets dirty, and a very soft quarter-note wobble on top
+        v.push_back (PB ("Sine Grit Flip").osc (0, "Basic Shapes", 0.0f, 0.75f).filt (0, "Low-pass 24", 1400.0f, 0.15f, 0.0f)
+            .lfo (0, "Square", 2.0f, "1/8", "Retrigger").g (pid::lfo (0, "bip"), 0.0f).g (pid::lfo (0, "smooth"), 12.0f)
+            .mod ("LFO 1", "Osc A Position", 1.0f).mod ("LFO 1", "Filter 1 Drive", 0.55f).mod ("LFO 1", "Osc A Level", -0.2f)
+            .lfo (1, "Sine", 2.0f, "1/4").mod ("LFO 2", "Filter 1 Cutoff", 0.08f).mod ("LFO 2", "Master Volume", -0.05f)
+            .mod ("Macro 1", "Filter 1 Cutoff", 0.4f).env (0, 2, 300, 1.0f, 90).mono (35).g ("bend", 12).done());
+        // bass: a sine body with a square layer that swells in and out on a dotted eighth, through a little diode grit, gently wobbling
+        v.push_back (PB ("Square Shadow").osc (0, "Basic Shapes", 0.0f, 0.7f).osc (1, "Basic Shapes", 1.0f, 0.0f).o (1, "fine", 4)
+            .lfo (0, "Triangle", 2.0f, "1/8 .", "Retrigger").g (pid::lfo (0, "bip"), 0.0f).mod ("LFO 1", "Osc B Level", 0.5f)
+            .filt (0, "Low-pass 12", 1100.0f, 0.2f, 0.35f).lfo (1, "Sine", 2.0f, "1/2").mod ("LFO 2", "Filter 1 Cutoff", 0.07f)
+            .g ("dist_on", 1).gc ("dist_type", distTypeNames(), "Diode").g ("dist_drive", 0.35f).g ("dist_tone", 3500.0f).g ("dist_mix", 0.4f)
+            .mod ("Macro 1", "Osc B Level", 0.4f).env (0, 3, 300, 1.0f, 100).mono (45).g ("bend", 12).done());
+        // leads
+        v.push_back (PB ("Hollow Whistle").osc (0, "Harmonic Sweep", 0.12f, 0.6f).osc (1, "Basic Shapes", 0.0f, 0.3f).o (1, "oct", 1).g ("noise_on", 1).g ("noise_level", 0.05f).g ("noise_type", 1)
+            .lfo (0, "Sine", 5.6f, "Free (Hz)", "Retrigger", 450.0f).mod ("LFO 1", "Pitch (all)", 0.005f).env (1, 1, 180, 0.0f, 100).mod ("Env 2", "Pitch (all)", 0.02f)
+            .filt (0, "Low-pass 12", 5200.0f, 0.15f).env (0, 8, 300, 0.85f, 220).mono (70).g ("flanger_on", 1).g ("flanger_rate", 0.1f).g ("flanger_mix", 0.2f)
+            .fx (0.28f, true, 0.22f).g ("delay_sync", 7).done());
+        v.push_back (PB ("Ribbon Sync").osc (0, "Hard Sync", 0.15f, 0.6f).uni (0, 2, 0.08f, 0.5f).env (1, 1, 350, 0.2f, 150).mod ("Env 2", "Osc A Position", 0.45f)
+            .osc (1, "Odd to Even", 0.3f, 0.25f).o (1, "oct", -1).filt (0, "Low-pass 24", 4200.0f, 0.3f, 0.15f).lfo (0, "Triangle", 2.0f, "1/4 T").mod ("LFO 1", "Filter 1 Cutoff", 0.12f)
+            .env (0, 2, 300, 0.85f, 180).mono (55).g ("phaser_on", 1).g ("phaser_rate", 0.2f).g ("phaser_mix", 0.35f).fx (0.22f, true, 0.2f).g ("delay_sync", 5).done());
+        // pads
+        v.push_back (PB ("Fog Choir").osc (0, "Vowels", 0.3f, 0.5f).uni (0, 5, 0.2f, 1.0f).lfo (0, "Smooth Random", 0.15f).mod ("LFO 1", "Osc A Position", 0.35f)
+            .osc (1, "Harmonic Sweep", 0.2f, 0.25f).o (1, "oct", 1).uni (1, 3, 0.15f, 0.9f).filt (0, "Low-pass 12", 3000.0f, 0.1f)
+            .env (0, 1400, 1500, 0.9f, 2600).g ("chorus_on", 1).g ("chorus_mix", 0.5f).fx (0.55f).g ("reverb_size", 0.9f).done());
+        v.push_back (PB ("Tidal Pad").osc (0, "Spectral Tilt", 0.25f, 0.5f).uni (0, 7, 0.3f, 1.0f).lfo (0, "Sine", 2.0f, "2 bars").mod ("LFO 1", "Filter 1 Cutoff", 0.25f)
+            .filt (0, "Low-pass 24", 1800.0f, 0.25f).osc (1, "Glass", 0.4f, 0.2f).o (1, "oct", 1).env (0, 900, 1200, 0.9f, 2000)
+            .g ("phaser_on", 1).g ("phaser_rate", 0.07f).g ("phaser_mix", 0.45f).fx (0.45f).done());
+        v.push_back (PB ("Moss Strings").osc (0, "Odd to Even", 0.8f, 0.45f).uni (0, 7, 0.35f, 1.0f).osc (1, "Basic Shapes", 0.3f, 0.3f).o (1, "oct", -1).uni (1, 3, 0.2f, 0.7f)
+            .filt (0, "Low-pass 12", 2400.0f, 0.12f).lfo (0, "Triangle", 0.2f).mod ("LFO 1", "Osc A Fine", 0.03f).env (0, 600, 1000, 0.9f, 1600)
+            .g ("chorus_on", 1).g ("chorus_mix", 0.35f).fx (0.4f).done());
+        // bell, plucks and chirps
+        v.push_back (PB ("Rain Bell").osc (0, "Glass", 0.55f, 0.55f).osc (1, "Digital FM", 0.3f, 0.3f).o (1, "oct", 1).env (1, 1, 600, 0.0f, 300).mod ("Env 2", "Osc B Position", 0.5f)
+            .env (0, 1, 1800, 0.0f, 1400).fx (0.4f, true, 0.3f).g ("delay_sync", 7).done());
+        v.push_back (PB ("Hex Pluck").osc (0, "Stairs", 0.25f, 0.65f).env (1, 1, 160, 0.0f, 80).mod ("Env 2", "Osc A Position", 0.5f).filt (0, "Low-pass 12", 4500.0f, 0.25f)
+            .env (0, 1, 380, 0.0f, 160).fx (0.25f, true, 0.3f).g ("delay_sync", 4).done());
+        v.push_back (PB ("Water Drop").osc (0, "Resonant Sweep", 0.35f, 0.6f).env (1, 0.5f, 70, 0.0f, 50).mod ("Env 2", "Pitch (all)", 0.5f).env (2, 1, 200, 0.0f, 100)
+            .mod ("Env 3", "Osc A Position", -0.3f).env (0, 0.5f, 260, 0.0f, 140).fx (0.35f, true, 0.35f).g ("delay_sync", 6).done());
+        v.push_back (PB ("Bit Scatter").osc (0, "Digital FM", 0.5f, 0.6f).lfo (0, "Random", 2.0f, "1/32").mod ("LFO 1", "Pitch (all)", 0.5f).mod ("LFO 1", "Osc A Position", 0.4f)
+            .mod ("Random", "Osc A Pan", 0.8f).filt (0, "High-pass 12", 900.0f, 0.2f).env (0, 1, 200, 0.6f, 80)
+            .g ("dist_on", 1).gc ("dist_type", distTypeNames(), "Downsample").g ("dist_drive", 0.45f).g ("dist_mix", 0.5f).fx (0.2f, true, 0.3f).g ("delay_sync", 3).done());
+        // effects
+        v.push_back (PB ("Vapor Riser").osc (0, "Spectral Tilt", 0.5f, 0.3f).uni (0, 7, 0.45f, 1.0f).g ("noise_on", 1).g ("noise_level", 0.45f).g ("noise_type", 1)
+            .filt (0, "Band-pass 12", 350.0f, 0.45f).mod ("Macro 1", "Filter 1 Cutoff", 0.85f).mod ("Macro 1", "Pitch (all)", 0.5f).lfo (0, "Sine", 2.0f, "1/16")
+            .mod ("LFO 1", "Master Volume", -0.3f).mod ("Macro 1", "LFO 1 Rate", 0.6f).env (0, 80, 500, 1.0f, 500).g ("phaser_on", 1).g ("phaser_mix", 0.4f).fx (0.45f).done());
+        v.push_back (PB ("Inhale Swell").osc (0, "Vowels", 0.1f, 0.4f).uni (0, 5, 0.3f, 1.0f).osc (1, "Glass", 0.6f, 0.3f).o (1, "oct", 1).env (1, 2000, 100, 1.0f, 150)
+            .mod ("Env 2", "Filter 1 Cutoff", 0.7f).mod ("Env 2", "Osc A Position", 0.5f).filt (0, "Low-pass 12", 400.0f, 0.25f).env (0, 2000, 100, 1.0f, 100).fx (0.4f).done());
+        v.push_back (PB ("Exhale Drop").g (pid::osc (0, "on"), 0.0f).g ("noise_on", 1).g ("noise_level", 1.0f).filt (0, "Low-pass 12", 300.0f, 0.4f)
+            .env (1, 1, 3000, 0.0f, 1500).mod ("Env 2", "Filter 1 Cutoff", 0.8f).env (0, 1, 3200, 0.0f, 1800).g ("flanger_on", 1).g ("flanger_mix", 0.4f).fx (0.5f).done());
+        v.push_back (PB ("Prism Hit").osc (0, "Glass", 0.7f, 0.45f).uni (0, 7, 0.35f, 1.0f).o (0, "oct", 1).osc (1, "Harmonic Sweep", 0.8f, 0.3f).g ("noise_on", 1).g ("noise_level", 0.2f)
+            .filt (0, "High-pass 12", 500.0f, 0.1f).env (0, 1, 2200, 0.0f, 2400).g ("chorus_on", 1).g ("chorus_mix", 0.4f).fx (0.65f, true, 0.3f).g ("delay_sync", 7).g ("reverb_size", 0.9f).done());
         return v;
     }
 }

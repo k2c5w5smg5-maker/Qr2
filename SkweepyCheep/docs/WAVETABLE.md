@@ -135,7 +135,7 @@ Every effect has an on switch and fades in and out without clicks. An effect tha
 
 ## Presets
 
-Kiwibird comes with 65 factory presets:
+Kiwibird comes with 73 factory presets:
 
 - **Bass:** Reese Wobble, Growl Bass, Sub Pressure, Acid Square, Digital Grind, Fold Bass, Rubber Bass.
 - **Leads:** Sync Lead, Super Saw, Pulse Lead, Vocal Lead, Fold Screamer, Digital Pluck Lead.
@@ -145,6 +145,7 @@ Kiwibird comes with 65 factory presets:
 - **EDM:** Festival Supersaw, Big Room Pluck, Hoover Lead, Pumping Chords, Drop Growl, Sub Drop, and a kit (Wavetable Kick, Wavetable Clap, Wavetable Hat, Noise Riser).
 - **Dubstep:** Yoi Bass, Robot Talk, Tearout Wobble, Metal Grinder, Machine Gun, Screech, Iron Lead, Metal Stab, and a kit (Dubstep Kick, Dubstep Snare, Metal Hat, Drop Impact).
 - **Modern house:** Modern Kick, Modern Clap, Modern Hat, Modern Bass, Glass Pluck, Silk Chords.
+- **Party electro:** Party Lead (a gliding mono lead; Macro 1 closes its filter), Dirty Electro Bass, Party Stab, Stomp Kick, Party Clap, Open Hat, Hey Stab, Party Siren.
 - **Electro house / pop:** Kiwi Arp, Rolling Bass, Sky Chords, Laser Zap, Vocal Chop.
 - **The effects rack at work:** OTT Growl (multiband compression and tube drive), Phased Pad, Chorus Keys, Crushed Lead.
 

@@ -255,6 +255,34 @@ namespace presets
         v.push_back (PB ("Silk Chords").osc (0, "Basic Shapes", 0.66f, 0.4f).uni (0, 5, 0.22f, 0.9f, 0.7f).osc (1, "Harmonic Sweep", 0.5f, 0.3f).uni (1, 3, 0.18f, 0.8f)
             .filt (0, "Low-pass 12", 3800.0f, 0.12f).env (0, 0.6f, 500, 0.6f, 380).g ("chorus_on", 1).g ("chorus_mix", 0.45f).g ("chorus_depth", 0.5f)
             .fx (0.3f).g ("delay_sync", 6).done());
+        // ---- party electro: hard, loud and silly. Play the bass around F3 ----------------------------------------------------
+        v.push_back (PB ("Party Lead").osc (0, "Pulse Width", 0.5f, 0.6f).uni (0, 3, 0.14f, 0.5f).warp (0, 0, "Sync", 0.18f).osc (1, "Basic Shapes", 0.66f, 0.4f).o (1, "oct", 1).uni (1, 3, 0.2f, 0.8f)
+            .filt (0, "Low-pass 12", 5200.0f, 0.3f, 0.3f).env (1, 0.3f, 160, 0.3f, 100).mod ("Env 2", "Filter 1 Cutoff", 0.3f).mod ("Macro 1", "Filter 1 Cutoff", -0.7f)
+            .env (0, 0.5f, 200, 0.85f, 70).gc ("vmode", voiceModeNames(), "Mono").g ("glide", 45.0f).gc ("gmode", glideModeNames(), "Always")
+            .g ("dist_on", 1).g ("dist_type", 1).g ("dist_drive", 0.5f).g ("dist_tone", 9000.0f).fx (0.12f, true, 0.16f).g ("delay_sync", 7).done());
+        v.push_back (PB ("Dirty Electro Bass").osc (0, "Basic Shapes", 0.66f, 0.5f).uni (0, 3, 0.16f, 0.3f).warp (0, 0, "Asym +", 0.3f).osc (1, "Pulse Width", 0.3f, 0.3f)
+            .filt (0, "Ladder LP 24", 900.0f, 0.4f, 0.5f).env (1, 0.3f, 150, 0.15f, 60).mod ("Env 2", "Filter 1 Cutoff", 0.55f)
+            .bass ("Sine", 0.5f, -1, 0.2f).env (0, 0.4f, 200, 0.7f, 50)
+            .g ("dist_on", 1).g ("dist_type", 0).g ("dist_drive", 0.6f).g ("dist_tone", 6000.0f)
+            .g ("comp_on", 1).g ("comp_mb", 1).g ("comp_thresh", -22.0f).g ("comp_ratio", 5.0f).g ("comp_gain", 3.0f).done());
+        v.push_back (PB ("Party Stab").osc (0, "Basic Shapes", 0.66f, 0.45f).uni (0, 7, 0.4f, 1.0f, 0.65f).osc (1, "Basic Shapes", 0.66f, 0.35f).o (1, "oct", 1).uni (1, 7, 0.35f, 1.0f)
+            .osc (2, "Pulse Width", 0.5f, 0.2f).o (2, "oct", -1).filt (0, "Low-pass 12", 7000.0f, 0.15f, 0.2f).env (1, 0.3f, 220, 0.2f, 120).mod ("Env 2", "Filter 1 Cutoff", 0.3f)
+            .env (0, 0.5f, 260, 0.5f, 140).g ("dist_on", 1).g ("dist_type", 2).g ("dist_drive", 0.3f).g ("dist_mix", 0.5f).fx (0.25f).done());
+        v.push_back (PB ("Stomp Kick").osc (0, "Basic Shapes", 0.0f, 0.8f).warp (0, 0, "Bend +", 0.25f)
+            .env (1, 0.3f, 12, 0.0f, 20).mod ("Env 2", "Pitch (all)", 1.0f).env (2, 0.3f, 70, 0.0f, 50).mod ("Env 3", "Pitch (all)", 0.4f)
+            .g ("noise_on", 1.0f).g ("noise_level", 0.0f).env (3, 0.3f, 8, 0.0f, 10).mod ("Env 4", "Noise Level", 0.8f)
+            .filt (0, "Ladder LP 24", 9000.0f, 0.05f, 0.6f).env (0, 0.2f, 240, 0.0f, 60).g (pid::env (0, "hold"), 40.0f).g ("vel", 0.2f)
+            .g ("dist_on", 1).g ("dist_type", 2).g ("dist_drive", 0.45f).g ("dist_tone", 8000.0f).done());
+        v.push_back (PB ("Party Clap").osc (0, "Basic Shapes", 0.33f, 0.0f).env (2, 0.3f, 60, 0.0f, 40).mod ("Env 3", "Osc A Level", 0.3f).env (1, 0.3f, 30, 0.0f, 30).mod ("Env 2", "Pitch (all)", 0.3f)
+            .g ("noise_on", 1.0f).g ("noise_level", 1.0f).filt (0, "Band-pass 12", 1700.0f, 0.3f, 0.5f).g (pid::filt (0, "rA"), 0.0f)
+            .env (0, 0.2f, 170, 0.0f, 120).g (pid::env (0, "hold"), 15.0f).g ("vel", 0.5f).g ("dist_on", 1).g ("dist_type", 1).g ("dist_drive", 0.35f).fx (0.16f).done());
+        v.push_back (PB ("Open Hat").g (pid::osc (0, "on"), 0.0f).g ("noise_on", 1.0f).g ("noise_level", 1.0f)
+            .filt (0, "High-pass 24", 7000.0f, 0.25f).env (0, 0.5f, 260, 0.0f, 120).g ("vel", 0.4f).done());
+        v.push_back (PB ("Hey Stab").osc (0, "Vowels", 0.15f, 0.7f).uni (0, 5, 0.3f, 0.9f).osc (1, "Choir", 0.4f, 0.4f).uni (1, 3, 0.25f, 0.8f)
+            .filt (0, "Vowel", 1300.0f, 0.5f, 0.3f).env (1, 0.3f, 180, 0.0f, 100).mod ("Env 2", "Osc A Position", 0.5f).mod ("Env 2", "Filter 1 Cutoff", 0.35f).mod ("Env 2", "Pitch (all)", -0.04f)
+            .env (0, 3, 260, 0.0f, 120).g (pid::env (0, "hold"), 60.0f).g ("dist_on", 1).g ("dist_type", 0).g ("dist_drive", 0.4f).fx (0.3f, true, 0.2f).g ("delay_sync", 8).done());
+        v.push_back (PB ("Party Siren").osc (0, "Basic Shapes", 1.0f, 0.5f).uni (0, 3, 0.1f, 0.6f).lfo (0, "Triangle", 2.0f, "1/2").mod ("LFO 1", "Pitch (all)", 0.12f)
+            .filt (0, "Band-pass 12", 2200.0f, 0.3f).env (0, 20, 300, 1.0f, 200).mono (30).fx (0.3f, true, 0.25f).g ("delay_sync", 7).done());
         return v;
     }
 }

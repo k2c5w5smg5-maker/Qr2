@@ -135,7 +135,7 @@ Every effect has an on switch and fades in and out without clicks. An effect tha
 
 ## Presets
 
-Kiwibird comes with 73 factory presets:
+Kiwibird comes with 132 factory presets:
 
 - **Bass:** Reese Wobble, Growl Bass, Sub Pressure, Acid Square, Digital Grind, Fold Bass, Rubber Bass.
 - **Leads:** Sync Lead, Super Saw, Pulse Lead, Vocal Lead, Fold Screamer, Digital Pluck Lead.
@@ -146,6 +146,13 @@ Kiwibird comes with 73 factory presets:
 - **Dubstep:** Yoi Bass, Robot Talk, Tearout Wobble, Metal Grinder, Machine Gun, Screech, Iron Lead, Metal Stab, and a kit (Dubstep Kick, Dubstep Snare, Metal Hat, Drop Impact).
 - **Modern house:** Modern Kick, Modern Clap, Modern Hat, Modern Bass, Glass Pluck, Silk Chords.
 - **Party electro:** Party Lead (a gliding mono lead; Macro 1 closes its filter), Dirty Electro Bass, Party Stab, Stomp Kick, Party Clap, Open Hat, Hey Stab, Party Siren.
+- **The celestial set** (59 sounds for slow, wide, late-night tracks; no drums):
+  - *Basses:* Velvet Sub, Halo Wobble, Liquid Growl, Purr Bass, Neuro Silk, Glide 808, Formant Yawn, Stair Stepper, Sync Snarl, Deep Pulse.
+  - *Leads:* Starlight Lead, Silk Whistle, Siren Angel, Neon Sync, Crystal Saw, Talk Lead, Fold Flute, Odd Lead, Laser Harp, Square Glide.
+  - *Pads:* Heaven Pad, Aurora, Angel Breath, Velvet Strings, Glass Cathedral, Night Drone, Vox Cloud, Organ Halo, Tilt Swell, Comb Mist, Silver Lining, Warm Blanket,
+    Pulse Tide, Breathing Pad, Digital Dawn, Starfield.
+  - *Plucks, bells and keys:* Moon Bell, Star Pluck, Silk Keys, Kalimba Sky, Harp Glint, Music Box, Digi Mallet, Vibra Glass, Pizz Pop, Comb Pluck, Gamelan, Sitar, Melodica.
+  - *Stabs, voices and effects:* Choir Stab, Ooh Chop, Rave Angel, Reverse Swell, Sparkle Arp, Sky Riser (Macro 1 raises it), Downlifter, Glitch Bits, Wub Stab, Shimmer Hit.
 - **Electro house / pop:** Kiwi Arp, Rolling Bass, Sky Chords, Laser Zap, Vocal Chop.
 - **The effects rack at work:** OTT Growl (multiband compression and tube drive), Phased Pad, Chorus Keys, Crushed Lead.
 

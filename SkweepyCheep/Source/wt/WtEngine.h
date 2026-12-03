@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -460,6 +461,9 @@ public:
     void setPitchBend (float norm)       { bendTarget = detail::clampf (norm, -1.0f, 1.0f); }      // -1..1
     void setModWheel (float v)           { modTarget = detail::clamp01 (v); }
     void setAftertouch (float v)         { atTarget = detail::clamp01 (v); }
+    // a wavetable the user loaded, for "User Wavetable" (the caller keeps it alive while it is set)
+    void setUserTable (int osc, const Table* t)  { if (osc >= 0 && osc < numOsc) userTable[osc].store (t, std::memory_order_release); }
+    const Table* getUserTable (int osc) const    { return osc >= 0 && osc < numOsc ? userTable[osc].load (std::memory_order_acquire) : nullptr; }
     void setTempo (double bpm, double ppqAtBlockStart)  { hostBpm = bpm > 1.0 && bpm < 1000.0 ? bpm : 120.0; hostPpq = ppqAtBlockStart; }
 
     // ---- status ------------------------------------------------------------------------------------------------------------------
@@ -481,7 +485,11 @@ public:
             for (auto& v : voices) for (auto& f : v.filt) for (auto& ch : f) ch.setRate (osRate);
         }
         c.sr = sr;  c.osRate = osRate;  c.os = os;
-        for (int k = 0; k < numOsc; ++k) c.table[k] = &Library::get().table (p.osc[k].table);
+        for (int k = 0; k < numOsc; ++k)
+        {
+            const Table* user = userTable[k].load (std::memory_order_acquire);
+            c.table[k] = p.osc[k].table == Library::userIndex() && user != nullptr && ! user->empty() ? user : &Library::get().table (p.osc[k].table);
+        }
         for (int d = 0; d < numDests; ++d) c.scale[(size_t) d] = destScale (d);
         for (int sl = 0; sl < numSlots; ++sl)
         {
@@ -984,6 +992,7 @@ private:
     float bassLp1 = 0.0f, bassLp2 = 0.0f, bassDcx = 0.0f;
     Decimator2x decL, decR;
     PingPongDelay delay;
+    std::atomic<const Table*> userTable[numOsc] { nullptr, nullptr, nullptr };
 };
 
 } // namespace skweepy::wt

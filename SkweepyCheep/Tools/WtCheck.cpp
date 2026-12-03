@@ -352,6 +352,71 @@ int main (int argc, char** argv)
         check (ed != nullptr && ed->getWidth() > 400 && ed->getHeight() > 300, "the editor opens at a sensible size");
     }
 
+    {   // the effects rack: each effect on its own, on a chord
+        WtProcessor p;  Player t (p);
+        bool ok = true;  StringArray problems;
+        const std::vector<std::vector<std::pair<const char*, float>>> setups {
+            { { "dist_on", 1 }, { "dist_type", 0 }, { "dist_drive", 0.8f } }, { { "dist_on", 1 }, { "dist_type", 4 }, { "dist_drive", 0.8f } },
+            { { "dist_on", 1 }, { "dist_type", 5 }, { "dist_drive", 0.9f } }, { { "dist_on", 1 }, { "dist_type", 6 }, { "dist_drive", 0.7f } },
+            { { "chorus_on", 1 } }, { { "phaser_on", 1 }, { "phaser_fb", 1 } }, { { "flanger_on", 1 }, { "flanger_fb", 0.95f } },
+            { { "eq_on", 1 }, { "eq_low", 12 }, { "eq_high", 12 } }, { { "comp_on", 1 }, { "comp_thresh", -40 }, { "comp_ratio", 20 }, { "comp_gain", 24 } },
+            { { "comp_on", 1 }, { "comp_mb", 1 } }, { { "delay_on", 1 }, { "delay_sync", 5 }, { "delay_fb", 1 } },
+            { { "reverb", 1 }, { "reverb_size", 1 }, { "reverb_damp", 0 } } };
+        for (const auto& setup : setups)
+        {
+            p.initPatch();  t.clear();
+            for (const auto& [id, v] : setup) setParam (p, id, v);
+            for (int n : { 48, 55, 60, 64 }) t.on (n, 110);
+            t.run (1.5);
+            const float r = t.rms (0.4), pk = t.peak();
+            if (! t.finite() || pk > 1.0f || r < 0.005f) { ok = false;  problems.add (String (setup[0].first) + ": rms " + String (r, 3) + " peak " + String (pk, 3)); }
+            for (int n : { 48, 55, 60, 64 }) t.off (n);
+            t.run (0.5);
+        }
+        for (auto& s : problems) std::cout << "      ^ " << s << std::endl;
+        check (ok, "every effect (distortion types, chorus, phaser, flanger, EQ, compressor, synced delay, reverb) plays finite audio at a sane level");
+    }
+
+    {   // the user's own wavetables
+        auto writeWav = [&] (const File& f, int cycle, int frames)
+        {
+            f.deleteFile();
+            WavAudioFormat wav;
+            std::unique_ptr<AudioFormatWriter> w (wav.createWriterFor (new FileOutputStream (f), 44100.0, 1, 24, {}, 0));
+            AudioBuffer<float> b (1, cycle * frames);
+            for (int fr = 0; fr < frames; ++fr)
+                for (int i = 0; i < cycle; ++i)
+                {
+                    const double ph = (double) i / cycle, t = frames > 1 ? (double) fr / (frames - 1) : 0.0;
+                    b.setSample (0, fr * cycle + i, (float) (0.8 * ((1.0 - t) * std::sin (6.283185307 * ph) + t * (ph < 0.5 ? 1.0 : -1.0))));
+                }
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        };
+        const auto multi = temp.getChildFile ("Morph.wav"), single = temp.getChildFile ("Cycle.wav"), junk = temp.getChildFile ("junk.wav");
+        writeWav (multi, 2048, 8);  writeWav (single, 600, 1);  junk.replaceWithText ("not audio");
+        WtProcessor p;  Player t (p);
+        const bool loaded = p.loadUserWavetable (1, multi).wasOk();
+        const int idx = (int) std::lround (getParam (p, pid::osc (1, "table")));
+        const auto* table = p.getDisplayTable (1);
+        check (loaded && idx == Library::userIndex() && p.getUserWavetableName (1) == "Morph" && table != nullptr && table->numFrames == 8,
+               "a multi-frame .wav loads as a wavetable (8 frames) and is selected");
+        check (p.loadUserWavetable (2, single).wasOk() && p.getDisplayTable (2)->numFrames == 1, "a single-cycle .wav of any length loads as one frame");
+        check (p.loadUserWavetable (0, junk).failed() && p.getUserWavetableName (0).isEmpty(), "a file that isn't audio is refused with a message");
+        setParam (p, pid::osc (0, "on"), 0);  setParam (p, pid::osc (1, "on"), 1);  setParam (p, pid::osc (1, "level"), 0.8f);
+        t.clear();  t.on (57);  t.run (0.5);
+        check (t.rms (0.3) > 0.03f && t.finite(), "and it plays");
+        t.off (57);  t.run (0.5);
+        MemoryBlock state;  p.getStateInformation (state);
+        WtProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        check (q.getUserWavetableName (1) == "Morph" && q.getDisplayTable (1)->numFrames == 8, "the plug-in state keeps a loaded wavetable (projects reopen with it)");
+        p.setUserPresetFolder (temp.getChildFile ("presets"));
+        check (p.saveUserPreset ("With Table").wasOk(), "a user preset with a loaded wavetable saves");
+        p.clearUserWavetable (1);
+        check (p.getUserWavetableName (1).isEmpty() && (int) std::lround (getParam (p, pid::osc (1, "table"))) != Library::userIndex(), "clearing a wavetable goes back to a built-in table");
+        check (p.loadUserPreset ("With Table") && p.getUserWavetableName (1) == "Morph", "and loading the preset brings the wavetable back");
+    }
+
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

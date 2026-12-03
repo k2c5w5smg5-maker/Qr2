@@ -224,6 +224,20 @@ namespace presets
         v.push_back (PB ("Vocal Chop").osc (0, "Vowels", 0.3f, 0.75f).uni (0, 3, 0.1f, 0.5f).lfo (0, "Saw Down", 4.0f, "1/16", "Retrigger").mod ("LFO 1", "Osc A Position", 0.25f)
             .filt (0, "Vowel", 1100.0f, 0.4f, 0.15f).env (1, 0.5f, 120, 0.0f, 80).mod ("Env 2", "Pitch (all)", 0.03f).mod ("Macro 1", "Filter 1 Cutoff", 0.4f)
             .env (0, 1, 160, 0.3f, 90).fx (0.25f, true, 0.2f).done());
+        // ---- the effects rack at work ------------------------------------------------------------------------------------------------
+        v.push_back (PB ("OTT Growl").osc (0, "Bass Growl", 0.35f, 0.55f).uni (0, 3, 0.15f, 0.5f).warp (0, 0, "Fold", 0.3f).lfo (0, "Sine", 2.0f, "1/8", "Retrigger")
+            .mod ("LFO 1", "Osc A Position", 0.45f).filt (0, "Low-pass 24", 2500.0f, 0.3f, 0.3f).mod ("LFO 1", "Filter 1 Cutoff", 0.3f).bass ("Sine", 0.45f, -1)
+            .env (0, 1, 300, 1.0f, 80).mono (25).g ("dist_on", 1).g ("dist_type", 0).g ("dist_drive", 0.45f).g ("dist_tone", 9000.0f)
+            .g ("comp_on", 1).g ("comp_mb", 1).g ("comp_thresh", -24.0f).g ("comp_ratio", 6.0f).g ("comp_gain", 4.0f).done());
+        v.push_back (PB ("Phased Pad").osc (0, "Harmonic Sweep", 0.4f, 0.5f).uni (0, 5, 0.25f, 0.9f).osc (1, "Glass", 0.3f, 0.3f).o (1, "oct", 1)
+            .filt (0, "Low-pass 12", 4500.0f, 0.15f).env (0, 700, 1000, 0.9f, 1500).g ("phaser_on", 1).g ("phaser_rate", 0.15f).g ("phaser_depth", 0.8f)
+            .g ("phaser_fb", 0.6f).g ("phaser_mix", 0.6f).g ("chorus_on", 1).g ("chorus_mix", 0.35f).fx (0.4f).done());
+        v.push_back (PB ("Chorus Keys").osc (0, "Drawbar Organ", 0.3f, 0.55f).osc (1, "Basic Shapes", 0.33f, 0.3f).filt (0, "Low-pass 12", 3500.0f, 0.1f)
+            .env (0, 2, 1200, 0.4f, 400).g ("chorus_on", 1).g ("chorus_rate", 0.8f).g ("chorus_depth", 0.6f).g ("chorus_mix", 0.6f)
+            .g ("eq_on", 1).g ("eq_low", -3.0f).g ("eq_lowf", 200.0f).g ("eq_high", 3.0f).fx (0.25f, true, 0.15f).g ("delay_sync", 7).done());
+        v.push_back (PB ("Crushed Lead").osc (0, "Digital FM", 0.5f, 0.55f).uni (0, 3, 0.15f, 0.6f).warp (0, 0, "FM (self)", 0.25f).filt (0, "Low-pass 12", 6000.0f, 0.2f)
+            .env (0, 2, 300, 0.9f, 150).mono (40).g ("dist_on", 1).g ("dist_type", 5).g ("dist_drive", 0.7f).g ("dist_mix", 0.6f)
+            .g ("flanger_on", 1).g ("flanger_rate", 0.12f).g ("flanger_fb", 0.6f).g ("flanger_mix", 0.4f).fx (0.15f, true, 0.2f).g ("delay_sync", 6).done());
         return v;
     }
 }

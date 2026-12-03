@@ -6,6 +6,7 @@
 #include <array>
 
 #include "WtEngine.h"
+#include "WtFx.h"
 
 namespace skweepy::wt
 {
@@ -32,6 +33,10 @@ public:
     void read (Params& p) const;                                  // call once per block, on the audio thread
     float modWheelParam() const                                   { return val (modWheel); }
     float reverbAmount() const                                    { return val (reverbAmt); }
+    float reverbSize() const                                      { return val (rvSize); }
+    float reverbDamping() const                                   { return val (rvDamp); }
+    float reverbWidth() const                                     { return val (rvWidth); }
+    void readFx (FxParams& f) const;
 
 private:
     float val (const std::atomic<float>* a) const                 { return a->load (std::memory_order_relaxed); }
@@ -52,6 +57,11 @@ private:
     const std::atomic<float>* serial, *nOn, *nType, *nLevel, *nPan;
     const std::atomic<float>* bOn, *bShape, *bOct, *bLevel, *bGlide, *bDrive, *bTone, *bPrio, *bMin, *bAtt, *bRel;
     const std::atomic<float>* master, *tune, *bend, *vel, *glide, *voices, *vmode, *gmode, *quality, *dOn, *dTime, *dFb, *dMix, *modWheel, *reverbAmt;
+    const std::atomic<float>* rvSize, *rvDamp, *rvWidth, *dSync;
+    const std::atomic<float>* xDistOn, *xDistType, *xDistDrive, *xDistTone, *xDistMix, *xChOn, *xChRate, *xChDepth, *xChDelay, *xChMix,
+                            *xPhOn, *xPhRate, *xPhDepth, *xPhFreq, *xPhFb, *xPhMix, *xFlOn, *xFlRate, *xFlDepth, *xFlFb, *xFlMix,
+                            *xEqOn, *xEqLow, *xEqLowF, *xEqMid, *xEqMidF, *xEqMidQ, *xEqHigh, *xEqHighF,
+                            *xCoOn, *xCoThr, *xCoRatio, *xCoAtt, *xCoRel, *xCoGain, *xCoMb;
 };
 
 } // namespace skweepy::wt

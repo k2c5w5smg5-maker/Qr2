@@ -97,6 +97,10 @@ inline float destScale (int d)
     return 1.0f;
 }
 
+// ---- the effects rack (after the voices, in this order: distortion, chorus, phaser, flanger, EQ, compressor, delay, reverb) ----
+inline const std::vector<std::string>& distTypeNames()    { static const std::vector<std::string> n { "Tube", "Soft Clip", "Hard Clip", "Diode", "Fold", "Bit Crush", "Downsample" }; return n; }
+inline const std::vector<std::string>& delaySyncNames()   { static const std::vector<std::string> n { "Off (ms)", "1/32", "1/16", "1/16 T", "1/16.", "1/8", "1/8 T", "1/8.", "1/4", "1/4 T", "1/4.", "1/2" }; return n; }
+inline double delaySyncBeats (int i)                      { static const double b[] { 0.0, 0.125, 0.25, 1.0 / 6.0, 0.375, 0.5, 1.0 / 3.0, 0.75, 1.0, 2.0 / 3.0, 1.5, 2.0 }; return i > 0 && i < 12 ? b[i] : 0.0; }
 inline const std::vector<std::string>& voiceModeNames()  { static const std::vector<std::string> n { "Poly", "Mono", "Legato" }; return n; }
 inline const std::vector<std::string>& glideModeNames()  { static const std::vector<std::string> n { "Off", "Always", "Legato only" }; return n; }
 

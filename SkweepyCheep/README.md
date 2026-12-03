@@ -40,10 +40,23 @@ envelopes and filter, up to eight. Angel III and the noise follow the newest not
 line. The **MOD** wheel beside the keyboard (or CC1) adds vibrato and, as set on the sound page, brings in the LFO, opens the
 filter or adds FM.
 
+## Kiwibird, the wavetable synth
+
+This project also builds **Kiwibird**, a second plug-in.
+- **Oscillators:** three wavetable oscillators (16 built-in tables, or your own .wav), each with two warps and 16-voice unison, plus a mono bass
+  oscillator that keeps the low end tight.
+- **Shaping:** two filters with 14 types, four envelopes, four LFOs, four macros and a 24-slot mod matrix.
+- **Effects:** an effects rack (distortion, chorus, phaser, flanger, EQ, compressor, delay, reverb).
+- **Presets:** 75 factory presets.
+
+Read [the Kiwibird guide](docs/WAVETABLE.md). The downloads are `Kiwibird-macOS.zip`, `Kiwibird-Windows.zip` and `Kiwibird-Linux.tar.gz`,
+next to Skweepy Cheep's.
+
 ## Guides
 
 - [Using it in Ableton Live](docs/ABLETON.md): install, set up, troubleshoot.
 - [How it reads the NuRAD](docs/NURAD.md): what each NuRAD control does, and why no setup is needed.
+- [Kiwibird](docs/WAVETABLE.md): the wavetable synth.
 
 ## Getting the plug-in
 

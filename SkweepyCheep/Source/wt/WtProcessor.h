@@ -5,9 +5,11 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <atomic>
+#include <array>
 #include <memory>
 
 #include "WtEngine.h"
+#include "WtFx.h"
 #include "WtParameters.h"
 #include "WtPresets.h"
 
@@ -64,12 +66,23 @@ public:
     void setUserPresetFolder (const juce::File& f)           { userFolder = f; }
     juce::ChangeBroadcaster& getPresetBroadcaster()           { return presetBroadcaster; }
 
+    // the user's own wavetables, one per oscillator (any .wav: Serum-style multi-frame tables, or a single cycle). Loading one
+    // selects it ("User Wavetable" in the table menu). It is stored in the plug-in state, so projects keep it.
+    juce::Result loadUserWavetable (int osc, const juce::File& wavFile);
+    void clearUserWavetable (int osc);
+    juce::String getUserWavetableName (int osc) const;              // empty when none is loaded
+    // the table an oscillator plays now (the user's when "User Wavetable" is chosen and one is loaded), for drawing; never null
+    const Table* getDisplayTable (int osc) const;
+    juce::ChangeBroadcaster& getWavetableBroadcaster()        { return wavetableBroadcaster; }
+
 private:
     void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
     void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name);
     void handleMidi (const juce::MidiMessage&);
 
     Engine engine;
+    FxRack fxRack;
+    FxParams fxParams;
     Binding binding;
     std::vector<WtPreset> factory;
     juce::String presetName { "Init" };
@@ -78,6 +91,13 @@ private:
     juce::ChangeBroadcaster presetBroadcaster;
 
     juce::File userFolder;
+    struct UserTable { std::shared_ptr<Table> table; juce::String name; juce::MemoryBlock data; };   // data: the frames as floats, for the state
+    std::array<UserTable, numOsc> userTables;
+    std::vector<std::pair<std::shared_ptr<Table>, juce::uint32>> retiredTables;                      // kept a while after a swap: the audio thread may still read them
+    juce::ChangeBroadcaster wavetableBroadcaster;
+    void writeUserTables (juce::XmlElement&) const;
+    void readUserTables (juce::XmlElement&);
+    void setUserTableFrames (int osc, const juce::String& name, const juce::MemoryBlock& frames, int frameCount);
     juce::Reverb reverb;
     bool reverbRunning = false;
     float cc1 = 0.0f;

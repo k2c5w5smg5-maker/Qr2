@@ -248,6 +248,7 @@ public:
         std::vector<std::string> n; for (const auto& d : gen::defs()) n.push_back (d.name);
         return n;
     }
+    static int userIndex()                                { return count(); }      // the "User Wavetable" choice, after the built-in tables
     const Table& table (int i) const                      { return tables[(size_t) std::max (0, std::min (count() - 1, i))]; }
 
 private:
@@ -264,5 +265,8 @@ private:
     }
     std::vector<Table> tables;
 };
+
+// the oscillators' table menu: every built-in table, then the wavetable the user loaded into that oscillator
+inline std::vector<std::string> tableChoiceNames()        { auto n = Library::names(); n.push_back ("User Wavetable"); return n; }
 
 } // namespace skweepy::wt

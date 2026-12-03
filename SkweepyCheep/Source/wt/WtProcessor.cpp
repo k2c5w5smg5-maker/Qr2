@@ -2,6 +2,8 @@
 
 #include "ui/WtEditor.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 using namespace juce;
 
 namespace skweepy::wt
@@ -48,6 +50,7 @@ bool WtProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void WtProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate);
+    fxRack.prepare (sampleRate);
     reverb.setSampleRate (sampleRate);
     reverb.reset();
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
@@ -57,6 +60,7 @@ void WtProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void WtProcessor::reset()
 {
     engine.reset();
+    fxRack.reset();
     reverb.reset();
 }
 
@@ -86,6 +90,8 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
     binding.read (engine.params);
+    engine.params.delayOn = false;                          // the delay is in the effects rack now
+    binding.readFx (fxParams);
     engine.setModWheel (std::max (cc1, binding.modWheelParam()));
     {
         double bpm = 120.0, ppq = -1.0;
@@ -97,6 +103,7 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
                     if (const auto q = pos->getPpqPosition()) ppq = *q;
             }
         engine.setTempo (bpm, ppq);
+        fxRack.configure (fxParams, bpm);
     }
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
@@ -112,19 +119,24 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     if (position < numSamples) engine.render (left + position, right + position, numSamples - position);
     midi.clear();
+    fxRack.process (left, right, numSamples);
 
     const float wet = binding.reverbAmount();
     if (wet > 0.001f)
     {
         Reverb::Parameters rp;
-        rp.roomSize = 0.62f;  rp.damping = 0.45f;  rp.width = 1.0f;
+        rp.roomSize = binding.reverbSize();  rp.damping = binding.reverbDamping();  rp.width = binding.reverbWidth();
         rp.wetLevel = wet * 0.3f;  rp.dryLevel = 0.5f * (1.0f - wet * 0.25f);
         reverb.setParameters (rp);
         reverb.processStereo (left, right, numSamples);
         for (int i = 0; i < numSamples; ++i) { left[i] = softLimit (left[i]);  right[i] = softLimit (right[i]); }
         reverbRunning = true;
     }
-    else if (reverbRunning) { reverb.reset();  reverbRunning = false; }
+    else
+    {
+        if (reverbRunning) { reverb.reset();  reverbRunning = false; }
+        for (int i = 0; i < numSamples; ++i) { left[i] = softLimit (left[i]);  right[i] = softLimit (right[i]); }
+    }
 
     statusLevel.store (engine.currentLevel(), std::memory_order_relaxed);
     statusMod.store (engine.modWheelNow(), std::memory_order_relaxed);
@@ -197,6 +209,7 @@ bool WtProcessor::loadUserPreset (const String& name)
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;
+    readUserTables (*xml);
     loading.store (true);
     apvts.replaceState (ValueTree::fromXml (*xml));
     loading.store (false);
@@ -213,6 +226,7 @@ Result WtProcessor::saveUserPreset (const String& name)
     const auto folder = getUserPresetFolder();
     if (! folder.createDirectory()) return Result::fail ("Could not create " + folder.getFullPathName());
     const auto xml = apvts.copyState().createXml();
+    if (xml != nullptr) writeUserTables (*xml);
     if (xml == nullptr || ! xml->writeTo (folder.getChildFile (cleaned + presetExtension))) return Result::fail ("Could not write the preset.");
     { const ScopedLock sl (lock); presetName = cleaned; }
     modified.store (false);
@@ -227,6 +241,112 @@ bool WtProcessor::deleteUserPreset (const String& name)
     return ok;
 }
 
+// ---- the user's wavetables ---------------------------------------------------------------------------------------------------------
+// A .wav becomes frames of 2048 samples: a Serum-style table (its "clm " chunk names the frame size, otherwise 2048 is assumed when
+// the length divides evenly), or one cycle of any length, which is stretched to 2048. At most 256 frames.
+Result WtProcessor::loadUserWavetable (int osc, const File& file)
+{
+    if (! isPositiveAndBelow (osc, numOsc)) return Result::fail ("No such oscillator.");
+    AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<AudioFormatReader> reader (fm.createReaderFor (file));
+    if (reader == nullptr) return Result::fail ("Kiwibird can't read " + file.getFileName() + ": use a .wav, .aif or .flac file.");
+    const int len = (int) std::min<int64> (reader->lengthInSamples, (int64) frameSize * 256);
+    if (len < 8) return Result::fail (file.getFileName() + " is too short to be a wavetable.");
+    AudioBuffer<float> buf (1, len);
+    reader->read (&buf, 0, len, 0, true, false);
+
+    int cycle = 0;                                                   // Serum writes "clm <!>2048 ..." into the file's metadata
+    for (const auto& key : reader->metadataValues.getAllKeys())
+        if (const auto v = reader->metadataValues[key]; v.contains ("<!>"))
+            cycle = v.fromFirstOccurrenceOf ("<!>", false, false).getIntValue();
+    if (cycle <= 0 || cycle > len) cycle = len % frameSize == 0 ? frameSize : (len <= frameSize * 2 ? len : frameSize);
+    const int frames = jlimit (1, 256, len / cycle);
+
+    MemoryBlock data ((size_t) frames * frameSize * sizeof (float), true);
+    auto* out = static_cast<float*> (data.getData());
+    const float* in = buf.getReadPointer (0);
+    for (int f = 0; f < frames; ++f)
+        for (int i = 0; i < frameSize; ++i)                          // linear resampling of each cycle to 2048 samples
+        {
+            const double x = (double) i * cycle / frameSize;
+            const int i0 = (int) x;  const double t = x - i0;
+            const float a = in[f * cycle + i0], b = in[f * cycle + (i0 + 1) % cycle];
+            out[(size_t) f * frameSize + (size_t) i] = (float) (a + (b - a) * t);
+        }
+    setUserTableFrames (osc, file.getFileNameWithoutExtension(), data, frames);
+    if (auto* p = apvts.getParameter (pid::osc (osc, "table")))
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) Library::userIndex()));
+    return Result::ok();
+}
+
+void WtProcessor::setUserTableFrames (int osc, const String& name, const MemoryBlock& frames, int frameCount)
+{
+    std::shared_ptr<Table> table;
+    if (frameCount > 0)
+    {
+        const auto* src = static_cast<const float*> (frames.getData());
+        std::vector<std::vector<double>> f ((size_t) frameCount, std::vector<double> ((size_t) frameSize));
+        for (int k = 0; k < frameCount; ++k)
+            for (int i = 0; i < frameSize; ++i) f[(size_t) k][(size_t) i] = src[(size_t) k * frameSize + (size_t) i];
+        table = std::make_shared<Table>();
+        table->build (name.toStdString(), f);
+    }
+    auto& u = userTables[(size_t) osc];
+    const auto now = Time::getMillisecondCounter();
+    retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [now] (const auto& r) { return now - r.second > 5000; }), retiredTables.end());
+    if (u.table != nullptr) retiredTables.push_back ({ u.table, now });
+    u.table = table;  u.name = frameCount > 0 ? name : String();  u.data = frameCount > 0 ? frames : MemoryBlock();
+    engine.setUserTable (osc, table.get());
+    wavetableBroadcaster.sendChangeMessage();
+}
+
+void WtProcessor::clearUserWavetable (int osc)
+{
+    if (! isPositiveAndBelow (osc, numOsc)) return;
+    setUserTableFrames (osc, {}, {}, 0);
+    if (auto* p = apvts.getParameter (pid::osc (osc, "table")); p != nullptr && (int) std::lround (p->convertFrom0to1 (p->getValue())) == Library::userIndex())
+        p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
+}
+
+String WtProcessor::getUserWavetableName (int osc) const    { return isPositiveAndBelow (osc, numOsc) ? userTables[(size_t) osc].name : String(); }
+
+const Table* WtProcessor::getDisplayTable (int osc) const
+{
+    osc = jlimit (0, numOsc - 1, osc);
+    const int idx = (int) std::lround (apvts.getRawParameterValue (pid::osc (osc, "table"))->load());
+    if (idx == Library::userIndex() && userTables[(size_t) osc].table != nullptr) return userTables[(size_t) osc].table.get();
+    return &Library::get().table (idx);
+}
+
+// the user's wavetables travel with the state and with user presets, as <UserWavetable> children
+void WtProcessor::writeUserTables (XmlElement& xml) const
+{
+    for (int k = 0; k < numOsc; ++k)
+        if (const auto& u = userTables[(size_t) k]; u.table != nullptr)
+        {
+            auto* e = xml.createNewChildElement ("UserWavetable");
+            e->setAttribute ("osc", k);  e->setAttribute ("name", u.name);  e->setAttribute ("frames", (int) (u.data.getSize() / (frameSize * sizeof (float))));
+            e->addTextElement (u.data.toBase64Encoding());
+        }
+}
+
+void WtProcessor::readUserTables (XmlElement& xml)
+{
+    for (int k = 0; k < numOsc; ++k)
+    {
+        MemoryBlock data;  String name;  int frames = 0;
+        for (auto* e : xml.getChildWithTagNameIterator ("UserWavetable"))
+            if (e->getIntAttribute ("osc", -1) == k && data.fromBase64Encoding (e->getAllSubText().trim()))
+            {
+                frames = jmin (e->getIntAttribute ("frames"), (int) (data.getSize() / (frameSize * sizeof (float))));
+                name = e->getStringAttribute ("name");
+            }
+        if (frames > 0 || userTables[(size_t) k].table != nullptr) setUserTableFrames (k, name, data, frames);
+    }
+    while (auto* e = xml.getChildByName ("UserWavetable")) xml.removeChildElement (e, true);
+}
+
 // ---- state ------------------------------------------------------------------------------------------------------------------------
 void WtProcessor::getStateInformation (MemoryBlock& dest)
 {
@@ -234,6 +354,7 @@ void WtProcessor::getStateInformation (MemoryBlock& dest)
     if (xml == nullptr) return;
     xml->setAttribute ("presetName", getCurrentPresetName());
     xml->setAttribute ("modified", modified.load() ? 1 : 0);
+    writeUserTables (*xml);
     copyXmlToBinary (*xml, dest);
 }
 
@@ -241,6 +362,7 @@ void WtProcessor::setStateInformation (const void* data, int size)
 {
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
+    readUserTables (*xml);
     loading.store (true);
     apvts.replaceState (ValueTree::fromXml (*xml));
     loading.store (false);

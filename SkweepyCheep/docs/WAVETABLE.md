@@ -1,0 +1,165 @@
+# Kiwibird
+
+Kiwibird is Skweepy's wavetable synthesizer (VST3 and a standalone app, for macOS, Windows and Linux). It has three wavetable
+oscillators, plus an extra **mono bass oscillator** that only plays the bass note. That keeps the low end tight under big chords.
+
+- [Installing](#installing)
+- [The sound, in signal order](#the-sound-in-signal-order)
+- [The editor](#the-editor)
+- [Your own wavetables](#your-own-wavetables)
+- [Modulation](#modulation)
+- [Effects](#effects)
+- [Presets](#presets)
+- [CPU and quality](#cpu-and-quality)
+
+## Installing
+
+Download `Kiwibird-macOS.zip` (or the Windows / Linux one) from the latest build and follow `READ-ME-FIRST.txt` inside it.
+On a Mac, double-click **Install Kiwibird.command**, then in Ableton Live turn on *Use VST3 Plug-In System Folders* and Rescan. Kiwibird is under
+*Plug-Ins > VST3 > Skweepy > Kiwibird*. Kiwibird used to be called "Skweepy Wavetable". The installer removes that old copy, and projects
+that used it open with Kiwibird.
+
+## The sound, in signal order
+
+```
+ Osc A ─┐
+ Osc B ─┼─ Filter 1 ─┐                                     ┌─ Distortion → Chorus → Phaser → Flanger → EQ → Compressor → Delay → Reverb → out
+ Osc C ─┤            ├─ (parallel, or Filter 1 → Filter 2) ┤
+ Noise ─┴─ Filter 2 ─┘                                     │
+ Bass oscillator (mono, the lowest/last note) ─────────────┘
+```
+
+**Oscillators A, B, C.** Each one plays a wavetable: a stack of single-cycle waves (frames). *Position* scans through the frames.
+- **Tables.** There are 16 built-in tables: Basic Shapes, Pulse Width, Harmonic Sweep, Spectral Tilt, Vowels, Choir, Digital FM, Drawbar Organ, Glass,
+  Hard Sync, Wavefold, Stairs, Odd to Even, Random Phase, Bass Growl and Resonant Sweep. **User Wavetable** plays one you loaded (see below).
+- **Two warps per oscillator.** They reshape the wave as it plays:
+  - shape warps: Bend +/−/±, Asym +/−, PWM, Sync, Mirror, Flip, Quantize, Fold, FM (self);
+  - cross-modulation warps: FM, AM and RM from the previous oscillator (A takes C, B takes A, C takes B). An oscillator still runs as a
+    modulator at a very low level, but not at level 0.
+- **Unison.** Up to 16 voices, with detune, blend (centre against side voices) and stereo spread.
+- **Also:** octave, semitone, fine, pan, start phase and phase randomness.
+
+**Noise.** White, pink or brown, with level and pan.
+
+**Bass oscillator.** A monophonic oscillator that follows one note of whatever you play (the last note, or the lowest).
+- **Shapes:** Sine, Triangle, Saw, Square, Pulse 25%, Sine + Octave, Reese.
+- **Controls:** octave (−1 by default: it sounds an octave under the keys), its own glide, drive, tone, attack and release.
+- **Lowest frequency.** A floor: notes below it fold up an octave.
+
+**Filters 1 and 2.**
+- **Types:** Ladder LP 24, Low-pass 12/24/6, High-pass 12/24/6, Band-pass 12/24, Notch, Peak, Vowel, Comb + and Comb −.
+- **Controls:** cutoff, resonance, drive, mix and key tracking.
+- **Routing.** Each filter takes any of A, B, C and noise. Run the two filters in parallel, or in series with *Filters in Series*.
+
+**Voices.**
+- Poly (up to 16 voices), Mono or Legato.
+- Glide: Off, Always, or Legato only.
+- Bend range up to 24 semitones, and velocity sensitivity.
+
+## The editor
+
+- **Header.**
+  - The preset browser: arrows, plus a menu with Init, the factory banks and your presets. A `*` after the name means the sound has been edited.
+  - Save and Delete.
+  - Master volume, the quality switch, a level meter and the voice count.
+- **OSC tab.** Everything that makes the sound:
+  - the three oscillators, each with a picture of its wavetable and the current frame highlighted;
+  - noise and the bass oscillator;
+  - the two filters;
+  - the four envelopes and four LFOs, with pictures of their shapes;
+  - the four macro knobs.
+- **MOD tab.** The 24-slot modulation matrix.
+- **FX tab.** The effects, left to right in signal order.
+- **GLOBAL tab.** Tune, bend range, velocity, glide, voices, voice mode, glide mode, mod wheel and quality.
+- **The keyboard** along the bottom plays the synth with the mouse.
+
+Double-click any knob to reset it. Every control can be automated from the DAW.
+
+## Your own wavetables
+
+Click **Load…** on an oscillator and pick a `.wav`, `.aif` or `.flac` file. Kiwibird reads it in one of two ways:
+
+- **A multi-frame wavetable.** It is cut into frames of 2048 samples, the size Serum and most wavetable packs use, up to 256 frames.
+  Position scans through them.
+- **One single cycle of any length.** A file that doesn't divide into 2048-sample frames and is at most 4096 samples long is
+  taken as one cycle and stretched to 2048 samples.
+
+Each frame is band-limited when it is loaded, so high notes don't alias, and frames are level-matched.
+
+Loading a table selects **User Wavetable** in that oscillator's table menu. Kiwibird keeps the table itself, not just its file name, inside the
+DAW project and inside your saved presets. Moving or deleting the original file loses nothing.
+
+## Modulation
+
+Four **envelopes**:
+- Stages: delay, attack, hold, decay, sustain, release.
+- Envelope 1 is the amplitude; the other three are free to use.
+
+Four **LFOs**:
+- Shapes: Sine, Triangle, Saw Up, Saw Down, Square, Random, Smooth Random.
+- Free rate in Hz, or synced from 8 bars to 1/32 (triplets and dotted values included).
+- Modes:
+  - *Free*: keeps running across notes, locked to the song position when the DAW plays;
+  - *Retrigger*: restarts with each note;
+  - *One-shot*: runs once.
+- Rise, smoothing, start phase, and unipolar or bipolar.
+
+**Macros 1 to 4** are knobs to map anything to; the DAW can automate them.
+
+The **matrix** has 24 slots. Each slot has a source, a destination, an amount (±), a bipolar switch and an optional **aux** source that scales it
+(for example "LFO 1 → Osc A Position, scaled by the mod wheel").
+- **Sources:** the envelopes, the LFOs, the macros, velocity, key, mod wheel, pitch bend, aftertouch and random (per note).
+- **Destinations:**
+  - master volume and pitch;
+  - for each oscillator: level, pan, pitch, fine, position, both warps, detune, blend and spread;
+  - noise level;
+  - for each filter: cutoff, resonance, drive and mix;
+  - LFO rates;
+  - bass level, pitch and drive.
+
+## Effects
+
+Every effect has an on switch and fades in and out without clicks. An effect that is off costs no CPU.
+
+| Effect | Controls |
+|---|---|
+| Distortion | Type: Tube, Soft Clip, Hard Clip, Diode, Fold, Bit Crush, Downsample. Drive, tone (a low-pass after it), mix. Level is roughly compensated as drive goes up |
+| Chorus | Rate, depth, delay (2–30 ms), mix. Three voices, stereo |
+| Phaser | Rate, depth, centre frequency, feedback, mix. Six stages, stereo |
+| Flanger | Rate, depth, feedback (±), mix |
+| EQ | Low shelf (gain, frequency), a mid bell (gain, frequency, width), high shelf (gain, frequency) |
+| Compressor | Threshold, ratio, attack, release, makeup. **Multiband** squeezes three bands (below 200 Hz, 200 Hz–2.5 kHz, above) separately, for the dense "OTT" sound |
+| Delay | Ping-pong. Time in ms, or synced (1/32 to 1/2, triplets and dotted), feedback, mix |
+| Reverb | Amount, size, damping, width |
+
+## Presets
+
+Kiwibird comes with 75 factory presets:
+
+- **Bass:** Reese Wobble, Growl Bass, Sub Pressure, Acid Square, Digital Grind, Fold Bass, Rubber Bass.
+- **Leads:** Sync Lead, Super Saw, Pulse Lead, Vocal Lead, Fold Screamer, Digital Pluck Lead.
+- **Pads:** Glass Pad, Choir Pad, Evolving, Warm Strings, Dark Drone.
+- **Keys and plucks:** Drawbar Organ, FM Bell, Pluck Sweep, Digital Keys, Glass Marimba.
+- **Textures:** Wobble Texture, Sweeper, Rhythmic Gate, Organ and Bass, Rave Stab.
+- **EDM:** Festival Supersaw, Big Room Pluck, Hoover Lead, Pumping Chords, Drop Growl, Sub Drop, and a kit (Wavetable Kick, Wavetable Clap, Wavetable Hat, Noise Riser).
+- **Dubstep:** Yoi Bass, Robot Talk, Tearout Wobble, Metal Grinder, Machine Gun, Screech, Iron Lead, Metal Stab, and a kit (Dubstep Kick, Dubstep Snare, Metal Hat, Drop Impact).
+- **Electro house / pop:** Kiwi Arp, Rolling Bass, Sky Chords, Laser Zap, Vocal Chop.
+- **The effects rack at work:** OTT Growl (multiband compression and tube drive), Phased Pad, Chorus Keys, Crushed Lead.
+
+The basses are built to sit in 75–200 Hz: play them around F3 to A3, and the bass oscillator adds the octave below.
+
+Your presets are `.skwt` files in:
+- macOS: `~/Library/Audio/Presets/Skweepy/Kiwibird`
+- Windows: `Documents\VST3 Presets\Skweepy\Kiwibird`
+- Linux: `~/.config/Skweepy/Kiwibird/Presets`
+
+Changing presets keeps your **Quality** setting.
+
+## CPU and quality
+
+The oscillators read four samples at once (SSE on Intel, NEON on Apple silicon). Modulation is worked out every 16 samples, not every sample.
+- **Quality, Normal (1×).** The default, and plenty for almost everything.
+- **Quality, High (2×).** Runs the voices at twice the sample rate. Hard warps (Sync, Fold, FM) and screaming filters at high notes alias
+  less, for about twice the CPU.
+
+As a guide, a heavy patch (three oscillators with 7-voice unison and two filters) holding an 8-note chord takes about a sixth of one core at 1×.

@@ -221,6 +221,9 @@ namespace presets
             .env (0, 6, 400, 0.85f, 260).fx (0.28f).done());
         v.push_back (PB ("Laser Zap").osc (0, "Digital FM", 0.6f, 0.9f).warp (0, 0, "FM (self)", 0.5f).env (1, 0.3f, 220, 0.0f, 120).mod ("Env 2", "Pitch (all)", 1.0f)
             .filt (0, "Band-pass 12", 2400.0f, 0.3f).g (pid::filt (0, "mix"), 0.6f).env (0, 0.3f, 700, 0.0f, 300).fx (0.3f, true, 0.3f).done());
+        v.push_back (PB ("Vocal Chop").osc (0, "Vowels", 0.3f, 0.75f).uni (0, 3, 0.1f, 0.5f).lfo (0, "Saw Down", 4.0f, "1/16", "Retrigger").mod ("LFO 1", "Osc A Position", 0.25f)
+            .filt (0, "Vowel", 1100.0f, 0.4f, 0.15f).env (1, 0.5f, 120, 0.0f, 80).mod ("Env 2", "Pitch (all)", 0.03f).mod ("Macro 1", "Filter 1 Cutoff", 0.4f)
+            .env (0, 1, 160, 0.3f, 90).fx (0.25f, true, 0.2f).done());
         return v;
     }
 }

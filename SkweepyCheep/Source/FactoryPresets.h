@@ -1825,6 +1825,14 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "ampAttack", 1 }, { "ampDecay", 260 }, { "ampSustain", 0 }, { "ampRelease", 140 }, { "poly", 1 }, { "lfoOn", 0 },
             { "reverb", 0.2f }, { "delayOn", 1 }, { "delayTime", 351.6f }, { "delayFeedback", 0.2f }, { "delayMix", 0.1f }, { "octave", 0 } },
           0, {} },
+        { "Cheep Pop Pluck",  // a soft, bright pop pluck for verse chords: a saw and a triangle an octave up, a gentle filter snap
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 0.8f }, { "osc2Detune", 6 }, { "osc2Spread", 10 },
+            { "osc3On", 1 }, { "osc3Fm", 0 }, { "osc3Wave", 1 }, { "osc3Level", 0.6f }, { "osc3Semis", 12 }, { "osc3Detune", 0 }, { "osc3Spread", 0 },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 1400 }, { "resonance", 0.2f }, { "keyTrack", 0.4f }, { "breathCutoff", 0 }, { "drive", 0.05f },
+            { "fltEnvAmount", 0.45f }, { "fltAttack", 1 }, { "fltDecay", 300 }, { "fltSustain", 0.1f }, { "fltRelease", 200 },
+            { "ampAttack", 1 }, { "ampDecay", 650 }, { "ampSustain", 0.1f }, { "ampRelease", 260 }, { "poly", 1 }, { "lfoOn", 0 },
+            { "reverb", 0.22f }, { "delayOn", 1 }, { "delayTime", 362.9f }, { "delayFeedback", 0.25f }, { "delayMix", 0.14f }, { "octave", 0 } },
+          0, {} },
     };
     return presets;
 }

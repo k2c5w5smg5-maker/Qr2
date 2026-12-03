@@ -135,7 +135,7 @@ Every effect has an on switch and fades in and out without clicks. An effect tha
 
 ## Presets
 
-Kiwibird comes with 132 factory presets:
+Kiwibird comes with 148 factory presets:
 
 - **Bass:** Reese Wobble, Growl Bass, Sub Pressure, Acid Square, Digital Grind, Fold Bass, Rubber Bass.
 - **Leads:** Sync Lead, Super Saw, Pulse Lead, Vocal Lead, Fold Screamer, Digital Pluck Lead.
@@ -153,6 +153,12 @@ Kiwibird comes with 132 factory presets:
     Pulse Tide, Breathing Pad, Digital Dawn, Starfield.
   - *Plucks, bells and keys:* Moon Bell, Star Pluck, Silk Keys, Kalimba Sky, Harp Glint, Music Box, Digi Mallet, Vibra Glass, Pizz Pop, Comb Pluck, Gamelan, Sitar, Melodica.
   - *Stabs, voices and effects:* Choir Stab, Ooh Chop, Rave Angel, Reverse Swell, Sparkle Arp, Sky Riser (Macro 1 raises it), Downlifter, Glitch Bits, Wub Stab, Shimmer Hit.
+- **The glitch hop set** (16 sounds for slow, half-time bass music):
+  - *Basses:* Sine Grit Flip (a mono sine that flips into a gritty square every eighth note, with a very soft wobble), Square Shadow (a sine with a square swelling in on a dotted eighth). Both have a 12-semitone bend range for dives, and Macro 1 opens them up.
+  - *Leads:* Hollow Whistle, Ribbon Sync.
+  - *Pads:* Fog Choir, Tidal Pad, Moss Strings.
+  - *Bell, plucks and chirps:* Rain Bell, Hex Pluck, Water Drop, Bit Scatter.
+  - *Effects:* Vapor Riser (Macro 1 raises it), Inhale Swell, Exhale Drop, Prism Hit.
 - **Electro house / pop:** Kiwi Arp, Rolling Bass, Sky Chords, Laser Zap, Vocal Chop.
 - **The effects rack at work:** OTT Growl (multiband compression and tube drive), Phased Pad, Chorus Keys, Crushed Lead.
 

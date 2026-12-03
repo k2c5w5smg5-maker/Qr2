@@ -238,6 +238,23 @@ namespace presets
         v.push_back (PB ("Crushed Lead").osc (0, "Digital FM", 0.5f, 0.55f).uni (0, 3, 0.15f, 0.6f).warp (0, 0, "FM (self)", 0.25f).filt (0, "Low-pass 12", 6000.0f, 0.2f)
             .env (0, 2, 300, 0.9f, 150).mono (40).g ("dist_on", 1).g ("dist_type", 5).g ("dist_drive", 0.7f).g ("dist_mix", 0.6f)
             .g ("flanger_on", 1).g ("flanger_rate", 0.12f).g ("flanger_fb", 0.6f).g ("flanger_mix", 0.4f).fx (0.15f, true, 0.2f).g ("delay_sync", 6).done());
+        // ---- modern house (added last, so the numbers of the older presets stay the same) ----------------------------------
+        v.push_back (PB ("Modern Kick").osc (0, "Basic Shapes", 0.0f, 0.9f).warp (0, 0, "Bend +", 0.1f)
+            .env (1, 0.3f, 38, 0.0f, 25).mod ("Env 2", "Pitch (all)", 0.9f).env (0, 0.2f, 260, 0.0f, 60).g ("vel", 0.2f).done());
+        v.push_back (PB ("Modern Clap").g (pid::osc (0, "on"), 0.0f).g ("noise_on", 1.0f).g ("noise_level", 1.0f).g ("noise_pan", 0.0f)
+            .filt (0, "Band-pass 12", 1400.0f, 0.35f, 0.4f).env (1, 0.2f, 60, 0.0f, 40).mod ("Env 2", "Filter 1 Cutoff", 0.35f)
+            .env (0, 0.2f, 180, 0.0f, 90).g ("vel", 0.3f).done());
+        v.push_back (PB ("Modern Hat").g (pid::osc (0, "on"), 0.0f).g ("noise_on", 1.0f).g ("noise_level", 1.0f)
+            .filt (0, "High-pass 12", 9000.0f, 0.2f).env (0, 0.1f, 45, 0.0f, 30).g ("vel", 0.3f).done());
+        v.push_back (PB ("Modern Bass").osc (0, "Basic Shapes", 0.66f, 0.55f).uni (0, 2, 0.08f, 0.2f).warp (0, 0, "Asym +", 0.15f)
+            .filt (0, "Low-pass 24", 500.0f, 0.35f, 0.25f).env (1, 0.4f, 130, 0.0f, 70).mod ("Env 2", "Filter 1 Cutoff", 0.5f)
+            .bass ("Sine", 0.5f, -1, 0.1f).env (0, 0.4f, 320, 0.2f, 90).g ("glide", 0.0f).done());
+        v.push_back (PB ("Glass Pluck").osc (0, "Glass", 0.5f, 0.6f).osc (1, "Basic Shapes", 0.0f, 0.25f).o (1, "oct", 1)
+            .filt (0, "Low-pass 12", 4000.0f, 0.2f).env (1, 0.3f, 250, 0.0f, 120).mod ("Env 2", "Filter 1 Cutoff", 0.55f)
+            .env (0, 0.5f, 380, 0.0f, 200).fx (0.3f, true, 0.2f).g (pid::env (0, "hold"), 0.0f).done());
+        v.push_back (PB ("Silk Chords").osc (0, "Basic Shapes", 0.66f, 0.4f).uni (0, 5, 0.22f, 0.9f, 0.7f).osc (1, "Harmonic Sweep", 0.5f, 0.3f).uni (1, 3, 0.18f, 0.8f)
+            .filt (0, "Low-pass 12", 3800.0f, 0.12f).env (0, 0.6f, 500, 0.6f, 380).g ("chorus_on", 1).g ("chorus_mix", 0.45f).g ("chorus_depth", 0.5f)
+            .fx (0.3f).g ("delay_sync", 6).done());
         return v;
     }
 }

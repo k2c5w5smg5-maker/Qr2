@@ -1,4 +1,4 @@
-// Skweepy Wavetable: the editor (a first version; the full layout follows).
+// Kiwibird: the editor (a first version; the full layout follows).
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>

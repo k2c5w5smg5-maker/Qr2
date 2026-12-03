@@ -1,4 +1,4 @@
-// Skweepy Wavetable: the plug-in (VST3 / Standalone). Polyphonic MIDI in, stereo audio out.
+// Kiwibird: the plug-in (VST3 / Standalone). Polyphonic MIDI in, stereo audio out.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -29,7 +29,7 @@ public:
     void reset() override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                        { return true; }
-    const juce::String getName() const override            { return "Skweepy Wavetable"; }
+    const juce::String getName() const override            { return "Kiwibird"; }
     bool acceptsMidi() const override                      { return true; }
     bool producesMidi() const override                     { return false; }
     bool isMidiEffect() const override                     { return false; }

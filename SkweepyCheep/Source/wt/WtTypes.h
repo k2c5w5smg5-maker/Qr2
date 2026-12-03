@@ -1,4 +1,4 @@
-// Skweepy Wavetable: the names and numbers shared by the engine, the plug-in and the editor (no JUCE needed).
+// Kiwibird: the names and numbers shared by the engine, the plug-in and the editor (no JUCE needed).
 #pragma once
 
 #include <string>

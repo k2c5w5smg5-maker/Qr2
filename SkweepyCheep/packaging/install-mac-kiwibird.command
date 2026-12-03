@@ -1,15 +1,18 @@
 #!/bin/bash
-# Installs the Skweepy Wavetable VST3 for Ableton Live (and any other VST3 host) and the standalone app.
+# Installs the Kiwibird VST3 for Ableton Live (and any other VST3 host) and the standalone app.
 #   VST3 -> /Library/Audio/Plug-Ins/VST3       (the folder Live scans for VST3s; needs your Mac password)
 #   app  -> /Applications
 # It also clears macOS's "downloaded from the internet" flag, without which Live silently skips
 # a plug-in that is not notarised by Apple.
 cd "$(dirname "$0")" || exit 1
 
-PLUGIN="Skweepy Wavetable.vst3"
-APP="Skweepy Wavetable.app"
+PLUGIN="Kiwibird.vst3"
+APP="Kiwibird.app"
 SYSTEM_VST3="/Library/Audio/Plug-Ins/VST3"
 USER_VST3="$HOME/Library/Audio/Plug-Ins/VST3"
+# this synth used to be called "Skweepy Wavetable": that copy is removed, or Live would list the same plug-in twice
+OLD_PLUGIN="Skweepy Wavetable.vst3"
+OLD_APP="Skweepy Wavetable.app"
 
 finish () {
   echo
@@ -23,7 +26,7 @@ if [ ! -d "$PLUGIN" ]; then
   finish 1
 fi
 
-echo "Installing Skweepy Wavetable."
+echo "Installing Kiwibird."
 echo "macOS will ask for your Mac login password (nothing is shown while you type)."
 echo
 
@@ -35,14 +38,17 @@ if sudo mkdir -p "$SYSTEM_VST3" \
    && sudo mv "$SYSTEM_VST3/$PLUGIN.new" "$SYSTEM_VST3/$PLUGIN"; then
   sudo xattr -dr com.apple.quarantine "$SYSTEM_VST3/$PLUGIN" 2>/dev/null
   echo "Installed  $SYSTEM_VST3/$PLUGIN"
-  # an older copy in your user folder would show up in Live as a second Skweepy Wavetable
+  # an older copy in your user folder would show up in Live as a second Kiwibird
   rm -rf "$USER_VST3/$PLUGIN" 2>/dev/null
+  sudo rm -rf "$SYSTEM_VST3/$OLD_PLUGIN" 2>/dev/null
+  rm -rf "$USER_VST3/$OLD_PLUGIN" 2>/dev/null
 else
   echo "Could not install for all users (no administrator rights?). Installing for you only instead."
   mkdir -p "$USER_VST3" \
     && rm -rf "$USER_VST3/$PLUGIN" \
     && cp -R "$PLUGIN" "$USER_VST3/" \
     && xattr -dr com.apple.quarantine "$USER_VST3/$PLUGIN" 2>/dev/null
+  rm -rf "$USER_VST3/$OLD_PLUGIN" 2>/dev/null
   if [ -d "$USER_VST3/$PLUGIN" ]; then
     echo "Installed  $USER_VST3/$PLUGIN"
     if [ -d "$SYSTEM_VST3/$PLUGIN" ]; then
@@ -59,6 +65,7 @@ if [ -d "$APP" ]; then
      && sudo rm -rf "/Applications/$APP" && sudo mv "/Applications/$APP.new" "/Applications/$APP"; then
     sudo xattr -dr com.apple.quarantine "/Applications/$APP" 2>/dev/null
     echo "Installed  /Applications/$APP"
+    sudo rm -rf "/Applications/$OLD_APP" 2>/dev/null
   else
     echo "Could not install the standalone app (the plug-in is installed)."
   fi

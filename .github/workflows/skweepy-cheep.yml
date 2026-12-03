@@ -1,6 +1,6 @@
 name: Skweepy Cheep
 
-# Builds Skweepy Cheep and Skweepy Wavetable: the VST3 (and a standalone app) for macOS (universal: Apple silicon + Intel), Windows
+# Builds Skweepy Cheep and Kiwibird: the VST3 (and a standalone app) for macOS (universal: Apple silicon + Intel), Windows
 # and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
@@ -70,20 +70,20 @@ jobs:
           (cd dist && ditto -c -k --keepParent "Skweepy Cheep" "../SkweepyCheep-macOS.zip")
 
           # the wavetable synth, packaged the same way
-          W="build/SkweepyWavetable_artefacts/Release"
-          OUTW="dist/Skweepy Wavetable"
+          W="build/Kiwibird_artefacts/Release"
+          OUTW="dist/Kiwibird"
           mkdir -p "$OUTW"
-          cp -R "$W/VST3/Skweepy Wavetable.vst3" "$W/Standalone/Skweepy Wavetable.app" "$OUTW/"
-          cp SkweepyCheep/packaging/install-mac-wavetable.command "$OUTW/Install Skweepy Wavetable.command"
-          cp SkweepyCheep/packaging/READ-ME-FIRST-wavetable.txt "$OUTW/READ-ME-FIRST.txt"
-          chmod +x "$OUTW/Install Skweepy Wavetable.command"
+          cp -R "$W/VST3/Kiwibird.vst3" "$W/Standalone/Kiwibird.app" "$OUTW/"
+          cp SkweepyCheep/packaging/install-mac-kiwibird.command "$OUTW/Install Kiwibird.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-kiwibird.txt "$OUTW/READ-ME-FIRST.txt"
+          chmod +x "$OUTW/Install Kiwibird.command"
           for bundle in "$OUTW"/*.vst3 "$OUTW"/*.app; do
             codesign --force --deep --sign - "$bundle"
             binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
             lipo "$binary" -verify_arch arm64 x86_64
             echo "$bundle: $(lipo -archs "$binary")"
           done
-          (cd dist && ditto -c -k --keepParent "Skweepy Wavetable" "../SkweepyWavetable-macOS.zip")
+          (cd dist && ditto -c -k --keepParent "Kiwibird" "../Kiwibird-macOS.zip")
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -94,11 +94,11 @@ jobs:
           Copy-Item -Recurse "$a/VST3/Skweepy Cheep.vst3" "dist/Skweepy Cheep/"
           Copy-Item "$a/Standalone/Skweepy Cheep.exe" "dist/Skweepy Cheep/"
           Compress-Archive -Path "dist/Skweepy Cheep" -DestinationPath "SkweepyCheep-Windows.zip"
-          $w = "build/SkweepyWavetable_artefacts/Release"
-          New-Item -ItemType Directory -Force "dist/Skweepy Wavetable" | Out-Null
-          Copy-Item -Recurse "$w/VST3/Skweepy Wavetable.vst3" "dist/Skweepy Wavetable/"
-          Copy-Item "$w/Standalone/Skweepy Wavetable.exe" "dist/Skweepy Wavetable/"
-          Compress-Archive -Path "dist/Skweepy Wavetable" -DestinationPath "SkweepyWavetable-Windows.zip"
+          $w = "build/Kiwibird_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Kiwibird" | Out-Null
+          Copy-Item -Recurse "$w/VST3/Kiwibird.vst3" "dist/Kiwibird/"
+          Copy-Item "$w/Standalone/Kiwibird.exe" "dist/Kiwibird/"
+          Compress-Archive -Path "dist/Kiwibird" -DestinationPath "Kiwibird-Windows.zip"
 
       - name: Package (Linux) and render checks
         if: runner.os == 'Linux'
@@ -108,10 +108,10 @@ jobs:
           mkdir -p "dist/Skweepy Cheep" checks
           cp -R "$A/VST3/Skweepy Cheep.vst3" "$A/Standalone/Skweepy Cheep" "dist/Skweepy Cheep/"
           tar -C dist -czf SkweepyCheep-Linux.tar.gz "Skweepy Cheep"
-          W="build/SkweepyWavetable_artefacts/Release"
-          mkdir -p "dist/Skweepy Wavetable"
-          cp -R "$W/VST3/Skweepy Wavetable.vst3" "$W/Standalone/Skweepy Wavetable" "dist/Skweepy Wavetable/"
-          tar -C dist -czf SkweepyWavetable-Linux.tar.gz "Skweepy Wavetable"
+          W="build/Kiwibird_artefacts/Release"
+          mkdir -p "dist/Kiwibird"
+          cp -R "$W/VST3/Kiwibird.vst3" "$W/Standalone/Kiwibird" "dist/Kiwibird/"
+          tar -C dist -czf Kiwibird-Linux.tar.gz "Kiwibird"
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor.png 2
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
@@ -128,7 +128,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
-          path: SkweepyWavetable-macOS.zip
+          path: Kiwibird-macOS.zip
           archive: false
           if-no-files-found: error
 
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:
-          path: SkweepyWavetable-Windows.zip
+          path: Kiwibird-Windows.zip
           archive: false
           if-no-files-found: error
 
@@ -156,7 +156,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
-          path: SkweepyWavetable-Linux.tar.gz
+          path: Kiwibird-Linux.tar.gz
           archive: false
           if-no-files-found: error
 

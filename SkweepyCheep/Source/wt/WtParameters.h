@@ -1,4 +1,4 @@
-// Skweepy Wavetable: the plug-in's parameters (ids, ranges, the layout) and the binding that reads them into the engine's Params.
+// Kiwibird: the plug-in's parameters (ids, ranges, the layout) and the binding that reads them into the engine's Params.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>

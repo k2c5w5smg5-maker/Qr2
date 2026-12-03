@@ -1,4 +1,4 @@
-// Skweepy Wavetable: the factory presets. Each one is a list of parameter values, written here with names (tables, warps,
+// Kiwibird: the factory presets. Each one is a list of parameter values, written here with names (tables, warps,
 // filters, sources, destinations) that are turned into parameter values when the preset is loaded.
 #pragma once
 

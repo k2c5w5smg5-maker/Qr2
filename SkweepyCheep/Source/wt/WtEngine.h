@@ -1,4 +1,4 @@
-// Skweepy Wavetable: the sound engine.
+// Kiwibird: the sound engine.
 //   three wavetable oscillators (position, two warps each, unison up to 16) + noise, two filters per voice, four envelopes,
 //   four LFOs, four macros, a 24-slot modulation matrix, 16 polyphonic voices (poly / mono / legato, glide), and one extra
 //   oscillator that only plays bass: monophonic whatever the voice mode, with its own envelope, glide, drive and tone.

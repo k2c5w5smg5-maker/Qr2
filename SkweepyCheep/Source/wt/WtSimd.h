@@ -1,4 +1,4 @@
-// Skweepy Wavetable: a four-lane float vector, so one instruction does four lanes of work.
+// Kiwibird: a four-lane float vector, so one instruction does four lanes of work.
 // SSE on Intel/AMD, NEON on Apple Silicon and other ARM chips, plain floats anywhere else.
 #pragma once
 

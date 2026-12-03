@@ -13,11 +13,11 @@ namespace
     File defaultUserFolder()
     {
        #if JUCE_MAC
-        return File ("~/Library/Audio/Presets/Skweepy/Skweepy Wavetable");
+        return File ("~/Library/Audio/Presets/Skweepy/Kiwibird");
        #elif JUCE_WINDOWS
-        return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("VST3 Presets/Skweepy/Skweepy Wavetable");
+        return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("VST3 Presets/Skweepy/Kiwibird");
        #else
-        return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Skweepy Wavetable/Presets");
+        return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Kiwibird/Presets");
        #endif
     }
 }

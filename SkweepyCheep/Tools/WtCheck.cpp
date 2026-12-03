@@ -262,7 +262,7 @@ int main (int argc, char** argv)
         std::cout << "      " << count << " parameters, " << p.getFactoryPresets().size() << " factory presets" << std::endl;
         check (count > 250 && unique && defaultsOk, "the parameter layout is complete, with unique ids and valid defaults");
         check (p.getFactoryPresets().size() >= 28, "at least 28 factory presets");
-        check (p.getName() == "Skweepy Wavetable" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Skweepy Wavetable");
+        check (p.getName() == "Kiwibird" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Kiwibird");
     }
 
     {   // out of the box

@@ -32,7 +32,9 @@ namespace gen
         for (int k = 1; k <= H; ++k)
         {
             if (! (s.a[(size_t) k] < 0.0 || s.a[(size_t) k] > 0.0)) continue;
-            const std::complex<double> v = std::polar (s.a[(size_t) k] * 0.5, s.ph[(size_t) k]) * std::complex<double> (0.0, -1.0);   // a e^(j ph) / 2j
+            // a e^(j ph) / 2j. Written out by hand: amplitudes can be negative, and std::polar with a negative radius is NaN in libc++ (macOS)
+            const double half = s.a[(size_t) k] * 0.5, c = std::cos (s.ph[(size_t) k]), sn = std::sin (s.ph[(size_t) k]);
+            const std::complex<double> v (half * sn, -half * c);
             x[(size_t) k] = v;
             x[(size_t) (frameSize - k)] = std::conj (v);
         }

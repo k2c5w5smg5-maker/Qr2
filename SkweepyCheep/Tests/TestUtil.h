@@ -1,6 +1,7 @@
 // Tiny helpers shared by the plain-C++ tests.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -45,6 +46,8 @@ inline bool allFinite (const std::vector<float>& b)
 // Magnitude of one frequency component (Goertzel), normalised so a full-scale sine reads 1.
 inline float magnitudeAt (const std::vector<float>& b, size_t from, size_t count, double hz, double sr)
 {
+    count = std::min (count, b.size() > from ? b.size() - from : (size_t) 0);      // never read past the end of the buffer
+    if (count == 0) return 0.0f;
     const double w = 2.0 * 3.14159265358979323846 * hz / sr;
     double re = 0.0, im = 0.0;
     for (size_t i = 0; i < count; ++i)

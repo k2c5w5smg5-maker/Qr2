@@ -85,7 +85,7 @@ namespace
 
     int renderScore (const File& scoreFile, const File& outFile)
     {
-        constexpr double rate = 44100.0;
+        static constexpr double rate = 44100.0;
         WtProcessor p;
         ScorePlayHead head;
         p.setPlayHead (&head);

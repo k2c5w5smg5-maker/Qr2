@@ -84,7 +84,7 @@ int main()
 
     {   // band-limiting: a saw at 4186 Hz has no energy at the alias frequencies of its upper harmonics
         Rig t;
-        t.e.noteOn (108, 1.0f);  t.run (0.5);
+        t.e.noteOn (108, 1.0f);  t.run (0.6);
         const float f0 = magnitudeAt (t.l, t.at (0.2), 16384, 4186.01, sr);
         float worst = 0.0f;                                           // alias frequencies of the 7th, 8th, 9th ... harmonics, and some in between: all in the audible band
         for (double hz : { 18698.0, 14512.0, 10326.0, 6140.0, 2000.0, 3000.0, 5000.0, 7000.0, 9000.0, 11000.0, 15000.0, 19000.0 })

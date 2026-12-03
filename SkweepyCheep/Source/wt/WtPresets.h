@@ -209,6 +209,18 @@ namespace presets
         v.push_back (PB ("Drop Impact").osc (0, "Basic Shapes", 0.0f, 0.9f).env (1, 0.5f, 700, 0.0f, 400).mod ("Env 2", "Pitch (all)", 0.5f)
             .g ("noise_on", 1.0f).g ("noise_level", 0.6f).filt (0, "Low-pass 24", 300.0f, 0.2f, 0.4f).g (pid::filt (0, "rA"), 0.0f).mod ("Env 2", "Filter 1 Cutoff", 0.7f)
             .env (0, 0.5f, 1800, 0.0f, 1200).fx (0.4f).done());
+        // ---- Electro house: built for the Kiwibird + Skweepy Cheep demo. Play the bass around A3: its bass oscillator adds the octave below ----
+        v.push_back (PB ("Kiwi Arp").osc (0, "Basic Shapes", 0.66f, 0.55f).uni (0, 3, 0.18f, 0.7f).osc (1, "Glass", 0.4f, 0.35f).o (1, "oct", 1)
+            .filt (0, "Ladder LP 24", 900.0f, 0.4f, 0.25f).env (1, 0.5f, 140, 0.0f, 100).mod ("Env 2", "Filter 1 Cutoff", 0.6f).mod ("Macro 1", "Filter 1 Cutoff", 0.5f)
+            .env (0, 0.5f, 260, 0.15f, 160).fx (0.18f, true, 0.28f).done());
+        v.push_back (PB ("Rolling Bass").osc (0, "Basic Shapes", 0.66f, 0.3f).uni (0, 3, 0.12f, 0.3f).warp (0, 0, "Asym +", 0.2f)
+            .filt (0, "Low-pass 24", 700.0f, 0.3f, 0.2f).env (1, 0.5f, 110, 0.0f, 60).mod ("Env 2", "Filter 1 Cutoff", 0.45f)
+            .bass ("Sine", 0.4f, -1, 0.1f).env (0, 0.5f, 180, 0.0f, 50).g (pid::env (0, "hold"), 40.0f).done());
+        v.push_back (PB ("Sky Chords").osc (0, "Basic Shapes", 0.66f, 0.45f).uni (0, 7, 0.32f, 1.0f, 0.7f).osc (1, "Harmonic Sweep", 0.55f, 0.35f).uni (1, 5, 0.25f, 1.0f)
+            .filt (0, "Low-pass 12", 5000.0f, 0.15f).lfo (0, "Saw Down", 2.0f, "1/4").mod ("LFO 1", "Master Volume", -0.8f).mod ("Macro 1", "Filter 1 Cutoff", 0.5f)
+            .env (0, 6, 400, 0.85f, 260).fx (0.28f).done());
+        v.push_back (PB ("Laser Zap").osc (0, "Digital FM", 0.6f, 0.9f).warp (0, 0, "FM (self)", 0.5f).env (1, 0.3f, 220, 0.0f, 120).mod ("Env 2", "Pitch (all)", 1.0f)
+            .filt (0, "Band-pass 12", 2400.0f, 0.3f).g (pid::filt (0, "mix"), 0.6f).env (0, 0.3f, 700, 0.0f, 300).fx (0.3f, true, 0.3f).done());
         return v;
     }
 }

@@ -1801,6 +1801,30 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "poly", 1 }, { "glide", 25 }, { "reverb", 0.25f }, { "delayOn", 1 }, { "delayTime", 312.5f }, { "delayFeedback", 0.2f },
             { "delayMix", 0.1f }, { "octave", 0 }, { "ampAttack", 3 }, { "fltAttack", 1 }, { "fltEnvAmount", 0.5f }, { "fltDecay", 120 } },
           0, {} },
+        // ---- built for the electro-house demo with Kiwibird ----
+        { "Cheep Supersaw",   // two wide detuned saws an octave apart, polyphonic: the drop lead and big chords
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 1 }, { "osc2Detune", 14 }, { "osc2Spread", 22 },
+            { "osc3On", 1 }, { "osc3Fm", 0 }, { "osc3Wave", 2 }, { "osc3Level", 0.5f }, { "osc3Semis", 12 }, { "osc3Detune", 10 }, { "osc3Spread", 18 },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 6500 }, { "resonance", 0.15f }, { "keyTrack", 0.3f }, { "breathCutoff", 0 }, { "drive", 0.1f },
+            { "ampAttack", 3 }, { "ampDecay", 400 }, { "ampSustain", 0.85f }, { "ampRelease", 220 }, { "poly", 1 }, { "lfoOn", 0 },
+            { "reverb", 0.15f }, { "delayOn", 1 }, { "delayTime", 351.6f }, { "delayFeedback", 0.25f }, { "delayMix", 0.12f }, { "octave", 0 } },
+          0, { { 0, "cutoff", 0.4f } } },
+        { "Cheep Acid",       // a squelchy mono line: resonant ladder filter, a quick filter envelope, slides between tied notes
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 1 }, { "osc2Detune", 0 }, { "osc2Spread", 0 },
+            { "osc3On", 1 }, { "osc3Fm", 0 }, { "osc3Wave", 3 }, { "osc3Level", 0.35f }, { "osc3Semis", 0 }, { "osc3Detune", 0 }, { "osc3Spread", 0 },
+            { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 420 }, { "resonance", 0.72f }, { "keyTrack", 0.4f }, { "breathCutoff", 0 }, { "drive", 0.55f },
+            { "fltEnvAmount", 0.65f }, { "fltAttack", 1 }, { "fltDecay", 160 }, { "fltSustain", 0.05f }, { "fltRelease", 80 },
+            { "ampAttack", 1 }, { "ampDecay", 300 }, { "ampSustain", 0.8f }, { "ampRelease", 60 }, { "poly", 0 }, { "glideMode", 1 }, { "glide", 55 },
+            { "lfoOn", 0 }, { "reverb", 0.05f }, { "delayOn", 1 }, { "delayTime", 351.6f }, { "delayFeedback", 0.3f }, { "delayMix", 0.15f }, { "octave", 0 } },
+          0, { { 0, "cutoff", 0.5f }, { 1, "resonance", 0.3f } } },
+        { "Cheep Stab",       // a short, bright chord stab with a filter snap
+          { { "osc1On", 0 }, { "osc2On", 1 }, { "osc2Fm", 0 }, { "osc2Wave", 2 }, { "osc2Level", 1 }, { "osc2Detune", 9 }, { "osc2Spread", 14 },
+            { "osc3On", 1 }, { "osc3Fm", 0 }, { "osc3Wave", 3 }, { "osc3Level", 0.45f }, { "osc3Semis", 12 }, { "osc3Detune", 0 }, { "osc3Spread", 0 },
+            { "filterOn", 1 }, { "filterType", 1 }, { "cutoff", 900 }, { "resonance", 0.3f }, { "keyTrack", 0.3f }, { "breathCutoff", 0 }, { "drive", 0.2f },
+            { "fltEnvAmount", 0.6f }, { "fltAttack", 1 }, { "fltDecay", 180 }, { "fltSustain", 0.1f }, { "fltRelease", 120 },
+            { "ampAttack", 1 }, { "ampDecay", 260 }, { "ampSustain", 0 }, { "ampRelease", 140 }, { "poly", 1 }, { "lfoOn", 0 },
+            { "reverb", 0.2f }, { "delayOn", 1 }, { "delayTime", 351.6f }, { "delayFeedback", 0.2f }, { "delayMix", 0.1f }, { "octave", 0 } },
+          0, {} },
     };
     return presets;
 }

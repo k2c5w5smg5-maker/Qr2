@@ -10,6 +10,7 @@
 #pragma once
 
 #include <algorithm>
+#include <vector>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -203,7 +204,7 @@ inline float distort (int type, float x, float drive, float& hold, int& count)
 class Flanger
 {
 public:
-    void prepare (double rate)  { sr = (float) rate;  for (auto& b : buf) b.fill (0.0f);  pos = 0;  lfo = 0.0; }
+    void prepare (double rate)  { sr = (float) rate;  for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f);  pos = 0;  lfo = 0.0; }
     void process (const FlangerP& p, float in, float& l, float& r)
     {
         lfo += p.rate / sr;  if (lfo >= 1.0) lfo -= 1.0;
@@ -226,7 +227,7 @@ public:
     }
 private:
     static constexpr int size = 2048, mask = size - 1;
-    std::array<std::array<float, size>, 2> buf {};
+    std::array<std::vector<float>, 2> buf { std::vector<float> (size, 0.0f), std::vector<float> (size, 0.0f) };   // on the heap: keeps the engine small
     int pos = 0;  double lfo = 0.0;  float sr = 44100.0f;
 };
 
@@ -242,7 +243,7 @@ public:
     void reset()
     {
         s1 = s2 = s3 = s4 = 0.0f;  for (auto& v : ic) v = 0.0f;
-        comb.fill (0.0f);  cpos = 0;  vowel.reset();
+        std::fill (comb.begin(), comb.end(), 0.0f);  cpos = 0;  vowel.reset();
     }
     void setCharacter (float resonance01, float drive01)
     {
@@ -310,7 +311,7 @@ private:
         lp = v2;  bp = v1;  hp = in - kk * v1 - v2;
     }
     static constexpr int combSize = 8192, combMask = combSize - 1;
-    std::array<float, combSize> comb {};
+    std::vector<float> comb = std::vector<float> (combSize, 0.0f);   // on the heap: keeps the engine small
     int cpos = 0;
     float sr = 44100.0f, res = 0.0f, ladderK = 0.0f, k = 2.0f, gainIn = 1.0f, gainOut = 1.0f;
     float s1 = 0, s2 = 0, s3 = 0, s4 = 0;

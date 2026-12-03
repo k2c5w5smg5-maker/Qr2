@@ -1,6 +1,6 @@
 // Runs the wavetable plug-in headlessly: every factory preset, MIDI handling, state and user presets.
 //   skweepy_wt_check            the checks
-//   skweepy_wt_check --png out.png [preset index]   render the editor to an image
+//   skweepy_wt_check --png out.png [preset index] [scale] [page]   render the editor to an image
 //   skweepy_wt_check --render score.txt out.wav     play a score through the plug-in (for demo tracks)
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include "wt/WtProcessor.h"
+#include "wt/ui/WtEditor.h"
 
 using namespace juce;
 using namespace skweepy::wt;
@@ -235,6 +236,10 @@ int main (int argc, char** argv)
         WtProcessor p;
         if (argc >= 4) p.loadFactoryPreset (String (argv[3]).getIntValue());
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        if (argc >= 6)                                                           // the page: 0 OSC, 1 MOD, 2 FX, 3 GLOBAL
+            if (auto* we = dynamic_cast<WtEditor*> (ed.get())) we->showPage (String (argv[5]).getIntValue());
+        if (auto* we = dynamic_cast<WtEditor*> (ed.get()))                       // let the displays draw once
+            for (auto* c : we->getChildren()) c->repaint();
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);

@@ -58,22 +58,23 @@ that used it open with Kiwibird.
 
 ## The editor
 
-- **Header.**
-  - The preset browser: arrows, plus a menu with Init, the factory banks and your presets. A `*` after the name means the sound has been edited.
-  - Save and Delete.
-  - Master volume, the quality switch, a level meter and the voice count.
-- **OSC tab.** Everything that makes the sound:
-  - the three oscillators, each with a picture of its wavetable and the current frame highlighted;
-  - noise and the bass oscillator;
-  - the two filters;
-  - the four envelopes and four LFOs, with pictures of their shapes;
-  - the four macro knobs.
-- **MOD tab.** The 24-slot modulation matrix.
-- **FX tab.** The effects, left to right in signal order.
-- **GLOBAL tab.** Tune, bend range, velocity, glide, voices, voice mode, glide mode, mod wheel and quality.
-- **The keyboard** along the bottom plays the synth with the mouse.
+The window resizes freely (drag the corner) and keeps its shape.
 
-Double-click any knob to reset it. Every control can be automated from the DAW.
+- **Header.**
+  - The preset browser: arrows, plus a menu with Init, the factory presets, your presets, *Save as…* and *Delete*. A `*` after the name means the sound has been edited.
+  - Save, master volume, the quality switch and a level meter.
+- **OSC page.** Everything that makes the sound:
+  - the three oscillators, each with a picture of its wavetable (the current frame highlighted) and a **Load…** button for your own tables;
+  - noise and the bass oscillator;
+  - the two filters with a picture of the response, the A / B / C / N source buttons and the *Serial* switch;
+  - the envelopes and the LFOs (the 1–4 tabs pick which one you're editing), with pictures of their shapes;
+  - the four macro knobs.
+- **MOD page.** The 24-slot modulation matrix, in two columns.
+- **FX page.** The effects, in signal order, each with an on switch and, where it helps, a picture (distortion curve, EQ curve, compressor curve).
+- **GLOBAL page.** Voicing (voices, voice mode, glide, bend range, velocity, tune, mod wheel, quality) and About.
+- **The keyboard** along the bottom (C1 upwards) plays the synth with the mouse.
+
+Double-click any knob to reset it. Hover over a control to see its full name. Every control can be automated from the DAW.
 
 ## Your own wavetables
 

@@ -140,7 +140,10 @@ add_library(skweepy_wt_core INTERFACE)
 target_sources(skweepy_wt_core INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/WtParameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/WtProcessor.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/WtEditor.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/WtEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiLook.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiWidgets.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiDisplays.cpp)
 target_include_directories(skweepy_wt_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_compile_definitions(skweepy_wt_core INTERFACE ${SKWEEPY_DEFINITIONS})
 target_link_libraries(skweepy_wt_core INTERFACE

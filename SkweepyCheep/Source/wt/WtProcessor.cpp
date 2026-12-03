@@ -372,3 +372,9 @@ void WtProcessor::setStateInformation (const void* data, int size)
 }
 
 } // namespace skweepy::wt
+
+// the plug-in's entry point: the VST3 wrapper and the standalone app call this to make Kiwibird
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new skweepy::wt::WtProcessor();
+}

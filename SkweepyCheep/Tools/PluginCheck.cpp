@@ -214,10 +214,8 @@ namespace
         std::vector<Event> events;
         struct Change { double beat; RangedAudioParameter* param; float value; };
         std::vector<Change> changes;
-        struct SampleSwitch { double beat; File file; };
         struct WaveSwitch { double beat; int osc; skweepy::EditorHost::WaveShape shape; };
         std::vector<WaveSwitch> waveSwitches;
-        std::vector<SampleSwitch> switches;
         double lengthBeats = 0.0;
 
         StringArray lines;
@@ -232,12 +230,8 @@ namespace
             const auto& cmd = t[0];
             if (cmd == "bpm")          head.bpm = t[1].getDoubleValue();
             else if (cmd == "factory") p.getPresets().loadFactoryPreset (t[1].getIntValue());
-            else if (cmd == "sample")
-            {
-                String description;
-                if (p.loadSample (File::getCurrentWorkingDirectory().getChildFile (t[1].unquoted()), description).failed())
-                    { std::cerr << "cannot load sample " << t[1] << std::endl; return 1; }
-            }
+            else if (cmd == "sample" || cmd == "samplesw")
+                { std::cerr << "the sampler was removed (oscillator 1 is now a wavetable synth): " << cmd << std::endl; return 1; }
             else if (cmd == "param")
             {
                 auto* param = p.getParameters().getParameter (t[1]);
@@ -258,8 +252,6 @@ namespace
                 for (int i = 0; i < skweepy::EditorHost::numWavePoints; ++i) w.shape[(size_t) i] = t[3 + i].getFloatValue();
                 waveSwitches.push_back (w);
             }
-            else if (cmd == "samplesw")
-                switches.push_back ({ t[1].getDoubleValue(), File::getCurrentWorkingDirectory().getChildFile (t[2].unquoted()) });
             else if (cmd == "set")
             {
                 auto* param = dynamic_cast<RangedAudioParameter*> (p.getParameters().getParameter (t[2]));
@@ -282,9 +274,8 @@ namespace
         const int total = (int) ((lengthBeats + 4.0) * samplesPerBeat);
         AudioBuffer<float> out (2, total);
         out.clear();
-        size_t next = 0, nextChange = 0, nextSwitch = 0, nextWave = 0;
+        size_t next = 0, nextChange = 0, nextWave = 0;
         std::stable_sort (waveSwitches.begin(), waveSwitches.end(), [] (const WaveSwitch& a, const WaveSwitch& b) { return a.beat < b.beat; });
-        std::stable_sort (switches.begin(), switches.end(), [] (const SampleSwitch& a, const SampleSwitch& b) { return a.beat < b.beat; });
         std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
         for (int pos = 0; pos < total; pos += blockSize)
         {
@@ -299,13 +290,6 @@ namespace
             {
                 p.setCustomWave (waveSwitches[nextWave].osc, waveSwitches[nextWave].shape);
                 ++nextWave;
-            }
-            while (nextSwitch < switches.size() && switches[nextSwitch].beat * samplesPerBeat < (double) (pos + n))
-            {
-                String description;
-                if (p.loadSample (switches[nextSwitch].file, description).failed())
-                    std::cerr << "cannot load " << switches[nextSwitch].file.getFullPathName() << std::endl;
-                ++nextSwitch;
             }
             while (nextChange < changes.size() && changes[nextChange].beat * samplesPerBeat < (double) (pos + n))
             {
@@ -349,7 +333,7 @@ int main (int argc, char** argv)
         SkweepyProcessor p;
         Player t (p);
         check (p.getPresets().getCurrentPresetName() == "Init" && ! p.getPresets().isModified(), "starts on the unmodified Init preset");
-        check (is (p, "osc2Wave", 0.0f) && is (p, "osc2On", 1.0f) && is (p, "osc1On", 0.0f) && is (p, "osc3On", 0.0f) && is (p, "osc2Fm", 0.0f)
+        check (is (p, "osc2Wave", 0.0f) && is (p, "osc2On", 1.0f) && is (p, "osc1On", 0.0f) && is (p, "osc3On", 0.0f)
                && is (p, "filterOn", 0.0f) && is (p, "flangerOn", 0.0f), "Init = one sine oscillator, filter and flanger off");
         t.run (0.2);
         check (t.rmsOfLast (0.2) < 1.0e-9f, "silent until played");
@@ -426,13 +410,12 @@ int main (int argc, char** argv)
                "a chord on the keyboard sounds all three notes");
         for (int n : { 60, 64, 67 }) p.getKeyboardState().noteOff (1, n, 0.0f);
         t.run (0.6);
-        String description;
         setParam (p, "osc2On", 0);
-        check (p.loadSample (makeSineFile (temp, "Poly A3.wav", 3.0, 44100.0, 220.0), description).wasOk(), "a recording for the tongue");
+        setParam (p, "osc1On", 1);
         for (int n : { 57, 61, 64 }) p.getKeyboardState().noteOn (1, n, 0.8f);
         t.run (0.6);
         check (p.getStatus().voices == 3 && t.partial (220.0) > 0.05f && t.partial (277.18) > 0.05f && t.partial (329.63) > 0.05f,
-               "the tongue plays the recording as a chord");
+               "the tongue (the wavetable synth) plays a chord");
         for (int n : { 57, 61, 64 }) p.getKeyboardState().noteOff (1, n, 0.0f);
         t.run (0.6);
         setParam (p, "poly", 0);
@@ -451,7 +434,7 @@ int main (int argc, char** argv)
         Player t (p);
         setParam (p, "osc2Wave", 2);  setParam (p, "filterOn", 1);  setParam (p, "cutoff", 200);
         setParam (p, "breathCutoff", 0);  setParam (p, "keyTrack", 0);
-        check (p.canMapToMacro ("cutoff") && ! p.canMapToMacro ("filterOn") && ! p.canMapToMacro ("osc1Wave") && ! p.canMapToMacro ("macro2"),
+        check (p.canMapToMacro ("cutoff") && ! p.canMapToMacro ("filterOn") && ! p.canMapToMacro ("osc2Wave") && ! p.canMapToMacro ("macro2"),
                "knobs can be macro targets; switches, menus and macros cannot");
         p.addMacroMapping (0, "cutoff");
         p.addMacroMapping (0, "resonance");
@@ -535,117 +518,41 @@ int main (int argc, char** argv)
         setParam (p, "osc2On", 1);
     }
 
-    {   // the sampler: oscillator 1 (the tongue) plays a recording between two markers that can move at any time
+    {   // the tongue: oscillator 1 is a wavetable synth with up to four voices
         SkweepyProcessor p;
         Player t (p);
-        auto* osc1 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc1Wave"));
-        auto* osc2 = dynamic_cast<AudioParameterChoice*> (p.getParameters().getParameter ("osc2Wave"));
-        check (osc1 != nullptr && osc2 != nullptr && osc1->choices.size() == 6 && osc2->choices.size() == 5 && osc1->choices[5] == "Sample",
-               "only oscillator 1 has the Sample wave");
+        check (getParam (p, "osc1On") < 0.5f && p.getParameters().getParameter ("osc1Table") != nullptr
+               && p.getParameters().getParameter ("sampleRoot") == nullptr && p.getParameters().getParameter ("osc2Fm") == nullptr
+               && p.getParameters().getParameter ("opARatio") == nullptr,
+               "the wavetable synth replaces the sampler; the FM bank is gone (the Growl stays)");
+        check (p.getParameters().getParameter ("fmAmount") != nullptr && p.getParameters().getParameter ("fmAmount")->getName (20) == "Growl",
+               "the Growl is one knob");
+        setParam (p, "osc2On", 0);  setParam (p, "osc1On", 1);  setParam (p, "osc1Table", 0);  setParam (p, "osc1Position", 0);
+        t.tongue (57, 120);  t.run (0.6);
+        const float sine3rd = t.partial (660.0), sineLevel = t.partial (220.0);
+        setParam (p, "osc1Position", 1.0f);  t.run (0.6);
+        const float square3rd = t.partial (660.0);
+        std::cout << "      Basic Shapes, 3rd harmonic: " << String (sine3rd, 4) << " at the first frame, " << String (square3rd, 4) << " at the last" << std::endl;
+        check (sineLevel > 0.05f && square3rd > sine3rd * 5.0f + 0.01f, "Position moves oscillator 1 through its wavetable");
+        setParam (p, "osc1Voices", 4);  setParam (p, "osc1Spread", 20);  t.run (1.0);
+        check (t.finite() && t.rmsOfLast (0.5) > 0.03f && t.out.getMagnitude (0, t.out.getNumSamples()) <= 1.0f, "four voices, spread, play safely");
+        check (roundToInt (getParam (p, "osc1Voices")) == 4, "up to four voices");
+    }
 
-        String description;
-        setParam (p, "osc2On", 0);                                            // only the sampler sounds in these checks
-        const auto first = p.loadSample (makeSineFile (temp, "Cello A3.wav", 3.0, 44100.0, 220.0), description);
-        const auto display = p.getSampleDisplay();
-        std::cout << "      " << description << std::endl;
-        check (first.wasOk() && display.isLoaded() && display.name == "Cello A3" && std::abs (display.lengthSeconds - 3.0) < 0.01 && ! display.truncated
-                   && display.peaks.size() == 1000,
-               "loads a recording and reports its name, length and waveform");
-        check (is (p, "osc1Wave", 5.0f) && is (p, "osc1On", 1.0f) && is (p, "sampleStart", 0.0f) && is (p, "sampleEnd", 1.0f),
-               "oscillator 1 switches to Sample and the markers cover the whole recording");
-        check (is (p, "sampleRoot", 57.0f) && description.contains ("root A3"), "the recording's pitch becomes the root note: " + description);
-
-        t.tongue (57, 120);
-        t.run (0.6);
-        check (t.partial (220.0) > 0.2f, "playing the root note plays the recording at its own pitch");
-        t.cc (2, 120);  t.on (69, 120);  t.run (0.6);                         // slur up an octave
-        check (t.partial (440.0) > 0.2f && t.partial (220.0) < 0.05f, "playing higher plays it higher");
-        const auto head = p.getStatus().samplePlayhead;
-        check (head > 0.0f && head < 1.0f, "the status reports where the sampler is in the recording");
-        t.stop (57);  t.off (69);  t.run (0.4);
-        check (p.getStatus().samplePlayhead < 0.0f, "and nothing when it is silent");
-
-        // markers: a recording with one second of silence, then tone
-        check (p.loadSample (makeSineFile (temp, "Late tone.wav", 3.0, 44100.0, 220.0, 1.5), description).wasOk(), "loads a recording that starts with silence");
-        setParam (p, "sampleLoop", 0);
-        t.tongue (57, 120);
-        t.run (0.8);
-        check (t.rmsOfLast (0.2) < 1.0e-3f, "it is silent while the silent part plays");
-        t.stop (57);  t.run (0.4);
-        setParam (p, "sampleStart", 0.55f);
-        t.tongue (57, 120);
-        t.run (0.5);
-        check (t.rmsOfLast (0.2) > 0.1f, "moving the start marker past the silence makes it sound at once");
-        setParam (p, "sampleEnd", 0.7f);                                      // the end marker moves while playing
-        t.run (1.0);
-        check (t.rmsOfLast (0.2) < 1.0e-3f, "and moving the end marker shortens it, also while it plays");
-        t.stop (57);  t.run (0.3);
-
-        // markers are parameters: a macro can sweep them
-        p.addMacroMapping (0, "sampleStart");
-        check (p.getMacroMappings().size() == 1, "the start marker can be driven by a macro");
-        p.removeMacroMapping (0, "sampleStart");
-
-        // a minute is the limit
-        check (p.loadSample (makeSineFile (temp, "Long.wav", 75.0, 8000.0, 220.0), description).wasOk(), "a long recording loads");
-        check (std::abs (p.getSampleDisplay().lengthSeconds - 60.0) < 0.01 && p.getSampleDisplay().truncated && description.contains ("first minute"),
-               "only the first minute is used: " + description);
-
-        // the heaviest realistic case: a minute of 96 kHz stereo (23 MB) loads quickly and does not balloon memory
-        {
-            const auto heavy = makeSineFile (temp, "Heavy.wav", 60.0, 96000.0, 220.0);
-            const auto started = Time::getMillisecondCounterHiRes();
-            const auto ok = p.loadSample (heavy, description).wasOk();
-            const auto took = Time::getMillisecondCounterHiRes() - started;
-            std::cout << "      loading 60 s of 96 kHz stereo took " << (int) took << " ms" << std::endl;
-            check (ok && took < 20000.0, "a minute of 96 kHz stereo loads in reasonable time");
-            heavy.deleteFile();
-        }
-
-        // bad files change nothing
-        const auto before = p.getSampleDisplay().name;
-        check (p.loadSample (temp.getChildFile ("missing.wav"), description).failed() && p.getSampleDisplay().name == before, "a bad file gives an error and keeps the current recording");
-        check (p.loadSample (makeSineFile (temp, "Silence.wav", 1.0, 44100.0, 220.0, 5.0), description).failed(), "a silent file is refused");
-
-        // an inverted stereo pair (channels cancel) still loads, using one channel
-        check (p.loadSample (makeSineFile (temp, "Odd phase.wav", 2.0, 44100.0, 220.0, 0.0, true), description).wasOk(), "a stereo file whose channels cancel out is still usable");
-        t.tongue (57, 120);
-        t.run (0.5);
-        check (t.rmsOfLast (0.2) > 0.1f, "...and it sounds");
-        t.stop (57);  t.run (0.3);
-
-        // it is saved with the project, with its markers
-        setParam (p, "sampleStart", 0.2f);  setParam (p, "sampleEnd", 0.9f);  setParam (p, "sampleRoot", 60.0f);
-        MemoryBlock saved;
-        p.getStateInformation (saved);
-        std::cout << "      project state with a 2 s recording: " << (int) (saved.getSize() / 1024) << " KB" << std::endl;
-        SkweepyProcessor q;
-        Player u (q);
-        q.setStateInformation (saved.getData(), (int) saved.getSize());
-        check (q.getSampleDisplay().isLoaded() && q.getSampleDisplay().name == "Odd phase" && std::abs (q.getSampleDisplay().lengthSeconds - 2.0) < 0.01
-                   && is (q, "osc1Wave", 5.0f) && is (q, "sampleStart", 0.2f) && is (q, "sampleEnd", 0.9f) && is (q, "sampleRoot", 60.0f),
-               "a reopened project has the recording, its markers and root note");
-        u.tongue (60, 120);
-        u.run (0.5);
-        check (u.rmsOfLast (0.2) > 0.1f && u.finite(), "...and it plays");
-
-        // presets keep it; Init and clearing remove it
-        auto& presets = p.getPresetManager();
-        presets.setUserPresetFolder (temp.getChildFile ("Sampler presets"));
-        check (presets.saveUserPreset ("Tongue sampler").wasOk(), "saves a preset that contains a recording");
-        presets.initPatch();
-        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1On", 0.0f) && is (p, "osc2On", 1.0f) && is (p, "osc2Wave", 0.0f), "Init removes the recording and goes back to a sine");
-        check (presets.loadUserPreset ("Tongue sampler") && p.getSampleDisplay().isLoaded() && is (p, "osc1Wave", 5.0f) && is (p, "sampleEnd", 0.9f),
-               "loading the preset brings the recording and its markers back");
-        p.clearSample();
-        check (! p.getSampleDisplay().isLoaded() && is (p, "osc1On", 0.0f), "clearing the recording switches the sampler off");
-
-        // a saved sound that asks for the Sample wave but carries no recording is silent, not broken
-        setParam (p, "osc1On", 1);  setParam (p, "osc2On", 0);
-        t.tongue (60, 120);
-        t.run (0.4);
-        check (t.finite() && t.rmsOfLast (0.2) < 1.0e-6f, "the Sample wave with no recording is silent");
-        t.stop (60);
+    {   // the shape library: save as, load, delete
+        SkweepyProcessor p;
+        p.setShapeFolder (temp.getChildFile ("Shapes"));
+        skweepy::EditorHost::WaveShape shape {};
+        for (size_t i = 0; i < shape.size(); ++i) shape[i] = i < shape.size() / 3 ? 0.9f : -0.4f;
+        check (p.getShapeNames().isEmpty(), "no shapes to begin with");
+        check (p.saveShape ("My Pulse", shape).wasOk() && p.saveShape ("A/B: odd?", shape).wasOk(), "shapes save, even with awkward names");
+        const auto names = p.getShapeNames();
+        check (names.size() == 2 && names.contains ("My Pulse"), "saved shapes are listed: " + names.joinIntoString (", "));
+        skweepy::EditorHost::WaveShape back {};
+        check (p.loadShape ("My Pulse", back) && sameWave (shape, back), "a saved shape loads back exactly");
+        check (! p.saveShape ("   ", shape).wasOk(), "a shape needs a name");
+        check (p.deleteShape ("My Pulse") && ! p.loadShape ("My Pulse", back) && p.getShapeNames().size() == 1, "a shape can be deleted");
+        check (! p.deleteShape ("Not There"), "deleting a missing shape says so");
     }
 
     {   // presets, A/B, and saving with the project
@@ -851,64 +758,20 @@ int main (int argc, char** argv)
         demo (9, "demo-random-flange.wav");
         demo (10, "demo-grit-flange.wav");
 
-        // the sampler: a recording given as the second argument, played by the tongue (oscillator 1)
-        if (argc > 2)
+        // the tongue's wavetable with four spread voices, sweeping through the table on each note
         {
-            const File recording (File::getCurrentWorkingDirectory().getChildFile (argv[2]));
-            const auto sampler = [&] (bool loop, float start, float end, const String& fileName)
-            {
-                SkweepyProcessor p;
-                Player t (p);
-                String description;
-                check (p.loadSample (recording, description).wasOk(), "loaded " + recording.getFileName() + ": " + description);
-                setParam (p, "sampleLoop", loop ? 1.0f : 0.0f);
-                setParam (p, "sampleStart", start);
-                setParam (p, "sampleEnd", end);
-                setParam (p, "reverb", 0.2f);
-                t.run (0.2);
-                playPhrase (t, line, count, 0.45);
-                check (t.writeWav (folder.getChildFile (fileName)), "wrote " + folder.getChildFile (fileName).getFullPathName());
-            };
-            sampler (true, 0.15f, 0.55f, "demo-sampler-loop.wav");
-            sampler (false, 0.0f, 0.12f, "demo-sampler-oneshot.wav");
-        }
-
-        // a dubstep patch: a growl recording (third argument) on the sampler, a saw and a square sub on oscillators 2 and 3,
-        // the ladder driven hard, and the flanger; saved as a user preset next to the demo
-        if (argc > 3)
-        {
-            const File growl (File::getCurrentWorkingDirectory().getChildFile (argv[3]));
             SkweepyProcessor p;
             Player t (p);
-            String description;
-            check (p.loadSample (growl, description).wasOk(), "loaded " + growl.getFileName());
-
             const std::pair<const char*, float> patch[] =
             {
-                { "osc1Wave", 5 }, { "osc1Level", 1.0f }, { "sampleLoop", 1 }, { "sampleStart", 0 }, { "sampleEnd", 1 }, { "sampleRoot", 41 },
-                { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 0.3f }, { "osc2Detune", 14 },
-                { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Level", 0.55f }, { "osc3Semis", -12 }, { "pulseWidth", 0.5f },
-                { "octave", -2 },
-                { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 3500 }, { "resonance", 0.3f }, { "drive", 0.85f },
-                { "keyTrack", 0.2f }, { "breathCutoff", 0.45f }, { "fltEnvAmount", 0.25f }, { "fltDecay", 180 }, { "fltSustain", 0.6f },
-                { "ampAttack", 2 }, { "ampSustain", 1 }, { "ampRelease", 70 },
-                { "glideMode", 1 }, { "glide", 45 },
-                { "flangerOn", 1 }, { "flangerRate", 0.25f }, { "flangerDepth", 0.65f }, { "flangerFeedback", 0.75f }, { "flangerMix", 0.4f },
-                { "reverb", 0.08f }, { "gain", -4.0f },
+                { "osc1On", 1 }, { "osc1Table", 5 }, { "osc1Position", 0.2f }, { "osc1Sweep", 0.6f }, { "osc1Voices", 4 }, { "osc1Spread", 16 },
+                { "osc2On", 0 }, { "fltAttack", 120 }, { "fltDecay", 900 }, { "fltSustain", 0.3f }, { "reverb", 0.25f },
             };
             for (auto& v : patch)
                 setParam (p, v.first, v.second);
-            p.addMacroMapping (0, "cutoff");
-            p.addMacroMapping (1, "flangerMix");
-
             t.run (0.2);
-            const int riff[] = { 65, 65, 77, 65, 72, 70, 68, 65, 63, 65, 77, 72 };
-            playPhrase (t, riff, (int) (sizeof (riff) / sizeof (riff[0])), 0.43);     // eighths and quarters at 140 BPM
-            check (t.finite() && t.out.getMagnitude (0, t.out.getNumSamples()) <= 1.0f, "the dubstep patch stays finite and unclipped");
-            check (t.writeWav (folder.getChildFile ("demo-dubstep-growl.wav")), "wrote the dubstep demo");
-            check (p.getPresets().saveUserPreset ("Skweep Dubstep").wasOk(), "saved the Skweep Dubstep preset");
-            const auto saved = p.getPresets().getUserPresetFolder().getChildFile ("Skweep Dubstep.skweepy");
-            check (saved.copyFileTo (folder.getChildFile (saved.getFileName())), "copied " + saved.getFileName() + " next to the demo");
+            playPhrase (t, line, count, 0.45);
+            check (t.writeWav (folder.getChildFile ("demo-wavetable-choir.wav")), "wrote the wavetable demo");
         }
     }
 

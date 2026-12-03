@@ -6,39 +6,42 @@ bite-sensor glide and the lip sensor all work with factory settings and nothing 
 plays from a MIDI keyboard, MPE controllers, the on-screen keyboard (mouse or touch) and the
 computer keys.
 
-- **Two faces**: the default **celestial** view (an animated tongue and two angels over a sky) and the
-  **trailer** view with every control in plain sight; the small button at the top right swaps them, and the
-  **FM LFO** button beside it opens the sound-design page on either face.
-- **The tongue is the sampler** (oscillator 1): drop a recording of up to a minute on it, then slide its start and
-  end markers (even while you play) to choose the part that sounds. It plays at the pitch of the note, once or
-  looped, or as a cloud of **grains** (size, density, spray, pitch spread, scan; scan 0 freezes it).
-- **The two angels** (oscillators 2 and 3) are each **subtractive** (sine, triangle, saw, square, or a wave you
-  draw or make from a recording, with **Spread**, a detuned twin) or **FM**. Switch them while you play; an angel
-  in FM mode wears a ring of light. The FM bank is four operators (A and B on the left angel, C and D on the right)
-  with their own envelopes, breath and key scaling, fixed frequencies, feedback and a 4 x 4 modulation matrix.
+- **One face**: an animated tongue and two angels over a sky, with every control on it. The **SOUND** button at the
+  top right opens the sound page (LFO, Growl, Breath & MIDI, Poly and the output scope); **CLOSE** goes back.
+- **The tongue is a wavetable synth** (oscillator 1): 16 tables (Basic Shapes, Pulse Width, Harmonic Sweep, Vowels,
+  Choir, Glass, Hard Sync, Wavefold, Bass Growl, ...) in a large square window. **Position** picks the frame (drag
+  or scroll the window), **Sweep** moves through the table with the filter envelope, and **Voices** (1 to 4) with
+  **Spread** stacks detuned copies for width.
+- **The two angels** (oscillators 2 and 3) play sine, triangle, saw, square or a wave you draw in their square
+  windows, each with **Spread**, a detuned twin.
+- **A shape library**: the **SHAPES** button under each window saves the wave (or the tongue's current frame) as a
+  named shape, loads a saved shape into any angel, and deletes shapes. Shapes are shared by every project.
 - **Shape it**: a switchable filter (24 dB ladder, 12 dB low-pass, band-pass, high-pass, notch, and **Vowel**, which
-  sings u-o-a-e-i as the cutoff moves), **Grit** (drive and wave-folding), a simple FM sine on all oscillators,
-  noise, amp and filter ADSR envelopes, an **LFO** (six shapes, free or synced to the host from 2 bars to 1/32,
-  retrigger, fade-in delay) to cutoff, pitch, volume, pulse width and FM, flanger, delay, reverb, master volume.
-- **Breath everywhere**: breath (CC 2 from the NuRAD) drives loudness, brightness and, per FM operator, how hard the
-  modulators push, so blowing harder brightens the tone like bow pressure.
+  sings u-o-a-e-i as the cutoff moves), **Grit** (drive and wave-folding), **Growl** (a sine at a ratio of the note
+  that bends every oscillator's phase, for snarls and talk), noise, amp and filter ADSR envelopes, an **LFO** (six
+  shapes, free or synced to the host from 2 bars to 1/32, retrigger, fade-in delay) to cutoff, pitch, volume, pulse
+  width and Growl, flanger, delay, reverb, master volume.
+- **Breath everywhere**: breath (CC 2 from the NuRAD) drives loudness and brightness, so blowing harder brightens the
+  tone like bow pressure.
 - **Init is a plain sine.** Over 60 factory presets: the classic ladder-filter bass **Bassist**, wobbles and growls
-  (Wub Bass, Vowel Yoi, FM Growl, ...), FM instruments (FM Piano, FM Strings, FM Wind Lead, FM Ukulele, FM Chime,
-  FM Hat, FM Snare), organs on drawn waves (House Organ, Gospel Organ), Reese Bass, Sharkfin Pluck and more.
+  (Wub Bass, Vowel Yoi, FM Growl, ...), keys, strings, winds, plucks and bells on the tongue's wavetables (FM Piano,
+  FM Strings, FM Wind Lead, FM Ukulele, FM Chime, ...; the old names are kept), organs on drawn waves (House Organ,
+  Gospel Organ), Reese Bass, Sharkfin Pluck and more.
 - **Presets**: save your own, step through them, and compare two sounds with the A and B buttons.
-- **Macros**: four macro knobs; click Map, then click any knob to assign it. Each macro lists what it
-  moves; mapped knobs carry a coloured badge, and clicking the badge unmaps it.
-- **See the sound**: every angel shows its wave and you draw on it to change it; a live oscilloscope shows the output.
+- **Macros**: four macro knobs; click **MAP**, then click any knob to assign it (it lights in the macro's colour),
+  and **DONE**. The count under each macro opens its list of targets.
+- **See the sound**: the tongue shows its table and lit frame, every angel shows its wave and you draw on it to change it;
+  a live oscilloscope shows the output.
 - **Demo tracks** made entirely with Skweepy Cheep (drums are public-domain samples) are in [demo/](demo/).
 
 ![Skweepy Cheep](docs/screenshot.png)
 
 ## Poly and the mod wheel
 
-Angel II and the tongue (the sampler) are polyphonic with **Poly** on: each held key gets its own voice with its own
+Angel II and the tongue are polyphonic with **Poly** on: each held key gets its own voice with its own
 envelopes and filter, up to eight. Angel III and the noise follow the newest note. A wind controller still plays one legato
 line. The **MOD** wheel beside the keyboard (or CC1) adds vibrato and, as set on the sound page, brings in the LFO, opens the
-filter or adds FM.
+filter or adds Growl.
 
 ## Kiwibird, the wavetable synth
 
@@ -124,13 +127,14 @@ Source/
     SynthEngine.h   the voice: oscillators -> filter -> amp -> flanger -> delay
     Filters.h       ladder and state-variable filters      Adsr.h      envelopes
     Wavetable.h     band-limited table from a drawn wave    WaveFromSample.h  one cycle from a recording
+  wt/WtLibrary.h    the 16 built-in wavetables (shared with Kiwibird)
     Effects.h       flanger, delay, 2x decimator, limiter
   midi/MidiRouter.h NuRAD-aware MIDI: breath detection, slurs, glide, pitch bend, MPE
   Parameters.*      every parameter: id, range, default, display text
-  PluginProcessor.* ties it together: parameters, macros, waves from recordings, saved state
+  PluginProcessor.* ties it together: parameters, macros, the shape library, saved state
   PresetManager.*   preset files and the A/B slots       FactoryPresets.h  built-in sounds
   EditorHost.h      the small interface the editor talks to
-  ui/               the editor (trailer look, knobs, per-oscillator wave editors, scope, keyboard, presets, macros)
+  ui/               the editor (celestial face, wavetable and wave windows, shapes, sound page, scope, keyboard, presets, macros)
   StandaloneApp.cpp standalone app that opens MIDI devices by itself
 Tests/            EngineTest, MidiRouterTest (simulated NuRAD data)
 Tools/            PluginCheck (end-to-end test + audio demos), Snapshot (editor to PNG), UiPreview

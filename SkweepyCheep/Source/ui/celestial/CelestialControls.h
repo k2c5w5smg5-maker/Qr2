@@ -25,6 +25,10 @@ public:
     void setNameColour (juce::Colour);
     void setTooltip (const juce::String& text)             { dial.setTooltip (text); }
 
+    // Map mode: while a macro is being mapped, a click on the knob maps it to that macro (or unmaps it).
+    // macro -1 ends map mode; knobs that cannot be mapped (canMap false) dim instead.
+    void setMapMode (int macro, bool canMap);
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -42,7 +46,13 @@ private:
     juce::Rectangle<float> knobArea, nameArea, valueArea;
     SpriteCache sprite;
 
+    class MapOverlay;
+    UiContext& context;
+    int mapMacro = -1;
+    bool mapAllowed = false;
+
     Dial dial;
+    std::unique_ptr<MapOverlay> mapOverlay;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FilmKnob)
@@ -61,7 +71,7 @@ public:
 
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
-    // draws the orb alone into `area` (also used for the sampler's loop switch)
+    // draws the orb alone into `area`
     static void drawOrb (juce::Graphics&, const ArtLoader&, SpriteCache&, juce::Rectangle<float> area, bool on, bool highlighted);
 
 private:
@@ -123,20 +133,31 @@ private:
 void drawWaveGlyph (juce::Graphics&, int wave, juce::Rectangle<float> area, juce::Colour, float thickness);
 
 //==============================================================================
-// A macro knob with the names of the knobs it moves listed under it.
+// A macro knob, with a MAP button under it (click it, then click the knobs the macro should move) and a chip
+// that counts what it moves (click it for the list, with a depth for each).
 class MacroKnob : public juce::Component
 {
 public:
     MacroKnob (UiContext&, const ArtLoader&, int macro, int knobSize);
+    ~MacroKnob() override;
+
+    static int heightFor (int knobSize)                     { return FilmKnob::heightFor (knobSize) + 22; }
 
     void refresh();                                         // re-reads what the macro moves (from the MacroHub)
-    void paint (juce::Graphics&) override;
+    std::function<void (int macro, juce::Rectangle<int> chipInParent)> onShowTargets;
+    FilmKnob& getKnob() noexcept                            { return knob; }
+
     void resized() override;
 
 private:
+    class MapButton;
+    class CountChip;
+
     UiContext& context;
     const int macro, knobSize;
     FilmKnob knob;
+    std::unique_ptr<MapButton> mapButton;
+    std::unique_ptr<CountChip> chip;
     juce::StringArray targets;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MacroKnob)

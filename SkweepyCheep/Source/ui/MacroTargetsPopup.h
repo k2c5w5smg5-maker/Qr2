@@ -1,35 +1,10 @@
-// The four macro knobs with their "Map" buttons and mapped-count chips, plus the popup that lists
-// what a macro controls (depth slider and unmap button per target).
+// The popup that lists what a macro controls (a depth slider and an unmap button per target).
 #pragma once
 
 #include "Controls.h"
 
 namespace skweepy::ui
 {
-
-class MacroPanel : public juce::Component
-{
-public:
-    explicit MacroPanel (UiContext&);
-    ~MacroPanel() override;
-
-    void refresh();                                         // counts and map-mode lights
-    juce::Rectangle<int> getChipBounds (int macro) const;   // in this panel's coordinates
-
-    std::function<void (int macro)> onShowTargets;
-
-    void resized() override;
-
-private:
-    class CountChip;
-    class TargetList;
-    struct Column;
-
-    UiContext& context;
-    std::vector<std::unique_ptr<Column>> columns;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MacroPanel)
-};
 
 //==============================================================================
 // Covers the editor while open; a click outside the list closes it.

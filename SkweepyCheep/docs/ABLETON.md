@@ -81,13 +81,13 @@ In the **MIDI Ports** list, on the **In: NuRAD MIDI** row (the input):
 
 1. Drag **Skweepy Cheep** from the browser into the empty area of the Session or Arrangement view.
    This creates a MIDI track with the synth on it. Click the wrench/window icon in the device's
-   title bar to open the trailer window.
+   title bar to open the plug-in window.
 2. Show the track's In/Out section: the small **I-O** button at the right edge of the Session view
    mixer, or In/Out in the **View** menu.
 3. **MIDI From**: choose **NuRAD MIDI** (or **All Ins**). In the chooser under it, leave **All Channels**.
 4. **Monitor**: **Auto** and **arm** the track (the round Arm button), or set **In** to hear the
    NuRAD whether or not the track is armed.
-5. Blow. In the trailer's top-right corner the **MIDI** lamp flickers and the status reads
+5. Blow. In the window's top-right corner the **MIDI** lamp flickers and the status reads
    **BREATH CC2**, and the breath meter follows your air.
 
 There is nothing to map. Breath, the bend pads, the vibrato lever, bite-sensor glide and the lip
@@ -129,47 +129,42 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   **Init** is a plain sine.
 - **A / B**: compare two sounds. Press **B** to start editing a copy, then switch back and forth.
   **A > B** (or **B > A**) copies the one you're on to the other.
-- **Two faces**: the celestial view opens by default. The **TRAILER** button at the top right shows the trailer
-  view (every control in plain sight, handy for setting up and troubleshooting); it becomes **CELESTIAL** to go back.
-  The **FM LFO** button beside it opens the sound-design page (below) on either face; press **CLOSE** to go back.
-- **The tongue (oscillator 1) is the sampler**: drop a recording (WAV, AIFF, FLAC, OGG or MP3; up to the first
-  minute) on the tongue or on its sample window, or use the window's load button. The whole recording is drawn
-  with a **start** and an **end** marker: drag them to choose the part that plays, at any time, also while a note
-  sounds; drag the lit part to slide both, hold Shift for fine moves, double-click for the whole recording.
-  **Loop** repeats that part, otherwise it plays once. **Root** is the note at which the recording sounds at its
-  original pitch. The recording is saved inside your Live set and in presets (large recordings make large projects).
-  Turn on **Grains** on the sound-design page and the sampler plays a cloud of short grains instead: **Size**,
-  **Density**, **Spray** (random start positions in the marked part), **Pitch** (random pitch spread) and **Scan**
-  (how fast it travels through the part; 0 freezes it into a drone).
-- **The angels (oscillators 2 and 3)**: each has an on/off light, wave buttons (Sine, Triangle, Saw, Square,
-  Custom) and its own wave window. Draw on the window to reshape the wave; drop a recording on it and Skweepy Cheep
-  finds one steady cycle of it and plays that as the wave. Each angel also has an **FM** switch: in FM mode it plays
-  its pair of FM operators instead (A and B for the left angel, C and D for the right) and wears a ring of light.
-  You can switch while you play.
-- **The sound-design page** (**FM LFO** button):
+- **The face**: every control is on the celestial view. The **SOUND** button at the top right opens the sound page
+  (below); press **CLOSE** to go back.
+- **The tongue (oscillator 1) is a wavetable synth**: pick one of 16 tables under its square window. The window shows
+  every frame of the table with the playing one lit; drag or scroll it (or turn **Position**) to choose the frame,
+  double-click to go back to the start. **Sweep** moves through the table as the filter envelope opens (it works even
+  with the filter off; the dotted line shows where the sweep lands), and **Voices** (1 to 4) stacks detuned copies,
+  spread by **Detune**. **Level**, **Pitch** and **Fine** are as on the angels.
+- **The angels (oscillators 2 and 3)**: each has an on/off light, wave gems (Sine, Triangle, Saw, Square, Custom), its
+  own square wave window and **Level**, **Pitch**, **Fine** and **Spread** (a detuned twin, for width). Draw on the
+  window to reshape the wave, or drop a recording on it (or use its load button) to play one steady cycle of it.
+- **Shapes**: the **SHAPES** button under each window keeps a library of your waves. **Save as...** names and saves
+  the wave (under the tongue, the frame that is playing), **Load** puts a saved shape into that angel (as its Custom
+  wave), **Delete** removes one, and **Show shapes folder** opens it. Shapes are `.skshape` files in a **Shapes**
+  folder inside your presets folder, shared by every project.
+- **The sound page** (**SOUND** button):
   - **LFO**: on, retrigger, shape (Sine, Triangle, Saw Down, Saw Up, Square, Random), sync (Free, or 2 Bars to
     1/32 including triplets, locked to Live's tempo and bar), **Rate** (when Free), **Delay** (fades the LFO in after
     each note, like a player's vibrato), and how far it moves the **Cutoff** (wobble), **Pitch**, **Volume**,
-    **Pulse W** and **FM**.
-  - **Tone**: **Grit** (drive and wave-folding), **FM** and **Ratio** (a sine that bends every oscillator's phase),
-    **Spread II / III** (a detuned twin of each angel, for width).
-  - **FM operators** A-D: **Ratio** (times the note; 0 = fixed frequency), **Offset** (Hz), **Output** (how loud it
-    is heard; leave modulators at 0), its own **Attack/Decay/Sustain/Release**, **Breath** (blowing harder raises
-    it: on a modulator, a brighter tone) and **Key** (level change per octave). The **matrix** sets how strongly each
-    operator (row) modulates each other one (column); the diagonal is **Feedback** (from a sine toward a sawtooth).
-  - **Grains**: the sampler's granular mode (see above).
+    **Pulse W** and **Growl**.
+  - **Mod Wheel**: how far the wheel brings in the LFO, opens the filter and adds Growl.
+  - **Tone**: **Grit** (drive and wave-folding), **Growl** and **Ratio** (a sine at that ratio of the note that bends
+    every oscillator's phase: snarls, talk and bark).
+  - **Breath & MIDI**: which controller is the breath, what sets the loudness, MPE, the breath **Curve** (with its
+    response drawn beside it), **Smooth** and **MPE Bend**; then **Poly** and the output scope.
 - **Filter types**: Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch and **Vowel**, a talking filter whose
   formants move u-o-a-e-i as the cutoff rises: sweep it with breath, the filter envelope or the LFO.
-- **Macros**: press **Map** under a macro, click the knobs it should move (click again to unmap),
-  then **Done**. Each macro lists its targets under its knob; click the list to set how far each
-  knob moves or to unmap it. Mapped knobs also carry a coloured badge; clicking the badge unmaps it.
+- **Macros**: press **MAP** under a macro, click the knobs it should move (they light in the macro's colour; click
+  again to unmap), then **DONE**. The count under each macro opens its targets: set how far each knob moves or
+  unmap it.
 - **Keyboard**: click or touch the keys at the bottom, or type on the computer keyboard while the
   plug-in window has focus ("A" is middle C, "W/E" etc. the black keys). Live's own **Computer MIDI
   Keyboard** (press **M** in Live) does the same from Live's window and is what you'd use to record.
   Keys have no breath, so they play by velocity.
-- **Automation**: everything on both faces and on the sound-design page can be automated. Because the plug-in has a lot of
+- **Automation**: everything on the face and on the sound page can be automated. Because the plug-in has a lot of
   parameters, Live's own device panel starts empty: click the device's **Configure** button, then
-  touch a knob in the trailer to add it.
+  touch a knob in the plug-in window to add it.
 
 ## 9. MPE
 
@@ -179,14 +174,14 @@ leaves MPE mode off for VST3 plug-ins unless you switch it on.
 For an MPE controller (Roli, Linnstrument, Osmose and so on): turn on **MPE** for that controller's
 port in Link, Tempo & MIDI. Then right-click the Skweepy Cheep device's title bar (or click its
 "..." button) and choose **Enable MPE Mode**. The device header then shows "MPE", and the
-**MPE** lamp in the trailer lights. Per-note bend uses the trailer's **MPE Bend** range (48
+**MPE** lamp at the top right lights. Per-note bend uses the **MPE Bend** range on the sound page (48
 semitones, the MPE standard, which is also what Live's tuning systems assume). Per-note pressure
 acts as breath, and slide brightens the filter. With MPE the synth plays one line: the newest note sounds.
 
 **Chords and the mod wheel.** With **Poly** on (the sound page, the default), angel II and the tongue play every key
 you hold, so a keyboard plays chords; angel III follows the newest note. A wind controller still plays one legato line,
 and presets built on glides (808s, acid, leads) come with Poly off. The **MOD** wheel left of the on-screen keyboard
-adds vibrato; on the sound page, its LFO, Cutoff and FM amounts let it bring in the wobble, open the filter or add FM.
+adds vibrato; on the sound page, its LFO, Cutoff and Growl amounts let it bring in the wobble, open the filter or add Growl.
 A hardware mod wheel (CC1) does the same, and the on-screen wheel shows where it is.
 
 **Response time.** The plug-in adds no latency. A key press is heard within 1.3 ms and breath within 2.5 ms
@@ -203,12 +198,12 @@ envelope to make them speak at once. Raise **Smooth** in Breath & MIDI if a brea
 | "Damaged" or "can't be opened" message | Run the `xattr` line from step 2. If it still says damaged, also run `sudo codesign --force --deep --sign - /Library/Audio/Plug-Ins/VST3/"Skweepy Cheep.vst3"` and rescan. |
 | Live says the plug-in is the wrong architecture | Download a fresh build. CI builds are universal; one you built yourself must be built universal too. |
 | MIDI lamp never lights | **Track** switch for the NuRAD input (step 4); **MIDI From** on the track (step 5); track armed or Monitor **In**. Watch Live's MIDI indicator at the top right: if it flickers but the lamp doesn't, the routing is wrong. |
-| MIDI lamp lights but no sound | Status says **KEYS velocity** instead of **BREATH**: the breath isn't arriving. Check you didn't MIDI-map CC 2 in Live, and that Remote is Off. Also check an angel (oscillator 2 or 3) is lit, or the tongue has a recording, Master isn't at the bottom, and the track isn't muted. |
+| MIDI lamp lights but no sound | Status says **KEYS velocity** instead of **BREATH**: the breath isn't arriving. Check you didn't MIDI-map CC 2 in Live, and that Remote is Off. Also check an angel (oscillator 2 or 3) is lit, or the tongue is lit, Master isn't at the bottom, and the track isn't muted. |
 | Breath meter moves but notes don't start, or cut out | The NuRAD decides when a note starts, from its own breath threshold. Recalibrate the breath sensor on the NuRAD (see its manual). **Curve** in Breath & MIDI only changes how the sound responds once a note is playing. |
 | Bends or vibrato far too wide | **Bend** in the Pitch section should be **2 st**. Also check MPE mode is off (step 9). |
 | Notes glide when you don't bite | **Glide** menu should be **Controller**. Legato and Always glide on every slur. |
 | Crackles | Raise the buffer size one step (step 6). |
-| Typing letters doesn't play the trailer's keyboard | Click on the trailer's keyboard first, so the window has keyboard focus. |
+| Typing letters doesn't play the keyboard | Click on the on-screen keyboard first, so the window has keyboard focus. |
 | Two Skweepy Cheeps in the browser | An older AU copy is installed. Delete `Skweepy Cheep.component` from /Library/Audio/Plug-Ins/Components and ~/Library/Audio/Plug-Ins/Components, then rescan. |
 
 ## Windows

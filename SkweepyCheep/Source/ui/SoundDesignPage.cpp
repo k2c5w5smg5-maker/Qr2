@@ -7,11 +7,6 @@ using namespace juce;
 namespace skweepy::ui
 {
 
-namespace
-{
-    String letter (int op)          { return String::charToString ((juce_wchar) ('A' + op)); }
-}
-
 SoundDesignPage::SoundDesignPage (Kit k) : kit (std::move (k))
 {
     setOpaque (false);
@@ -37,7 +32,7 @@ void SoundDesignPage::build()
     // design coordinates inside the page (designWidth x designHeight)
     const int big = 44, small = 38;
     const int bigH = kit.knobHeight (big), smallH = kit.knobHeight (small);
-    const int cellBig = 64, cellSmall = 58;
+    const int cellBig = 64;
 
     const auto knob = [this] (const String& paramId, const String& name, const String& tip, int size, Rectangle<int> r)
     {
@@ -48,7 +43,7 @@ void SoundDesignPage::build()
     // ---- row 1: the LFO -----------------------------------------------------------------------------------------
     int x = 16, y = 26;
     labels.push_back ({ "LFO", { 16.0f, 4.0f, 400.0f, 18.0f }, true });
-    add (kit.toggle (id::lfoOn, "On", "Switches the LFO on. It moves the filter, pitch, volume, pulse width or FM, as set by the four amounts."),
+    add (kit.toggle (id::lfoOn, "On", "Switches the LFO on. It moves the filter, pitch, volume, pulse width or the Growl, as set by the amounts."),
          { x, y + 6, 64, 30 });
     add (kit.menu (id::lfoShape, "The LFO's shape: Sine and Triangle glide, the saws ramp, Square jumps, Random picks a new level each cycle."),
          { x, y + 44, 122, 28 });
@@ -63,7 +58,7 @@ void SoundDesignPage::build()
     knob (id::lfoToPitch,  "Pitch",   "How far the LFO moves the pitch (up to an octave either way).", big, { x, y, cellBig, bigH });        x += cellBig;
     knob (id::lfoToAmp,    "Volume",  "Tremolo depth: the LFO dips the volume.", big, { x, y, cellBig, bigH });                         x += cellBig;
     knob (id::lfoToPw,     "Pulse W", "How far the LFO sweeps the Square wave's pulse width.", big, { x, y, cellBig, bigH });             x += cellBig;
-    knob (id::lfoToFm,     "FM",      "How far the LFO moves the FM amounts (the oscillators' FM and the FM bank's modulation).", big, { x, y, cellBig, bigH });
+    knob (id::lfoToFm,     "Growl",   "How far the LFO moves the Growl: a growl that pulses with the LFO.", big, { x, y, cellBig, bigH });
 
     // ---- row 1, middle: what the mod wheel does (besides vibrato) --------------------------------------------
     {
@@ -72,73 +67,64 @@ void SoundDesignPage::build()
         labels.push_back ({ "MOD WHEEL", { (float) wx, 4.0f, 170.0f, 18.0f }, true });
         knob (id::modToLfo,    "LFO",    "How much of the LFO waits for the mod wheel: at 100 % the LFO is silent until the wheel is up.", small, { wx, y + 4, cellW, smallH });  wx += cellW;
         knob (id::modToCutoff, "Cutoff", "How far the mod wheel moves the filter (up to four octaves either way).", small, { wx, y + 4, cellW, smallH });  wx += cellW;
-        knob (id::modToFm,     "FM",     "How much FM the mod wheel adds (both the oscillators' FM and the FM bank).", small, { wx, y + 4, cellW, smallH });
+        knob (id::modToFm,     "Growl",  "How much Growl the mod wheel adds.", small, { wx, y + 4, cellW, smallH });
     }
 
     // ---- row 1, right: tone tools ---------------------------------------------------------------------------------
-    int tx = designWidth - 16 - 5 * cellBig;
+    int tx = designWidth - 16 - 3 * cellBig;
     labels.push_back ({ "TONE", { (float) tx, 4.0f, 300.0f, 18.0f }, true });
-    knob (id::grit,     "Grit",     "Drive and wave-folding after the filter: from warm to growling.", big, { tx, y, cellBig, bigH });   tx += cellBig;
-    knob (id::fmAmount, "FM",       "A sine at FM Ratio times the note bends every oscillator's phase: from a little shimmer to metal.", big, { tx, y, cellBig, bigH }); tx += cellBig;
-    knob (id::fmRatio,  "Ratio",    "The frequency of that FM sine, as a multiple of the note.", big, { tx, y, cellBig, bigH });      tx += cellBig;
-    knob (oscParam (1, "Spread"), "Spread II",  "Gives the left angel (oscillator 2) a detuned twin, for width.", big, { tx, y, cellBig, bigH });  tx += cellBig;
-    knob (oscParam (2, "Spread"), "Spread III", "Gives the right angel (oscillator 3) a detuned twin, for width.", big, { tx, y, cellBig, bigH });
+    knob (id::grit,     "Grit",   "Drive and wave-folding after the filter: from warm to growling.", big, { tx, y, cellBig, bigH });   tx += cellBig;
+    knob (id::fmAmount, "Growl",  "Growl: a hidden sine bends every oscillator's phase, from a little shimmer to a snarl.", big, { tx, y, cellBig, bigH }); tx += cellBig;
+    knob (id::fmRatio,  "Ratio",  "The Growl's pitch, as a multiple of the note: 1 and 2 stay sweet, odd and in-between ratios turn metallic.", big, { tx, y, cellBig, bigH });
 
-    // ---- rows 2-5: the FM operators and the matrix ----------------------------------------------------------------
-    const int gridY = y + bigH + 30;
-    labels.push_back ({ "FM OPERATORS", { 16.0f, (float) gridY - 22.0f, 400.0f, 18.0f }, true });
-    const int matrixX = 16 + 74 + 9 * cellSmall + 24;
-    labels.push_back ({ "MODULATION  (row modulates column; the diagonal is feedback)", { (float) matrixX, (float) gridY - 22.0f, 520.0f, 18.0f }, true });
-
-    const int rowH = (designHeight - gridY - 4) / numFmOperators;
-    const char* suffixes[] = { "Ratio", "Offset", "Out", "Attack", "Decay", "Sustain", "Release", "Breath", "Key" };
-    const char* names[]    = { "Ratio", "Offset", "Output", "Attack", "Decay", "Sustain", "Release", "Breath", "Key" };
-    const char* tips[]     = {
-        "Frequency as a multiple of the note (0 = a fixed frequency: use Offset).",
-        "Hz added to the frequency (with Ratio 0, the operator's own fixed frequency: a body resonance).",
-        "How loud this operator is heard. Leave modulators at 0.",
-        "Attack of this operator's own envelope.",
-        "Decay of this operator's own envelope.",
-        "Sustain level of this operator's own envelope.",
-        "Release of this operator's own envelope.",
-        "How far breath (or velocity) scales this operator: on a modulator, blowing harder brightens the tone.",
-        "Level change per octave above middle C (negative keeps high notes mellow)." };
-
-    for (int op = 0; op < numFmOperators; ++op)
+    // ---- row 2, left: Breath & MIDI ---------------------------------------------------------------------------------
+    const int y2 = y + bigH + 40;
+    labels.push_back ({ "BREATH & MIDI", { 16.0f, (float) y2 - 22.0f, 400.0f, 18.0f }, true });
     {
-        const int ry = gridY + op * rowH;
-        labels.push_back ({ letter (op) + (op < 2 ? "   (angel II)" : "   (angel III)"), { 16.0f, (float) ry + 8.0f, 74.0f, 34.0f }, false });
+        int bx = 16;
+        const int menuW = 150;
+        labels.push_back ({ "Breath in",  { (float) bx, (float) y2 + 2.0f,  menuW + 0.0f, 16.0f }, false });
+        add (kit.menu (id::breathSource, "Which controller is your breath. Auto listens for breath (CC2), expression (CC11), volume (CC7) or "
+                                         "aftertouch and uses whichever you send."), { bx, y2 + 20, menuW, 28 });
+        labels.push_back ({ "Loudness",   { (float) bx, (float) y2 + 54.0f, menuW + 0.0f, 16.0f }, false });
+        add (kit.menu (id::dynamics, "What sets the loudness: Breath, key Velocity, or Auto (breath as soon as a breath controller is heard, velocity otherwise)."),
+             { bx, y2 + 72, menuW, 28 });
+        labels.push_back ({ "MPE",        { (float) bx, (float) y2 + 106.0f, menuW + 0.0f, 16.0f }, false });
+        add (kit.menu (id::mpeMode, "MPE: per-note bend and pressure from MPE controllers. Auto switches it on when one is detected."),
+             { bx, y2 + 124, menuW, 28 });
+        bx += menuW + 16;
 
-        int cx = 16 + 74;
-        for (int k = 0; k < 9; ++k, cx += cellSmall)
-            knob (opParam (op, suffixes[k]), names[k], "Operator " + letter (op) + ": " + tips[k], small, { cx, ry, cellSmall, smallH });
+        knob (id::breathCurve,  "Curve",    "Breath response. Below 1.00 the sound opens up with gentle breath; above 1.00 it needs more air.", big, { bx, y2, cellBig, bigH });  bx += cellBig;
+        knob (id::breathSmooth, "Smooth",   "Smooths the breath signal. Higher is steadier, lower follows your breath faster.", big, { bx, y2, cellBig, bigH });                 bx += cellBig;
+        knob (id::mpeBendRange, "MPE Bend", "Per-note pitch bend range for MPE controllers. 48 semitones is the MPE standard.", big, { bx, y2, cellBig, bigH });             bx += cellBig + 8;
 
-        int mx = matrixX;
-        for (int to = 0; to < numFmOperators; ++to, mx += cellSmall)
-            knob (fmMatrixParam (op, to), op == to ? "Feedback" : letter (op) + " > " + letter (to),
-                  op == to ? "Operator " + letter (op) + " modulates itself: from a sine toward a sawtooth, then noise."
-                           : "How strongly operator " + letter (op) + " modulates operator " + letter (to) + ".",
-                  small, { mx, ry, cellSmall, smallH });
+        if (kit.display != nullptr)
+            if (auto d = kit.display ("breathCurve"))
+            {
+                displays.push_back ({ "breathCurve", add (std::move (d), { bx, y2 - 20, 230, 172 }) });
+            }
+
+        bx += 230 + 24;
+        add (kit.toggle (id::poly, "Poly", "Poly: angel II and the tongue play every key you hold, for chords; angel III follows the newest note. "
+                                           "A wind controller still plays one legato line. Off: one note at a time, gliding between them."),
+             { bx, y2 + 20, 110, 30 });
     }
 
-    // ---- the angels' FM switches, with a short how-to -------------------------------------------------------------
-    const int hx = matrixX + 4 * cellSmall + 24;
-    add (kit.toggle (oscParam (1, "Fm"), "Angel II FM", "Oscillator 2 plays operators A and B instead of its wave."), { hx, gridY + 4, 150, 30 });
-    add (kit.toggle (oscParam (2, "Fm"), "Angel III FM", "Oscillator 3 plays operators C and D instead of its wave."), { hx, gridY + 40, 150, 30 });
-    add (kit.toggle (id::poly, "Poly", "Poly: angel II and the tongue (the sampler) play every key you hold, for chords; angel III follows the newest note. "
-                                       "A wind controller still plays one legato line. Off: one note at a time, gliding between them."), { hx + 170, gridY + 4, 110, 30 });
-    // ---- grains: the sampler's granular mode ------------------------------------------------------------------
-    const int gy = gridY + 84;
-    labels.push_back ({ "GRAINS  (the tongue's sampler)", { (float) hx, (float) gy - 6.0f, 320.0f, 18.0f }, true });
-    add (kit.toggle (id::grainOn, "Grains", "The sampler plays a cloud of short grains from the recording instead of playing it straight."),
-         { hx, gy + 14, 110, 30 });
-    const int gcell = 62;
-    int gx = hx;
-    knob (id::grainSize,    "Size",    "Grain length.", small, { gx, gy + 50, gcell, smallH });                                         gx += gcell;
-    knob (id::grainDensity, "Density", "New grains per second.", small, { gx, gy + 50, gcell, smallH });                                gx += gcell;
-    knob (id::grainSpray,   "Spray",   "How far each grain may start from the read position (a share of the marked region).", small, { gx, gy + 50, gcell, smallH });  gx += gcell;
-    knob (id::grainPitch,   "Pitch",   "A random pitch spread for each grain, in semitones either way.", small, { gx, gy + 50, gcell, smallH }); gx += gcell;
-    knob (id::grainScan,    "Scan",    "How fast the read position travels through the marked region: 1 is the recording's own speed, 0 freezes it, negative runs backwards.", small, { gx, gy + 50, gcell, smallH });
+    // ---- row 2, right: the output -------------------------------------------------------------------------------
+    if (kit.display != nullptr)
+        if (auto d = kit.display ("scope"))
+        {
+            const int sw = 400, sx = designWidth - 16 - sw;
+            displays.push_back ({ "scope", add (std::move (d), { sx, y2 - 20, sw, designHeight - y2 + 8 }) });
+        }
+}
+
+Component* SoundDesignPage::getDisplay (const String& name) const
+{
+    for (const auto& d : displays)
+        if (d.first == name)
+            return d.second;
+    return nullptr;
 }
 
 void SoundDesignPage::paint (Graphics& g)

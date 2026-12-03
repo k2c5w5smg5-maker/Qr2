@@ -168,7 +168,7 @@ namespace
 
         if (! peaks.empty())
         {
-            // the recording's outline wrapped around the tongue's ring, mirrored inwards
+            // the frame's outline wrapped around the tongue's ring, mirrored inwards
             constexpr int columns = 240;
             std::array<float, columns> values {};
 
@@ -182,7 +182,7 @@ namespace
                 values[(size_t) i] = jlimit (0.0f, 1.0f, peak);
             }
 
-            // a corona just outside the being: the recording's outline, mirrored
+            // a corona just outside the being: the frame's outline, mirrored
             polarCurve (p, values.data(), columns, 1, 0.905f, 0.095f, false);
             polarCurve (p, values.data(), columns, 1, 0.905f, -0.05f, false);
             polarCurve (p, values.data(), columns, 1, 0.70f, 0.12f, false);
@@ -210,7 +210,7 @@ Path pattern (const Source& s)
         case wave::saw:       return metatronsCube();
         case wave::square:    return nestedSquares();
         case wave::custom:    return mandala (s.drawn);
-        case wave::sample:    return soundRings (s.peaks);
+        case wave::wavetable:    return soundRings (s.peaks);
         default:              break;
     }
 

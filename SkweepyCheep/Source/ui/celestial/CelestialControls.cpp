@@ -6,8 +6,49 @@ namespace skweepy::ui::celestial
 {
 
 //==============================================================================
+// Covers a knob while a macro is being mapped: a ring in the macro's colour (solid when mapped), and a click toggles it.
+class FilmKnob::MapOverlay : public Component
+{
+public:
+    explicit MapOverlay (FilmKnob& k) : knob (k)
+    {
+        setMouseCursor (MouseCursor::PointingHandCursor);
+    }
+
+    void paint (Graphics& g) override
+    {
+        const auto c = palette::macro (knob.mapMacro);
+        const bool mapped = std::find (knob.macros.begin(), knob.macros.end(), knob.mapMacro) != knob.macros.end();
+        const auto ring = knob.knobArea.expanded (4.0f);
+
+        g.setColour (c.withAlpha (mapped ? 0.32f : (isMouseOver() ? 0.18f : 0.08f)));
+        g.fillEllipse (ring);
+        g.setColour (c.brighter (0.3f).withAlpha (mapped ? 1.0f : 0.75f));
+        g.drawEllipse (ring, mapped ? 3.0f : 1.6f);
+
+        const auto tag = Rectangle<float> (20.0f, 20.0f).withCentre ({ ring.getRight() - 4.0f, ring.getY() + 4.0f });
+        g.setColour (mapped ? c : Colours::black.withAlpha (0.6f));
+        g.fillEllipse (tag);
+        g.setColour (Colours::white);
+        g.setFont (serif (12.0f, true));
+        g.drawText (mapped ? String (CharPointer_UTF8 ("\xe2\x9c\x93")) : String ("+"), tag, Justification::centred, false);
+    }
+
+    void mouseEnter (const MouseEvent&) override    { repaint(); }
+    void mouseExit (const MouseEvent&) override     { repaint(); }
+
+    void mouseUp (const MouseEvent& e) override
+    {
+        if (e.mouseWasClicked())
+            knob.context.macros.toggleMapping (knob.paramId);
+    }
+
+private:
+    FilmKnob& knob;
+};
+
 FilmKnob::FilmKnob (UiContext& c, const ArtLoader& a, const String& idToUse, const String& nameToUse, const String& tooltip, int size)
-    : art (a), paramId (idToUse), name (nameToUse), upperName (nameToUse.toUpperCase()), knobSize (size)
+    : art (a), paramId (idToUse), name (nameToUse), upperName (nameToUse.toUpperCase()), knobSize (size), context (c)
 {
     setInterceptsMouseClicks (false, true);
 
@@ -32,7 +73,38 @@ FilmKnob::~FilmKnob()
     attachment.reset();
 }
 
-void FilmKnob::setDimmed (bool dimmed)                      { setAlpha (dimmed ? 0.42f : 1.0f); }
+void FilmKnob::setMapMode (int macro, bool canMap)
+{
+    if (macro == mapMacro && canMap == mapAllowed)
+    {
+        if (mapOverlay != nullptr)
+            mapOverlay->repaint();
+        return;
+    }
+
+    mapMacro = macro;
+    mapAllowed = canMap;
+    const bool overlay = macro >= 0 && canMap;
+
+    if (overlay && mapOverlay == nullptr)
+    {
+        mapOverlay = std::make_unique<MapOverlay> (*this);
+        addAndMakeVisible (*mapOverlay);
+        mapOverlay->setBounds (getLocalBounds());
+    }
+    else if (! overlay)
+    {
+        mapOverlay.reset();
+    }
+
+    if (mapOverlay != nullptr)
+        mapOverlay->repaint();
+
+    dial.setInterceptsMouseClicks (macro < 0, false);
+    setAlpha (macro >= 0 && ! canMap ? 0.3f : 1.0f);
+}
+
+void FilmKnob::setDimmed (bool dimmed)                      { if (mapMacro < 0) setAlpha (dimmed ? 0.42f : 1.0f); }
 void FilmKnob::setNameColour (Colour c)                     { nameColour = c; repaint(); }
 
 void FilmKnob::setMacros (const std::vector<int>& newMacros)
@@ -41,6 +113,8 @@ void FilmKnob::setMacros (const std::vector<int>& newMacros)
     {
         macros = newMacros;
         repaint();
+        if (mapOverlay != nullptr)
+            mapOverlay->repaint();
     }
 }
 
@@ -51,6 +125,8 @@ void FilmKnob::resized()
     valueArea = r.removeFromBottom (17.0f);
     knobArea = Rectangle<float> ((float) knobSize, (float) knobSize).withCentre ({ r.getCentreX(), r.getCentreY() });
     dial.setBounds (getLocalBounds());
+    if (mapOverlay != nullptr)
+        mapOverlay->setBounds (getLocalBounds());
 }
 
 void FilmKnob::paint (Graphics& g)
@@ -320,9 +396,9 @@ void drawWaveGlyph (Graphics& g, int w, Rectangle<float> area, Colour c, float t
             break;
         }
 
-        case wave::sample:
+        case wave::wavetable:
         {
-            // a recording: bars of a waveform
+            // a stack of wavetable frames: bars of a waveform
             const float heights[] = { 0.35f, 0.8f, 1.0f, 0.55f, 0.9f, 0.4f, 0.65f, 0.25f };
             const int n = (int) std::size (heights);
 
@@ -412,10 +488,7 @@ WaveGems::WaveGems (UiContext& c, int osc, std::vector<int> waves)
         String tip = "Oscillator " + n + " plays a " + waveName (w).toLowerCase() + " wave.";
 
         if (w == wave::custom)
-            tip = osc == 0 ? String ("Oscillator 1 plays its own drawn wave: draw on it in the window below (a recording dropped there goes to the sampler).")
-                           : "Oscillator " + n + " plays its own drawn wave: draw it in the window below, or drop a recording there to make one.";
-        else if (w == wave::sample)
-            tip = "Oscillator 1 plays the sampler's recording (drop one on the tongue or on the sample window, up to a minute).";
+            tip = "Oscillator " + n + " plays its own drawn wave: draw it in the window below, load a saved shape, or drop a recording there to make one.";
 
         gem->setTooltip (tip);
         gem->onClick = [this, w]
@@ -466,15 +539,85 @@ void WaveGems::resized()
 }
 
 //==============================================================================
+// MAP: lit in the macro's colour while this macro is being mapped.
+class MacroKnob::MapButton : public Button
+{
+public:
+    MapButton (UiContext& c, int m) : Button ("Map"), context (c), macro (m)
+    {
+        setTooltip ("Map macro " + String (m + 1) + ": press, then click every knob it should move (click again to unmap one). "
+                    "Press it again (it reads DONE) when you are finished.");
+        makeUnfocusable (*this);
+        onClick = [this] { context.macros.setMapMode (context.macros.getMapMode() == macro ? -1 : macro); };
+    }
+
+    void paintButton (Graphics& g, bool over, bool down) override
+    {
+        const bool lit = context.macros.getMapMode() == macro;
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        const auto c = palette::macro (macro);
+        g.setColour (lit ? c.withAlpha (down ? 0.75f : 0.9f) : Colours::black.withAlpha (over ? 0.55f : 0.42f));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (lit ? Colours::white.withAlpha (0.9f) : colour::gold.withAlpha (over ? 0.95f : 0.65f));
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        g.setColour (lit ? Colours::white : colour::goldLight);
+        g.setFont (caps (10.0f, 0.12f));
+        g.drawText (lit ? "DONE" : "MAP", r, Justification::centred, false);
+    }
+
+private:
+    UiContext& context;
+    const int macro;
+};
+
+// The number of knobs the macro moves, in the macro's colour; opens the list.
+class MacroKnob::CountChip : public Button
+{
+public:
+    CountChip (UiContext& c, int m) : Button ("Targets"), context (c), macro (m)
+    {
+        makeUnfocusable (*this);
+    }
+
+    void paintButton (Graphics& g, bool over, bool) override
+    {
+        const int n = context.macros.countFor (macro);
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        const auto c = palette::macro (macro);
+        g.setColour (n > 0 ? c.withAlpha (over ? 1.0f : 0.8f) : Colours::black.withAlpha (over ? 0.55f : 0.42f));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (n > 0 ? Colours::white.withAlpha (0.85f) : colour::gold.withAlpha (0.5f));
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        g.setColour (n > 0 ? Colours::white : colour::ivoryDim);
+        g.setFont (serif (12.5f, true));
+        g.drawText (String (n), r, Justification::centred, false);
+    }
+
+private:
+    UiContext& context;
+    const int macro;
+};
+
 MacroKnob::MacroKnob (UiContext& c, const ArtLoader& a, int macroIndex, int size)
     : context (c), macro (macroIndex), knobSize (size),
-      knob (c, a, macroParam (macroIndex), "Macro " + String (macroIndex + 1), {}, size)
+      knob (c, a, macroParam (macroIndex), "Macro " + String (macroIndex + 1), {}, size),
+      mapButton (std::make_unique<MapButton> (c, macroIndex)),
+      chip (std::make_unique<CountChip> (c, macroIndex))
 {
     setInterceptsMouseClicks (false, true);
     knob.setNameColour (palette::macro (macro).interpolatedWith (colour::goldLight, 0.45f));
     addAndMakeVisible (knob);
+    addAndMakeVisible (*mapButton);
+    addAndMakeVisible (*chip);
+    chip->onClick = [this]
+    {
+        if (onShowTargets != nullptr && getParentComponent() != nullptr)
+            onShowTargets (macro, chip->getBounds() + getPosition());
+    };
     refresh();
 }
+
+MacroKnob::~MacroKnob() = default;
 
 void MacroKnob::refresh()
 {
@@ -486,43 +629,28 @@ void MacroKnob::refresh()
 
     const String n (macro + 1);
     String tip = "Macro " + n + ": one knob that moves every knob mapped to it";
-    tip << (fresh.isEmpty() ? String (". Nothing is mapped to it yet.") : " (now: " + fresh.joinIntoString (", ") + ").");
-    tip << " Map macros in the trailer view (the button at the top right).";
-
+    tip << (fresh.isEmpty() ? String (". Nothing is mapped to it yet: press MAP under it, then click knobs.")
+                            : " (now: " + fresh.joinIntoString (", ") + ").");
     knob.setTooltip (tip);
+    chip->setTooltip (fresh.isEmpty() ? "Macro " + n + " moves nothing yet."
+                                      : "Macro " + n + " moves " + fresh.joinIntoString (", ") + ". Click for the list, to set how far it moves each one.");
 
     if (fresh != targets)
-    {
         targets = fresh;
-        repaint();
-    }
+
+    mapButton->repaint();
+    chip->repaint();
 }
 
 void MacroKnob::resized()
 {
     knob.setBounds (getLocalBounds().withHeight (FilmKnob::heightFor (knobSize)));
-}
-
-void MacroKnob::paint (Graphics& g)
-{
-    // one line under the knob: what the macro moves ("Cutoff +1" when it moves more than one knob)
-    const auto line = Rectangle<float> (2.0f, (float) FilmKnob::heightFor (knobSize) - 1.0f, (float) getWidth() - 4.0f, 13.0f);
-    const auto c = palette::macro (macro);
-
-    if (targets.isEmpty())
-    {
-        drawShadowedText (g, "unmapped", line, Justification::centred, serif (11.5f).italicised(), colour::ivoryDim.withAlpha (0.8f), 0.8f);
-        return;
-    }
-
-    const String text = targets[0] + (targets.size() > 1 ? " +" + String (targets.size() - 1) : String());
-    const auto f = serif (11.5f);
-    const float tw = jmin (line.getWidth() - 8.0f, GlyphArrangement::getStringWidth (f, text));
-    const auto textArea = line.withSizeKeepingCentre (tw + 8.0f, line.getHeight());
-
-    g.setColour (c.brighter (0.3f));
-    g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre ({ textArea.getX() + 2.0f, line.getCentreY() }));
-    drawShadowedText (g, text, textArea.withTrimmedLeft (7.0f), Justification::centredLeft, f, colour::ivory.withAlpha (0.9f), 0.9f);
+    auto row = getLocalBounds().withTop (FilmKnob::heightFor (knobSize) + 1).withHeight (19);
+    const int chipW = 26, mapW = jmin (42, row.getWidth() - chipW - 4);
+    row = row.withSizeKeepingCentre (mapW + 4 + chipW, row.getHeight());
+    mapButton->setBounds (row.removeFromLeft (mapW));
+    row.removeFromLeft (4);
+    chip->setBounds (row);
 }
 
 } // namespace skweepy::ui::celestial

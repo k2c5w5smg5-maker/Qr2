@@ -1,5 +1,5 @@
-// The Skweepy Cheep editor. Two faces of the same instrument, switched with a small button at the top right:
-// the celestial view (the tongue and the two angels) and the trailer view (every control in plain sight).
+// The Skweepy Cheep editor: the celestial view (the tongue and the two angels), with a small SOUND button at the
+// top right that opens the sound page (LFO, Growl, Breath & MIDI, the output scope) over the lower controls.
 #pragma once
 
 #include "../EditorHost.h"
@@ -23,20 +23,15 @@ public:
 
     // Hooks for Tools/UiPreview.cpp, which renders the editor without a message loop. Not used by the plug-in.
     void previewRefresh();                          // what the 30 Hz timer does
-    void previewEnterMapMode (int macroIndex);      // as if "Map" had been pressed
+    void previewEnterMapMode (int macroIndex);      // as if a macro's MAP had been pressed
     void previewShowMacroTargets (int macroIndex);  // as if the macro's count chip had been pressed
-    void previewDropSample (int osc, const juce::File&); // as if the file had been dropped on an oscillator's wave
-    void previewShowView (int view);                // EditorHost::celestialView or trailerView
-    void previewOpenSoundPage();                    // as if the FM / LFO button had been pressed
+    void previewDropSample (int osc, const juce::File&); // as if the file had been dropped on an angel's wave window
+    void previewOpenSoundPage();                    // as if the SOUND button had been pressed
     juce::String previewMeasurements() const;      // the celestial view's memory and timings
 
 private:
     void timerCallback() override;
-    void tick();
-    void showView (int view);
 
-    class Content;
-    class ViewSwitch;
     class PageSwitch;
     struct Impl;
 

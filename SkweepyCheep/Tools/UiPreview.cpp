@@ -4,9 +4,12 @@
 //   skweepy_ui_preview <out.png> [scale=1] [state=init] [pixelDensity=1]
 //
 // scale is the editor's own size setting (0.6 .. 2.0); pixelDensity > 1 renders as a high-DPI screen would.
-// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping, list, sampler, and the
-// celestial face: celestial, celestial-<any of the above>, celestial-waves (three waves at once),
-// celestial-off (an oscillator switched off), celestial-bench (animates for 3 s and prints timings).
+// States: init, bassist, sample (a recording dropped on oscillator 2), custom, mapping (macro 1 being mapped),
+// list (macro 1's targets), table (the tongue's wavetable with three voices), sound-page (the sound page open),
+// celestial-waves (three waves at once), celestial-off (an oscillator switched off) and celestial-bench (animates for
+// 3 s and prints timings). "celestial-<state>" is the same as <state>.
+#include <map>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -84,12 +87,13 @@ public:
             return true;
         }
 
-        if (state == "celestial-fm")    // the left angel in FM mode (its ring of light), the right angel subtractive
+        if (state == "celestial-table" || state == "table")    // the tongue's wavetable: another table, voices spread, Wave Sweep
         {
-            set ("osc2On", 1.0f);  set ("osc2Fm", 1.0f);  set ("osc2Level", 0.9f);
-            set ("osc3On", 1.0f);  set ("osc3Wave", 3.0f);  set ("osc3Level", 0.6f);
+            set ("osc1On", 1.0f);  set ("osc1Table", 5.0f);  set ("osc1Position", 0.35f);  set ("osc1Sweep", 0.4f);  set ("osc1Voices", 3.0f);  set ("osc1Spread", 18.0f);
+            set ("osc2On", 1.0f);  set ("osc2Wave", 2.0f);  set ("osc2Level", 0.7f);
+            set ("osc3On", 0.0f);
             status.level = 0.5f;  status.breathDriven = true;  status.breathSource = "CC2";  status.midiActive = true;
-            presetName = "FM Keys";
+            presetName = "Table Choir";
             return true;
         }
 
@@ -102,32 +106,24 @@ public:
             return true;
         }
 
-        if (state.endsWith ("-page"))                // the sound-design page over a sound that uses it: FM on the left angel, the LFO on
+        if (state.endsWith ("-page"))                // the sound page over a sound that uses it: the LFO, the Growl, a playing note
         {
-            set ("osc2On", 1.0f);  set ("osc2Fm", 1.0f);  set ("osc3On", 1.0f);  set ("osc3Wave", 2.0f);  set ("osc3Spread", 12.0f);
+            set ("osc2On", 1.0f);  set ("osc3On", 1.0f);  set ("osc3Wave", 2.0f);  set ("osc3Spread", 12.0f);
             set ("lfoOn", 1.0f);  set ("lfoSync", 4.0f);  set ("lfoToCutoff", 0.6f);  set ("lfoDelay", 250.0f);  set ("grit", 0.3f);
-            set ("opBRatio", 2.0f);  set ("fmBA", 0.45f);  set ("fmBB", 0.2f);  set ("opBBreath", 0.8f);  set ("opBDecay", 600.0f);  set ("opBSustain", 0.5f);
-            presetName = "FM Wobble";
+            set ("fmAmount", 0.35f);  set ("fmRatio", 2.0f);  set ("lfoToFm", 0.3f);  set ("breathCurve", 1.4f);
+            scope.assign (512, 0.0f);
+            for (size_t i = 0; i < scope.size(); ++i)
+                scope[i] = 0.6f * std::sin ((float) i * 0.09f) + 0.25f * std::sin ((float) i * 0.27f + 0.5f);
+            status.level = 0.55f;  status.breathDriven = true;  status.breathSource = "CC2";  status.midiActive = true;
+            presetName = "Growl Wobble";
             return true;
         }
 
-        if (state.startsWith ("celestial-") && state != "celestial-sampler")
+        if (state.startsWith ("celestial-"))
             return applyState (state.fromFirstOccurrenceOf ("celestial-", false, false));
 
         if (state == "init")
             return true;
-
-        if (state == "sampler" || state == "celestial-sampler")   // a recording loaded into the tongue (oscillator 1), markers moved
-        {
-            set ("osc1On", 1.0f);  set ("osc1Wave", 5.0f);
-            set ("sampleStart", 0.18f);  set ("sampleEnd", 0.72f);  set ("sampleRoot", 50.0f);  set ("sampleLoop", 1.0f);
-            makeSample ("Cello D3", 14.2, false);
-            status.samplePlayhead = 0.41f;
-            status.level = 0.5f;
-            status.midiActive = true;
-            presetName = "Cello Loop";
-            return true;
-        }
 
         if (state == "bassist" || state == "mapping" || state == "list")
         {
@@ -170,8 +166,7 @@ public:
 
         if (state == "custom")
         {
-            set ("osc1Wave", 4.0f);
-            set ("osc2On", 1.0f);       set ("osc2Wave", 1.0f);     set ("osc2Semis", 7.0f);    set ("osc2Level", 0.4f);
+            set ("osc2On", 1.0f);       set ("osc2Wave", 4.0f);     set ("osc2Semis", 7.0f);    set ("osc2Level", 0.4f);
             set ("flangerOn", 1.0f);    set ("flangerRate", 0.6f);  set ("flangerMix", 0.4f);
             set ("delayOn", 1.0f);      set ("delayTime", 420.0f);  set ("delayMix", 0.35f);
             set ("reverb", 0.3f);
@@ -187,13 +182,13 @@ public:
                 if (p > 0.58f && p < 0.72f)
                     v = -0.85f;   // a hand-drawn notch
 
-                waves[0][(size_t) i] = juce::jlimit (-1.0f, 1.0f, v);
+                waves[1][(size_t) i] = juce::jlimit (-1.0f, 1.0f, v);
                 waves[2][(size_t) i] = juce::jlimit (-1.0f, 1.0f, p < 0.5f ? 0.9f - 3.2f * p : -0.7f + 0.3f * std::sin (twoPi * 4.0f * p));
             }
             set ("osc3On", 1.0f);  set ("osc3Wave", 4.0f);  set ("osc3Level", 0.5f);
 
             for (size_t i = 0; i < scope.size(); ++i)
-                scope[i] = 0.7f * waves[0][(size_t) ((i * 3 * (size_t) numWavePoints / scope.size()) % (size_t) numWavePoints)];
+                scope[i] = 0.7f * waves[1][(size_t) ((i * 3 * (size_t) numWavePoints / scope.size()) % (size_t) numWavePoints)];
 
             status.level = 0.35f;
             status.mpeActive = true;
@@ -217,38 +212,30 @@ public:
     WaveShape getCustomWave (int osc) const override                { return waves[(size_t) juce::jlimit (0, 2, osc)]; }
     void setCustomWave (int osc, const WaveShape& w) override      { waves[(size_t) juce::jlimit (0, 2, osc)] = w; }
 
+    // the shape library, in memory
+    juce::StringArray getShapeNames() const override
+    {
+        juce::StringArray names;
+        for (const auto& s : shapes)
+            names.add (s.first);
+        names.sort (true);
+        return names;
+    }
+
+    juce::Result saveShape (const juce::String& name, const WaveShape& shape) override   { shapes[name] = shape; return juce::Result::ok(); }
+    bool deleteShape (const juce::String& name) override                                  { return shapes.erase (name) > 0; }
+    juce::File getShapeFolder() const override                                            { return juce::File::getSpecialLocation (juce::File::tempDirectory); }
+
+    bool loadShape (const juce::String& name, WaveShape& shape) const override
+    {
+        const auto it = shapes.find (name);
+        if (it == shapes.end())
+            return false;
+        shape = it->second;
+        return true;
+    }
+
     // the real conversion, so the preview shows what a dropped recording really turns into
-    // a recognisable sample shape for previews: a few notes with decays
-    void makeSample (const juce::String& name, double seconds, bool truncated)
-    {
-        sample = {};
-        sample.name = name;
-        sample.lengthSeconds = seconds;
-        sample.truncated = truncated;
-        juce::Random rng (5);
-        for (int i = 0; i < 1000; ++i)
-        {
-            const float t = (float) i / 1000.0f;
-            const float env = std::abs (std::sin (t * 17.0f)) * std::exp (-std::fmod (t * 5.3f, 1.0f) * 2.2f);
-            sample.peaks.push_back (juce::jlimit (0.02f, 1.0f, 0.12f + 0.85f * env * (0.7f + 0.3f * rng.nextFloat())));
-        }
-    }
-
-    juce::Result loadSample (const juce::File& file, juce::String& description) override
-    {
-        if (! file.existsAsFile())
-            return juce::Result::fail ("Could not open " + file.getFileName());
-
-        makeSample (file.getFileNameWithoutExtension(), 9.3, false);
-        set ("osc1Wave", 5.0f);  set ("osc1On", 1.0f);
-        set ("sampleStart", 0.0f);  set ("sampleEnd", 1.0f);
-        description = sample.name + " - 9.3 s";
-        return juce::Result::ok();
-    }
-
-    void clearSample() override                                    { sample = {}; set ("osc1On", 0.0f); }
-    SampleDisplay getSampleDisplay() const override                { return sample; }
-
     juce::Result loadWaveFromSample (int osc, const juce::File& file, juce::String& description) override
     {
         juce::AudioFormatManager formats;
@@ -307,8 +294,6 @@ public:
 
     juce::ChangeBroadcaster& getContentBroadcaster() override      { return broadcaster; }
     float getEditorScale() const override                          { return editorScale; }
-    int getEditorView() const override                              { return view; }
-    void setEditorView (int v) override                             { view = v; }
     void setEditorScale (float s) override                         { editorScale = s; }
 
     //==============================================================================
@@ -360,9 +345,8 @@ private:
     juce::ChangeBroadcaster broadcaster;
 
     Status status;
-    SampleDisplay sample;
     std::array<WaveShape, 3> waves {};
-    int view = trailerView;
+    std::map<juce::String, WaveShape> shapes;
     std::vector<MacroMapping> mappings;
     std::vector<float> scope;
     float editorScale = 1.0f;
@@ -380,7 +364,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cerr << "usage: skweepy_ui_preview <out.png> [scale=1] [state=init|bassist|sample|custom|mapping|list|sampler|celestial|celestial-<state>|celestial-waves|celestial-off|celestial-bench] [pixelDensity=1]\n";
+        std::cerr << "usage: skweepy_ui_preview <out.png> [scale=1] [state=init|bassist|sample|mapping|list|table|sound-page|celestial|celestial-<state>|celestial-waves|celestial-off|celestial-bench] [pixelDensity=1]\n";
         return 2;
     }
 
@@ -404,9 +388,6 @@ int main (int argc, char** argv)
 
         host.setEditorScale (scale);
         skweepy::SkweepyEditor editor (processor, host);
-
-        const bool celestial = state.startsWith ("celestial");
-        editor.previewShowView (celestial ? skweepy::EditorHost::celestialView : skweepy::EditorHost::trailerView);
 
         if (state.endsWith ("-page"))
             editor.previewOpenSoundPage();
@@ -456,7 +437,7 @@ int main (int argc, char** argv)
             for (int i = 0; i < 90; ++i)
             {
                 if (i % 15 == 0)
-                    if (auto* p = host.getParameters().getParameter ("osc1Wave"))
+                    if (auto* p = host.getParameters().getParameter ("osc2Wave"))
                         p->setValueNotifyingHost (p->convertTo0to1 ((float) waveCycle[(i / 15) % 6]));
 
                 editor.previewRefresh();
@@ -494,8 +475,7 @@ int main (int argc, char** argv)
             image = editor.createComponentSnapshot (editor.getLocalBounds(), true, density);
         }
 
-        if (celestial)
-            std::cout << editor.previewMeasurements() << "\n";
+        std::cout << editor.previewMeasurements() << "\n";
 
         out.deleteFile();
         juce::FileOutputStream stream (out);

@@ -22,8 +22,8 @@ juce::Font serif (float height, bool bold = false);         // a book serif (Pal
 juce::Font caps (float height, float spacing = 0.14f);      // letter-spaced serif capitals for names and titles
 
 // The colourway of each wave: Sine gold (the art as rendered), Triangle emerald, Saw crimson, Square sapphire,
-// Custom amethyst, Sample pearl. Indices follow samplerWaveNames().
-namespace wave { enum { sine = 0, triangle, saw, square, custom, sample, count }; }
+// Custom amethyst, Wavetable pearl (the tongue). The first five follow the angels' wave menu.
+namespace wave { enum { sine = 0, triangle, saw, square, custom, wavetable, count }; }
 juce::Colour waveColour (int wave);
 juce::String waveName (int wave);
 

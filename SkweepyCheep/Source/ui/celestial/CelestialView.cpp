@@ -4,8 +4,10 @@
 #include "CelestialControls.h"
 #include "CelestialLookAndFeel.h"
 #include "CelestialTopBar.h"
-#include "../SampleEditor.h"
+#include "../MacroTargetsPopup.h"
+#include "../Scope.h"
 #include "../SoundDesignPage.h"
+#include "../WavetableView.h"
 #include "../SkweepyEditor.h"
 #include "../ScreenKeyboard.h"
 #include "../ModWheel.h"
@@ -20,7 +22,7 @@ using namespace celestial;
 
 namespace
 {
-    // Everything is laid out in design units (1240 x 976); the editor scales the view.
+    // Everything is laid out in design units (1240 x 1118); the editor scales the view.
     namespace layout
     {
         struct Spot { float x, y, diameter, halo; };
@@ -36,17 +38,17 @@ namespace
         constexpr int knob = 56, knobW = 62, knobH = knob + 32;
         constexpr int gem = 42;                                       // the orb, then one gem per wave
 
-        // the tongue: gems, the sample window, and its knobs either side of the window
-        constexpr int eyeGemsY = 488, eyeWindowY = 532, eyeWindowH = 110, eyeWindowW = 372, eyeKnobsY = 543;
+        // the tongue: its orb, the square wavetable window, and two columns of knobs either side of it
+        constexpr int eyeWindow = 236, eyeWindowY = 500, eyeKnobsY = 552;
 
-        // the angels: gems, the wave window, the knobs
+        // the angels: orb and gems, the square wave window, a row of knobs under it
         const int angelX[] = { 162, 1078 };
-        constexpr int angelGemsY = 440, angelWaveY = 484, angelWaveH = 76, angelWaveW = 268, angelKnobsY = 563;
+        constexpr int angelGemsY = 440, angelWaveY = 488, angelWave = 200, angelKnobsY = 694;
 
         // two rows of global controls, then the keyboard
-        constexpr int rowA = 656, rowB = 772, captionH = 16;
-        constexpr int faderW = 44, smallKnob = 52;
-        constexpr int keysY = 888;
+        constexpr int rowA = 786, rowB = 914, captionH = 16;
+        constexpr int faderW = 44, smallKnob = 52, macroW = 76;
+        constexpr int keysY = 1030;
     }
 
     struct KnobInfo
@@ -128,6 +130,49 @@ namespace
         }
     };
 
+    // Across the top while a macro is being mapped: what to do, and Done.
+    class MapBanner : public Component
+    {
+    public:
+        MapBanner()
+        {
+            done.setButtonText ("Done");
+            done.setTooltip ("Finish mapping this macro.");
+            makeUnfocusable (done);
+            addAndMakeVisible (done);
+        }
+
+        void setMacro (int m)
+        {
+            macro = m;
+            repaint();
+        }
+
+        void resized() override
+        {
+            done.setBounds (getWidth() - 84, 6, 76, getHeight() - 12);
+        }
+
+        void paint (Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (1.0f);
+            const auto c = palette::macro (jmax (0, macro));
+            g.setColour (colour::night.withAlpha (0.92f));
+            g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+            g.setColour (c.withAlpha (0.35f));
+            g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+            g.setColour (c.brighter (0.4f));
+            g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.5f);
+            drawShadowedText (g, "Mapping Macro " + String (macro + 1) + ": click the knobs it should move (click again to unmap)",
+                              r.withTrimmedLeft (20.0f).withTrimmedRight (92.0f), Justification::centredLeft, serif (15.0f, true), colour::ivory, 0.9f);
+        }
+
+        TextButton done;
+
+    private:
+        int macro = 0;
+    };
+
     float smoothToward (float current, float target, float up, float down, float seconds)
     {
         return current + (target - current) * jmin (1.0f, (target > current ? up : down) * seconds);
@@ -142,12 +187,9 @@ struct CelestialView::Parts
     {
         std::unique_ptr<Being> being;
         std::unique_ptr<OrbSwitch> power;
-        std::unique_ptr<WaveGems> gems;
-        std::unique_ptr<OrbSwitch> fm;                   // the angels: subtractive or FM
-        std::atomic<float>* fmParam = nullptr;
-        int shownFm = -1;
+        std::unique_ptr<WaveGems> gems;                  // the angels
         std::unique_ptr<WaveEditor> waveEditor;          // the angels
-        std::unique_ptr<FilmKnob> level, pitch, fine;
+        std::unique_ptr<FilmKnob> level, pitch, fine, spread;
         std::atomic<float>* onParam = nullptr;
         std::atomic<float>* waveParam = nullptr;
         std::atomic<float>* levelParam = nullptr;
@@ -166,9 +208,7 @@ struct CelestialView::Parts
           hub (h, h.getParameters()),
           context { h, h.getParameters(), hub },
           topBar (context),
-          sampleEditor (context),
-          root (context, art, id::sampleRoot, "Root", "Root: the note at which the recording plays at its own pitch. Loading a recording sets it "
-                                                       "from the recording's pitch when it has one.", layout::knob),
+          table (context),
           filterOn (context, art, id::filterOn, {}, "Filter on/off. Off lets the oscillators through untouched."),
           flangerOn (context, art, id::flangerOn, {}, "Flanger on/off: a sweeping, jet-like shimmer."),
           delayOn (context, art, id::delayOn, {}, "Delay on/off: echoes of what you play."),
@@ -176,7 +216,8 @@ struct CelestialView::Parts
           master (context, art, id::gain, "Master", "Master volume of the whole instrument.", 58),
           keyboard (h.getKeyboardState()),
           modWheel (*h.getParameters().getParameter (id::modWheel), [&h] { return h.getStatus().modWheel; },
-                    { Colour (0xff0b0a0e), Colour (0xff17141c), Colour (0xff4a3f2a), Colour (0xff070609), Colour (0xffe9c46a), Colour (0xffe9d9a8) })
+                    { Colour (0xff0b0a0e), Colour (0xff17141c), Colour (0xff4a3f2a), Colour (0xff070609), Colour (0xffe9c46a), Colour (0xffe9d9a8) }),
+          targetsPopup (context)
     {
     }
 
@@ -184,12 +225,11 @@ struct CelestialView::Parts
     ArtLoader art;                                       // first in, last out: every control draws with it
     MacroHub hub;
     UiContext context;
-    SpriteCache loopSprite;
 
     CelestialTopBar topBar;
     std::array<Osc, (size_t) numOscillators> oscs;
-    SampleEditor sampleEditor;
-    FilmKnob root;
+    WavetableView table;                                 // the tongue's square window
+    std::vector<std::unique_ptr<FilmKnob>> tableKnobs;   // Position, Sweep, Voices
 
     OrbSwitch filterOn;
     ComboBox filterType, glideMode;
@@ -206,6 +246,11 @@ struct CelestialView::Parts
 
     std::vector<FilmKnob*> allKnobs;
     std::unique_ptr<SoundDesignPage> page;
+    Scope* scope = nullptr;                              // on the sound page
+    BreathCurveView* breathCurve = nullptr;
+    MacroTargetsPopup targetsPopup;
+    MapBanner banner;                                    // while a macro is being mapped
+    int shownMapMode = -2;
     struct BoundMenu : ComboBox { std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> attachment; };
     std::vector<Caption> captions;
 
@@ -214,10 +259,10 @@ struct CelestialView::Parts
     std::atomic<float>* delayOnValue = nullptr;
     int shownFilterOn = -1, shownFlangerOn = -1, shownDelayOn = -1;
 
-    std::vector<float> samplePeaks;
-    int peaksVersion = 0, shownPeaksVersion = -1;
+    int shownTable = -1;
+    float shownPosition = -1.0f;
 
-    float breath = 0.0f, activity = 0.0f;
+    float breath = 0.0f;
     double lastTick = 0.0;
     int tickCount = 0;
     bool ready = false, everPainted = false;
@@ -248,7 +293,7 @@ CelestialView::CelestialView (EditorHost& h)
     auto& params = h.getParameters();
 
     // ---- the beings, behind everything --------------------------------------------------------------
-    const char* beingTips[] = { "Oscillator 1: the All-Tasting Tongue. It plays a wave, or a recording (drop one on it).",
+    const char* beingTips[] = { "Oscillator 1: the All-Tasting Tongue, a wavetable synth with up to four voices.",
                                 "Oscillator 2: the Ophan, wheels within wheels.",
                                 "Oscillator 3: the Seraph, six wings." };
 
@@ -258,12 +303,10 @@ CelestialView::CelestialView (EditorHost& h)
         const auto& spot = layout::spots[i];
         o.being = std::make_unique<Being> (i, beingTips[i], spot.diameter, spot.halo);
         o.onParam = params.getRawParameterValue (oscParam (i, "On"));
-        o.waveParam = params.getRawParameterValue (oscParam (i, "Wave"));
+        o.waveParam = i > 0 ? params.getRawParameterValue (oscParam (i, "Wave")) : nullptr;
         o.levelParam = params.getRawParameterValue (oscParam (i, "Level"));
         addAndMakeVisible (*o.being);
     }
-
-    p.oscs[0].being->onRecordingDropped = [this] (const File& file) { parts->sampleEditor.loadFile (file); };
 
     // ---- the oscillators' own controls ----------------------------------------------------------------
     const auto windowLook = [] (Graphics& g, Rectangle<float> r) { drawGlass (g, r, 10.0f, 1.0f); };
@@ -274,90 +317,63 @@ CelestialView::CelestialView (EditorHost& h)
         const String n (i + 1);
 
         o.power = std::make_unique<OrbSwitch> (p.context, p.art, oscParam (i, "On"), String(), "Oscillator " + n + " on/off.");
-        o.gems = std::make_unique<WaveGems> (p.context, i, i == 0 ? std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom, wave::sample }
-                                                                  : std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom });
-        if (i == 0)
-            o.gems->setVisible (false);                  // the centre being is only a sampler: nothing to choose
-        else
-        {
-            o.fm = std::make_unique<OrbSwitch> (p.context, p.art, oscParam (i, "Fm"), "FM",
-                                                "Switch this angel between subtractive (the wave you pick or draw) and FM (its two operators, "
-                                                + String (i == 1 ? "A and B" : "C and D") + "). You can switch while you play.");
-            o.fmParam = params.getRawParameterValue (oscParam (i, "Fm"));
-            addAndMakeVisible (*o.fm);
-        }
         o.level = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Level"), "Level", "Oscillator " + n + " volume in the mix.", layout::knob);
         o.pitch = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Semis"), "Pitch",
                                               "Oscillator " + n + " pitch offset in semitones. +12 is an octave up, +7 a fifth.", layout::knob);
         o.fine = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Detune"), "Fine",
                                              "Oscillator " + n + " fine tuning in cents. Detune two oscillators slightly against each other for a fatter sound.", layout::knob);
+        o.spread = std::make_unique<FilmKnob> (p.context, p.art, oscParam (i, "Spread"), i == 0 ? "Detune" : "Spread",
+                                               i == 0 ? String ("How far apart the wavetable voices are tuned, in cents: a little is chorus, a lot is a wide supersaw. "
+                                                                "Needs two or more Voices.")
+                                                      : "Gives oscillator " + n + " a detuned twin, in cents, for width.", layout::knob);
 
-        for (auto* c : std::initializer_list<Component*> { o.power.get(), o.gems.get(), o.level.get(), o.pitch.get(), o.fine.get() })
+        for (auto* c : std::initializer_list<Component*> { o.power.get(), o.level.get(), o.pitch.get(), o.fine.get(), o.spread.get() })
             addAndMakeVisible (c);
 
-        // the angels' wave windows; oscillator 1's shows in place of the sample window while it plays its drawn wave
-        {
-            o.waveEditor = std::make_unique<WaveEditor> (p.context, i);
-            WaveEditor::Look look;
-            look.drawWindow = windowLook;
-            look.traceColour = [i] (int w) { return waveColour (colourwayOf (i, w)).interpolatedWith (Colours::white, 0.15f); };
-            look.text = colour::ivory;
-            look.textDim = colour::gold.withSaturation (0.35f);
-            look.accent = colour::goldLight;
-            o.waveEditor->setLook (look);
+        p.allKnobs.insert (p.allKnobs.end(), { o.level.get(), o.pitch.get(), o.fine.get(), o.spread.get() });
 
-            if (i == 0)
-            {
-                o.waveEditor->setRecordingsGoToSampler (true);
-                addChildComponent (*o.waveEditor);
-            }
-            else
-            {
-                addAndMakeVisible (*o.waveEditor);
-            }
-        }
+        if (i == 0)
+            continue;
 
-        p.allKnobs.insert (p.allKnobs.end(), { o.level.get(), o.pitch.get(), o.fine.get() });
-    }
+        // the angels: wave gems and the square wave window (with its shape tool)
+        o.gems = std::make_unique<WaveGems> (p.context, i, std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom });
+        addAndMakeVisible (*o.gems);
 
-    // the tongue's Sample gem asks for a recording when there is none yet (the sampler would be silent)
-    p.oscs[0].gems->onChoose = [this] (int w)
-    {
-        if (w == wave::sample && ! host.getSampleDisplay().isLoaded())
-        {
-            parts->sampleEditor.browse();
-            return false;
-        }
-
-        return true;
-    };
-
-    {
-        SampleEditor::Look look;
+        o.waveEditor = std::make_unique<WaveEditor> (p.context, i);
+        WaveEditor::Look look;
         look.drawWindow = windowLook;
-        look.font = [] (float height, bool bold) { return serif (height + 1.0f, bold); };
-        look.wave = colour::goldLight;
+        look.traceColour = [i] (int w) { return waveColour (colourwayOf (i, w)).interpolatedWith (Colours::white, 0.15f); };
         look.text = colour::ivory;
         look.textDim = colour::gold.withSaturation (0.35f);
         look.accent = colour::goldLight;
-        look.playhead = Colours::white;
-        look.rootInside = false;
-        look.loopWidth = 46;
+        o.waveEditor->setLook (look);
+        addAndMakeVisible (*o.waveEditor);
+    }
 
-        auto* art = &p.art;
-        auto* sprite = &p.loopSprite;
-        look.drawLoop = [art, sprite] (Graphics& g, Button& b, Rectangle<float> r)
+    // ---- the tongue: the wavetable window and its knobs ---------------------------------------------------
+    {
+        WavetableView::Look look;
+        look.drawWindow = windowLook;
+        look.trace = waveColour (wave::wavetable).interpolatedWith (colour::goldLight, 0.35f);
+        look.text = colour::ivory;
+        look.textDim = colour::gold.withSaturation (0.35f);
+        look.accent = colour::goldLight;
+        look.font = [] (float height, bool bold) { return serif (height + 1.0f, bold); };
+        p.table.setLook (look);
+        addAndMakeVisible (p.table);
+
+        const KnobInfo infos[] = {
+            { id::osc1Position, "Position", "Where in the wavetable oscillator 1 plays: from the first frame to the last. You can also drag in the window." },
+            { id::osc1Sweep,    "Sweep",    "Wave Sweep: the filter envelope carries the position through the table (negative: backwards), "
+                                            "so the wave changes with the filter." },
+            { id::osc1Voices,   "Voices",   "How many voices oscillator 1 stacks: 1 to 4, spread apart by Detune." } };
+
+        for (const auto& info : infos)
         {
-            const auto orb = Rectangle<float> (40.0f, 40.0f).withCentre ({ r.getCentreX(), r.getCentreY() - 8.0f });
-            OrbSwitch::drawOrb (g, *art, *sprite, orb, b.getToggleState(), b.isOver());
-            drawShadowedText (g, "LOOP", Rectangle<float> (r.getX(), orb.getBottom() - 2.0f, r.getWidth(), 14.0f), Justification::centred,
-                              caps (9.5f, 0.1f), b.getToggleState() ? colour::goldLight : colour::gold.withAlpha (0.75f), 0.8f);
-        };
-
-        p.sampleEditor.setLook (look);
-        addAndMakeVisible (p.sampleEditor);
-        addAndMakeVisible (p.root);
-        p.allKnobs.push_back (&p.root);
+            p.tableKnobs.push_back (std::make_unique<FilmKnob> (p.context, p.art, info.paramId, info.name, info.tooltip, layout::knob));
+            p.allKnobs.push_back (p.tableKnobs.back().get());
+            addAndMakeVisible (*p.tableKnobs.back());
+        }
     }
 
     // ---- filter, envelopes, pitch, shared oscillator knobs, effects, macros, master -------------------------
@@ -430,7 +446,14 @@ CelestialView::CelestialView (EditorHost& h)
                  p.glideModeAttachment);
 
     for (int i = 0; i < numMacros; ++i)
+    {
         p.macros.push_back (std::make_unique<MacroKnob> (p.context, p.art, i, layout::smallKnob));
+        p.macros.back()->onShowTargets = [this] (int macro, Rectangle<int> chip)
+        {
+            parts->context.macros.setMapMode (-1);
+            parts->targetsPopup.open (macro, chip);
+        };
+    }
 
     for (auto& k : p.filterKnobs)   addAndMakeVisible (*k);
     for (auto& k : p.pitchKnobs)    addAndMakeVisible (*k);
@@ -509,9 +532,34 @@ CelestialView::CelestialView (EditorHost& h)
             else g.drawFittedText (text, r.toNearestInt(), Justification::topLeft, 6, 0.9f);
         };
         kit.knobHeight = [] (int size) { return FilmKnob::heightFor (size); };
+        kit.display = [&p, &h] (const String& name) -> std::unique_ptr<Component>
+        {
+            if (name == "scope")
+            {
+                auto scope = std::make_unique<Scope> (h);
+                p.scope = scope.get();
+                return scope;
+            }
+
+            if (name == "breathCurve")
+            {
+                auto curve = std::make_unique<BreathCurveView> (h.getParameters());
+                curve->setTooltip ("Breath response: across is how hard you blow, up is how far the sound opens. The dot is your breath now.");
+                p.breathCurve = curve.get();
+                return curve;
+            }
+
+            return {};
+        };
         p.page = std::make_unique<SoundDesignPage> (std::move (kit));
         addChildComponent (*p.page);
     }
+
+    // ---- macro mapping: the banner's Done, and the list of what a macro moves ----------------------------------
+    p.banner.done.onClick = [this] { parts->context.macros.setMapMode (-1); };
+    addChildComponent (p.banner);
+    addChildComponent (p.targetsPopup);
+    p.hub.onChange = [this] { mapModeChanged(); };
 
     p.ready = true;
     setSize (design::width, design::height);
@@ -574,12 +622,13 @@ void CelestialView::Parts::requestArt (float s)
     for (const auto& o : oscs)
     {
         pools.push_back (o.level->getBounds().getUnion (o.fine->getBounds()).toFloat().expanded (36.0f, 20.0f));
-        pools.push_back (o.power->getBounds().getUnion (o.gems->getBounds()).toFloat().expanded (40.0f, 16.0f));
+        pools.push_back ((o.gems != nullptr ? o.power->getBounds().getUnion (o.gems->getBounds()) : o.power->getBounds()).toFloat().expanded (40.0f, 16.0f));
     }
 
-    pools.push_back (oscs[0].level->getBounds().getUnion (oscs[0].pitch->getBounds()).toFloat().expanded (28.0f, 18.0f));
-    pools.push_back (oscs[0].fine->getBounds().getUnion (root.getBounds()).toFloat().expanded (28.0f, 18.0f));
-    pools.push_back (sampleEditor.getBounds().toFloat().expanded (60.0f, 34.0f));
+    pools.push_back (oscs[0].level->getBounds().getUnion (oscs[0].spread->getBounds()).toFloat().expanded (28.0f, 18.0f));
+    for (auto& k : tableKnobs)
+        pools.push_back (k->getBounds().toFloat().expanded (28.0f, 18.0f));
+    pools.push_back (table.getBounds().toFloat().expanded (50.0f, 30.0f));
 
     for (const auto& o : oscs)
         if (o.waveEditor != nullptr)
@@ -624,7 +673,9 @@ void CelestialView::resized()
 
     p.topBar.setBounds (getLocalBounds().withHeight (52));
     if (p.page != nullptr)
-        p.page->setBounds (10, 444, SoundDesignPage::designWidth, SoundDesignPage::designHeight + 10);   // down to the keyboard
+        p.page->setBounds (10, layout::keysY - 8 - SoundDesignPage::designHeight, SoundDesignPage::designWidth, SoundDesignPage::designHeight);   // down to the keyboard
+    p.targetsPopup.setBounds (getLocalBounds());
+    p.banner.setBounds (design::width / 2 - 330, 58, 660, 40);
     p.topBar.setCapsules (layout::leftCapsule, layout::rightCapsule);
 
     // ---- beings and their own controls --------------------------------------------------------------
@@ -634,40 +685,37 @@ void CelestialView::resized()
         const auto& s = layout::spots[i];
         o.being->setBounds (Rectangle<float> (s.halo * 2.0f, s.halo * 2.0f).withCentre ({ s.x, s.y }).getSmallestIntegerContainer());
 
-        const int cx = i == 0 ? roundToInt (s.x) : layout::angelX[i - 1];
-        const int gemsY = i == 0 ? layout::eyeGemsY : layout::angelGemsY;
-        const int numGems = i == 0 ? 0 : 5;
-        const int gx = cx - (layout::gem + 8 + numGems * layout::gem) / 2;
-        o.power->setBounds (gx, gemsY, layout::gem, layout::gem);
-        o.gems->setBounds (gx + layout::gem + 8, gemsY, numGems * layout::gem, layout::gem);
-        if (o.fm != nullptr)                             // towards the centre: right of the left angel's gems, left of the right angel's orb
-        {
-            const int w = o.fm->getIdealWidth (layout::gem);
-            o.fm->setBounds (i == 1 ? gx + layout::gem + 8 + numGems * layout::gem + 6 : gx - w - 36, gemsY, w, layout::gem);   // clear of the numeral
-        }
-
         if (i == 0)
         {
-            const auto window = Rectangle<int> (cx - layout::eyeWindowW / 2, layout::eyeWindowY, layout::eyeWindowW, layout::eyeWindowH);
-            p.sampleEditor.setBounds (window);
-            o.waveEditor->setBounds (window);
+            // the tongue: the square window under the ring, its orb at the window's upper left, knobs either side
+            const auto window = Rectangle<int> (roundToInt (s.x) - layout::eyeWindow / 2, layout::eyeWindowY, layout::eyeWindow, layout::eyeWindow);
+            p.table.setBounds (window);
+            o.power->setBounds (window.getX() - 8 - layout::gem, window.getY() - 6, layout::gem, layout::gem);
 
-            const int y = layout::eyeKnobsY;
-            o.level->setBounds (window.getX() - 6 - 2 * layout::knobW, y, layout::knobW, layout::knobH);
-            o.pitch->setBounds (window.getX() - 6 - layout::knobW, y, layout::knobW, layout::knobH);
-            o.fine->setBounds (window.getRight() + 6, y, layout::knobW, layout::knobH);
-            p.root.setBounds (window.getRight() + 6 + layout::knobW, y, layout::knobW, layout::knobH);
+            const int lx = window.getX() - 8 - 2 * layout::knobW, rx = window.getRight() + 8;
+            const int y1 = layout::eyeKnobsY, y2 = layout::eyeKnobsY + layout::knobH + 4;
+            o.level->setBounds (lx, y1, layout::knobW, layout::knobH);
+            o.pitch->setBounds (lx + layout::knobW, y1, layout::knobW, layout::knobH);
+            o.fine->setBounds (lx, y2, layout::knobW, layout::knobH);
+            o.spread->setBounds (lx + layout::knobW, y2, layout::knobW, layout::knobH);
+            p.tableKnobs[0]->setBounds (rx, y1, layout::knobW, layout::knobH);                    // Position
+            p.tableKnobs[1]->setBounds (rx + layout::knobW, y1, layout::knobW, layout::knobH);    // Sweep
+            p.tableKnobs[2]->setBounds (rx, y2, layout::knobW, layout::knobH);                    // Voices
+            continue;
         }
-        else
-        {
-            o.waveEditor->setBounds (cx - layout::angelWaveW / 2, layout::angelWaveY, layout::angelWaveW, layout::angelWaveH);
 
-            int x = cx - 3 * layout::knobW / 2;
-            for (auto* k : { o.level.get(), o.pitch.get(), o.fine.get() })
-            {
-                k->setBounds (x, layout::angelKnobsY, layout::knobW, layout::knobH);
-                x += layout::knobW;
-            }
+        const int cx = layout::angelX[i - 1];
+        const int numGems = 5;
+        const int gx = cx - (layout::gem + 8 + numGems * layout::gem) / 2;
+        o.power->setBounds (gx, layout::angelGemsY, layout::gem, layout::gem);
+        o.gems->setBounds (gx + layout::gem + 8, layout::angelGemsY, numGems * layout::gem, layout::gem);
+        o.waveEditor->setBounds (cx - layout::angelWave / 2, layout::angelWaveY, layout::angelWave, layout::angelWave);
+
+        int x = cx - 2 * layout::knobW;
+        for (auto* k : { o.level.get(), o.pitch.get(), o.fine.get(), o.spread.get() })
+        {
+            k->setBounds (x, layout::angelKnobsY, layout::knobW, layout::knobH);
+            x += layout::knobW;
         }
     }
 
@@ -724,13 +772,14 @@ void CelestialView::resized()
                       for (size_t i = 0; i < p.ampEnv.size(); ++i)
                           p.ampEnv[i]->setBounds (r.getX() + (int) i * layout::faderW, r.getY() + contentY, layout::faderW, 92);
                   } },
-                { 4 * 64, [&] (Rectangle<int> r)
+                { 4 * layout::macroW, [&] (Rectangle<int> r)
                   {
                       caption ("MACROS", r.withHeight (layout::captionH));
                       for (size_t i = 0; i < p.macros.size(); ++i)
-                          p.macros[i]->setBounds (r.getX() + (int) i * 64, r.getY() + contentY, 64, 96);
+                          p.macros[i]->setBounds (r.getX() + (int) i * layout::macroW, r.getY() + contentY, layout::macroW,
+                                                  MacroKnob::heightFor (layout::smallKnob));
                   } } },
-              26);
+              16);
 
     placeRow (layout::rowB, 110,
               { { 116 + 4 * kw, [&] (Rectangle<int> r)
@@ -878,15 +927,14 @@ void CelestialView::tick()
     const auto status = host.getStatus();
     p.topBar.setStatus (status);
     p.breath = smoothToward (p.breath, jlimit (0.0f, 1.0f, status.level), 10.0f, 3.0f, seconds);
-    p.activity = smoothToward (p.activity, status.samplePlayhead >= 0.0f ? 1.0f : 0.0f, 6.0f, 2.0f, seconds);
 
     for (int i = 0; i < numOscillators; ++i)
     {
         auto& o = p.oscs[(size_t) i];
         const bool on = o.onParam != nullptr && o.onParam->load() >= 0.5f;
-        const int w = i == 0 ? (int) wave::sample : (o.waveParam != nullptr ? roundToInt (o.waveParam->load()) : 0);
+        const int w = i == 0 ? (int) wave::wavetable : (o.waveParam != nullptr ? roundToInt (o.waveParam->load()) : 0);
 
-        // the halo follows the wave (the drawn wave's mandala and the recording's outline follow their content)
+        // the halo follows the wave (the drawn wave's mandala and the tongue's frame follow their content)
         bool newGeometry = w != o.shownWave;
         bool crossfade = o.shownWave >= 0;
 
@@ -904,19 +952,27 @@ void CelestialView::tick()
                 o.shownDrawn = source.drawn;
             }
         }
-        else if (w == wave::sample && p.peaksVersion != p.shownPeaksVersion)
+        else if (w == wave::wavetable)
         {
-            newGeometry = true;
+            p.table.refresh();
+            const int table = roundToInt (p.context.params.getRawParameterValue (id::osc1Table)->load());
+            const float position = p.context.params.getRawParameterValue (id::osc1Position)->load();
+
+            if (table != p.shownTable || std::abs (position - p.shownPosition) > 0.02f)
+            {
+                newGeometry = true;
+                crossfade = crossfade || p.shownTable >= 0;
+                p.shownTable = table;
+                p.shownPosition = position;
+            }
+
+            if (newGeometry)
+                for (auto v : p.table.currentFrame())
+                    source.peaks.push_back (jlimit (0.0f, 1.0f, std::abs (v)));
         }
 
         if (newGeometry)
         {
-            if (w == wave::sample)
-            {
-                source.peaks = p.samplePeaks;           // copied only when the halo is rebuilt
-                p.shownPeaksVersion = p.peaksVersion;
-            }
-
             o.being->setGeometry (source, crossfade);
             o.shownWave = w;
         }
@@ -926,32 +982,20 @@ void CelestialView::tick()
         state.wave = w;
         state.level = o.levelParam != nullptr ? o.levelParam->load() : 1.0f;
         state.breath = p.breath;
-        state.fm = o.fmParam != nullptr && o.fmParam->load() >= 0.5f;
-        state.activity = i == 0 && w == wave::sample ? p.activity : 0.0f;
         p.states[(size_t) i] = state;
 
-        if (const int onNow = (on ? 1 : 0) + (state.fm ? 2 : 0); onNow != o.shownOn)
+        if (const int onNow = on ? 1 : 0; onNow != o.shownOn)
         {
             o.shownOn = onNow;
-            for (auto* k : { o.level.get(), o.pitch.get(), o.fine.get() })
+            for (auto* k : { o.level.get(), o.pitch.get(), o.fine.get(), o.spread.get() })
                 k->setDimmed (! on);
-            o.gems->setDimmed (! on || state.fm);
+
+            if (o.gems != nullptr)
+                o.gems->setDimmed (! on);
 
             if (i == 0)
-                p.root.setDimmed (! on);
-        }
-
-        if (i == 0 && o.waveEditor != nullptr && o.waveEditor->isVisible() != (w == wave::custom))
-        {
-            // oscillator 1 playing its drawn wave shows that wave (to draw on) where the sample window is
-            const bool drawn = false;                  // the centre being is only a sampler
-            o.waveEditor->setVisible (drawn);
-            p.sampleEditor.setVisible (! drawn);
-
-            if (drawn)
-                o.waveEditor->refreshFromHost();
-            else
-                p.sampleEditor.refreshFromHost();
+                for (auto& k : p.tableKnobs)
+                    k->setDimmed (! on);
         }
 
         if (o.waveEditor != nullptr)
@@ -964,7 +1008,13 @@ void CelestialView::tick()
     if (tickStart - p.lastVBlank > 100.0)
         animate (false);
 
-    p.sampleEditor.refresh (status);
+    if (p.page != nullptr && p.page->isVisible())
+    {
+        if (p.scope != nullptr)
+            p.scope->refresh();
+        if (p.breathCurve != nullptr)
+            p.breathCurve->refresh (status.level);
+    }
 
     auto isOn = [] (const std::atomic<float>* v) { return v != nullptr && v->load() >= 0.5f ? 1 : 0; };
 
@@ -990,26 +1040,11 @@ void CelestialView::tick()
             k->setDimmed (on == 0);
     }
 
-    // presets, A/B and macro mappings can change from the trailer view or the host
+    // presets, A/B and macro mappings can change from the host
     if (p.tickCount++ % 8 == 0)
     {
         p.topBar.refresh();
-        p.hub.refresh();
-
-        for (auto& m : p.macros)
-            m->refresh();
-
-        const auto mappings = host.getMacroMappings();
-
-        for (auto* k : p.allKnobs)
-        {
-            std::vector<int> marks;
-            for (const auto& m : mappings)
-                if (m.paramId == k->getParamId())
-                    marks.push_back (m.macro);
-            std::sort (marks.begin(), marks.end());
-            k->setMacros (marks);
-        }
+        p.hub.refresh();                                 // its onChange updates the knobs' macro marks (mapModeChanged)
     }
 
     p.worstTickMs = jmax (p.worstTickMs, Time::getMillisecondCounterHiRes() - tickStart);
@@ -1059,19 +1094,8 @@ void CelestialView::changeListenerCallback (ChangeBroadcaster*)
         if (o.waveEditor != nullptr)
             o.waveEditor->refreshFromHost();
 
-    p.sampleEditor.refreshFromHost();
-
-    auto peaks = host.getSampleDisplay().peaks;
-    if (peaks != p.samplePeaks)
-    {
-        p.samplePeaks = std::move (peaks);
-        ++p.peaksVersion;
-    }
-
     p.topBar.refresh();
     p.hub.refresh();
-    for (auto& m : p.macros)
-        m->refresh();
 }
 
 void CelestialView::visibilityChanged()
@@ -1079,7 +1103,7 @@ void CelestialView::visibilityChanged()
     if (! isVisible() || parts == nullptr)
         return;
 
-    // the trailer view may have changed drawn waves, the recording, presets or macro mappings
+    // drawn waves, presets or macro mappings may have changed while hidden
     changeListenerCallback (nullptr);
     tick();
 
@@ -1099,12 +1123,54 @@ void CelestialView::dropRecording (int osc, const File& file)
 {
     auto& p = *parts;
 
-    if (osc == 0)
-        p.sampleEditor.loadFile (file);
-    else if (isPositiveAndBelow (osc, numOscillators) && p.oscs[(size_t) osc].waveEditor != nullptr)
+    if (isPositiveAndBelow (osc, numOscillators) && p.oscs[(size_t) osc].waveEditor != nullptr)
         p.oscs[(size_t) osc].waveEditor->filesDropped (StringArray (file.getFullPathName()), 0, 0);
 
     changeListenerCallback (nullptr);
+}
+
+void CelestialView::mapModeChanged()
+{
+    auto& p = *parts;
+    const int mode = p.hub.getMapMode();
+    const auto mappings = host.getMacroMappings();
+
+    for (auto* k : p.allKnobs)
+    {
+        std::vector<int> marks;
+        for (const auto& m : mappings)
+            if (m.paramId == k->getParamId())
+                marks.push_back (m.macro);
+        std::sort (marks.begin(), marks.end());
+        k->setMacros (marks);
+        k->setMapMode (mode, mode >= 0 && host.canMapToMacro (k->getParamId()));
+    }
+
+    for (auto& m : p.macros)
+        m->refresh();
+
+    p.targetsPopup.refresh();
+
+    if (mode != p.shownMapMode)
+    {
+        p.shownMapMode = mode;
+        p.banner.setMacro (mode);
+        p.banner.setVisible (mode >= 0);
+        if (mode >= 0)
+            p.banner.toFront (false);
+    }
+}
+
+void CelestialView::showMacroTargets (int macro)
+{
+    auto& p = *parts;
+    if (isPositiveAndBelow (macro, (int) p.macros.size()))
+        p.targetsPopup.open (macro, p.macros[(size_t) macro]->getBounds().withTrimmedTop (FilmKnob::heightFor (layout::smallKnob)));
+}
+
+void CelestialView::enterMapMode (int macro)
+{
+    parts->hub.setMapMode (macro);
 }
 
 CelestialView::Measurements CelestialView::measure() const

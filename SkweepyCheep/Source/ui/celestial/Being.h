@@ -1,6 +1,6 @@
 // One of the three beings: its 36-frame loop (blended between frames, recoloured with its wave's colourway),
 // a soft glow, and the slowly turning sacred-geometry halo behind it. Purely decorative: the controls of its
-// oscillator sit around it. The tongue (oscillator 1) also accepts a dropped recording (it loads the sampler).
+// oscillator sit around it.
 #pragma once
 
 #include "CelestialArt.h"
@@ -10,8 +10,7 @@ namespace skweepy::ui::celestial
 {
 
 class Being : public juce::Component,
-              public juce::SettableTooltipClient,
-              public juce::FileDragAndDropTarget
+              public juce::SettableTooltipClient
 {
 public:
     // diameter: of the being, in design units; halo: radius of the halo (the component is the halo's square)
@@ -24,7 +23,7 @@ public:
         int wave = 0;
         float level = 1.0f;                         // the oscillator's level, 0..1
         float breath = 0.0f;                        // smoothed breath / loudness, 0..1
-        float activity = 0.0f;                      // 0..1: how lively (a playing recording), for the glow
+        float activity = 0.0f;                      // 0..1: how lively, for the glow
         bool fm = false;                            // the angel is in FM mode: it wears a modulated ring of light
     };
 
@@ -39,15 +38,8 @@ public:
     const ArtLoader::FramesPtr& getFrames() const   { return frames; }
     size_t bytesInUse() const;
 
-    std::function<void (const juce::File&)> onRecordingDropped;   // set: the being accepts audio files
-
     void paint (juce::Graphics&) override;
     bool hitTest (int x, int y) override;
-
-    bool isInterestedInFileDrag (const juce::StringArray&) override;
-    void fileDragEnter (const juce::StringArray&, int, int) override;
-    void fileDragExit (const juce::StringArray&) override;
-    void filesDropped (const juce::StringArray&, int, int) override;
 
     // timings, for measurements and for the view's frame-rate governor
     double getWorstCompositeMs() const noexcept     { return worstCompositeMs; }
@@ -107,7 +99,6 @@ private:
     juce::Colour glowColour;
 
     float paintedScale = 0.0f;
-    bool dragOver = false;
     double worstCompositeMs = 0.0, costMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Being)

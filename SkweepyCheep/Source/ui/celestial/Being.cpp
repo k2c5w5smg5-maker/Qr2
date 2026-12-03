@@ -1,5 +1,4 @@
 #include "Being.h"
-#include "../SampleEditor.h"
 
 using namespace juce;
 
@@ -419,48 +418,6 @@ void Being::paint (Graphics& g)
     }
 
     costMs += Time::getMillisecondCounterHiRes() - paintStart;
-
-    if (dragOver)
-    {
-        const auto ring = Rectangle<float> (diameter * 0.96f, diameter * 0.96f).withCentre (centre);
-        g.setColour (colour::goldLight.withAlpha (0.2f));
-        g.fillEllipse (ring);
-        g.setColour (colour::goldLight);
-        g.drawEllipse (ring, 2.0f);
-        drawShadowedText (g, "Drop to play this recording", ring.withSizeKeepingCentre (ring.getWidth(), 24.0f).translated (0.0f, diameter * 0.3f),
-                          Justification::centred, serif (16.0f, true), colour::ivory, 0.9f);
-    }
-}
-
-bool Being::isInterestedInFileDrag (const StringArray& files)
-{
-    return onRecordingDropped != nullptr && std::any_of (files.begin(), files.end(), SampleEditor::isAudioFile);
-}
-
-void Being::fileDragEnter (const StringArray&, int, int)
-{
-    dragOver = true;
-    repaint();
-}
-
-void Being::fileDragExit (const StringArray&)
-{
-    dragOver = false;
-    repaint();
-}
-
-void Being::filesDropped (const StringArray& files, int, int)
-{
-    dragOver = false;
-    repaint();
-
-    for (const auto& path : files)
-        if (SampleEditor::isAudioFile (path))
-        {
-            if (onRecordingDropped != nullptr)
-                onRecordingDropped (File (path));
-            break;
-        }
 }
 
 } // namespace skweepy::ui::celestial

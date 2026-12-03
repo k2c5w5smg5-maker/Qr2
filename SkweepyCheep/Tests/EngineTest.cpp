@@ -1,5 +1,6 @@
 // Offline checks of the sound engine (no JUCE needed).
 #include "dsp/SynthEngine.h"
+#include "wt/WtLibrary.h"
 #include "dsp/WaveFromSample.h"
 #include "TestUtil.h"
 
@@ -368,298 +369,74 @@ int main()
         check (extractCycle (rec.data(), 10, rate, shape, points).kind == CycleResult::Kind::silent, "a tiny file is refused");
     }
 
-    {   // the sampler: oscillator 1 plays a recording, pitched by the notes, between two movable markers
-        auto makeSine = [] (double hz, double rate, double seconds, double silentFirst = 0.0)
+    {   // oscillator 1, the tongue: a wavetable synth with up to four voices
+        const auto tableRig = [] (Rig& t, int table, float position)
         {
-            auto sample = std::make_unique<SampleData>();
-            sample->sampleRate = rate;
-            sample->data.resize ((size_t) (rate * seconds));
-            for (size_t i = 0; i < sample->data.size(); ++i)
-            {
-                const double t = (double) i / rate;
-                sample->data[i] = t < silentFirst ? 0.0f : (float) (0.8 * std::sin (2.0 * 3.14159265358979 * hz * t));
-            }
-            return sample;
-        };
-        auto sampler = [] (Rig& t, const SampleData* sample)
-        {
-            t.e.setSample (sample);
-            t.e.params.osc[0].wave = Wave::sample;
-            t.e.params.sampleRoot = 57.0f;                  // A3 = 220.5 Hz
+            auto& p = t.e.params;
+            p.osc[0].on = true;  p.osc[0].wave = Wave::wavetable;  p.osc[0].level = 1.0f;  p.osc[1].on = false;  p.osc[2].on = false;
+            p.wtTable = table;  p.wtPosition = position;
             t.e.setBreath (1.0f);
         };
-
-        {   // pitch follows the notes, whatever the recording's own sample rate
-            const double rates[] = { 22050.0, 44100.0, 96000.0 };
-            for (double rate : rates)
-            {
-                const auto sample = makeSine (220.5, rate, 2.0);
-                Rig t;
-                sampler (t, sample.get());
-                t.e.noteOn (57, 1.0f, false);   t.run (0.6);
-                const float same = pitchHz (t.l, t.at (0.3), sr);
-                t.e.noteOn (69, 1.0f, true);    t.run (0.6);
-                const float octave = pitchHz (t.l, t.now() - 16384 - 1000, sr);
-                char msg[100];
-                std::snprintf (msg, sizeof msg, "a %.0f Hz-rate recording plays at its own pitch on its root and an octave up an octave higher", rate);
-                std::printf ("      sampler at %.0f Hz source: %.2f Hz on the root note, %.2f Hz an octave up\n", rate, (double) same, (double) octave);
-                check (closeTo (same, 220.5f, 0.6f) && closeTo (octave, 441.0f, 1.2f), msg);
-            }
-        }
-
-        {   // markers: the sound plays only the part between them; a one-shot stops at the end marker
-            const auto sample = makeSine (220.5, 44100.0, 2.0, 1.0);       // 1 s of silence, then 1 s of tone
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = false;
-            t.e.params.sampleStart = 0.5f;  t.e.params.sampleEnd = 0.75f;   // 0.5 s of the tone (a quarter of the 2 s recording)
-            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
-            check (rms (t.l, t.at (0.05), t.at (0.2)) > 0.15f, "playing starts at the start marker (the silent first half is skipped)");
-            check (rms (t.l, t.at (0.4), t.at (0.48)) > 0.15f, "it plays right up to the end marker");
-            check (rms (t.l, t.at (0.6), t.at (0.95)) < 1.0e-3f, "a one-shot stops at the end marker");
-            check (t.e.samplePlayhead() < 0.0f, "and the playhead goes away");
-
-            // markers given the wrong way round still select the region between them
-            Rig u;
-            sampler (u, sample.get());
-            u.e.params.sampleLoop = false;
-            u.e.params.sampleStart = 0.75f;  u.e.params.sampleEnd = 0.5f;
-            u.e.noteOn (57, 1.0f, false);   u.run (1.0);
-            check (rms (u.l, u.at (0.05), u.at (0.2)) > 0.15f && rms (u.l, u.at (0.6), u.at (0.95)) < 1.0e-3f, "markers crossed over still select the part between them");
-        }
-
-        {   // loops stay going without a click at the seam, and the playhead stays between the markers
-            const auto sample = makeSine (220.5, 44100.0, 1.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = true;
-            t.e.params.sampleStart = 0.25f;  t.e.params.sampleEnd = 0.7f;
-            t.e.noteOn (57, 1.0f, false);
-            float lowest = 1.0f, highest = 0.0f, worstStep = 0.0f;
-            for (int block = 0; block < 400; ++block)
-            {
-                t.run (0.01);
-                const float head = t.e.samplePlayhead();
-                lowest = std::min (lowest, head);  highest = std::max (highest, head);
-            }
-            for (size_t i = t.at (0.5) + 1; i < t.l.size(); ++i) worstStep = std::max (worstStep, std::abs (t.l[i] - t.l[i - 1]));
-            std::printf ("      loop: playhead %.3f .. %.3f, largest step %.3f\n", (double) lowest, (double) highest, (double) worstStep);
-            check (rms (t.l, t.l.size() - 4800, t.l.size()) > 0.15f, "a looped recording keeps sounding");
-            check (lowest >= 0.249f && highest <= 0.701f, "the playhead stays between the markers");
-            check (worstStep < 0.07f, "the loop point does not click");
-        }
-
-        {   // markers can be moved while a note sounds
-            const auto sample = makeSine (220.5, 44100.0, 2.0, 1.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = true;
-            t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.5f;     // the silent half
-            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
-            check (rms (t.l, t.at (0.1), t.at (0.5)) < 1.0e-3f, "the silent part plays silence");
-            t.e.params.sampleStart = 0.5f;  t.e.params.sampleEnd = 1.0f;     // slide both markers onto the tone
-            t.run (0.5);
-            check (rms (t.l, t.now() - 4800, t.now()) > 0.15f, "sliding the markers while playing moves straight onto the new part");
-            t.e.params.sampleEnd = 0.52f;                                   // squeeze to a sliver
-            t.run (0.5);
-            check (allFinite (t.l) && rms (t.l, t.now() - 4800, t.now()) > 0.05f, "squeezing the region to a sliver keeps playing, safely");
-            t.e.params.sampleStart = 0.9f;  t.e.params.sampleEnd = 0.9f;     // markers on top of each other
-            t.run (0.3);
-            check (allFinite (t.l), "markers on top of each other are safe");
-        }
-
-        {   // a slur does not restart the recording; a new note does
-            const auto sample = makeSine (220.5, 44100.0, 2.0, 1.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = false;
-            t.e.params.sampleStart = 0.4f;  t.e.params.sampleEnd = 1.0f;
-            t.e.noteOn (57, 1.0f, false);   t.run (0.3);
-            const float before = t.e.samplePlayhead();
-            t.e.noteOn (60, 1.0f, true);    t.run (0.01);
-            const float after = t.e.samplePlayhead();
-            check (after > before, "a slur carries on through the recording");
-            t.e.noteOff();                  t.run (0.5);
-            t.e.noteOn (57, 1.0f, false);   t.run (0.01);
-            check (t.e.samplePlayhead() < before, "a new note starts again from the start marker");
-        }
-
-        {   // nothing loaded, or a recording too short to use: silence, not a crash
-            Rig t;
-            t.e.params.osc[0].wave = Wave::sample;
-            t.e.setBreath (1.0f);
-            t.e.noteOn (60, 1.0f, false);   t.run (0.3);
-            check (allFinite (t.l) && rms (t.l, 0, t.l.size()) < 1.0e-6f && t.e.samplePlayhead() < 0.0f, "the Sample wave with nothing loaded is silent");
-            SampleData tiny;
-            tiny.data.assign (5, 0.5f);
-            t.e.setSample (&tiny);
-            t.run (0.3);
-            check (allFinite (t.l), "a recording of a few samples is safe");
-        }
-
-        {   // a full minute is fine: no allocation per note, bounded cost
-            const auto sample = makeSine (220.5, 96000.0, 60.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.noteOn (57, 1.0f, false);   t.run (2.0);
-            check (allFinite (t.l) && closeTo (pitchHz (t.l, t.at (1.0), sr), 220.5f, 0.6f), "a one-minute recording plays");
-        }
-
-        auto worstStep = [] (const std::vector<float>& b, size_t from, size_t to)
+        // how bright: the share of the level above the 4th harmonic, from the difference signal (a crude high-pass)
+        const auto brightness = [] (const Rig& t, size_t from, size_t to)
         {
-            float w = 0.0f;
-            for (size_t i = from + 1; i < to; ++i)
-                w = std::max (w, std::abs (b[i] - b[i - 1]));
-            return w;
+            double d = 0.0, a = 0.0;
+            for (size_t i = from + 1; i < to; ++i) { const double x = t.l[i] - t.l[i - 1]; d += x * x; a += (double) t.l[i] * t.l[i]; }
+            return (float) std::sqrt (d / std::max (1.0e-12, a));
         };
-
-        {   // the loop seam is judged on a slow sine, smooth everywhere: any seam error shows as a step
-            const auto sample = makeSine (3.0, 44100.0, 2.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.4f;  t.e.params.sampleEnd = 0.45f;
-            t.e.noteOn (57, 1.0f, false);  t.run (4.0);
-            check (worstStep (t.l, t.at (0.3), t.now()) < 0.01f, "the loop seam of a slow sine is smooth");
-        }
-
-        {   // the end of a one-shot does not click
-            const auto sample = makeSine (220.5, 44100.0, 2.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.2f;
-            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
-            check (worstStep (t.l, t.at (0.3), t.at (0.5)) < 0.03f, "a one-shot stops without a click");
-        }
-
-        {   // late in a one-minute recording the pitch is still exact (the position is a double)
-            const auto sample = makeSine (220.5, 96000.0, 60.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.90f;  t.e.params.sampleEnd = 1.0f;
-            t.e.noteOn (60, 1.0f, false);  t.run (3.0);
-            const float hz = pitchHz (t.l, t.at (1.0), sr);
-            check (closeTo (hz, 262.2f, 0.8f) && rms (t.l, t.at (1.0), t.at (2.0)) > 0.15f, "pitch is exact in the last tenth of a one-minute recording");
-        }
-
-        {   // oscillator 1's own tuning, the Octave knob, pitch bend and glide all move the sampler
-            const auto sample = makeSine (220.5, 44100.0, 2.0);
-            {   Rig t;  sampler (t, sample.get());  t.e.params.osc[0].semis = 12.0f;  t.e.noteOn (57, 1.0f, false);  t.run (0.6);
-                check (closeTo (pitchHz (t.l, t.at (0.3), sr), 441.0f, 1.5f), "oscillator 1 +12 semitones plays the recording an octave up"); }
-            {   Rig t;  sampler (t, sample.get());  t.e.params.octave = 1;  t.e.noteOn (57, 1.0f, false);  t.run (0.6);
-                check (closeTo (pitchHz (t.l, t.at (0.3), sr), 441.0f, 1.5f), "the Octave knob transposes the sampler"); }
-            {   Rig t;  sampler (t, sample.get());  t.e.setPitchBendSemitones (12.0f);  t.e.noteOn (57, 1.0f, false);  t.run (1.0);
-                check (closeTo (pitchHz (t.l, t.at (0.5), sr), 441.0f, 2.0f), "pitch bend bends the sampler"); }
-            {   Rig t;  sampler (t, sample.get());  t.e.params.glideMode = GlideMode::legato;  t.e.params.glideMs = 400.0f;
-                t.e.noteOn (57, 1.0f, false);  t.run (0.2);  t.e.noteOn (69, 1.0f, true);  t.run (0.15);
-                const float hz = instantHz (t.l, t.now() - 400, sr);
-                check (hz > 250.0f && hz < 425.0f, "a legato glide slides the sampler's pitch"); }
-        }
-
-        {   // markers pinned at the very ends of the recording
-            const auto sample = makeSine (220.5, 44100.0, 2.0);
-            const float pairs[][2] = { { 1.0f, 1.0f }, { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.999f, 1.0f } };
-            bool fine = true;
-            for (auto& pair : pairs)
+        {   // every table plays at the note's pitch, at a sensible level, finite
+            bool ok = true;
+            for (int table = 0; table < wt::Library::count(); ++table)
             {
-                Rig t;
-                sampler (t, sample.get());
-                t.e.params.sampleLoop = true;  t.e.params.sampleStart = pair[0];  t.e.params.sampleEnd = pair[1];
-                t.e.noteOn (57, 1.0f, false);  t.run (0.5);
-                fine = fine && allFinite (t.l) && peak (t.l, t.at (0.1), t.now()) < 1.001f;
+                Rig t;  tableRig (t, table, 0.5f);  t.e.noteOn (57, 1.0f, false);  t.run (0.8);
+                const float hz = pitchHz (t.l, t.at (0.3), sr), level = rms (t.l, t.at (0.3), t.at (0.7));
+                if (! allFinite (t.l) || level < 0.03f || peak (t.l, 0, t.l.size()) > 1.0f || ! closeTo (hz, 220.0f, 2.5f))
+                {
+                    std::printf ("      table %d: %.2f Hz, rms %.3f\n", table, (double) hz, (double) level);
+                    ok = false;
+                }
             }
-            check (fine, "markers pinned at either end of the recording are safe");
-
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 1.0f;  t.e.params.sampleEnd = 1.0f;
-            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
-            check (rms (t.l, t.at (0.3), t.now()) < 0.01f, "a one-shot with both markers at the end finishes (no held value)");
+            check (ok, "every wavetable plays in tune at a sensible level");
         }
-
-        {   // a different recording while a note is held starts from its own start marker
-            const auto a = makeSine (220.5, 44100.0, 2.0);
-            const auto b = makeSine (330.0, 44100.0, 3.0);
-            Rig t;
-            sampler (t, a.get());
-            t.e.params.sampleLoop = true;
-            t.e.noteOn (57, 1.0f, false);   t.run (0.7);
-            const size_t swapAt = t.now();
-            t.e.setSample (b.get());        // what the audio thread does at the top of the next block
-            t.run (0.3);
-            const float head = t.e.samplePlayhead();
-            check (allFinite (t.l) && head >= 0.0f && head < 0.2f, "a new recording restarts from the start marker instead of a stale position");
-            check (worstStep (t.l, swapAt - 200, swapAt + 200) < 0.4f, "swapping the recording mid-note does not slam");
+        {   // Position moves through the table: Basic Shapes goes from a sine to a square
+            Rig a, b2;  tableRig (a, 0, 0.0f);  tableRig (b2, 0, 1.0f);
+            a.e.noteOn (57, 1.0f, false);  a.run (0.8);  b2.e.noteOn (57, 1.0f, false);  b2.run (0.8);
+            const float dull = brightness (a, a.at (0.3), a.at (0.7)), bright = brightness (b2, b2.at (0.3), b2.at (0.7));
+            std::printf ("      Basic Shapes: brightness %.3f at the first frame, %.3f at the last\n", (double) dull, (double) bright);
+            check (bright > dull * 3.0f, "Position moves through the table (sine to square)");
         }
-
-        {   // a one-shot that has finished while the key is held comes back to life with a new recording
-            const auto a = makeSine (220.5, 44100.0, 2.0);
-            const auto b = makeSine (330.0, 44100.0, 3.0);
-            Rig t;
-            sampler (t, a.get());
-            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.2f;
-            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
-            t.e.setSample (b.get());        t.run (0.5);
-            check (rms (t.l, t.at (1.2), t.now()) > 0.1f, "loading a new recording while a one-shot note is held plays it");
+        {   // Wave Sweep: the filter envelope carries the position, so the attack is brighter than the held note
+            Rig t;  tableRig (t, 0, 0.0f);
+            auto& p = t.e.params;  p.wtSweep = 1.0f;  p.fltAttack = 1.0f;  p.fltDecay = 150.0f;  p.fltSustain = 0.0f;
+            t.e.noteOn (57, 1.0f, false);  t.run (1.0);
+            const float early = brightness (t, t.at (0.005), t.at (0.03)), late = brightness (t, t.at (0.7), t.at (0.95));
+            check (early > late * 2.0f, "Wave Sweep: the filter envelope sweeps the wavetable");
         }
-
-        {   // moving the end marker back past a finished one-shot's stop revives it
-            const auto sample = makeSine (220.5, 44100.0, 2.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = false;  t.e.params.sampleStart = 0.0f;  t.e.params.sampleEnd = 0.1f;
-            t.e.noteOn (57, 1.0f, false);   t.run (0.6);
-            const float silent = rms (t.l, t.at (0.4), t.now());
-            t.e.params.sampleEnd = 0.9f;    t.run (0.4);
-            check (silent < 1.0e-3f && rms (t.l, t.now() - 4800, t.now()) > 0.15f, "dragging the end marker on past a finished one-shot makes it play on");
+        {   // voices: one to four, spread apart by Detune; the level stays about the same
+            Rig one, four;  tableRig (one, 3, 0.6f);  tableRig (four, 3, 0.6f);
+            four.e.params.wtVoices = 4;  four.e.params.wtDetune = 25.0f;
+            one.e.noteOn (57, 1.0f, false);  one.run (2.0);  four.e.noteOn (57, 1.0f, false);  four.run (2.0);
+            const float l1 = rms (one.l, one.at (0.3), one.at (1.9)), l4 = rms (four.l, four.at (0.3), four.at (1.9));
+            float lo = 1.0f, hi = 0.0f;
+            for (double at = 0.3; at < 1.9; at += 0.02) { const float m = magnitudeAt (four.l, four.at (at), 960, 220.0, sr); lo = std::min (lo, m); hi = std::max (hi, m); }
+            std::printf ("      voices: rms %.3f with one, %.3f with four (spread 25 ct); the fundamental moves %.3f .. %.3f\n",
+                         (double) l1, (double) l4, (double) lo, (double) hi);
+            check (allFinite (four.l) && peak (four.l, 0, four.l.size()) <= 1.0f && l4 > l1 * 0.5f && l4 < l1 * 1.6f, "four voices keep about the same level");
+            check (hi > lo * 1.5f, "spread voices beat against each other (a wide, chorused sound)");
+            Rig zero;  tableRig (zero, 3, 0.6f);  zero.e.params.wtVoices = 4;  zero.e.params.wtDetune = 0.0f;
+            zero.e.noteOn (57, 1.0f, false);  zero.run (1.0);
+            check (allFinite (zero.l) && closeTo (pitchHz (zero.l, zero.at (0.3), sr), 220.0f, 2.0f), "four voices at zero detune are still in tune");
         }
-
-        {   // a fast retrigger while the last note rings fades instead of jumping
-            const auto sample = makeSine (220.5, 44100.0, 4.0);
-            Rig t;
-            sampler (t, sample.get());
-            t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
-            t.e.params.ampRelease = 1.0f;
-            t.e.noteOn (57, 1.0f, false);   t.run (1.0);
-            t.e.noteOff();                  t.run (0.05);
-            t.e.noteOn (57, 1.0f, false);   t.run (0.5);
-            const float steady = worstStep (t.l, t.at (0.5), t.at (0.9));
-            check (worstStep (t.l, t.at (1.0), t.at (1.2)) < steady * 3.0f + 0.01f, "re-triggering a ringing note does not click");
-        }
-
-        {   // dragging the markers while a loop plays stays free of big jumps (60 steps a second)
-            const auto sample = makeSine (220.5, 44100.0, 4.0);
-            float steady;
-            {   Rig t;  sampler (t, sample.get());  t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
-                t.e.noteOn (57, 1.0f, false);  t.run (1.0);  steady = worstStep (t.l, t.at (0.5), t.now()); }
-            {   Rig t;  sampler (t, sample.get());  t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
-                t.e.noteOn (57, 1.0f, false);  t.run (0.6);
-                const size_t from = t.now();
-                for (int i = 0; i < 60; ++i) { t.e.params.sampleEnd = 0.9f - 0.01f * (float) i;  t.run (1.0 / 60.0); }
-                check (allFinite (t.l) && worstStep (t.l, from, t.now()) < steady * 4.0f + 0.05f, "dragging the end marker while a loop plays is smooth"); }
-            {   Rig t;  sampler (t, sample.get());  t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.1f;  t.e.params.sampleEnd = 0.9f;
-                t.e.noteOn (57, 1.0f, false);  t.run (0.6);
-                const size_t from = t.now();
-                for (int i = 0; i < 60; ++i) { t.e.params.sampleStart = 0.1f + 0.0083f * (float) i;  t.run (1.0 / 60.0); }
-                check (allFinite (t.l) && worstStep (t.l, from, t.now()) < steady * 4.0f + 0.05f, "dragging the start marker while a loop plays is smooth"); }
-        }
-
-        {   // a loop that covers whole cycles of the tone keeps the tone's own pitch
-            for (int cycles = 1; cycles <= 8; cycles *= 2)
-            {
-                const auto sample = makeSine (220.5, 44100.0, 2.0);              // one period = 200 samples
-                const float len = (float) ((double) cycles * 200.0 / (2.0 * 44100.0));
-                Rig t;
-                sampler (t, sample.get());
-                t.e.params.sampleLoop = true;  t.e.params.sampleStart = 0.25f;  t.e.params.sampleEnd = 0.25f + len;
-                t.e.noteOn (57, 1.0f, false);  t.run (1.2);
-                char msg[100];
-                std::snprintf (msg, sizeof msg, "a loop of %d whole period(s) keeps the tone in tune", cycles);
-                check (closeTo (pitchHz (t.l, t.at (0.5), sr), 220.5f, 1.5f), msg);
-            }
+        {   // the Growl bends the wavetable too, and everything at its extreme stays finite
+            Rig x;  tableRig (x, 8, 1.0f);
+            auto& p = x.e.params;  p.wtVoices = 4;  p.wtDetune = 50.0f;  p.wtSweep = -1.0f;  p.fmAmount = 1.0f;  p.grit = 1.0f;
+            p.lfoOn = true;  p.lfoToFm = 1.0f;  p.osc[0].semis = 24.0f;
+            x.e.noteOn (108, 1.0f, false);  x.run (1.0);
+            check (allFinite (x.l) && peak (x.l, 0, x.l.size()) <= 1.0f, "the wavetable at its extremes stays finite and within full scale");
         }
     }
 
-    {   // the LFO, the growl tools (FM operator, Vowel filter, Grit) and the four-operator FM bank
+    {   // the LFO and the growl tools (the Growl, the Vowel filter, Grit)
         const auto mag = [] (Rig& t, double hz) { return magnitudeAt (t.l, t.at (0.5), 24000, hz, sr); };
 
         {   // LFO to cutoff: the level of a filtered saw moves at the LFO's rate
@@ -684,12 +461,12 @@ int main()
             }
             check (dips == 4, "a tempo-synced quarter-note LFO follows the host tempo");
         }
-        {   // FM operator on the oscillators: a sine gains sidebands
+        {   // the Growl: a sine gains sidebands
             Rig a, b2;
             for (auto* t : { &a, &b2 }) { t->e.setBreath (1.0f); }
             b2.e.params.fmAmount = 0.6f;  b2.e.params.fmRatio = 2.0f;
             a.e.noteOn (69, 1.0f, false);  a.run (1.2);  b2.e.noteOn (69, 1.0f, false);  b2.run (1.2);
-            check (mag (a, 1320.0) < 0.002f && mag (b2, 1320.0) > 0.02f && allFinite (b2.l), "the FM operator adds sidebands to a sine");
+            check (mag (a, 1320.0) < 0.002f && mag (b2, 1320.0) > 0.02f && allFinite (b2.l), "the Growl adds sidebands to a sine");
         }
         {   // Vowel filter: the mouth position follows the cutoff ("u" has little energy at 2.3 kHz, "i" a lot)
             const auto vowelAt = [&mag] (float cutoff, double hz)
@@ -714,57 +491,6 @@ int main()
             a.e.noteOn (57, 1.0f, false);  a.run (1.0);  b2.e.noteOn (57, 1.0f, false);  b2.run (1.0);
             check (mag (b2, 660.0) > mag (a, 660.0) * 20.0f + 0.01f && peak (b2.l, 0, b2.l.size()) <= 1.0f && allFinite (b2.l), "Grit adds harmonics, safely");
         }
-        const auto fmRig = [] (Rig& t)
-        {
-            t.e.params.osc[0].on = false;  t.e.params.osc[1].on = true;  t.e.params.osc[1].wave = Wave::fm;  t.e.params.osc[1].level = 1.0f;
-            t.e.params.fm.op[0].ratio = 1.0f;  t.e.params.fm.op[0].out = 1.0f;      // oscillator 2 plays operators A and B
-            t.e.setBreath (1.0f);
-        };
-        {   // one carrier is a plain sine at the note
-            Rig t;  fmRig (t);  t.e.noteOn (69, 1.0f, false);  t.run (1.2);
-            check (closeTo (pitchHz (t.l, t.at (0.5), sr), 440.0f, 0.5f) && mag (t, 880.0) < mag (t, 440.0) * 0.01f, "one FM carrier is a clean sine at the note");
-        }
-        {   // B modulating A at ratio 2 gives odd-ish sidebands (f, 3f, 5f); feedback gives a full series
-            Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 2.0f;  t.e.params.fm.matrix[1][0] = 0.5f;
-            t.e.noteOn (69, 1.0f, false);  t.run (1.2);
-            check (mag (t, 1320.0) > 0.02f && mag (t, 880.0) < mag (t, 1320.0) * 0.2f && allFinite (t.l), "a 2:1 modulator adds the odd sidebands");
-            Rig f;  fmRig (f);  f.e.params.fm.matrix[0][0] = 0.6f;
-            f.e.noteOn (69, 1.0f, false);  f.run (1.2);
-            check (mag (f, 880.0) > 0.02f && mag (f, 1320.0) > 0.01f && allFinite (f.l), "operator feedback bends the sine toward a sawtooth");
-        }
-        {   // a fixed-frequency operator ignores the note
-            Rig t;  fmRig (t);  t.e.params.fm.op[0].ratio = 0.0f;  t.e.params.fm.op[0].offset = 1000.0f;
-            t.e.noteOn (45, 1.0f, false);  t.run (1.2);
-            check (closeTo (pitchHz (t.l, t.at (0.5), sr), 1000.0f, 2.0f), "ratio 0 with an offset is a fixed frequency");
-        }
-        {   // breath sensitivity: blowing harder brightens the tone
-            const auto bright = [&mag, &fmRig] (float breathLevel)
-            {
-                Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 1.0f;  t.e.params.fm.op[1].breath = 1.0f;  t.e.params.fm.matrix[1][0] = 0.6f;
-                t.e.setBreath (breathLevel);  t.e.noteOn (69, 1.0f, false);  t.run (1.2);
-                return mag (t, 2200.0) + mag (t, 2640.0) + mag (t, 3080.0);          // the 5th to 7th harmonics
-            };
-            check (bright (1.0f) > bright (0.3f) * 3.0f, "breath sensitivity on a modulator makes harder blowing brighter");
-        }
-        {   // the two angels are separate FM voices with their own pitch
-            Rig t;  fmRig (t);  t.e.params.osc[2].on = true;  t.e.params.osc[2].wave = Wave::fm;  t.e.params.osc[2].level = 1.0f;  t.e.params.osc[2].semis = 7.0f;
-            t.e.params.fm.op[2].out = 1.0f;
-            t.e.noteOn (69, 1.0f, false);  t.run (1.2);
-            check (mag (t, 440.0) > 0.05f && mag (t, 659.26) > 0.05f, "each angel plays its own FM pair at its own pitch");
-        }
-        {   // an angel can be switched between subtractive and FM while a note sounds, without a click
-            Rig t;
-            t.e.params.osc[0].on = false;  t.e.params.osc[1].on = true;  t.e.params.osc[1].wave = Wave::saw;  t.e.params.osc[1].level = 1.0f;
-            t.e.params.fm.op[0].out = 1.0f;  t.e.params.fm.op[1].ratio = 2.0f;  t.e.params.fm.matrix[1][0] = 0.4f;
-            t.e.setBreath (1.0f);  t.e.noteOn (57, 1.0f, false);  t.run (0.5);
-            const auto worst = [&t] (size_t from, size_t to) { float w = 0.0f; for (size_t i = from + 1; i < to; ++i) w = std::max (w, std::abs (t.l[i] - t.l[i - 1])); return w; };
-            const float sawStep = worst (t.at (0.2), t.at (0.5));
-            size_t at1 = t.now();  t.e.params.osc[1].wave = Wave::fm;   t.run (0.5);
-            size_t at2 = t.now();  t.e.params.osc[1].wave = Wave::saw;  t.run (0.5);
-            const float toFm = worst (at1 - 10, at1 + 600), toSaw = worst (at2 - 10, at2 + 600);
-            std::printf ("      live switch: saw's own largest step %.3f; switching to FM %.3f, back to saw %.3f\n", (double) sawStep, (double) toFm, (double) toSaw);
-            check (toFm <= sawStep * 1.2f + 0.01f && toSaw <= sawStep * 1.2f + 0.01f && rms (t.l, at1 + 4800, at2) > 0.05f, "switching an angel between subtractive and FM mid-note does not click");
-        }
         {   // Spread gives an oscillator a detuned twin: two saws beating
             Rig t;
             t.e.params.osc[0].on = false;  t.e.params.osc[1].on = true;  t.e.params.osc[1].wave = Wave::saw;  t.e.params.osc[1].level = 1.0f;  t.e.params.osc[1].spread = 20.0f;
@@ -773,56 +499,6 @@ int main()
             for (double at = 0.3; at < 1.9; at += 0.02) { const float m = magnitudeAt (t.l, t.at (at), 960, 220.0, sr); lo = std::min (lo, m); hi = std::max (hi, m); }
             check (hi > lo * 3.0f && allFinite (t.l), "Spread adds a detuned twin (the two beat against each other)");
         }
-        {   // a modulator's envelope shapes the tone over time; everything at once stays finite
-            Rig t;  fmRig (t);  t.e.params.fm.op[1].ratio = 3.0f;  t.e.params.fm.op[1].decay = 80.0f;  t.e.params.fm.op[1].sustain = 0.0f;
-            t.e.params.fm.matrix[1][0] = 0.7f;
-            t.e.noteOn (69, 1.0f, false);  t.run (1.2);
-            const float early = magnitudeAt (t.l, t.at (0.005), 2400, 1760.0, sr), late = magnitudeAt (t.l, t.at (0.8), 2400, 1760.0, sr);
-            check (early > late * 5.0f, "a modulator's own envelope gives a bright attack that mellows");
-            Rig x;  fmRig (x);  x.e.params.osc[2].on = true;  x.e.params.osc[2].wave = Wave::fm;
-            for (int i = 0; i < numFmOps; ++i)
-            {
-                x.e.params.fm.op[i].ratio = 16.0f;  x.e.params.fm.op[i].offset = 4000.0f;  x.e.params.fm.op[i].out = 1.0f;  x.e.params.fm.op[i].key = 1.0f;
-                for (int j = 0; j < numFmOps; ++j) x.e.params.fm.matrix[i][j] = 1.0f;
-            }
-            x.e.params.grit = 1.0f;  x.e.params.fmAmount = 1.0f;  x.e.params.lfoOn = true;  x.e.params.lfoToFm = 1.0f;
-            x.e.noteOn (108, 1.0f, false);  x.run (1.0);
-            check (allFinite (x.l) && peak (x.l, 0, x.l.size()) <= 1.0f, "every FM setting at its extreme stays finite and within full scale");
-        }
-    }
-
-    {   // granular mode for the sampler
-        const auto sine = [] (double hz, double rate, double seconds)
-        {
-            auto s = std::make_unique<SampleData>(); s->sampleRate = rate; s->data.resize ((size_t) (rate * seconds));
-            for (size_t i = 0; i < s->data.size(); ++i) s->data[i] = (float) (0.8 * std::sin (2.0 * 3.14159265358979 * hz * (double) i / rate));
-            return s;
-        };
-        const auto rec = sine (220.5, 44100.0, 2.0);
-        const auto grains = [&rec] (Rig& t)
-        {
-            t.e.setSample (rec.get());  t.e.params.osc[0].on = true;  t.e.params.osc[0].wave = Wave::sample;  t.e.params.osc[1].on = false;
-            t.e.params.sampleRoot = 57.0f;  t.e.params.grainOn = true;  t.e.setBreath (1.0f);
-        };
-        {   Rig t;  grains (t);  t.e.params.grainSpray = 0.0f;  t.e.params.grainPitch = 0.0f;  t.e.params.grainSizeMs = 120.0f;  t.e.params.grainDensity = 40.0f;
-            t.e.noteOn (57, 1.0f, false);  t.run (1.5);
-            const float hz = pitchHz (t.l, t.at (0.5), sr);
-            std::printf ("      grains on a 220.5 Hz recording, root note: %.1f Hz\n", (double) hz);
-            check (allFinite (t.l) && rms (t.l, t.at (0.3), t.at (1.4)) > 0.05f && closeTo (hz, 220.5f, 3.0f), "grains play the recording at the note's pitch");
-            Rig u;  grains (u);  u.e.params.grainSpray = 0.0f;  u.e.params.grainSizeMs = 120.0f;  u.e.params.grainDensity = 40.0f;
-            u.e.noteOn (69, 1.0f, false);  u.run (1.5);
-            check (closeTo (pitchHz (u.l, u.at (0.5), sr), 441.0f, 6.0f), "an octave up, the grains are an octave up"); }
-        {   // a frozen cloud keeps sounding long after the recording would have ended
-            Rig t;  grains (t);  t.e.params.grainScan = 0.0f;  t.e.params.sampleStart = 0.4f;  t.e.params.sampleEnd = 0.45f;
-            t.e.noteOn (57, 1.0f, false);  t.run (4.0);
-            check (rms (t.l, t.at (3.0), t.at (4.0)) > 0.05f && allFinite (t.l), "Scan at 0 freezes the cloud: it sounds as long as the note"); }
-        {   // the extremes stay finite and within full scale, and the level does not explode with density
-            Rig a;  grains (a);  a.e.params.grainDensity = 150.0f;  a.e.params.grainSizeMs = 500.0f;  a.e.params.grainSpray = 1.0f;  a.e.params.grainPitch = 24.0f;  a.e.params.grainScan = -2.0f;
-            a.e.noteOn (84, 1.0f, false);  a.run (2.0);
-            Rig b2;  grains (b2);  b2.e.params.grainDensity = 2.0f;  b2.e.params.grainSizeMs = 5.0f;
-            b2.e.noteOn (40, 1.0f, false);  b2.run (2.0);
-            std::printf ("      grain extremes: dense rms %.3f peak %.3f; sparse rms %.3f\n", (double) rms (a.l, a.at (0.5), a.at (2.0)), (double) peak (a.l, 0, a.l.size()), (double) rms (b2.l, b2.at (0.5), b2.at (2.0)));
-            check (allFinite (a.l) && allFinite (b2.l) && peak (a.l, 0, a.l.size()) <= 1.0f && peak (b2.l, 0, b2.l.size()) <= 1.0f, "grain extremes stay finite and within full scale"); }
     }
 
     {   // regressions found in review
@@ -1038,32 +714,6 @@ int main()
         check (key <= 3.0, "a key press sounds within 3 ms");
         check (wind <= 3.0, "breath sounds within 3 ms");
         check (keyAfterWind <= 12.0 + 3.0, "a key press after a wind controller went quiet waits 12 ms for breath (no blip on soft attacks), then sounds");
-    }
-
-    {   // loading another recording while a note fades out must not give that note a second attack
-        auto make = [] (double hz)
-        {
-            auto s = std::make_unique<SampleData>();  s->sampleRate = sr;  s->data.resize ((size_t) (sr * 2.0));
-            for (size_t i = 0; i < s->data.size(); ++i) s->data[i] = 0.8f * (float) std::sin (6.283185307179586 * hz * (double) i / sr);
-            return s;
-        };
-        const auto first = make (220.0), second = make (1760.0);
-        Rig t;
-        auto& p = t.e.params;  p.osc[0].on = true;  p.osc[0].wave = Wave::sample;  p.sampleLoop = true;  p.sampleRoot = 57.0f;
-        p.ampRelease = 400.0f;  p.dynamics = Dynamics::velocity;
-        t.e.setSample (first.get());
-        t.e.noteOn (57, 1.0f, false);  t.run (0.3);
-        t.e.noteOff();  t.run (0.05);                                     // the note is fading out...
-        const float before = magnitudeAt (t.l, t.now() - 2400, 2400, 220.0, sr);
-        t.e.setSample (second.get());                                     // ...and the next recording arrives
-        t.run (0.1);
-        const float tail1760 = magnitudeAt (t.l, t.now() - 4800, 4800, 1760.0, sr);
-        std::printf ("      the fading note: 220 Hz %.4f before the swap; 1760 Hz of the new recording afterwards %.5f\n", (double) before, (double) tail1760);
-        check (before > 0.01f && tail1760 < 0.001f, "a fading note does not restart on the next recording (no second attack)");
-        Rig u;                                                              // a held note still follows the new recording from its start
-        auto& q = u.e.params;  q.osc[0].on = true;  q.osc[0].wave = Wave::sample;  q.sampleLoop = true;  q.sampleRoot = 57.0f;  q.dynamics = Dynamics::velocity;
-        u.e.setSample (first.get());  u.e.noteOn (57, 1.0f, false);  u.run (0.3);  u.e.setSample (second.get());  u.run (0.3);
-        check (magnitudeAt (u.l, u.now() - 4800, 4800, 1760.0, sr) > 0.05f, "a held note carries on with the new recording");
     }
 
     return finish();

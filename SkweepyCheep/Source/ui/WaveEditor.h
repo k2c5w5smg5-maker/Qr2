@@ -2,10 +2,11 @@
 // (sine, triangle, saw, square at the current pulse width, or its drawn wave), and drawing in it edits
 // that oscillator's own wave: the first stroke starts from the shape it was playing and switches the
 // oscillator to Custom (and on, if it was off). Dropping an audio file on it (or the load button) turns
-// the recording into the oscillator's wave, which can then be redrawn.
+// the recording into the oscillator's wave, which can then be redrawn. The shape tool along the bottom saves
+// the wave as a named shape and loads saved ones.
 #pragma once
 
-#include "Controls.h"
+#include "ShapeTool.h"
 
 namespace skweepy::ui
 {
@@ -28,9 +29,10 @@ public:
     };
     void setLook (const Look&);
 
-    // Oscillator 1 only: dropped (or loaded) recordings load the sampler instead of becoming a drawn wave.
-    void setRecordingsGoToSampler (bool);
     std::function<void()> onRecordingLoaded;  // after a recording was loaded successfully
+
+    void loadShape (const EditorHost::WaveShape&);   // plays this shape as the oscillator's drawn wave
+    ShapeTool& getShapeTool() noexcept        { return shapeTool; }
 
     void refreshFromHost();                   // the drawn wave changed outside the editor (preset, A/B)
     void refresh();                           // ~30 Hz: follows the oscillator's wave menu, on/off and pulse width
@@ -63,13 +65,13 @@ private:
     UiContext& context;
     const int osc;
     Look look;
-    bool toSampler = false;
     std::atomic<float>* waveParam = nullptr;
     std::atomic<float>* onParam = nullptr;
     std::atomic<float>* pulseParam = nullptr;
 
     EditorHost::WaveShape drawn {};           // this oscillator's Custom wave
     juce::TextButton smoothButton, loadButton;
+    ShapeTool shapeTool;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String message;                     // shown for a few seconds after loading a sample
     bool messageIsError = false, dragOver = false;

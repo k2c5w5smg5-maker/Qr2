@@ -50,7 +50,7 @@ Colour waveColour (int w)
         case wave::saw:      return Colour (0xffff5f7e);   // crimson rose
         case wave::square:   return Colour (0xff62adff);   // sapphire
         case wave::custom:   return Colour (0xffc08cff);   // amethyst
-        case wave::sample:   return Colour (0xfffbe6e8);   // pearl
+        case wave::wavetable:   return Colour (0xfffbe6e8);   // pearl
         default:             break;
     }
 
@@ -59,7 +59,7 @@ Colour waveColour (int w)
 
 String waveName (int w)
 {
-    const char* names[] = { "Sine", "Triangle", "Saw", "Square", "Custom", "Sample" };
+    const char* names[] = { "Sine", "Triangle", "Saw", "Square", "Custom", "Wavetable" };
     return names[jlimit (0, (int) wave::count - 1, w)];
 }
 
@@ -118,7 +118,7 @@ ColourMatrix ColourMatrix::forWave (int w)
         case wave::saw:      c.m = tintRows (multiply (saturation (1.28f), hueRotation (-38.0f)), 1.0f, 0.78f, 0.84f); break;
         case wave::square:   c.m = multiply (saturation (1.45f), hueRotation (172.0f)); break;
         case wave::custom:   c.m = multiply (saturation (1.35f), hueRotation (-128.0f)); break;
-        case wave::sample:   c.m = tintRows (multiply (saturation (0.42f), hueRotation (-18.0f)), 1.06f, 1.0f, 1.02f); break;   // warm pearl
+        case wave::wavetable:   c.m = tintRows (multiply (saturation (0.42f), hueRotation (-18.0f)), 1.06f, 1.0f, 1.02f); break;   // warm pearl
         default:             break;                                                            // gold: the art as rendered
     }
 

@@ -1,8 +1,7 @@
-// The sound-design page: the controls that do not fit on either face. It covers the LFO, the tone
-// tools (Grit, the oscillators' simple FM, each angel's Spread) and the four-operator FM bank
-// (operators A-D with their envelopes, breath and key scaling, and the 4 x 4 modulation matrix).
-// Both faces show the same page; each supplies its own knobs, switches, menus and background (a Kit),
-// so the page looks at home in the celestial view and in the trailer.
+// The sound page: the controls that do not fit on the celestial face. Its top row is the LFO, what the mod wheel
+// does and the tone tools (Grit and the Growl). Below them: Breath & MIDI (which controller is the breath, what
+// sets the loudness, MPE, the breath curve with its response display), Poly, and the output scope.
+// The face supplies the knobs, switches, menus, displays and background (a Kit), so the page looks at home on it.
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -32,6 +31,8 @@ public:
         std::function<void (juce::Graphics&, const juce::String&, juce::Rectangle<float>, bool heading)> label;
         // knob height for a knob size (the name and value text included)
         std::function<int (int size)> knobHeight;
+        // a display by name: "breathCurve" (the breath response) or "scope" (the output)
+        std::function<std::unique_ptr<juce::Component> (const juce::String& name)> display;
     };
 
     explicit SoundDesignPage (Kit);
@@ -39,16 +40,18 @@ public:
 
     // every knob on the page, so a face can show macro marks on them
     const std::vector<juce::Component*>& getKnobs() const noexcept   { return knobs; }
+    juce::Component* getDisplay (const juce::String& name) const;
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int designWidth = 1220, designHeight = 430;
+    static constexpr int designWidth = 1220, designHeight = 330;
 
 private:
     Kit kit;
     std::vector<std::unique_ptr<juce::Component>> owned;
     std::vector<juce::Component*> knobs;
+    std::vector<std::pair<juce::String, juce::Component*>> displays;
 
     struct Placed { juce::Component* c; juce::Rectangle<int> r; };
     std::vector<Placed> placed;

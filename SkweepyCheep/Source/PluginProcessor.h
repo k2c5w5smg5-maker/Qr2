@@ -101,9 +101,6 @@ public:
     WaveShape getCustomWave (int osc) const override;
     void setCustomWave (int osc, const WaveShape&) override;
 
-    juce::Result loadSample (const juce::File&, juce::String& description) override;
-    void clearSample() override;
-    SampleDisplay getSampleDisplay() const override;
     juce::Result loadWaveFromSample (int osc, const juce::File&, juce::String& description) override;
 
     bool canMapToMacro (const juce::String& paramId) const override;
@@ -117,8 +114,13 @@ public:
     juce::ChangeBroadcaster& getContentBroadcaster() override       { return contentBroadcaster; }
     float getEditorScale() const override                           { return editorScale.load(); }
     void setEditorScale (float s) override                          { editorScale.store (s); }
-    int getEditorView() const override                              { return editorView.load(); }
-    void setEditorView (int v) override                             { editorView.store (juce::jlimit (0, 1, v)); }
+
+    juce::StringArray getShapeNames() const override;
+    juce::Result saveShape (const juce::String& name, const WaveShape&) override;
+    bool loadShape (const juce::String& name, WaveShape&) const override;
+    bool deleteShape (const juce::String& name) override;
+    juce::File getShapeFolder() const override;
+    void setShapeFolder (const juce::File& f)                       { shapeFolder = f; }     // for tests
 
     // ---- for tools and tests --------------------------------------------------------
     PresetManager& getPresetManager()                               { return *presets; }
@@ -149,7 +151,6 @@ private:
     void setMappingsInternal (const std::vector<MacroMapping>&);
     void rebuildMacroMatrix();
     void contentChanged();
-    void setSampleInternal (std::unique_ptr<SampleData>, SampleDisplay, juce::MemoryBlock compressed);
     void setParameterFromUi (const juce::String& paramId, float realValue);
     void handleAsyncUpdate() override;                 // tells the host the project has unsaved changes
     void consumeMidi (juce::MidiBuffer&, int numSamples); // play MIDI without rendering (empty blocks, bypass)
@@ -171,9 +172,7 @@ private:
     std::array<WaveShape, numOscillators> waveShapes {};
     std::vector<MacroMapping> mappings;
     std::array<RtHandoff<Wavetable>, numOscillators> wavetableHandoffs;
-    SampleDisplay sampleDisplay;
-    juce::MemoryBlock sampleFile;                   // the loaded recording, compressed, for saving with the project/preset
-    RtHandoff<SampleData> sampleHandoff;
+    juce::File shapeFolder;                         // empty: next to the user presets
 
     // audio thread
     Engine engine;
@@ -184,7 +183,7 @@ private:
     bool reverbRunning = false;
 
     // audio thread -> UI
-    std::atomic<float> statusLevel { 0.0f }, statusPlayhead { -1.0f };
+    std::atomic<float> statusLevel { 0.0f };
     std::atomic<bool>  statusBreathDriven { false }, statusMpe { false };
     std::atomic<float> statusMod { 0.0f };          // the mod wheel as the engine hears it (the wheel or CC1)
     std::atomic<int>   statusVoices { 0 };
@@ -194,7 +193,6 @@ private:
     std::atomic<int> scopeWrite { 0 };
 
     std::atomic<float> editorScale { 1.0f };
-    std::atomic<int> editorView { celestialView };
     std::atomic<bool> resetRequested { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkweepyProcessor)

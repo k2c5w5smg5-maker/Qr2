@@ -1,5 +1,6 @@
 // Skweepy Cheep's engine: a breath-driven synth with up to 8 voices (oscillators 1 and 2 polyphonic, 3 the newest note's).
-//   3 oscillators (sine / triangle / saw / square / hand-drawn wavetable / sampler) + noise
+//   oscillator 1: a wavetable synth (Kiwibird's tables, up to 4 detuned voices); oscillators 2 and 3: sine / triangle / saw /
+//   square / hand-drawn wave; + noise; a growl (a sine phase-modulating every oscillator)
 //   -> switchable filter (24 dB ladder or 12 dB state-variable types) -> amp
 //   -> flanger -> ping-pong delay -> master volume.
 // Framework-free so it can be unit-tested without JUCE. The oscillators and filter run 2x oversampled.
@@ -12,15 +13,13 @@
 #include "Adsr.h"
 #include "Effects.h"
 #include "Filters.h"
-#include "FmBank.h"
-#include "Granular.h"
-#include "SampleData.h"
 #include "Wavetable.h"
+#include "../wt/WtLibrary.h"
 
 namespace skweepy
 {
 
-enum class Wave      { sine = 0, triangle, saw, square, custom, sample, fm };   // fm: oscillators 2 and 3 only (an FM operator pair)
+enum class Wave      { sine = 0, triangle, saw, square, custom, wavetable };   // wavetable: oscillator 1 only
 enum class Dynamics  { automatic = 0, breath, velocity };
 enum class GlideMode { controller = 0, legato, always };
 enum class LfoShape  { sine = 0, triangle, sawDown, sawUp, square, random };
@@ -45,24 +44,24 @@ struct OscParams
     float spread = 0.0f;     // cents between the oscillator and a detuned twin of itself (0 = no twin)
 };
 
-// Defaults are the "Init" patch: one plain sine, filter and effects off.
+// Defaults: one plain sine on the first oscillator, filter and effects off (the engine tests build on it). The plug-in
+// always sets oscillator 1 to Wave::wavetable and plays its Init sine on oscillator 2.
 struct Params
 {
-    OscParams osc[numOscs] = { { true,  Wave::sine,   1.0f,   0.0f, 0.0f },
+    OscParams osc[numOscs] = { { true,  Wave::sine,   1.0f, 0.0f, 0.0f },
                                { false, Wave::saw,    0.7f,   0.0f, 0.0f },
                                { false, Wave::square, 0.7f, -12.0f, 0.0f } };
     float pulseWidth = 0.5f;       // 0.05..0.95
     float noiseLevel = 0.0f;       // 0..1
     int   octave     = 0;          // -3..3
 
-    // the sampler (oscillators set to Sample play the loaded recording)
-    float sampleRoot  = 60.0f;     // MIDI note at which the recording plays at its original pitch
-    bool  sampleLoop  = true;
-    float sampleStart = 0.0f;      // markers as fractions of the whole recording; may be moved at any time
-    float sampleEnd   = 1.0f;
-    // granular mode for the sampler (see Granular.h)
-    bool  grainOn = false;
-    float grainSizeMs = 80.0f, grainDensity = 30.0f, grainSpray = 0.2f, grainPitch = 0.0f, grainScan = 1.0f;
+    // oscillator 1, the wavetable synth: one of Kiwibird's tables, scanned by Position, in up to 4 detuned voices
+    static constexpr int maxWtVoices = 4;
+    int   wtTable    = 0;          // index into wt::Library
+    float wtPosition = 0.0f;       // 0..1 through the table's frames
+    float wtSweep    = 0.0f;       // -1..1: the filter envelope moves the position this far
+    int   wtVoices   = 1;          // 1..4
+    float wtDetune   = 12.0f;      // cents between the outermost voices
 
 
     bool       filterOn   = false;
@@ -96,15 +95,14 @@ struct Params
     float    lfoToPitch  = 0.0f;       // -1..1 -> +/- 12 semitones
     float    lfoToAmp    = 0.0f;       // 0..1 tremolo depth
     float    lfoToPw     = 0.0f;       // 0..1 -> pulse width swept by up to +/- 0.45
-    float    lfoToFm     = 0.0f;       // -1..1 added to the FM amount
+    float    lfoToFm     = 0.0f;       // -1..1 added to the growl
 
-    // growl tools: an FM operator (a sine at a ratio of the note) that phase-modulates the oscillators, and grit
+    // growl tools: a sine at a ratio of the note that phase-modulates the oscillators (Growl), and grit
     // (drive and wave-folding after the filter). With the Vowel filter these make talking, growling basses.
-    float fmAmount = 0.0f;             // 0..1 -> up to 4 radians of phase modulation
+    float fmAmount = 0.0f;             // Growl, 0..1 -> up to 4 radians of phase modulation
     float fmRatio  = 2.0f;             // modulator frequency / note frequency
     float grit     = 0.0f;             // 0..1
 
-    FmParams fm;                       // the four-operator FM bank (see FmBank.h)
     float lfoDelayMs = 0.0f;           // the LFO fades in over this time after each new note (a player's vibrato)
 
     bool  flangerOn = false;
@@ -122,7 +120,7 @@ struct Params
     float modWheel    = 0.0f;          // 0..1, the on-screen wheel
     float modToLfo    = 0.0f;          // 0..1: how much of the LFO waits for the wheel (1 = none until the wheel is up)
     float modToCutoff = 0.0f;          // -1..1 -> +/- 4 octaves at full wheel
-    float modToFm     = 0.0f;          // 0..1 -> adds to both FM amounts at full wheel
+    float modToFm     = 0.0f;          // 0..1 -> adds to the growl at full wheel
 };
 
 inline constexpr int maxVoices = 8;
@@ -136,6 +134,7 @@ public:
     {
         sr = sampleRate;
         osRate = 2.0 * sampleRate;
+        (void) wt::Library::get();                 // build the wavetables now, not on the audio thread
         flanger.prepare (sr);
         delay.prepare (sr);
         for (int v = 0; v < maxVoices; ++v)
@@ -167,24 +166,8 @@ public:
         stamp = 0;
     }
 
-    // Each oscillator's drawn wavetable and the sampler's recording are owned elsewhere and must outlive their use here.
+    // Each oscillator's drawn wavetable is owned elsewhere and must outlive its use here.
     void setWavetable (int osc, const Wavetable* table)  { if (osc >= 0 && osc < numOscs) wavetables[osc] = table; }
-    void setSample (const SampleData* newSample)
-    {
-        if (newSample == sample)
-            return;
-        sample = newSample;
-        // A different recording while notes are held: begin it from its start marker, not at a stale position. A voice that is only
-        // fading out (its key is up) must not be restarted: it would read the new recording from its beginning, a second attack under
-        // the release of the old note. It is cut instead; its old recording is gone.
-        for (auto& v : voices)
-            if (v.ampEnv.isActive())
-                for (auto& player : v.players)
-                {
-                    if (v.gate) player.start (false);
-                    else        player.stop();
-                }
-    }
 
     // ---- performance input (already interpreted by the MIDI router) -------
     // The router calls both: noteOn / noteOff describe the one melodic line (last-note priority, legato = another
@@ -322,21 +305,6 @@ public:
         for (auto& v : voices) l = std::max (l, v.dyn * v.ampEnv.current());
         return l;
     }
-    // Where the sampler is in the recording (0..1 of the whole sample) in the newest sounding voice, or -1 when silent.
-    float samplePlayhead() const
-    {
-        if (sample == nullptr)
-            return -1.0f;
-        for (int k = 0; k < numOscs; ++k)
-            if (params.osc[k].on && params.osc[k].wave == Wave::sample)
-            {
-                const Voice* best = voices[lead].ampEnv.isActive() ? &voices[lead] : nullptr;
-                for (auto& v : voices)
-                    if (best == nullptr && v.ampEnv.isActive()) best = &v;
-                return best != nullptr ? best->players[k].position01 (*sample) : -1.0f;
-            }
-        return -1.0f;
-    }
     bool  isBreathDriven() const                   { return voices[lead].noteUsesBreath; }
     float currentMod() const                       { return mod; }
     int   soundingVoices() const
@@ -433,8 +401,15 @@ public:
             smoothPrimed = true;
         }
         c.maxCutoff = std::min (20000.0f, 0.45f * c.fos);
-        c.sampleRateRatio = sample != nullptr ? sample->sampleRate / osRate : 1.0;
-        c.sample = sample;
+        c.table = &wt::Library::get().table (p.wtTable);
+        c.wtPos = p.wtPosition;  c.wtSweep = p.wtSweep;
+        c.wtVoices = std::max (1, std::min (Params::maxWtVoices, p.wtVoices));
+        for (int u = 0; u < c.wtVoices; ++u)                       // the voices spread evenly across the detune, the gain kept steady
+        {
+            const float spreadPos = c.wtVoices > 1 ? (float) u / (float) (c.wtVoices - 1) - 0.5f : 0.0f;
+            c.wtRatio[u] = std::pow (2.0f, spreadPos * p.wtDetune / 1200.0f);
+        }
+        c.wtGain = 1.26f / std::sqrt ((float) c.wtVoices);   // +2 dB: the tables are level-matched a little below a plain wave
         c.wavetables = wavetables;
         c.osRate = osRate;
 
@@ -491,7 +466,6 @@ public:
             fmSm += (clamp01 (p.fmAmount + modLfoOut * p.lfoToFm + wheelFm) - fmSm) * c.fastCoef;
             c.fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
             c.fmRatio = std::max (0.25f, p.fmRatio);
-            c.fmIndexScale = std::max (0.0f, 1.0f + modLfoOut * p.lfoToFm + 2.0f * wheelFm);
             c.gritSm = gritSm;
             c.gritGain = 1.0f + 4.0f * gritSm;  c.gritNorm = 1.0f / std::tanh (c.gritGain);  c.foldMix = 0.5f * gritSm;
             c.noise = noiseSm;
@@ -535,8 +509,10 @@ private:
     struct Ctl
     {
         float fos = 88200.0f, maxCutoff = 20000.0f;
-        double osRate = 88200.0, sampleRateRatio = 1.0;
-        const SampleData* sample = nullptr;
+        double osRate = 88200.0;
+        const wt::Table* table = nullptr;                          // oscillator 1's wavetable
+        float wtPos = 0.0f, wtSweep = 0.0f, wtGain = 1.0f, wtRatio[Params::maxWtVoices] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        int   wtVoices = 1;
         const Wavetable* const* wavetables = nullptr;
         float breathCoef = 1.0f, fastCoef = 1.0f, slowCoef = 1.0f, waveFadeStep = 1.0f, filterFadeStep = 1.0f;
         double glideCoef = 1.0, keyGlideCoef = 1.0;
@@ -544,12 +520,12 @@ private:
         bool  twinOn[numOscs] = {};
         float pitchOffset = 0.0f, mixNorm = 1.0f, pw = 0.5f, tremolo = 1.0f;
         double fmDepth = 0.0;
-        float fmRatio = 2.0f, fmIndexScale = 1.0f;
+        float fmRatio = 2.0f;
         float gritSm = 0.0f, gritGain = 1.0f, gritNorm = 1.0f, foldMix = 0.0f, noise = 0.0f, breath = 0.0f;
         float cutoffLog = 10.0f, btc = 0.0f, envAmt = 0.0f, key = 0.0f, extraOctaves = 0.0f;
     };
 
-    // One voice: its own pitch, envelopes, oscillators, FM bank, sampler read heads, grains and filter.
+    // One voice: its own pitch, envelopes, oscillators (oscillator 1's wavetable voices too) and filter.
     struct Voice
     {
         Adsr ampEnv, fltEnv;
@@ -557,9 +533,9 @@ private:
         FilterSlot filterSlots[2];
         int currentFilter = 0, previousFilter = 0;
         float filterFade = 1.0f;
-        SamplePlayer players[numOscs];
-        FmBank fmBank;
-        GrainCloud grainCloud;
+        uint32_t wtPhase[Params::maxWtVoices] = {};
+        wt::Table::Pick wtPick;
+        int wtMip = 0;
 
         bool  gate = false, noteUsesBreath = false, fromKey = false;
         int   note = 60, provisionalSamples = 0;
@@ -579,10 +555,7 @@ private:
         {
             ampEnv.setSampleRate (sr);
             fltEnv.setSampleRate (sr);
-            for (auto& pl : players) pl.prepare (osRate);
             for (auto& f : filters) f.setSampleRate (osRate);
-            fmBank.prepare (sr, osRate);
-            grainCloud.prepare (osRate);
             rng = seed;
         }
 
@@ -602,9 +575,7 @@ private:
             for (auto& ph : phase2) ph = 0.25;
             for (int k = 0; k < numOscs; ++k) { shownWave[k] = previousWave[k] = p.osc[k].wave; waveFade[k] = 1.0f; levelSm[k] = 0.0f; }
             fmPhase = 0.0;  pmCycles = 0.0;
-            fmBank.reset();
-            grainCloud.reset();
-            for (auto& pl : players) pl.stop();
+            resetWtPhases();
             prevAmp = 0.0f;
             noiseSm = noiseTarget = 1.0f;
             stamp = 0;
@@ -616,8 +587,10 @@ private:
             gate = false;
             ampEnv.noteOff();
             fltEnv.noteOff();
-            fmBank.noteOff();
         }
+
+        // the wavetable voices start a quarter cycle apart, so they never all line up into one loud click
+        void resetWtPhases()                          { for (int u = 0; u < Params::maxWtVoices; ++u) wtPhase[u] = wt::toPhase (0.25 * u + 0.07 * u * u); }
 
         void setCharacter (float res, float drive)    { for (auto& f : filters) f.setCharacter (res, drive); }
         void flushDenormals()                         { for (auto& f : filters) f.flushDenormals(); }
@@ -665,9 +638,9 @@ private:
         }
         static void advance (double& ph, double inc)   { ph += inc; if (ph >= 1.0) ph -= 1.0; }
 
-        float oscillator (const Params& p, const Ctl& c, int k, Wave wave, double phaseNow, double inc, double sampleRate)
+        float oscillator (const Ctl& c, int k, Wave wave, double phaseNow, double inc)
         {
-            double ph = phaseNow + pmCycles;                 // the FM operator leans on every oscillator's phase
+            double ph = phaseNow + pmCycles;                 // the growl leans on every oscillator's phase
             ph -= std::floor (ph);
             switch (wave)
             {
@@ -687,25 +660,26 @@ private:
                 }
                 case Wave::custom:
                     return c.wavetables[k] != nullptr ? c.wavetables[k]->lookup (ph, inc) : std::sin ((float) (twoPi * ph));
-                case Wave::fm:
-                    return k > 0 ? fmBank.pair (k - 1) : 0.0f;
-                case Wave::sample:
-                    if (c.sample == nullptr) return 0.0f;
-                    if (p.grainOn)
-                        return grainCloud.tick (*c.sample, sampleRate, p.sampleStart, p.sampleEnd, p.grainSizeMs,
-                                                p.grainDensity, p.grainSpray, p.grainPitch, p.grainScan);
-                    return players[k].tick (*c.sample, sampleRate, p.sampleLoop, p.sampleStart, p.sampleEnd);
+                case Wave::wavetable:
+                {
+                    if (c.table == nullptr) return 0.0f;
+                    const uint32_t pm = wt::toPhase (pmCycles - std::floor (pmCycles));   // the growl FM leans on these voices too
+                    float sum = 0.0f;
+                    for (int u = 0; u < c.wtVoices; ++u)
+                        sum += c.table->read (wtPick, wtPhase[u] + pm, wtMip);
+                    return sum * c.wtGain;
+                }
                 default:
                     return 0.0f;
             }
         }
 
         // An oscillator with its detuned twin (Spread), when it has one.
-        float voiceOf (const Params& p, const Ctl& c, int k, Wave wave, double inc, double incTwin, double sampleRate)
+        float voiceOf (const Ctl& c, int k, Wave wave, double inc, double incTwin)
         {
-            const float v = oscillator (p, c, k, wave, phase[k], inc, sampleRate);
-            if (c.twinOn[k] && wave != Wave::sample && wave != Wave::fm)
-                return 0.7071f * (v + oscillator (p, c, k, wave, phase2[k], incTwin, sampleRate));
+            const float v = oscillator (c, k, wave, phase[k], inc);
+            if (c.twinOn[k] && wave != Wave::wavetable)
+                return 0.7071f * (v + oscillator (c, k, wave, phase2[k], incTwin));
             return v;
         }
 
@@ -741,14 +715,6 @@ private:
                 incTwin[k] = std::min (0.45, base * (double) c.twinDown[k]);
             }
             const double fmInc = std::min (0.45, (double) freq * (double) c.fmRatio / c.osRate);
-            bool fmOn = false;
-            for (int k = 1; k < numOscs; ++k)
-                fmOn = fmOn || (levelSm[k] > 1.0e-4f && (shownWave[k] == Wave::fm || (waveFade[k] < 1.0f && previousWave[k] == Wave::fm)));
-            if (fmOn)
-            {
-                const float pairHz[2] = { freq * c.ratio[1], freq * c.ratio[2] };
-                fmBank.control (p.fm, pairHz, note, dyn, c.fmIndexScale);
-            }
             const float amp = c.tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
 
             const bool fading = filterFade < 1.0f;
@@ -764,7 +730,15 @@ private:
             }
 
             // ---- oscillators + filter + amp, twice per output sample ----------
-            const double samplePitch = c.sampleRateRatio * std::pow (2.0, (double) (note - p.sampleRoot) / 12.0);
+            const bool wtOn = levelSm[0] > 1.0e-4f && (shownWave[0] == Wave::wavetable || (waveFade[0] < 1.0f && previousWave[0] == Wave::wavetable));
+            uint32_t wtStep[Params::maxWtVoices] = {};
+            if (wtOn && c.table != nullptr)
+            {
+                const float pos = std::max (0.0f, std::min (1.0f, c.wtPos + c.wtSweep * fltE));
+                wtPick = c.table->pick (pos);
+                wtMip = wt::Table::mipFor ((float) (inc[0] * c.wtRatio[c.wtVoices - 1]));
+                for (int u = 0; u < c.wtVoices; ++u) wtStep[u] = wt::toPhase (std::min (0.45, inc[0] * (double) c.wtRatio[u]));
+            }
             const float noiseAmount = c.noise * noiseSm;
             for (int s = 0; s < 2; ++s)
             {
@@ -777,17 +751,14 @@ private:
                 }
                 else
                     pmCycles = 0.0;
-                if (fmOn)
-                    fmBank.tick();
                 for (int k = 0; k < numOscs; ++k)
                 {
                     if (levelSm[k] > 1.0e-4f)
                     {
-                        float v = voiceOf (p, c, k, shownWave[k], inc[k], incTwin[k], samplePitch * c.ratio[k]);
-                        if (waveFade[k] < 1.0f)                 // a wave or FM switch mid-note crossfades (about 6 ms)
+                        float v = voiceOf (c, k, shownWave[k], inc[k], incTwin[k]);
+                        if (waveFade[k] < 1.0f)                 // a wave switch mid-note crossfades (about 6 ms)
                         {
-                            if (shownWave[k] != Wave::sample && previousWave[k] != Wave::sample)
-                                v = voiceOf (p, c, k, previousWave[k], inc[k], incTwin[k], 0.0) * (1.0f - waveFade[k]) + v * waveFade[k];
+                            v = voiceOf (c, k, previousWave[k], inc[k], incTwin[k]) * (1.0f - waveFade[k]) + v * waveFade[k];
                             waveFade[k] = std::min (1.0f, waveFade[k] + c.waveFadeStep);
                         }
                         x += levelSm[k] * v;
@@ -795,6 +766,8 @@ private:
                     advance (phase[k], inc[k]);
                     advance (phase2[k], incTwin[k]);
                 }
+                if (wtOn)
+                    for (int u = 0; u < c.wtVoices; ++u) wtPhase[u] += wtStep[u];
                 x *= c.mixNorm;
                 if (noiseAmount > 1.0e-5f)
                     x += whiteNoise() * noiseAmount * 0.5f;
@@ -823,10 +796,7 @@ private:
     {
         v.ampEnv.noteOn();
         v.fltEnv.noteOn();
-        v.fmBank.noteOn();
-        v.grainCloud.restart();
         lfoFade = params.lfoDelayMs > 1.0f ? 0.0f : 1.0f;
-        for (auto& player : v.players) player.start (! wasSilent);
         if (params.lfoRetrigger && params.lfoSync == 0)
             modLfoPhase = 0.0;
         v.stamp = ++stamp;
@@ -836,6 +806,7 @@ private:
             for (int k = 0; k < numOscs; ++k) { v.shownWave[k] = v.previousWave[k] = params.osc[k].wave; v.waveFade[k] = 1.0f; }
             for (auto& f : v.filters)
                 f.reset();                      // no ringing left over from an earlier note
+            v.resetWtPhases();
             for (int k = 0; k < numOscs; ++k) v.levelSm[k] = v.levelTarget[k];
             v.noiseSm = v.noiseTarget;
         }
@@ -861,7 +832,6 @@ private:
     Flanger flanger;
     PingPongDelay delay;
     const Wavetable* wavetables[numOscs] = { nullptr, nullptr, nullptr };
-    const SampleData* sample = nullptr;
 
     bool  hasPlayed = false, primed = false, breathExpected = false;
     float breath = 0.0f;

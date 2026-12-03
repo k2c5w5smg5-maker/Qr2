@@ -7,6 +7,7 @@ namespace skweepy::ui
 
 namespace
 {
+    constexpr int buttonStrip = 32;
     constexpr int numPoints = EditorHost::numWavePoints;
     const char* const waveNames[] = { "SINE", "TRIANGLE", "SAW", "SQUARE", "CUSTOM" };
 
@@ -20,7 +21,8 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
     : context (c), osc (oscIndex),
       waveParam (c.params.getRawParameterValue (oscParam (oscIndex, "Wave"))),
       onParam (c.params.getRawParameterValue (oscParam (oscIndex, "On"))),
-      pulseParam (c.params.getRawParameterValue (id::pulseWidth))
+      pulseParam (c.params.getRawParameterValue (id::pulseWidth)),
+      shapeTool (c)
 {
     const String n (osc + 1);
     setTooltip ("Oscillator " + n + "'s wave. Draw on it with the mouse or a finger to reshape it: "
@@ -43,6 +45,11 @@ WaveEditor::WaveEditor (UiContext& c, int oscIndex)
     loadButton.onClick = [this] { browse(); };
     addAndMakeVisible (loadButton);
 
+    shapeTool.saveTitle = "Save oscillator " + n + "'s wave as a shape";
+    shapeTool.getShape = [this] { return shapeFor (shownWave < 0 ? (int) sine : shownWave); };
+    shapeTool.onLoad = [this] (const EditorHost::WaveShape& shape) { loadShape (shape); };
+    addAndMakeVisible (shapeTool);
+
     refreshFromHost();
     refresh();
 }
@@ -53,19 +60,13 @@ void WaveEditor::setLook (const Look& newLook)
     repaint();
 }
 
-void WaveEditor::setRecordingsGoToSampler (bool shouldGoToSampler)
+void WaveEditor::loadShape (const EditorHost::WaveShape& shape)
 {
-    toSampler = shouldGoToSampler;
-    const String n (osc + 1);
-
-    if (toSampler)
-    {
-        setTooltip ("Oscillator " + n + "'s wave. Draw on it with the mouse or a finger to reshape it: "
-                    "your drawing starts from the wave it is playing and switches oscillator " + n + " to Custom. "
-                    "Drop a recording here (up to a minute) to play it with the sampler.");
-        loadButton.setTooltip ("Load a recording into the sampler (WAV, AIFF, FLAC, OGG or MP3; up to a minute). "
-                               "Oscillator " + n + " then plays it, pitched by the notes you play.");
-    }
+    beginEditing();                           // switches to Custom (and on); then the loaded shape replaces the drawing
+    drawn = shape;
+    for (auto& v : drawn)
+        v = jlimit (-1.0f, 1.0f, v);
+    commit();
 }
 
 void WaveEditor::refreshFromHost()
@@ -160,22 +161,24 @@ void WaveEditor::commit()
 
 Rectangle<float> WaveEditor::plotArea() const
 {
-    return getLocalBounds().toFloat().reduced (8.0f, 7.0f).withTrimmedRight (34.0f);
+    return getLocalBounds().toFloat().reduced (10.0f, 9.0f).withTrimmedBottom ((float) buttonStrip);
 }
 
 void WaveEditor::resized()
 {
-    // two buttons stacked at the right edge: make from a sample, smooth
-    const int h = jmin (36, (getHeight() - 12) / 2);
-    loadButton.setBounds (getWidth() - 38, getHeight() / 2 - h - 2, 32, h);
-    smoothButton.setBounds (getWidth() - 38, getHeight() / 2 + 2, 32, h);
+    // along the bottom: the shape tool, then make-from-a-sample and smooth
+    auto strip = getLocalBounds().reduced (8, 6).removeFromBottom (buttonStrip - 4);
+    smoothButton.setBounds (strip.removeFromRight (34));
+    strip.removeFromRight (4);
+    loadButton.setBounds (strip.removeFromRight (34));
+    strip.removeFromRight (8);
+    shapeTool.setBounds (strip.removeFromLeft (jmin (strip.getWidth(), 96)));
 }
 
 //==============================================================================
 void WaveEditor::browse()
 {
-    chooser = std::make_unique<FileChooser> (toSampler ? String ("Load a recording into the sampler")
-                                                       : "Make oscillator " + String (osc + 1) + "'s wave from a recording",
+    chooser = std::make_unique<FileChooser> ("Make oscillator " + String (osc + 1) + "'s wave from a recording",
                                              File(), EditorHost::sampleFileWildcard());
 
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
@@ -190,8 +193,7 @@ void WaveEditor::browse()
 void WaveEditor::loadFile (const File& file)
 {
     String description;
-    const auto result = toSampler ? context.host.loadSample (file, description)
-                                  : context.host.loadWaveFromSample (osc, file, description);
+    const auto result = context.host.loadWaveFromSample (osc, file, description);
 
     if (result.failed())
     {
@@ -199,12 +201,9 @@ void WaveEditor::loadFile (const File& file)
         return;
     }
 
-    if (! toSampler)
-    {
-        drawn = context.host.getCustomWave (osc);
-        shownWave = custom;
-        shownOn = 1;
-    }
+    drawn = context.host.getCustomWave (osc);
+    shownWave = custom;
+    shownOn = 1;
 
     showMessage (description, false);
 
@@ -367,7 +366,7 @@ void WaveEditor::paint (Graphics& g)
     if (message.isNotEmpty())
     {
         // what a dropped recording became (or why it could not be used)
-        const auto strip = plot.withTop (plot.getBottom() - 16.0f).translated (0.0f, 3.0f);
+        const auto strip = plot.withTop (plot.getBottom() - 18.0f);
         g.setColour (Colours::black.withAlpha (0.55f));
         g.fillRoundedRectangle (strip, 4.0f);
         g.setFont (font (11.0f, true));
@@ -378,7 +377,7 @@ void WaveEditor::paint (Graphics& g)
     {
         g.setFont (font (10.0f));
         g.setColour (look.textDim.withAlpha (0.9f * alpha));
-        g.drawText ("draw to edit, or drop a sample", plot.withTop (plot.getBottom() - 12.0f).translated (-2.0f, 2.0f), Justification::bottomRight, false);
+        g.drawText ("draw to edit, or drop a sample", plot.withTop (plot.getBottom() - 12.0f).translated (-2.0f, 0.0f), Justification::bottomRight, false);
     }
 
     if (dragOver)
@@ -388,8 +387,7 @@ void WaveEditor::paint (Graphics& g)
         g.setColour (look.accent);
         g.drawRoundedRectangle (bounds.reduced (2.0f), 8.0f, 2.0f);
         g.setFont (font (13.0f, true));
-        g.drawText (toSampler ? String ("Drop to play this recording with the sampler")
-                              : "Drop to make oscillator " + String (osc + 1) + "'s wave from this sound", plot, Justification::centred, false);
+        g.drawFittedText ("Drop to make oscillator " + String (osc + 1) + "'s wave from this sound", plot.reduced (8.0f).toNearestInt(), Justification::centred, 3);
     }
 }
 

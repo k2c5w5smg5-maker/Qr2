@@ -66,8 +66,10 @@ namespace
     }
 
     // ---- the score renderer ------------------------------------------------------------------------------------------------------
-    // Score lines:  bpm <n> | preset <factory name> | factory <index> | param <id> <value> | length <beats>
-    //               note <startBeat> <lengthBeats> <midiNote> <velocity> | cc <beat> <number> <value> | set <beat> <id> <value>
+    // Score lines:  bpm <n> | tempo <beat> <bpm>  (a tempo change at that beat) | preset <factory name> | factory <index>
+    //               param <id> <value> | length <beats> | note <startBeat> <lengthBeats> <midiNote> <velocity>
+    //               cc <beat> <number> <value> | set <beat> <id> <value> | ramp <beat0> <beat1> <id> <value0> <value1>
+    //               bend <beat> <-1..1> | bendramp <beat0> <beat1> <value0> <value1>   (the pitch wheel)
     // Values are real values (Hz, ms, 0..1); a choice takes its index.
     struct ScorePlayHead : AudioPlayHead
     {
@@ -91,9 +93,12 @@ namespace
 
         struct Event { double beat; MidiMessage message; };
         struct Change { double beat; RangedAudioParameter* param; float value; };
+        struct Tempo { double beat, bpm, startSample; };
         std::vector<Event> events;
         std::vector<Change> changes;
+        std::vector<Tempo> tempos;
         double lengthBeats = 0.0;
+        auto wheel = [] (double v) { return MidiMessage::pitchWheel (1, jlimit (0, 16383, roundToInt (8192.0 + jlimit (-1.0, 1.0, v) * 8191.0))); };
 
         StringArray lines;
         scoreFile.readLines (lines);
@@ -125,6 +130,23 @@ namespace
                 else       prm->setValueNotifyingHost (prm->convertTo0to1 (v));
             }
             else if (cmd == "length")  lengthBeats = t[1].getDoubleValue();
+            else if (cmd == "tempo")   tempos.push_back ({ t[1].getDoubleValue(), t[2].getDoubleValue(), 0.0 });
+            else if (cmd == "bend")    events.push_back ({ t[1].getDoubleValue(), wheel (t[2].getDoubleValue()) });
+            else if (cmd == "bendramp" || cmd == "ramp")
+            {
+                const bool isBend = cmd == "bendramp";
+                const double b0 = t[1].getDoubleValue(), b1 = t[2].getDoubleValue();
+                const double v0 = t[isBend ? 3 : 4].getDoubleValue(), v1 = t[isBend ? 4 : 5].getDoubleValue();
+                auto* prm = isBend ? nullptr : p.apvts.getParameter (t[3]);
+                if (! isBend && prm == nullptr) { std::cerr << "unknown parameter " << t[3] << std::endl; return 1; }
+                const int steps = jmax (1, roundToInt ((b1 - b0) * 32.0));                       // a step every 1/32 of a beat
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const double x = (double) i / steps, beat = b0 + (b1 - b0) * x, v = v0 + (v1 - v0) * x;
+                    if (isBend) events.push_back ({ beat, wheel (v) });
+                    else        changes.push_back ({ beat, prm, (float) v });
+                }
+            }
             else if (cmd == "note")
             {
                 const double start = t[1].getDoubleValue(), len = t[2].getDoubleValue();
@@ -145,8 +167,25 @@ namespace
         });
         std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
 
-        const double samplesPerBeat = rate * 60.0 / head.bpm;
-        const int total = (int) ((lengthBeats + 4.0) * samplesPerBeat);
+        // the tempo map: where each beat falls in samples, with any tempo changes
+        tempos.insert (tempos.begin(), { 0.0, head.bpm, 0.0 });
+        std::stable_sort (tempos.begin(), tempos.end(), [] (const Tempo& a, const Tempo& b) { return a.beat < b.beat; });
+        for (size_t i = 1; i < tempos.size(); ++i)
+            tempos[i].startSample = tempos[i - 1].startSample + (tempos[i].beat - tempos[i - 1].beat) * rate * 60.0 / tempos[i - 1].bpm;
+        auto sampleAt = [&tempos] (double beat)
+        {
+            size_t i = tempos.size() - 1;
+            while (i > 0 && tempos[i].beat > beat) --i;
+            return tempos[i].startSample + (beat - tempos[i].beat) * rate * 60.0 / tempos[i].bpm;
+        };
+        auto beatAt = [&tempos] (double sample, double& bpm)
+        {
+            size_t i = tempos.size() - 1;
+            while (i > 0 && tempos[i].startSample > sample) --i;
+            bpm = tempos[i].bpm;
+            return tempos[i].beat + (sample - tempos[i].startSample) * tempos[i].bpm / (rate * 60.0);
+        };
+        const int total = (int) sampleAt (lengthBeats + 4.0);
         AudioBuffer<float> out (2, total);
         out.clear();
         size_t next = 0, nextChange = 0;
@@ -154,17 +193,17 @@ namespace
         {
             const int n = jmin (block, total - pos);
             MidiBuffer midi;
-            while (next < events.size() && (int) (events[next].beat * samplesPerBeat) < pos + n)
+            while (next < events.size() && (int) sampleAt (events[next].beat) < pos + n)
             {
-                midi.addEvent (events[next].message, jmax (0, (int) (events[next].beat * samplesPerBeat) - pos));
+                midi.addEvent (events[next].message, jmax (0, (int) sampleAt (events[next].beat) - pos));
                 ++next;
             }
-            while (nextChange < changes.size() && changes[nextChange].beat * samplesPerBeat < (double) (pos + n))
+            while (nextChange < changes.size() && sampleAt (changes[nextChange].beat) < (double) (pos + n))
             {
                 auto& c = changes[nextChange++];
                 c.param->setValueNotifyingHost (c.param->convertTo0to1 (c.value));
             }
-            head.ppq = pos / samplesPerBeat;
+            head.ppq = beatAt ((double) pos, head.bpm);
             AudioBuffer<float> buffer (2, n);
             buffer.clear();
             p.processBlock (buffer, midi);

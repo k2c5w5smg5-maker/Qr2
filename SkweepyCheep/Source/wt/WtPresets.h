@@ -161,6 +161,54 @@ namespace presets
             .env (0, 0.2f, 55, 0.0f, 40).g ("vel", 0.7f).done());
         v.push_back (PB ("Noise Riser").osc (0, "Basic Shapes", 0.66f, 0.25f).uni (0, 7, 0.6f, 1.0f).g ("noise_on", 1.0f).g ("noise_level", 0.7f)
             .filt (0, "Band-pass 12", 500.0f, 0.5f).mod ("Macro 1", "Filter 1 Cutoff", 0.8f).mod ("Macro 1", "Pitch (all)", 0.5f).env (0, 50, 500, 1.0f, 400).fx (0.35f).done());
+
+        // ---- Dubstep: growls, screeches, metal and a heavy half-time kit -------------------------------------------------------------
+        // Play the basses around F3: the bass oscillator adds the octave below, which keeps the low end between 75 and 200 Hz.
+        v.push_back (PB ("Yoi Bass").osc (0, "Vowels", 0.5f, 0.75f).uni (0, 3, 0.12f, 0.4f).warp (0, 0, "Asym +", 0.3f)
+            .lfo (0, "Saw Down", 2.0f, "1/4", "Retrigger").mod ("LFO 1", "Osc A Position", 0.5f).mod ("LFO 1", "Filter 1 Cutoff", 0.3f)
+            .filt (0, "Vowel", 800.0f, 0.55f, 0.55f).bass ("Sine", 0.5f, -1).env (0, 1, 300, 1.0f, 70).mono (30).done());
+        v.push_back (PB ("Robot Talk").osc (0, "Bass Growl", 0.4f, 0.7f).warp (0, 0, "FM (self)", 0.35f).warp (0, 1, "Fold", 0.2f).uni (0, 2, 0.08f, 0.3f)
+            .lfo (0, "Triangle", 2.0f, "1/8", "Retrigger").lfo (1, "Sine", 2.0f, "1/4 T", "Retrigger")
+            .mod ("LFO 1", "Osc A Position", 0.45f).mod ("LFO 2", "Osc A Warp 1", 0.3f).mod ("LFO 1", "Filter 1 Cutoff", 0.28f)
+            .filt (0, "Band-pass 24", 900.0f, 0.5f, 0.6f).g (pid::filt (0, "mix"), 0.8f).bass ("Sine", 0.5f, -1).env (0, 1, 300, 1.0f, 70).mono (25).done());
+        v.push_back (PB ("Tearout Wobble").osc (0, "Basic Shapes", 0.66f, 0.6f).uni (0, 5, 0.3f, 0.5f).osc (1, "Basic Shapes", 1.0f, 0.4f).o (1, "oct", -1).warp (1, 0, "PWM", 0.3f)
+            .lfo (0, "Sine", 2.0f, "1/8 T", "Retrigger").mod ("LFO 1", "Filter 1 Cutoff", 0.4f).mod ("LFO 1", "Osc B Warp 1", 0.25f)
+            .filt (0, "Ladder LP 24", 500.0f, 0.55f, 0.7f).bass ("Sine", 0.5f, -1).env (0, 1, 300, 1.0f, 80).mono (30).done());
+        v.push_back (PB ("Metal Grinder").osc (2, "Basic Shapes", 0.0f, 0.001f).o (2, "semi", 6).o (2, "fine", 35)       // osc C only drives the FM: a tritone and a bit, so the partials are inharmonic
+            .osc (0, "Digital FM", 0.3f, 0.7f).warp (0, 0, "FM (prev osc)", 0.6f).warp (0, 1, "Quantize", 0.35f).uni (0, 2, 0.1f, 0.4f)
+            .lfo (0, "Saw Up", 2.0f, "1/8", "Retrigger").mod ("LFO 1", "Osc A Position", 0.4f).mod ("LFO 1", "Filter 1 Cutoff", 0.2f).mod ("Macro 1", "Osc A Warp 1", 0.4f)
+            .filt (0, "Comb -", 220.0f, 0.75f, 0.8f).g (pid::filt (0, "key"), 1.0f).g (pid::filt (0, "mix"), 0.7f)
+            .filt (1, "Low-pass 12", 6000.0f, 0.3f, 0.6f).g ("filt_serial", 1.0f).bass ("Square", 0.4f, -1, 0.4f, 1200.0f).env (0, 1, 300, 1.0f, 60).mono (20).done());
+        v.push_back (PB ("Machine Gun").osc (0, "Wavefold", 0.45f, 0.75f).warp (0, 0, "Fold", 0.4f).uni (0, 2, 0.08f, 0.3f)
+            .lfo (0, "Square", 2.0f, "1/16", "Retrigger").g (pid::lfo (0, "bip"), 0.0f).g (pid::lfo (0, "phase"), 0.5f).mod ("LFO 1", "Master Volume", -1.0f)
+            .lfo (1, "Saw Down", 2.0f, "1/4", "Retrigger").mod ("LFO 2", "Osc A Position", 0.3f)
+            .filt (0, "Low-pass 24", 2400.0f, 0.3f, 0.7f).bass ("Sine", 0.45f, -1).env (0, 1, 300, 1.0f, 40).mono (15).done());
+        v.push_back (PB ("Screech").osc (0, "Hard Sync", 0.2f, 0.7f).warp (0, 0, "Sync", 0.3f).uni (0, 2, 0.12f, 0.6f)
+            .env (1, 60, 400, 0.6f, 150).mod ("Env 2", "Osc A Warp 1", 0.6f).mod ("Env 2", "Osc A Position", 0.6f)
+            .lfo (0, "Sine", 6.5f, "Free (Hz)", "Retrigger", 250.0f).mod ("LFO 1", "Osc A Fine", 0.25f)
+            .filt (0, "Band-pass 12", 2300.0f, 0.55f, 0.6f).g (pid::filt (0, "key"), 0.5f).g (pid::filt (0, "mix"), 0.8f).mod ("Env 2", "Filter 1 Cutoff", 0.15f)
+            .filt (1, "Low-pass 12", 7000.0f, 0.1f).g ("filt_serial", 1.0f).g ("bend", 12.0f).env (0, 4, 300, 0.9f, 120).mono (70).fx (0.2f, true, 0.15f).done());
+        v.push_back (PB ("Iron Lead").osc (0, "Basic Shapes", 0.66f, 0.6f).uni (0, 7, 0.4f, 0.9f).osc (1, "Glass", 0.5f, 0.45f).warp (1, 0, "RM (prev osc)", 0.6f).o (1, "oct", 1).uni (1, 3, 0.2f, 0.7f)
+            .osc (2, "Hard Sync", 0.35f, 0.3f).warp (2, 0, "Sync", 0.3f).env (1, 1, 250, 0.2f, 150).mod ("Env 2", "Osc C Warp 1", 0.4f)
+            .filt (0, "Comb +", 440.0f, 0.5f, 0.6f).g (pid::filt (0, "key"), 1.0f).g (pid::filt (0, "mix"), 0.45f)
+            .filt (1, "Low-pass 12", 9000.0f, 0.2f, 0.4f).g ("filt_serial", 1.0f).env (0, 2, 300, 0.9f, 180).mono (40).fx (0.2f, true, 0.15f).done());
+        v.push_back (PB ("Metal Stab").osc (0, "Basic Shapes", 0.66f, 0.5f).uni (0, 7, 0.5f, 0.9f).osc (1, "Digital FM", 0.5f, 0.33f).o (1, "oct", 1).uni (1, 3, 0.25f, 0.8f)
+            .env (1, 0.5f, 140, 0.0f, 100).mod ("Env 2", "Osc B Position", 0.4f).mod ("Env 2", "Filter 2 Cutoff", 0.4f)
+            .filt (0, "Comb -", 660.0f, 0.6f, 0.5f).g (pid::filt (0, "key"), 1.0f).g (pid::filt (0, "mix"), 0.5f)
+            .filt (1, "Low-pass 24", 2500.0f, 0.25f, 0.5f).g ("filt_serial", 1.0f).env (0, 1, 260, 0.3f, 160).fx (0.15f).done());
+        v.push_back (PB ("Dubstep Kick").osc (0, "Basic Shapes", 0.0f, 0.7f).warp (0, 0, "Bend +", 0.2f)
+            .env (1, 0.3f, 14, 0.0f, 20).mod ("Env 2", "Pitch (all)", 1.0f).env (2, 0.3f, 90, 0.0f, 60).mod ("Env 3", "Pitch (all)", 0.45f)
+            .g ("noise_on", 1.0f).g ("noise_level", 0.0f).env (3, 0.3f, 12, 0.0f, 10).mod ("Env 4", "Noise Level", 0.9f)
+            .filt (0, "Ladder LP 24", 7000.0f, 0.05f, 0.5f).env (0, 0.2f, 300, 0.0f, 80).g (pid::env (0, "hold"), 50.0f).g ("vel", 0.2f).done());
+        v.push_back (PB ("Dubstep Snare").osc (0, "Basic Shapes", 0.0f, 0.0f).osc (1, "Basic Shapes", 0.33f, 0.0f).o (1, "semi", 7)
+            .env (1, 0.3f, 25, 0.0f, 30).mod ("Env 2", "Pitch (all)", 0.4f).env (2, 0.3f, 130, 0.0f, 90).mod ("Env 3", "Osc A Level", 0.75f).mod ("Env 3", "Osc B Level", 0.25f)
+            .g ("noise_on", 1.0f).g ("noise_level", 0.9f).filt (0, "Band-pass 12", 2600.0f, 0.05f, 0.5f).g (pid::filt (0, "rA"), 0.0f).g (pid::filt (0, "rB"), 0.0f)
+            .env (0, 0.2f, 230, 0.0f, 180).g (pid::env (0, "hold"), 25.0f).g ("vel", 0.4f).fx (0.14f).done());
+        v.push_back (PB ("Metal Hat").osc (0, "Digital FM", 0.8f, 0.35f).o (0, "oct", 2).warp (0, 0, "FM (self)", 0.8f).osc (1, "Glass", 0.9f, 0.3f).o (1, "oct", 2).o (1, "semi", 5).warp (1, 0, "RM (prev osc)", 0.9f)
+            .g ("noise_on", 1.0f).g ("noise_level", 0.55f).filt (0, "High-pass 24", 5200.0f, 0.2f, 0.3f).env (0, 0.2f, 60, 0.0f, 45).g ("vel", 0.7f).done());
+        v.push_back (PB ("Drop Impact").osc (0, "Basic Shapes", 0.0f, 0.9f).env (1, 0.5f, 700, 0.0f, 400).mod ("Env 2", "Pitch (all)", 0.5f)
+            .g ("noise_on", 1.0f).g ("noise_level", 0.6f).filt (0, "Low-pass 24", 300.0f, 0.2f, 0.4f).g (pid::filt (0, "rA"), 0.0f).mod ("Env 2", "Filter 1 Cutoff", 0.7f)
+            .env (0, 0.5f, 1800, 0.0f, 1200).fx (0.4f).done());
         return v;
     }
 }

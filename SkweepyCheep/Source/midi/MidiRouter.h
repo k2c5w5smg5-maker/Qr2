@@ -26,7 +26,9 @@ namespace skweepy
 enum class BreathSource { automatic = 0, cc2, cc11, cc7, cc1, cc74, aftertouch, cc20 };
 enum class MpeMode      { automatic = 0, off, on };
 
-class MidiRouter
+// EngineT: anything with the performance calls used below (Skweepy Cheep's Engine, Bittern's BassEngine).
+template <class EngineT>
+class MidiRouterT
 {
 public:
     struct Settings
@@ -66,7 +68,7 @@ public:
     void advance (int numSamples)      { now += (double) numSamples; }
 
     // Call once per block, before the block's messages, so setting changes take effect.
-    void applySettings (const Settings& newSettings, Engine& engine)
+    void applySettings (const Settings& newSettings, EngineT& engine)
     {
         const bool backToAuto = newSettings.breathSource == BreathSource::automatic
                              && settings.breathSource != BreathSource::automatic;
@@ -79,7 +81,7 @@ public:
 
     // Call after the messages at one position and before rendering from there. Finishes what can only
     // be decided once every message at that instant has arrived.
-    void flush (Engine& engine)
+    void flush (EngineT& engine)
     {
         for (int c = 0; c < 16; ++c)
             if (pendingData[c] >= 0)
@@ -95,7 +97,7 @@ public:
         }
     }
 
-    void allNotesOff (Engine& engine)
+    void allNotesOff (EngineT& engine)
     {
         numHeld = 0;
         pendingOff = false;
@@ -104,7 +106,7 @@ public:
     }
 
     // One channel-voice message. System messages (status >= 0xF0) are ignored.
-    void handleMessage (uint8_t status, uint8_t d1, uint8_t d2, Engine& engine)
+    void handleMessage (uint8_t status, uint8_t d1, uint8_t d2, EngineT& engine)
     {
         const int ch = status & 0x0F;
         d1 &= 0x7F;
@@ -160,7 +162,7 @@ private:
     }
 
     // ---- notes -------------------------------------------------------------
-    void noteOn (int ch, int note, int velocity, Engine& engine)
+    void noteOn (int ch, int note, int velocity, EngineT& engine)
     {
         const bool stackEmpty = numHeld == 0;
 
@@ -204,7 +206,7 @@ private:
         updatePerNote (engine);
     }
 
-    void noteOff (int ch, int note, Engine& engine)
+    void noteOff (int ch, int note, EngineT& engine)
     {
         engine.keyUp (note);
         if (numHeld == 0) return;
@@ -246,7 +248,7 @@ private:
     }
     int masterFor (int ch) const        { return (ch >= 1 && ch <= effectiveLowerMembers()) ? 0 : 15; }
 
-    void updatePitchBend (Engine& engine)
+    void updatePitchBend (EngineT& engine)
     {
         const int ch = lastChannel;
         float semis;
@@ -259,7 +261,7 @@ private:
     }
 
     // Things that belong to the sounding note's channel: bend, pressure, slide.
-    void updatePerNote (Engine& engine)
+    void updatePerNote (EngineT& engine)
     {
         updatePitchBend (engine);
         if (resolved == BreathSource::aftertouch)
@@ -324,7 +326,7 @@ private:
         lastFresh = now;
     }
 
-    void resolveBreathSource (Engine& engine)
+    void resolveBreathSource (EngineT& engine)
     {
         BreathSource wanted = settings.breathSource;
         if (wanted == BreathSource::automatic)
@@ -393,7 +395,7 @@ private:
         return cc >= 0 ? ccValue (cc) : 0.0f;
     }
 
-    void channelPressure (int ch, int value, Engine& engine)
+    void channelPressure (int ch, int value, EngineT& engine)
     {
         pressure[ch] = (float) value / 127.0f;
         pressureSeen[ch] = true;
@@ -404,7 +406,7 @@ private:
     }
 
     // ---- controllers -------------------------------------------------------------
-    void controller (int ch, int cc, int value, Engine& engine)
+    void controller (int ch, int cc, int value, EngineT& engine)
     {
         // 14-bit pairs: the coarse value arrives first, the fine value (CC + 32) follows
         if (cc < 32)                  { ccMsb[cc] = (uint8_t) value; if (lsbSeen[cc + 32]) ccLsb[cc + 32] = 0; }
@@ -472,14 +474,14 @@ private:
     }
 
     // The bite sensor sends CC65 = 127 then CC5 = pressure; some glide modes send only one of the two.
-    void updateGlide (Engine& engine)
+    void updateGlide (EngineT& engine)
     {
         const bool switchedOn = cc65Seen ? cc65On : true;
         const bool hasAmount  = cc5Seen ? cc5 > 0 : (cc65Seen && cc65On);
         engine.setControllerGlide (switchedOn && hasAmount, cc5Seen ? (float) cc5 / 127.0f : 1.0f);
     }
 
-    void dataEntry (int ch, int value, Engine& engine)
+    void dataEntry (int ch, int value, EngineT& engine)
     {
         if (rpnMsb[ch] != 0) return;
 
@@ -523,5 +525,7 @@ private:
     int cc5 = 0;
     bool cc5Seen = false, cc65Seen = false, cc65On = false;
 };
+
+using MidiRouter = MidiRouterT<Engine>;
 
 } // namespace skweepy

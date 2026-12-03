@@ -52,11 +52,24 @@ This project also builds **Kiwibird**, a second plug-in.
 Read [the Kiwibird guide](docs/WAVETABLE.md). The downloads are `Kiwibird-macOS.zip`, `Kiwibird-Windows.zip` and `Kiwibird-Linux.tar.gz`,
 next to Skweepy Cheep's.
 
+## Bittern, the mono bass synth for wind controllers
+
+This project also builds **Bittern**, a third plug-in: a monophonic bass synth made for the NuRAD and the EWI.
+- **Three bass synths, one per screen:** analog, wavetable and FM. Each is monophonic, and they can be layered.
+- **Each synth has its own:**
+  - filter with 12 types and a large square filter editor;
+  - Wave Sweep, where the filter envelope sweeps through the waves;
+  - LFO, ring mod, distortion and flanger.
+- **Presets:** 24 factory presets.
+
+Read [the Bittern guide](docs/BITTERN.md). The downloads are `Bittern-macOS.zip`, `Bittern-Windows.zip` and `Bittern-Linux.tar.gz`.
+
 ## Guides
 
 - [Using it in Ableton Live](docs/ABLETON.md): install, set up, troubleshoot.
 - [How it reads the NuRAD](docs/NURAD.md): what each NuRAD control does, and why no setup is needed.
 - [Kiwibird](docs/WAVETABLE.md): the wavetable synth.
+- [Bittern](docs/BITTERN.md): the mono bass synth for wind controllers.
 
 ## Getting the plug-in
 

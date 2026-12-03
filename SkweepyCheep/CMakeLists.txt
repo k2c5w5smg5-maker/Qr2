@@ -177,3 +177,44 @@ target_sources(skweepy_wt_check PRIVATE Tools/WtCheck.cpp)
 target_link_libraries(skweepy_wt_check PRIVATE skweepy_wt_core)
 add_test(NAME WtCheck COMMAND skweepy_wt_check)
 
+# --- Bittern: the third plug-in (a mono bass synth for wind controllers: analog, wavetable and FM) --------------------
+add_library(skweepy_bass_core INTERFACE)
+target_sources(skweepy_bass_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/BassParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/BassProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/ui/BassEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiLook.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiWidgets.cpp)
+target_include_directories(skweepy_bass_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_bass_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_bass_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_bass_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+juce_add_plugin(Bittern
+    PRODUCT_NAME "Bittern"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.bittern"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkBt
+    FORMATS ${SKWEEPY_FORMATS}
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Synth
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(Bittern PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(Bittern PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_link_libraries(Bittern PRIVATE skweepy_bass_core)
+
+juce_add_console_app(skweepy_bass_check PRODUCT_NAME "skweepy_bass_check")
+target_sources(skweepy_bass_check PRIVATE Tools/BassCheck.cpp)
+target_link_libraries(skweepy_bass_check PRIVATE skweepy_bass_core)
+add_test(NAME BassCheck COMMAND skweepy_bass_check)
+

@@ -431,16 +431,17 @@ namespace presets
         // ---- the glitch hop set: half-time sounds for slow, detailed bass music -----------------------------------------------------
         // bass: a mono sine that flips into a gritty square (a unipolar square LFO on the table position, rounded so it doesn't click),
         // with the filter drive following the flip so only the square gets dirty, and a very soft quarter-note wobble on top
-        v.push_back (PB ("Sine Grit Flip").osc (0, "Basic Shapes", 0.0f, 0.75f).filt (0, "Low-pass 24", 1400.0f, 0.15f, 0.0f)
+        v.push_back (PB ("Sine Grit Flip").osc (0, "Basic Shapes", 0.0f, 0.75f).filt (0, "Low-pass 24", 1900.0f, 0.2f, 0.15f)
             .lfo (0, "Square", 2.0f, "1/8", "Retrigger").g (pid::lfo (0, "bip"), 0.0f).g (pid::lfo (0, "smooth"), 12.0f)
-            .mod ("LFO 1", "Osc A Position", 1.0f).mod ("LFO 1", "Filter 1 Drive", 0.55f).mod ("LFO 1", "Osc A Level", -0.2f)
+            .mod ("LFO 1", "Osc A Position", 1.0f).mod ("LFO 1", "Filter 1 Drive", 0.85f).mod ("LFO 1", "Osc A Level", -0.2f)
             .lfo (1, "Sine", 2.0f, "1/4").mod ("LFO 2", "Filter 1 Cutoff", 0.08f).mod ("LFO 2", "Master Volume", -0.05f)
-            .mod ("Macro 1", "Filter 1 Cutoff", 0.4f).env (0, 2, 300, 1.0f, 90).mono (35).g ("bend", 12).done());
+            .mod ("Macro 1", "Filter 1 Cutoff", 0.4f).env (0, 2, 300, 1.0f, 90).mono (35).g ("bend", 12)
+            .g ("dist_on", 1).gc ("dist_type", distTypeNames(), "Tube").g ("dist_drive", 0.5f).g ("dist_tone", 5000.0f).g ("dist_mix", 0.55f).done());
         // bass: a sine body with a square layer that swells in and out on a dotted eighth, through a little diode grit, gently wobbling
         v.push_back (PB ("Square Shadow").osc (0, "Basic Shapes", 0.0f, 0.7f).osc (1, "Basic Shapes", 1.0f, 0.0f).o (1, "fine", 4)
-            .lfo (0, "Triangle", 2.0f, "1/8 .", "Retrigger").g (pid::lfo (0, "bip"), 0.0f).mod ("LFO 1", "Osc B Level", 0.5f)
-            .filt (0, "Low-pass 12", 1100.0f, 0.2f, 0.35f).lfo (1, "Sine", 2.0f, "1/2").mod ("LFO 2", "Filter 1 Cutoff", 0.07f)
-            .g ("dist_on", 1).gc ("dist_type", distTypeNames(), "Diode").g ("dist_drive", 0.35f).g ("dist_tone", 3500.0f).g ("dist_mix", 0.4f)
+            .lfo (0, "Triangle", 2.0f, "1/8 .", "Retrigger").g (pid::lfo (0, "bip"), 0.0f).mod ("LFO 1", "Osc B Level", 0.65f)
+            .filt (0, "Low-pass 12", 1500.0f, 0.25f, 0.55f).lfo (1, "Sine", 2.0f, "1/2").mod ("LFO 2", "Filter 1 Cutoff", 0.07f)
+            .g ("dist_on", 1).gc ("dist_type", distTypeNames(), "Diode").g ("dist_drive", 0.6f).g ("dist_tone", 4500.0f).g ("dist_mix", 0.65f)
             .mod ("Macro 1", "Osc B Level", 0.4f).env (0, 3, 300, 1.0f, 100).mono (45).g ("bend", 12).done());
         // leads
         v.push_back (PB ("Hollow Whistle").osc (0, "Harmonic Sweep", 0.12f, 0.6f).osc (1, "Basic Shapes", 0.0f, 0.3f).o (1, "oct", 1).g ("noise_on", 1).g ("noise_level", 0.05f).g ("noise_type", 1)

@@ -1,7 +1,9 @@
 // Skweepy Cheep's engine: a breath-driven synth with up to 8 voices (oscillators 1 and 2 polyphonic, 3 the newest note's).
 //   oscillator 1: a wavetable synth (Kiwibird's tables, up to 4 detuned voices); oscillators 2 and 3: sine / triangle / saw /
 //   square / hand-drawn wave; + noise; a growl (a sine phase-modulating every oscillator)
-//   -> switchable filter (24 dB ladder or 12 dB state-variable types) -> amp
+//   -> each oscillator through its own filter (24 dB ladder or 12 dB state-variable types; the noise rides with the
+//   tongue's) -> amp. Each oscillator has four breakpoint envelopes, each moving one of its cutoff, resonance, pitch,
+//   level, growl or (the tongue) wavetable position.
 //   -> flanger -> ping-pong delay -> master volume.
 // Framework-free so it can be unit-tested without JUCE. The oscillators and filter run 2x oversampled.
 #pragma once
@@ -11,6 +13,7 @@
 #include <cstdint>
 
 #include "Adsr.h"
+#include "Envelope.h"
 #include "Effects.h"
 #include "Filters.h"
 #include "Wavetable.h"
@@ -58,8 +61,7 @@ struct Params
     // oscillator 1, the wavetable synth: one of Kiwibird's tables, scanned by Position, in up to 4 detuned voices
     static constexpr int maxWtVoices = 4;
     int   wtTable    = 0;          // index into wt::Library
-    float wtPosition = 0.0f;       // 0..1 through the table's frames
-    float wtSweep    = 0.0f;       // -1..1: the filter envelope moves the position this far
+    float wtPosition = 0.0f;       // 0..1 through the table's frames (an envelope to Position moves it further)
     int   wtVoices   = 1;          // 1..4
     float wtDetune   = 12.0f;      // cents between the outermost voices
 
@@ -71,9 +73,13 @@ struct Params
     float drive           = 0.15f;
     float keyTrack        = 0.5f;      // 0..1
     float breathToCutoff  = 0.4f;      // 0..1 -> up to 7 octaves
-    float filterEnvAmount = 0.0f;      // 0..1 -> up to 6 octaves
 
-    float fltAttack = 2.0f, fltDecay = 250.0f, fltSustain = 0.0f, fltRelease = 150.0f;   // ms, 0..1
+    // each oscillator's four envelopes: what each moves and how far (-1..1; the shapes are set with setEnvelopes)
+    //   cutoff +/- 6 octaves, resonance +/- 100 %, pitch +/- 24 semitones, level (1 = the envelope is the level,
+    //   -1 = its inverse), growl +/- 100 %, position (the tongue only) +/- the whole table
+    EnvTarget envTarget[numOscs][envsPerOsc] = {};
+    float     envAmount[numOscs][envsPerOsc] = {};
+
     float ampAttack = 3.0f, ampDecay = 200.0f, ampSustain = 1.0f, ampRelease = 80.0f;
 
     Dynamics dynamics    = Dynamics::automatic;
@@ -162,12 +168,25 @@ public:
         cutoffLog = -1.0f;
         gainSm = -1.0f;
         fmSm = gritSm = 0.0f;
+        for (auto& row : envAmtSm) for (auto& a : row) a = 0.0f;
+        envPrimed = false;
         now = 0.0;
         stamp = 0;
     }
 
     // Each oscillator's drawn wavetable is owned elsewhere and must outlive its use here.
     void setWavetable (int osc, const Wavetable* table)  { if (osc >= 0 && osc < numOscs) wavetables[osc] = table; }
+    // Each oscillator's envelope shapes, owned elsewhere (nullptr = the standard shape). A new set applies at once,
+    // also to notes that are playing (an edit is heard while you hold a note).
+    void setEnvelopes (int osc, const EnvSet* set)       { if (osc >= 0 && osc < numOscs) envSets[osc] = set != nullptr ? set : &standardEnvs; }
+
+    // where the newest note is in an envelope (in the shape's time units), -1 when it is not running: the editor's marker
+    double envelopePosition (int osc, int env) const
+    {
+        if (osc < 0 || osc >= numOscs || env < 0 || env >= envsPerOsc) return -1.0;
+        const auto& v = voices[lead];
+        return v.ampEnv.isActive() ? v.envs[osc][env].position (envSets[osc]->shape[env]) : -1.0;
+    }
 
     // ---- performance input (already interpreted by the MIDI router) -------
     // The router calls both: noteOn / noteOff describe the one melodic line (last-note priority, legato = another
@@ -179,7 +198,7 @@ public:
             return;
         auto& v = voices[0];
         if (lead != 0)
-            for (auto& o : voices) if (&o != &v && o.fromKey) o.release();     // poly notes give way to the line
+            for (auto& o : voices) if (&o != &v && o.fromKey) o.release (envSets);     // poly notes give way to the line
         lead = 0;
         v.fromKey = false;
         v.note = note;
@@ -213,7 +232,7 @@ public:
     void noteOff()
     {
         if (! voices[0].fromKey)
-            voices[0].release();
+            voices[0].release (envSets);
     }
 
     void keyDown (int note, float velocity01)
@@ -264,12 +283,12 @@ public:
     {
         for (auto& v : voices)
             if (v.fromKey && v.gate && v.note == note)
-                v.release();
+                v.release (envSets);
     }
 
     void allNotesOff()
     {
-        for (auto& v : voices) v.release();
+        for (auto& v : voices) v.release (envSets);
     }
 
     void setBreath (float v)
@@ -322,10 +341,7 @@ public:
         c.fos = (float) osRate;
 
         for (auto& v : voices)
-        {
             v.ampEnv.set (p.ampAttack, p.ampDecay, p.ampSustain, p.ampRelease);
-            v.fltEnv.set (p.fltAttack, p.fltDecay, p.fltSustain, p.fltRelease);
-        }
         c.breathCoef = onePole (std::max (0.5f, p.breathSmoothMs));
         c.fastCoef   = onePole (1.0f);
         const float bendCoef = onePole (4.0f);
@@ -395,14 +411,14 @@ public:
         if (gainSm < 0.0f)    gainSm = p.gain;
         if (! smoothPrimed)
         {
-            btcSm = p.breathToCutoff;  envAmtSm = p.filterEnvAmount;  keySm = p.keyTrack;  brightSm = brightness;
+            btcSm = p.breathToCutoff;  keySm = p.keyTrack;  brightSm = brightness;
             pwSm = p.pulseWidth;  noiseSm = p.noiseLevel;  resSm = p.resonance;  driveSm = p.drive;
-            for (auto& v : voices) v.setCharacter (resSm, driveSm);
+            for (auto& v : voices) for (auto& r : v.filterRes) r = -1.0f;
             smoothPrimed = true;
         }
         c.maxCutoff = std::min (20000.0f, 0.45f * c.fos);
         c.table = &wt::Library::get().table (p.wtTable);
-        c.wtPos = p.wtPosition;  c.wtSweep = p.wtSweep;
+        c.wtPos = p.wtPosition;
         c.wtVoices = std::max (1, std::min (Params::maxWtVoices, p.wtVoices));
         for (int u = 0; u < c.wtVoices; ++u)                       // the voices spread evenly across the detune, the gain kept steady
         {
@@ -413,6 +429,23 @@ public:
         c.wavetables = wavetables;
         c.osRate = osRate;
 
+        // the envelopes: shapes, targets, time steps (seconds, or quarter notes at the host tempo)
+        c.envStep[0] = 1.0 / sr;
+        c.envStep[1] = hostBpm / 60.0 / sr;
+        c.envSmooth = onePole (0.7f);
+        c.envAnyGrowl = false;
+        for (int k = 0; k < numOscs; ++k)
+        {
+            c.envs[k] = envSets[k];
+            for (int e = 0; e < envsPerOsc; ++e)
+            {
+                c.envTarget[k][e] = p.envTarget[k][e];
+                if (! envPrimed) envAmtSm[k][e] = p.envAmount[k][e];
+                c.envAnyGrowl = c.envAnyGrowl || (p.envTarget[k][e] == EnvTarget::growl && std::abs (p.envAmount[k][e]) > 1.0e-4f);
+            }
+        }
+        envPrimed = true;
+
         for (int i = 0; i < numSamples; ++i)
         {
             // ---- control signals shared by every voice, once per output sample ----
@@ -422,8 +455,13 @@ public:
             cutoffLog += (cutoffTarget - cutoffLog) * c.slowCoef;
             gainSm    += (p.gain - gainSm) * c.slowCoef;
             btcSm     += (p.breathToCutoff - btcSm) * c.slowCoef;      // modulation amounts glide too:
-            envAmtSm  += (p.filterEnvAmount - envAmtSm) * c.slowCoef;  // automation and macros arrive in
-            keySm     += (p.keyTrack - keySm) * c.slowCoef;            // per-block steps
+            keySm     += (p.keyTrack - keySm) * c.slowCoef;            // automation and macros arrive in per-block steps
+            for (int k = 0; k < numOscs; ++k)
+                for (int e = 0; e < envsPerOsc; ++e)
+                {
+                    envAmtSm[k][e] += (p.envAmount[k][e] - envAmtSm[k][e]) * c.slowCoef;
+                    c.envAmt[k][e] = envAmtSm[k][e];
+                }
             brightSm  += (brightness - brightSm) * c.slowCoef;
             pwSm      += (p.pulseWidth - pwSm) * c.slowCoef;
             noiseSm   += (p.noiseLevel - noiseSm) * c.slowCoef;
@@ -433,8 +471,9 @@ public:
             {
                 resSm += resStep;
                 driveSm += driveStep;
-                for (auto& v : voices) v.setCharacter (resSm, driveSm);
+                c.characterChanged = true;
             }
+            c.res = resSm;  c.drive = driveSm;
 
             lfoPhase += lfoInc;
             if (lfoPhase >= 1.0) lfoPhase -= 1.0;
@@ -464,6 +503,7 @@ public:
             c.tremolo = 1.0f - (p.lfoOn ? p.lfoToAmp : 0.0f) * (1.0f - lfoUni);
             const float wheelFm = mod * clamp01 (p.modToFm);
             fmSm += (clamp01 (p.fmAmount + modLfoOut * p.lfoToFm + wheelFm) - fmSm) * c.fastCoef;
+            c.fmSm = fmSm;
             c.fmDepth = (double) fmSm * (4.0 / twoPi);                 // radians -> cycles
             c.fmRatio = std::max (0.25f, p.fmRatio);
             c.gritSm = gritSm;
@@ -471,12 +511,13 @@ public:
             c.noise = noiseSm;
             c.breath = breath;
             c.cutoffLog = cutoffLog;
-            c.btc = btcSm;  c.envAmt = envAmtSm;  c.key = keySm;
+            c.btc = btcSm;  c.key = keySm;
             c.extraOctaves = brightSm * 3.0f + modLfoOut * p.lfoToCutoff * 5.0f + mod * p.modToCutoff * 4.0f;
 
             float os[2] = { 0.0f, 0.0f };
             for (auto& v : voices)
                 v.tick (p, c, os);
+            c.characterChanged = false;
             const float voice = decimator.process (os[0], os[1]);
 
             // ---- effects and master volume -------------------------------------
@@ -511,7 +552,7 @@ private:
         float fos = 88200.0f, maxCutoff = 20000.0f;
         double osRate = 88200.0;
         const wt::Table* table = nullptr;                          // oscillator 1's wavetable
-        float wtPos = 0.0f, wtSweep = 0.0f, wtGain = 1.0f, wtRatio[Params::maxWtVoices] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        float wtPos = 0.0f, wtGain = 1.0f, wtRatio[Params::maxWtVoices] = { 1.0f, 1.0f, 1.0f, 1.0f };
         int   wtVoices = 1;
         const Wavetable* const* wavetables = nullptr;
         float breathCoef = 1.0f, fastCoef = 1.0f, slowCoef = 1.0f, waveFadeStep = 1.0f, filterFadeStep = 1.0f;
@@ -520,16 +561,26 @@ private:
         bool  twinOn[numOscs] = {};
         float pitchOffset = 0.0f, mixNorm = 1.0f, pw = 0.5f, tremolo = 1.0f;
         double fmDepth = 0.0;
-        float fmRatio = 2.0f;
+        float fmRatio = 2.0f, fmSm = 0.0f;
         float gritSm = 0.0f, gritGain = 1.0f, gritNorm = 1.0f, foldMix = 0.0f, noise = 0.0f, breath = 0.0f;
-        float cutoffLog = 10.0f, btc = 0.0f, envAmt = 0.0f, key = 0.0f, extraOctaves = 0.0f;
+        float cutoffLog = 10.0f, btc = 0.0f, key = 0.0f, extraOctaves = 0.0f;
+        float res = 0.2f, drive = 0.15f;
+        bool  characterChanged = false;
+        const EnvSet* envs[numOscs] = {};
+        EnvTarget envTarget[numOscs][envsPerOsc] = {};
+        float envAmt[numOscs][envsPerOsc] = {};
+        double envStep[2] = { 1.0 / 44100.0, 2.0 / 44100.0 };
+        float envSmooth = 1.0f;
+        bool  envAnyGrowl = false;
     };
 
-    // One voice: its own pitch, envelopes, oscillators (oscillator 1's wavetable voices too) and filter.
+    // One voice: its own pitch, envelopes, oscillators (oscillator 1's wavetable voices too) and a filter per oscillator.
     struct Voice
     {
-        Adsr ampEnv, fltEnv;
-        VoiceFilter filters[2];
+        Adsr ampEnv;
+        EnvRunner envs[numOscs][envsPerOsc];
+        VoiceFilter filters[numOscs][2];                 // per oscillator: the current and the previous filter type
+        float filterRes[numOscs] = { -1.0f, -1.0f, -1.0f };
         FilterSlot filterSlots[2];
         int currentFilter = 0, previousFilter = 0;
         float filterFade = 1.0f;
@@ -554,16 +605,16 @@ private:
         void prepare (double sr, double osRate, uint32_t seed)
         {
             ampEnv.setSampleRate (sr);
-            fltEnv.setSampleRate (sr);
-            for (auto& f : filters) f.setSampleRate (osRate);
+            for (auto& pair : filters) for (auto& f : pair) f.setSampleRate (osRate);
             rng = seed;
         }
 
         void reset (const Params& p)
         {
             ampEnv.reset();
-            fltEnv.reset();
-            for (auto& f : filters) f.reset();
+            for (auto& row : envs) for (auto& e : row) e.reset();
+            for (auto& pair : filters) for (auto& f : pair) f.reset();
+            for (auto& r : filterRes) r = -1.0f;
             filterSlots[0] = filterSlots[1] = FilterSlot();
             currentFilter = 0;
             filterFade = 1.0f;
@@ -582,18 +633,24 @@ private:
             startedAt = -1.0e12;
         }
 
-        void release()
+        void release (const EnvSet* const* sets)
         {
             gate = false;
             ampEnv.noteOff();
-            fltEnv.noteOff();
+            for (int k = 0; k < numOscs; ++k)
+                for (int e = 0; e < envsPerOsc; ++e)
+                    envs[k][e].noteOff (sets[k]->shape[e]);
         }
 
         // the wavetable voices start a quarter cycle apart, so they never all line up into one loud click
         void resetWtPhases()                          { for (int u = 0; u < Params::maxWtVoices; ++u) wtPhase[u] = wt::toPhase (0.25 * u + 0.07 * u * u); }
 
-        void setCharacter (float res, float drive)    { for (auto& f : filters) f.setCharacter (res, drive); }
-        void flushDenormals()                         { for (auto& f : filters) f.flushDenormals(); }
+        void setCharacter (int k, float res, float drive)
+        {
+            filterRes[k] = res;
+            for (auto& f : filters[k]) f.setCharacter (res, drive);
+        }
+        void flushDenormals()                         { for (auto& pair : filters) for (auto& f : pair) f.flushDenormals(); }
 
         void checkFilter (const FilterSlot& wanted, bool crossfade)
         {
@@ -601,7 +658,7 @@ private:
             {
                 previousFilter = currentFilter;
                 currentFilter = 1 - currentFilter;
-                filters[currentFilter].reset();
+                for (auto& pair : filters) pair[currentFilter].reset();
                 filterSlots[currentFilter] = wanted;
                 filterFade = crossfade ? 0.0f : 1.0f;
             }
@@ -618,10 +675,10 @@ private:
                 }
         }
 
-        float runFilter (int slot, float x, float g)
+        float runFilter (int k, int slot, float x, float g)
         {
             const auto& s = filterSlots[slot];
-            return s.on ? filters[slot].process (s.type, x, g) : x;
+            return s.on ? filters[k][slot].process (s.type, x, g) : x;
         }
 
         float whiteNoise()
@@ -688,7 +745,6 @@ private:
             if (provisionalSamples > 0 && --provisionalSamples == 0)
                 noteUsesBreath = false;             // no breath arrived after the note-on: a key press
             const float ampE = ampEnv.tick();
-            const float fltE = fltEnv.tick();
 
             const float expression = noteUsesBreath ? c.breath : velocity;
             dyn  += (expression - dyn) * (noteUsesBreath ? c.breathCoef : c.fastCoef);
@@ -704,82 +760,134 @@ private:
                 return;
             }
 
-            const float note = (float) pitch + c.pitchOffset;
-            const float freq = 440.0f * std::pow (2.0f, (note - 69.0f) / 12.0f);
+            // ---- the envelopes: what each oscillator's four move this sample ----
+            float cutMod[numOscs] = {}, resMod[numOscs] = {}, semiMod[numOscs] = {}, growlMod[numOscs] = {}, levelMul[numOscs] = { 1.0f, 1.0f, 1.0f };
+            float posMod = 0.0f;
+            for (int k = 0; k < numOscs; ++k)
+            {
+                const EnvSet& set = *c.envs[k];
+                for (int e = 0; e < envsPerOsc; ++e)
+                {
+                    const auto& shape = set.shape[e];
+                    const float v = envs[k][e].tick (shape, set.k[e], c.envStep[shape.sync ? 1 : 0], c.envSmooth);
+                    const float a = c.envAmt[k][e];
+                    switch (c.envTarget[k][e])
+                    {
+                        case EnvTarget::cutoff:    cutMod[k]   += a * 6.0f * v;  break;
+                        case EnvTarget::resonance: resMod[k]   += a * v;         break;
+                        case EnvTarget::pitch:     semiMod[k]  += a * 24.0f * v; break;
+                        case EnvTarget::growl:     growlMod[k] += a * v;         break;
+                        case EnvTarget::position:  if (k == 0) posMod += a * v;  break;
+                        case EnvTarget::level:     levelMul[k] *= a >= 0.0f ? 1.0f - a * (1.0f - v) : 1.0f + a * v;  break;
+                        case EnvTarget::off:
+                        default:                   break;
+                    }
+                }
+                const float res = std::max (0.0f, std::min (1.0f, c.res + resMod[k]));
+                if (c.characterChanged || std::abs (res - filterRes[k]) > 1.0e-4f)
+                    setCharacter (k, res, c.drive);
+            }
+
+            const float played = (float) pitch + c.pitchOffset;
+            const float freq = 440.0f * std::pow (2.0f, (played - 69.0f) / 12.0f);
 
             double inc[numOscs], incTwin[numOscs];
             for (int k = 0; k < numOscs; ++k)
             {
-                const double base = (double) (freq * c.ratio[k]) / c.osRate;
+                double base = (double) (freq * c.ratio[k]) / c.osRate;
+                if (std::abs (semiMod[k]) > 1.0e-6f)
+                    base *= (double) std::exp2 (semiMod[k] / 12.0f);
                 inc[k] = std::min (0.45, c.twinOn[k] ? base * (double) c.twinUp[k] : base);
                 incTwin[k] = std::min (0.45, base * (double) c.twinDown[k]);
             }
             const double fmInc = std::min (0.45, (double) freq * (double) c.fmRatio / c.osRate);
             const float amp = c.tremolo * ampE * (dyn > 0.0f ? (std::abs (p.breathCurve - 1.0f) < 1.0e-4f ? dyn : std::pow (dyn, p.breathCurve)) : 0.0f);
 
-            const bool fading = filterFade < 1.0f;
-            float g = 0.0f;
-            if (filterSlots[currentFilter].on || (fading && filterSlots[previousFilter].on))
+            // the growl's depth for each oscillator (cycles): the knob, the LFO and wheel, plus its envelopes
+            double growl[numOscs];
+            bool anyGrowl = false;
+            for (int k = 0; k < numOscs; ++k)
             {
-                const float octaves = c.btc * 7.0f * dyn
-                                    + c.envAmt * 6.0f * fltE
-                                    + c.key * (note - 60.0f) / 12.0f
-                                    + c.extraOctaves;
-                const float fc = std::max (16.0f, std::min (c.maxCutoff, std::pow (2.0f, c.cutoffLog + octaves)));
-                g = std::tan (pi * fc / c.fos);
+                growl[k] = c.envAnyGrowl ? (double) std::max (0.0f, std::min (1.0f, c.fmSm + growlMod[k])) * (4.0 / twoPi) : c.fmDepth;
+                anyGrowl = anyGrowl || growl[k] > 1.0e-6;
             }
 
-            // ---- oscillators + filter + amp, twice per output sample ----------
+            // each oscillator's filter (the noise goes through the tongue's)
+            const bool fading = filterFade < 1.0f;
+            const bool filtering = filterSlots[currentFilter].on || (fading && filterSlots[previousFilter].on);
+            const float noiseAmount = c.noise * noiseSm;
+            bool sounding[numOscs];
+            float g[numOscs] = {};
+            for (int k = 0; k < numOscs; ++k)
+            {
+                sounding[k] = levelSm[k] > 1.0e-4f || (k == 0 && noiseAmount > 1.0e-5f);
+                if (filtering && sounding[k])
+                {
+                    const float octaves = c.btc * 7.0f * dyn
+                                        + cutMod[k]
+                                        + c.key * (played - 60.0f) / 12.0f
+                                        + c.extraOctaves;
+                    const float fc = std::max (16.0f, std::min (c.maxCutoff, std::exp2 (c.cutoffLog + octaves)));
+                    g[k] = std::tan (pi * fc / c.fos);
+                }
+            }
+
+            // ---- oscillators + filters + amp, twice per output sample ----------
             const bool wtOn = levelSm[0] > 1.0e-4f && (shownWave[0] == Wave::wavetable || (waveFade[0] < 1.0f && previousWave[0] == Wave::wavetable));
             uint32_t wtStep[Params::maxWtVoices] = {};
             if (wtOn && c.table != nullptr)
             {
-                const float pos = std::max (0.0f, std::min (1.0f, c.wtPos + c.wtSweep * fltE));
+                const float pos = std::max (0.0f, std::min (1.0f, c.wtPos + posMod));
                 wtPick = c.table->pick (pos);
                 wtMip = wt::Table::mipFor ((float) (inc[0] * c.wtRatio[c.wtVoices - 1]));
                 for (int u = 0; u < c.wtVoices; ++u) wtStep[u] = wt::toPhase (std::min (0.45, inc[0] * (double) c.wtRatio[u]));
             }
-            const float noiseAmount = c.noise * noiseSm;
             for (int s = 0; s < 2; ++s)
             {
-                float x = 0.0f;
-                if (c.fmDepth > 1.0e-6)
+                double growlWave = 0.0;
+                if (anyGrowl)
                 {
                     fmPhase += fmInc;
                     if (fmPhase >= 1.0) fmPhase -= 1.0;
-                    pmCycles = c.fmDepth * std::sin (twoPi * fmPhase);
+                    growlWave = std::sin (twoPi * fmPhase);
                 }
-                else
-                    pmCycles = 0.0;
+                const float noiseNow = noiseAmount > 1.0e-5f ? whiteNoise() * noiseAmount * 0.5f : 0.0f;
+                float x = 0.0f;
                 for (int k = 0; k < numOscs; ++k)
                 {
-                    if (levelSm[k] > 1.0e-4f)
+                    if (sounding[k])
                     {
-                        float v = voiceOf (c, k, shownWave[k], inc[k], incTwin[k]);
-                        if (waveFade[k] < 1.0f)                 // a wave switch mid-note crossfades (about 6 ms)
+                        float v = 0.0f;
+                        if (levelSm[k] > 1.0e-4f)
                         {
-                            v = voiceOf (c, k, previousWave[k], inc[k], incTwin[k]) * (1.0f - waveFade[k]) + v * waveFade[k];
-                            waveFade[k] = std::min (1.0f, waveFade[k] + c.waveFadeStep);
+                            pmCycles = growl[k] * growlWave;
+                            v = voiceOf (c, k, shownWave[k], inc[k], incTwin[k]);
+                            if (waveFade[k] < 1.0f)                 // a wave switch mid-note crossfades (about 6 ms)
+                            {
+                                v = voiceOf (c, k, previousWave[k], inc[k], incTwin[k]) * (1.0f - waveFade[k]) + v * waveFade[k];
+                                waveFade[k] = std::min (1.0f, waveFade[k] + c.waveFadeStep);
+                            }
+                            v *= levelSm[k] * levelMul[k] * c.mixNorm;
                         }
-                        x += levelSm[k] * v;
+                        if (k == 0)
+                            v += noiseNow;
+
+                        float y = runFilter (k, currentFilter, v, g[k]);
+                        if (fading)
+                        {
+                            const float old = runFilter (k, previousFilter, v, g[k]);
+                            y = old + (y - old) * filterFade;
+                        }
+                        x += y;
                     }
                     advance (phase[k], inc[k]);
                     advance (phase2[k], incTwin[k]);
                 }
+                if (fading)
+                    filterFade = std::min (1.0f, filterFade + c.filterFadeStep);
                 if (wtOn)
                     for (int u = 0; u < c.wtVoices; ++u) wtPhase[u] += wtStep[u];
-                x *= c.mixNorm;
-                if (noiseAmount > 1.0e-5f)
-                    x += whiteNoise() * noiseAmount * 0.5f;
 
-                float y = runFilter (currentFilter, x, g);
-                if (filterFade < 1.0f)
-                {
-                    const float old = runFilter (previousFilter, x, g);
-                    y = old + (y - old) * filterFade;
-                    filterFade = std::min (1.0f, filterFade + c.filterFadeStep);
-                }
-                x = y;
                 if (c.gritSm > 1.0e-4f)                                     // drive, then fold the tops over
                 {
                     x = std::tanh (c.gritGain * x) * c.gritNorm;
@@ -795,7 +903,10 @@ private:
     void startCommon (Voice& v, bool wasSilent)
     {
         v.ampEnv.noteOn();
-        v.fltEnv.noteOn();
+        for (int k = 0; k < numOscs; ++k)
+            for (int e = 0; e < envsPerOsc; ++e)
+                v.envs[k][e].noteOn (envSets[k]->shape[e]);
+        for (auto& r : v.filterRes) r = -1.0f;          // resonance and drive may have changed while it was quiet
         lfoFade = params.lfoDelayMs > 1.0f ? 0.0f : 1.0f;
         if (params.lfoRetrigger && params.lfoSync == 0)
             modLfoPhase = 0.0;
@@ -804,8 +915,9 @@ private:
         if (wasSilent)
         {
             for (int k = 0; k < numOscs; ++k) { v.shownWave[k] = v.previousWave[k] = params.osc[k].wave; v.waveFade[k] = 1.0f; }
-            for (auto& f : v.filters)
-                f.reset();                      // no ringing left over from an earlier note
+            for (auto& pair : v.filters)
+                for (auto& f : pair)
+                    f.reset();                  // no ringing left over from an earlier note
             v.resetWtPhases();
             for (int k = 0; k < numOscs; ++k) v.levelSm[k] = v.levelTarget[k];
             v.noiseSm = v.noiseTarget;
@@ -832,6 +944,8 @@ private:
     Flanger flanger;
     PingPongDelay delay;
     const Wavetable* wavetables[numOscs] = { nullptr, nullptr, nullptr };
+    EnvSet standardEnvs = [] { EnvSet e; for (auto& sh : e.shape) sh = EnvShape::standard(); e.prepare(); return e; }();
+    const EnvSet* envSets[numOscs] = { &standardEnvs, &standardEnvs, &standardEnvs };
 
     bool  hasPlayed = false, primed = false, breathExpected = false;
     float breath = 0.0f;
@@ -871,7 +985,9 @@ private:
     float levelSm[numOscs] = { 0.0f, 0.0f, 0.0f };
     float cutoffLog = -1.0f, gainSm = -1.0f;
     bool  smoothPrimed = false;
-    float btcSm = 0.0f, envAmtSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
+    float envAmtSm[numOscs][envsPerOsc] = {};
+    bool  envPrimed = false;
+    float btcSm = 0.0f, keySm = 0.0f, brightSm = 0.0f;
     float pwSm = 0.5f, noiseSm = 0.0f, resSm = 0.0f, driveSm = 0.0f, fmSm = 0.0f, gritSm = 0.0f;
     float lfoFade = 1.0f;
 };

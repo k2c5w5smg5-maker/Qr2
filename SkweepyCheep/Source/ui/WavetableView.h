@@ -1,5 +1,5 @@
 // Oscillator 1's square window: the wavetable synth. It shows the chosen table as a stack of frames, front to
-// back, with the frame it plays now lit (Position, plus where Wave Sweep takes it at the filter envelope's peak).
+// back, with the frame it plays now lit (Position, plus where its envelopes to Position take it).
 // Drag up and down (or across) to move through the table; double-click to go back to the first frame.
 // Along the bottom: the table menu and the shape tool, which saves the lit frame as a shape for the angels.
 #pragma once
@@ -46,7 +46,7 @@ private:
     Look look;
     std::atomic<float>* tableParam = nullptr;
     std::atomic<float>* positionParam = nullptr;
-    std::atomic<float>* sweepParam = nullptr;
+    std::array<std::atomic<float>*, numEnvelopes> envTargets {}, envAmounts {};
     std::atomic<float>* voicesParam = nullptr;
     std::atomic<float>* spreadParam = nullptr;
     std::atomic<float>* onParam = nullptr;

@@ -22,7 +22,23 @@ namespace
         Engine& e = *owned;
         std::vector<float> l, r;
 
-        Rig()                               { e.prepare (sr); }
+        // each oscillator's four envelopes (they must outlive their use by the engine)
+        std::unique_ptr<std::array<EnvSet, numOscs>> sets = []
+        {
+            auto all = std::make_unique<std::array<EnvSet, numOscs>>();
+            for (auto& set : *all) { for (auto& sh : set.shape) sh = EnvShape::standard(); set.prepare(); }
+            return all;
+        }();
+
+        Rig()                               { e.prepare (sr); for (int k = 0; k < numOscs; ++k) e.setEnvelopes (k, &(*sets)[(size_t) k]); }
+        void envelope (int osc, int env, const EnvShape& shape, EnvTarget target, float amount)
+        {
+            auto& set = (*sets)[(size_t) osc];
+            set.shape[env] = shape;
+            set.prepare();
+            e.params.envTarget[osc][env] = target;
+            e.params.envAmount[osc][env] = amount;
+        }
         void run (double seconds)
         {
             const size_t n = (size_t) (seconds * sr), start = l.size();
@@ -205,8 +221,7 @@ int main()
             t.e.params.cutoffHz = 200.0f;
             t.e.params.keyTrack = 0.0f;
             t.e.params.breathToCutoff = 0.5f;
-            t.e.params.filterEnvAmount = envAmount;
-            t.e.params.fltDecay = 150.0f;
+            t.envelope (0, 0, EnvShape::fromAdsr (2.0f, 150.0f, 0.0f, 150.0f), EnvTarget::cutoff, envAmount);
             t.e.params.dynamics = Dynamics::breath;
             t.e.setBreath (breath);
             t.e.noteOn (45, 1.0f, false);
@@ -218,6 +233,87 @@ int main()
         std::printf ("      brightness (10th/1st): soft %.4f loud %.4f | env early %.4f late %.4f\n", softTone, loudTone, pluckEarly, pluckLate);
         check (loudTone > softTone * 5.0f, "blowing harder brightens the tone");
         check (pluckEarly > pluckLate * 5.0f, "filter envelope gives a bright pluck that decays");
+    }
+
+    {   // breakpoint envelopes: the shape in time, the sustain point, the release, a loop, tempo sync
+        EnvShape s;
+        s.add (0.0f, 0.0f, 0.0f);  s.add (0.1f, 1.0f, 0.0f);  s.add (0.2f, 0.5f, 0.0f);  s.add (0.4f, 0.0f, 0.0f);
+        s.sustain = 2;
+        EnvSet set;  set.shape[0] = s;  set.prepare();
+        EnvRunner run;
+        run.noteOn (set.shape[0]);
+        const double step = 1.0 / sr;
+        const float smooth = 1.0f - std::exp (-1.0f / (0.0007f * (float) sr));
+        std::vector<float> v;
+        for (int i = 0; i < (int) sr; ++i) v.push_back (run.tick (set.shape[0], set.k[0], step, smooth));
+        run.noteOff (set.shape[0]);
+        for (int i = 0; i < (int) sr / 2; ++i) v.push_back (run.tick (set.shape[0], set.k[0], step, smooth));
+        const auto at = [&] (double t) { return v[(size_t) (t * sr)]; };
+        std::printf ("      envelope: %.3f at 50 ms, %.3f at 100 ms, %.3f at 150 ms, %.3f held, %.3f 100 ms into the release, %.3f after it\n",
+                     (double) at (0.05), (double) at (0.1), (double) at (0.15), (double) at (0.9), (double) at (1.1), (double) at (1.3));
+        check (closeTo (at (0.05), 0.5f, 0.03f) && closeTo (at (0.1), 1.0f, 0.03f) && closeTo (at (0.15), 0.75f, 0.03f),
+               "a breakpoint envelope follows its points in time");
+        check (closeTo (at (0.9), 0.5f, 0.01f), "it waits at the sustain point while the note is held");
+        check (closeTo (at (1.1), 0.25f, 0.03f) && at (1.3) < 0.01f, "released, it plays on from the sustain point to the end");
+
+        EnvShape bent = s;  bent.curve[1] = 0.8f;
+        check (bent.valueAt (0.05f) > s.valueAt (0.05f) + 0.2f, "a positive curve moves fast first");
+
+        EnvShape loop;                                  // up and down every 100 ms while held
+        loop.add (0.0f, 0.0f, 0.0f);  loop.add (0.05f, 1.0f, 0.0f);  loop.add (0.1f, 0.0f, 0.0f);
+        loop.sustain = 2;  loop.loop = 0;
+        EnvSet ls;  ls.shape[0] = loop;  ls.prepare();
+        EnvRunner lr;
+        lr.noteOn (ls.shape[0]);
+        int peaks = 0;  float prev = 0.0f;  bool rising = true;
+        for (int i = 0; i < (int) sr; ++i)
+        {
+            const float x = lr.tick (ls.shape[0], ls.k[0], step, smooth);
+            if (rising && x < prev - 1.0e-4f) { ++peaks; rising = false; }
+            if (! rising && x > prev + 1.0e-4f) rising = true;
+            prev = x;
+        }
+        std::printf ("      loop: %d peaks in one second (100 ms loop)\n", peaks);
+        check (peaks >= 9 && peaks <= 11, "a loop repeats between the loop point and the sustain point while held");
+
+        // synced to the tempo: a rise over one quarter note takes 0.5 s at 120 BPM and 1 s at 60 BPM
+        const auto riseTime = [] (double bpm)
+        {
+            Rig t;
+            EnvShape q;  q.add (0.0f, 0.0f, 0.0f);  q.add (1.0f, 1.0f, 0.0f);  q.sustain = 1;  q.sync = true;
+            t.envelope (0, 0, q, EnvTarget::level, 1.0f);
+            t.e.setTempo (bpm, -1.0);
+            t.e.noteOn (69, 1.0f, false);
+            t.run (1.5);
+            const float full = rms (t.l, t.at (1.3), t.at (1.45));
+            for (double at = 0.0; at < 1.5; at += 0.01)
+                if (rms (t.l, t.at (at), t.at (at + 0.01)) > 0.5f * full) return at;
+            return 99.0;
+        };
+        const double fast = riseTime (120.0), slow = riseTime (60.0);
+        std::printf ("      synced level envelope reaches half level after %.2f s at 120 BPM, %.2f s at 60 BPM\n", fast, slow);
+        check (closeTo ((float) fast, 0.25f, 0.03f) && closeTo ((float) slow, 0.5f, 0.03f), "a synced envelope follows the host tempo");
+    }
+
+    {   // each oscillator has its own filter: an envelope opens one oscillator's filter and not the other's
+        const auto split = [] (int opened)
+        {
+            Rig t;
+            auto& p = t.e.params;
+            p.osc[0].wave = Wave::saw;  p.osc[1] = { true, Wave::saw, 1.0f, 1.0f, 0.0f };   // a semitone up, so their harmonics part
+            p.filterOn = true;  p.cutoffHz = 250.0f;  p.keyTrack = 0.0f;  p.breathToCutoff = 0.0f;
+            EnvShape flat;  flat.add (0.0f, 1.0f, 0.0f);  flat.add (0.01f, 1.0f, 0.0f);  flat.sustain = 1;
+            t.envelope (opened, 0, flat, EnvTarget::cutoff, 0.6f);
+            t.e.noteOn (45, 1.0f, false);
+            t.run (1.0);
+            const float first = magnitudeAt (t.l, t.at (0.4), 24000, 1100.0, sr);            // oscillator 1's 10th harmonic
+            const float second = magnitudeAt (t.l, t.at (0.4), 24000, 116.5409 * 10.0, sr);  // oscillator 2's
+            return second / std::max (1.0e-9f, first);
+        };
+        const float secondOpen = split (1), firstOpen = split (0);
+        std::printf ("      per-oscillator filters: 10th harmonic of osc 2 / osc 1 = %.2f with osc 2's filter opened, %.3f with osc 1's\n",
+                     (double) secondOpen, (double) firstOpen);
+        check (secondOpen > 5.0f && firstOpen < 0.2f, "each oscillator's envelopes move its own filter only");
     }
 
     {   // amp ADSR
@@ -405,12 +501,12 @@ int main()
             std::printf ("      Basic Shapes: brightness %.3f at the first frame, %.3f at the last\n", (double) dull, (double) bright);
             check (bright > dull * 3.0f, "Position moves through the table (sine to square)");
         }
-        {   // Wave Sweep: the filter envelope carries the position, so the attack is brighter than the held note
+        {   // an envelope to Position sweeps the table, so the attack is brighter than the held note
             Rig t;  tableRig (t, 0, 0.0f);
-            auto& p = t.e.params;  p.wtSweep = 1.0f;  p.fltAttack = 1.0f;  p.fltDecay = 150.0f;  p.fltSustain = 0.0f;
+            t.envelope (0, 1, EnvShape::fromAdsr (1.0f, 150.0f, 0.0f, 150.0f), EnvTarget::position, 1.0f);
             t.e.noteOn (57, 1.0f, false);  t.run (1.0);
             const float early = brightness (t, t.at (0.005), t.at (0.03)), late = brightness (t, t.at (0.7), t.at (0.95));
-            check (early > late * 2.0f, "Wave Sweep: the filter envelope sweeps the wavetable");
+            check (early > late * 2.0f, "an envelope to Position sweeps the wavetable");
         }
         {   // voices: one to four, spread apart by Detune; the level stays about the same
             Rig one, four;  tableRig (one, 3, 0.6f);  tableRig (four, 3, 0.6f);
@@ -429,8 +525,11 @@ int main()
         }
         {   // the Growl bends the wavetable too, and everything at its extreme stays finite
             Rig x;  tableRig (x, 8, 1.0f);
-            auto& p = x.e.params;  p.wtVoices = 4;  p.wtDetune = 50.0f;  p.wtSweep = -1.0f;  p.fmAmount = 1.0f;  p.grit = 1.0f;
+            auto& p = x.e.params;  p.wtVoices = 4;  p.wtDetune = 50.0f;  p.fmAmount = 1.0f;  p.grit = 1.0f;
             p.lfoOn = true;  p.lfoToFm = 1.0f;  p.osc[0].semis = 24.0f;
+            x.envelope (0, 0, EnvShape::fromAdsr (1.0f, 100.0f, 1.0f, 100.0f), EnvTarget::position, -1.0f);
+            x.envelope (0, 1, EnvShape::fromAdsr (1.0f, 100.0f, 1.0f, 100.0f), EnvTarget::growl, 1.0f);
+            x.envelope (0, 2, EnvShape::fromAdsr (1.0f, 100.0f, 1.0f, 100.0f), EnvTarget::pitch, 1.0f);
             x.e.noteOn (108, 1.0f, false);  x.run (1.0);
             check (allFinite (x.l) && peak (x.l, 0, x.l.size()) <= 1.0f, "the wavetable at its extremes stays finite and within full scale");
         }
@@ -573,7 +672,14 @@ int main()
         p.osc[1].wave = Wave::square;  p.osc[1].semis = 24.0f;  p.osc[1].detune = 50.0f;
         p.pulseWidth = 0.05f;  p.noiseLevel = 1.0f;  p.octave = 3;
         p.filterOn = true;  p.cutoffHz = 18000.0f;  p.resonance = 1.0f;  p.drive = 1.0f;
-        p.breathToCutoff = 1.0f;  p.filterEnvAmount = 1.0f;  p.keyTrack = 1.0f;
+        p.breathToCutoff = 1.0f;  p.keyTrack = 1.0f;
+        for (int k = 0; k < numOscs; ++k)
+        {
+            t.envelope (k, 0, EnvShape::fromAdsr (1.0f, 300.0f, 1.0f, 300.0f), EnvTarget::cutoff, 1.0f);
+            t.envelope (k, 1, EnvShape::fromAdsr (1.0f, 300.0f, 1.0f, 300.0f), EnvTarget::resonance, 1.0f);
+            t.envelope (k, 2, EnvShape::fromAdsr (1.0f, 300.0f, 1.0f, 300.0f), EnvTarget::pitch, 1.0f);
+            t.envelope (k, 3, EnvShape::fromAdsr (1.0f, 300.0f, 1.0f, 300.0f), EnvTarget::growl, 1.0f);
+        }
         p.flangerOn = true;  p.flangerFeedback = 0.95f;  p.flangerDepth = 1.0f;  p.flangerMix = 1.0f;  p.flangerRate = 8.0f;
         p.delayOn = true;  p.delayFeedback = 0.95f;  p.delayMix = 1.0f;  p.delayTimeMs = 20.0f;
         p.gain = 2.0f;  p.vibratoDepth = 100.0f;

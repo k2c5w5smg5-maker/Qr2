@@ -555,6 +555,131 @@ int main (int argc, char** argv)
         check (! p.deleteShape ("Not There"), "deleting a missing shape says so");
     }
 
+    {   // the grid envelopes: as text, in the library, in a project, from older sounds, and heard
+        const auto sameEnvelope = [] (const skweepy::EnvShape& a, const skweepy::EnvShape& b)
+        {
+            bool same = a.count == b.count && a.sustain == b.sustain && a.loop == b.loop && a.sync == b.sync;
+            for (int i = 0; same && i < a.count; ++i)
+                same = std::abs (a.time[i] - b.time[i]) < 1.0e-4f && std::abs (a.level[i] - b.level[i]) < 1.0e-3f
+                    && std::abs (a.curve[i] - b.curve[i]) < 1.0e-3f;
+            return same;
+        };
+        skweepy::EnvShape stutter;                      // 1/16 gate, synced, looping while held
+        stutter.add (0.0f, 1.0f, 0.0f);  stutter.add (0.12f, 1.0f, 0.0f);  stutter.add (0.125f, 0.0f, 0.0f);  stutter.add (0.25f, 0.0f, 0.0f);
+        stutter.sustain = 3;  stutter.loop = 0;  stutter.sync = true;
+        skweepy::EnvShape curved = skweepy::EnvShape::standard();
+        curved.curve[2] = -0.7f;
+
+        skweepy::EnvShape back;
+        check (SkweepyProcessor::decodeEnvelope (SkweepyProcessor::encodeEnvelope (stutter), back) && sameEnvelope (stutter, back),
+               "an envelope survives being written as text and read back");
+        bool safe = true;
+        for (const char* junk : { "", "1;0;0;0;", "2;0;0;0;0:0:0", "1;0;9;9;0:0:0,abc", "1;1;1;0;0:nan:0,-5:2:9,1e30:0.5:0" })
+        {
+            skweepy::EnvShape s = curved;
+            const bool read = SkweepyProcessor::decodeEnvelope (junk, s);
+            bool sane = s.count > 0 && std::abs (s.time[0]) < 1.0e-9f;
+            for (int i = 0; i < s.count; ++i)
+                sane = sane && std::isfinite (s.time[i]) && std::isfinite (s.level[i]) && s.level[i] >= 0.0f && s.level[i] <= 1.0f
+                       && (i == 0 || s.time[i] >= s.time[i - 1]);
+            safe = safe && sane && (read || sameEnvelope (s, curved));
+        }
+        check (safe, "damaged envelope text is refused or made safe (no NaN, no backwards time)");
+
+        SkweepyProcessor p;
+        p.setEnvelopeFolder (temp.getChildFile ("Envelopes"));
+        check (p.getEnvelopeNames().isEmpty(), "no saved envelopes to begin with");
+        check (p.saveEnvelope ("Stutter 16th", stutter).wasOk() && p.saveEnvelope ("Bend/Down?", curved).wasOk(), "envelopes save, even with awkward names");
+        check (p.getEnvelopeNames().size() == 2, "saved envelopes are listed: " + p.getEnvelopeNames().joinIntoString (", "));
+        check (p.loadEnvelope ("Stutter 16th", back) && sameEnvelope (stutter, back), "a saved envelope loads back exactly");
+        check (! p.saveEnvelope ("  ", stutter).wasOk(), "an envelope needs a name");
+        check (p.deleteEnvelope ("Stutter 16th") && ! p.loadEnvelope ("Stutter 16th", back) && p.getEnvelopeNames().size() == 1,
+               "an envelope can be deleted");
+
+        // a project keeps all twelve envelopes
+        p.setEnvelope (1, 2, stutter);
+        p.setEnvelope (2, 3, curved);
+        MemoryBlock saved;
+        p.getStateInformation (saved);
+        SkweepyProcessor q;
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        bool all = true;
+        for (int k = 0; k < 3; ++k)
+            for (int e = 0; e < 4; ++e)
+                all = all && sameEnvelope (q.getEnvelope (k, e), p.getEnvelope (k, e));
+        check (all && sameEnvelope (q.getEnvelope (1, 2), stutter), "a reopened project has every oscillator's envelopes");
+
+        // a factory sound written before the grid envelopes: its filter envelope becomes each oscillator's envelope 1
+        // (to Cutoff, at its old amount), its Wave Sweep the tongue's envelope 2 (to Position)
+        const auto& all76 = skweepy::factoryPresets();
+        int withAmount = -1, withSweep = -1;
+        for (int i = 0; i < (int) all76.size(); ++i)
+            for (const auto& [id, real] : all76[(size_t) i].values)
+            {
+                if (String (id) == "fltEnvAmount" && real > 0.2f && withAmount < 0) withAmount = i;
+                if (String (id) == "osc1Sweep" && std::abs (real) > 0.2f && withSweep < 0) withSweep = i;
+            }
+        const auto legacy = [&all76] (int preset, const char* id, float def)
+        {
+            for (const auto& [key, real] : all76[(size_t) preset].values)
+                if (String (key) == id) return real;
+            return def;
+        };
+        if (withAmount >= 0)
+        {
+            p.getPresets().loadFactoryPreset (withAmount);
+            const auto env = p.getEnvelope (1, 0);
+            const float attack = legacy (withAmount, "fltAttack", 2.0f) * 0.001f, decay = legacy (withAmount, "fltDecay", 250.0f) * 0.001f;
+            check (is (p, "osc2Env1Target", 1.0f) && is (p, "osc2Env1Amount", legacy (withAmount, "fltEnvAmount", 0.0f))
+                   && is (p, "osc3Env1Amount", legacy (withAmount, "fltEnvAmount", 0.0f))
+                   && env.count == 4 && std::abs (env.time[1] - attack) < 1.0e-4f && std::abs (env.time[2] - attack - decay) < 1.0e-4f
+                   && std::abs (env.level[2] - legacy (withAmount, "fltSustain", 0.0f)) < 1.0e-3f && env.sustain == 2,
+                   String ("an older preset's filter envelope becomes envelope 1 of each oscillator (") + all76[(size_t) withAmount].name + ")");
+        }
+        else
+            check (false, "a factory preset with a filter envelope to convert");
+        if (withSweep >= 0)
+        {
+            p.getPresets().loadFactoryPreset (withSweep);
+            check (is (p, "osc1Env2Target", 6.0f) && is (p, "osc1Env2Amount", legacy (withSweep, "osc1Sweep", 0.0f)),
+                   String ("an older preset's Wave Sweep becomes the tongue's envelope 2, to Position (") + all76[(size_t) withSweep].name + ")");
+        }
+        else
+            check (false, "a factory preset with Wave Sweep to convert");
+
+        bool factoryOk = ! skweepy::factoryEnvelopes().empty();
+        for (const auto& env : skweepy::factoryEnvelopes())
+        {
+            skweepy::EnvShape s;
+            bool named = false;
+            for (const auto& preset : all76) named = named || String (preset.name) == env.preset;
+            factoryOk = factoryOk && named && SkweepyProcessor::decodeEnvelope (env.shape, s) && env.osc >= 0 && env.osc < 3 && env.env >= 0 && env.env < 4;
+        }
+        check (factoryOk, "every drawn factory envelope reads and belongs to a preset");
+
+        // heard: a synced 1/16 stutter on the level gates the note in time (120 BPM without a host: 125 ms per 1/16)
+        SkweepyProcessor r;
+        Player t (r);
+        r.getPresets().initPatch();
+        r.setEnvelope (1, 0, stutter);
+        setParam (r, "osc2Env1Target", 4.0f);
+        setParam (r, "osc2Env1Amount", 1.0f);
+        setParam (r, "dynamics", 2.0f);              // velocity: the keys play it, no breath needed
+        t.run (0.05);
+        const int start = t.out.getNumSamples();
+        t.on (69, 110);
+        t.run (1.0);
+        float on = 0.0f, offLevel = 0.0f;
+        for (int k = 1; k < 7; ++k)
+        {
+            const int base = start + roundToInt (k * 0.125 * sr);
+            on += t.out.getRMSLevel (0, base + roundToInt (0.01 * sr), roundToInt (0.04 * sr));
+            offLevel += t.out.getRMSLevel (0, base + roundToInt (0.075 * sr), roundToInt (0.04 * sr));
+        }
+        std::printf ("      stutter: %.4f rms in the open sixteenths, %.5f in the closed ones\n", (double) on / 6.0, (double) offLevel / 6.0);
+        check (on > 0.02f * 6.0f && offLevel < on * 0.05f, "a synced level envelope stutters in time");
+    }
+
     {   // presets, A/B, and saving with the project
         SkweepyProcessor p;
         Player t (p);
@@ -757,6 +882,17 @@ int main (int argc, char** argv)
         demo (4, "demo-skweep-lead.wav");
         demo (9, "demo-random-flange.wav");
         demo (10, "demo-grit-flange.wav");
+        for (const auto* named : { "Stutter Saw", "Table Wobble", "Drop Growl" })
+        {
+            int index = -1;
+            const auto& all = skweepy::factoryPresets();
+            for (size_t i = 0; i < all.size(); ++i)
+                if (String (all[i].name) == named)
+                    index = (int) i;
+            check (index >= 0, String ("factory preset ") + named + " exists");
+            if (index >= 0)
+                demo (index, "demo-" + String (named).toLowerCase().replaceCharacter (' ', '-') + ".wav");
+        }
 
         // the tongue's wavetable with four spread voices, sweeping through the table on each note
         {
@@ -764,11 +900,12 @@ int main (int argc, char** argv)
             Player t (p);
             const std::pair<const char*, float> patch[] =
             {
-                { "osc1On", 1 }, { "osc1Table", 5 }, { "osc1Position", 0.2f }, { "osc1Sweep", 0.6f }, { "osc1Voices", 4 }, { "osc1Spread", 16 },
-                { "osc2On", 0 }, { "fltAttack", 120 }, { "fltDecay", 900 }, { "fltSustain", 0.3f }, { "reverb", 0.25f },
+                { "osc1On", 1 }, { "osc1Table", 5 }, { "osc1Position", 0.2f }, { "osc1Env2Target", 6 }, { "osc1Env2Amount", 0.6f }, { "osc1Voices", 4 }, { "osc1Spread", 16 },
+                { "osc2On", 0 }, { "reverb", 0.25f },
             };
             for (auto& v : patch)
                 setParam (p, v.first, v.second);
+            p.setEnvelope (0, 1, skweepy::EnvShape::fromAdsr (120.0f, 900.0f, 0.3f, 150.0f));
             t.run (0.2);
             playPhrase (t, line, count, 0.45);
             check (t.writeWav (folder.getChildFile ("demo-wavetable-choir.wav")), "wrote the wavetable demo");

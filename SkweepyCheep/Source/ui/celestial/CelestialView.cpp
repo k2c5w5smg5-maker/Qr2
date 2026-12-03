@@ -12,6 +12,7 @@
 #include "../ScreenKeyboard.h"
 #include "../ModWheel.h"
 #include "../WaveEditor.h"
+#include "../EnvelopePanel.h"
 
 using namespace juce;
 
@@ -45,10 +46,14 @@ namespace
         const int angelX[] = { 162, 1078 };
         constexpr int angelGemsY = 440, angelWaveY = 488, angelWave = 200, angelKnobsY = 694;
 
+        // each oscillator's envelope grid (under the oscillator: the left angel, the tongue, the right angel)
+        constexpr int envY = 790, envW = 400, envH = 160;
+        const int envX[] = { 420, 10, 830 };                          // by oscillator: the tongue in the middle
+
         // two rows of global controls, then the keyboard
-        constexpr int rowA = 786, rowB = 914, captionH = 16;
+        constexpr int rowA = 980, rowB = 1108, captionH = 16;
         constexpr int faderW = 44, smallKnob = 52, macroW = 76;
-        constexpr int keysY = 1030;
+        constexpr int keysY = 1224;
     }
 
     struct KnobInfo
@@ -229,13 +234,15 @@ struct CelestialView::Parts
     CelestialTopBar topBar;
     std::array<Osc, (size_t) numOscillators> oscs;
     WavetableView table;                                 // the tongue's square window
-    std::vector<std::unique_ptr<FilmKnob>> tableKnobs;   // Position, Sweep, Voices
+    std::vector<std::unique_ptr<FilmKnob>> tableKnobs;   // Position, Voices
 
     OrbSwitch filterOn;
     ComboBox filterType, glideMode;
     std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> filterTypeAttachment, glideModeAttachment;
     std::vector<std::unique_ptr<FilmKnob>> filterKnobs, pitchKnobs, sharedKnobs, flangerKnobs, delayKnobs;
-    std::vector<std::unique_ptr<GoldFader>> filterEnv, ampEnv;
+    std::vector<std::unique_ptr<GoldFader>> ampEnv;
+    std::vector<std::unique_ptr<FilmKnob>> envKnobs;                          // each envelope's Amount
+    std::array<std::unique_ptr<EnvelopePanel>, (size_t) numOscillators> envPanels;
     OrbSwitch flangerOn, delayOn;
     FilmKnob reverb, master;
     std::vector<std::unique_ptr<MacroKnob>> macros;
@@ -363,9 +370,8 @@ CelestialView::CelestialView (EditorHost& h)
         addAndMakeVisible (p.table);
 
         const KnobInfo infos[] = {
-            { id::osc1Position, "Position", "Where in the wavetable oscillator 1 plays: from the first frame to the last. You can also drag in the window." },
-            { id::osc1Sweep,    "Sweep",    "Wave Sweep: the filter envelope carries the position through the table (negative: backwards), "
-                                            "so the wave changes with the filter." },
+            { id::osc1Position, "Position", "Where in the wavetable oscillator 1 plays: from the first frame to the last. You can also drag in the window. "
+                                            "Set one of its envelopes to Position to move through the table on every note." },
             { id::osc1Voices,   "Voices",   "How many voices oscillator 1 stacks: 1 to 4, spread apart by Detune." } };
 
         for (const auto& info : infos)
@@ -386,12 +392,12 @@ CelestialView::CelestialView (EditorHost& h)
         }
     };
 
-    makeKnobs (p.filterKnobs, { { id::cutoff, "Cutoff", "Filter cutoff. Breath, the filter envelope and key tracking push it up from here." },
+    makeKnobs (p.filterKnobs, { { id::cutoff, "Cutoff", "Filter cutoff. Breath, key tracking and each oscillator's Cutoff envelopes move it from here "
+                                                         "(every oscillator has its own filter)." },
                                 { id::resonance, "Reso", "Resonance: emphasis right at the cutoff. High settings whistle and sing." },
                                 { id::drive, "Drive", "Pushes the sound harder into the filter for a thicker, grittier tone." },
                                 { id::keyTrack, "Key Trk", "Key tracking: how much the cutoff follows the notes you play, so high notes stay bright." },
-                                { id::breathCutoff, "Breath", "How much blowing harder opens the filter." },
-                                { id::fltEnvAmount, "Env Amt", "How far the filter envelope opens the filter at the start of each note." } }, layout::knob);
+                                { id::breathCutoff, "Breath", "How much blowing harder opens the filter." } }, layout::knob);
     makeKnobs (p.pitchKnobs, { { id::glide, "Glide", "Glide time: how long the pitch takes to slide from one note to the next." },
                                { id::bendRange, "Bend", "Pitch bend range, in semitones, for the bend sensor or wheel." },
                                { id::vibRate, "Vib Rate", "Vibrato speed." },
@@ -415,10 +421,29 @@ CelestialView::CelestialView (EditorHost& h)
             into.push_back (std::make_unique<GoldFader> (p.context, p.art, info.paramId, info.name, info.tooltip));
     };
 
-    makeFaders (p.filterEnv, { { id::fltAttack, "Att", "Filter envelope attack: how quickly the filter opens when a note starts." },
-                               { id::fltDecay, "Dec", "Filter envelope decay: how quickly it falls back to the sustain level." },
-                               { id::fltSustain, "Sus", "Filter envelope sustain: how open the filter stays while the note is held." },
-                               { id::fltRelease, "Rel", "Filter envelope release: how quickly the filter closes after the note ends." } });
+    // each oscillator's four grid envelopes: the panel, and an Amount knob per envelope (it shows the chosen one's)
+    for (int i = 0; i < numOscillators; ++i)
+    {
+        std::array<Component*, numEnvelopes> amounts {};
+        for (int e = 0; e < numEnvelopes; ++e)
+        {
+            p.envKnobs.push_back (std::make_unique<FilmKnob> (p.context, p.art, envParam (i, e, "Amount"), "Amount",
+                                                              "How far envelope " + String (e + 1) + " moves what its menu says, and which way "
+                                                              "(negative: upside down). Cutoff: up to 6 octaves; Pitch: up to 2 octaves.", layout::knob));
+            p.allKnobs.push_back (p.envKnobs.back().get());
+            amounts[(size_t) e] = p.envKnobs.back().get();
+        }
+        p.envPanels[(size_t) i] = std::make_unique<EnvelopePanel> (p.context, i, amounts);
+        EnvelopePanel::Look look;
+        look.grid.drawWindow = windowLook;
+        look.grid.font = [] (float height, bool bold) { return serif (height + 1.0f, bold); };
+        look.grid.text = colour::ivory;
+        look.grid.textDim = colour::gold.withSaturation (0.35f);
+        look.grid.grid = colour::gold;
+        look.colours = { colour::goldLight, Colour (0xff8fd3ff), Colour (0xfff2a0b6), Colour (0xff9fe3b0) };
+        p.envPanels[(size_t) i]->setLook (look);
+        addAndMakeVisible (*p.envPanels[(size_t) i]);
+    }
     makeFaders (p.ampEnv, { { id::ampAttack, "Att", "Amp attack: how quickly a note fades in." },
                             { id::ampDecay, "Dec", "Amp decay: how quickly the note falls to its sustain level." },
                             { id::ampSustain, "Sus", "Amp sustain: how loud a held note stays." },
@@ -460,7 +485,6 @@ CelestialView::CelestialView (EditorHost& h)
     for (auto& k : p.sharedKnobs)   addAndMakeVisible (*k);
     for (auto& k : p.flangerKnobs)  addAndMakeVisible (*k);
     for (auto& k : p.delayKnobs)    addAndMakeVisible (*k);
-    for (auto& f : p.filterEnv)     addAndMakeVisible (*f);
     for (auto& f : p.ampEnv)        addAndMakeVisible (*f);
     for (auto& m : p.macros)        addAndMakeVisible (*m);
 
@@ -699,8 +723,7 @@ void CelestialView::resized()
             o.fine->setBounds (lx, y2, layout::knobW, layout::knobH);
             o.spread->setBounds (lx + layout::knobW, y2, layout::knobW, layout::knobH);
             p.tableKnobs[0]->setBounds (rx, y1, layout::knobW, layout::knobH);                    // Position
-            p.tableKnobs[1]->setBounds (rx + layout::knobW, y1, layout::knobW, layout::knobH);    // Sweep
-            p.tableKnobs[2]->setBounds (rx, y2, layout::knobW, layout::knobH);                    // Voices
+            p.tableKnobs[1]->setBounds (rx, y2, layout::knobW, layout::knobH);                    // Voices
             continue;
         }
 
@@ -724,6 +747,15 @@ void CelestialView::resized()
     {
         p.captions.push_back ({ text, area.toFloat() });
     };
+
+    // ---- each oscillator's envelopes, under it ---------------------------------------------------------
+    const char* romans[] = { "I", "II", "III" };
+    for (int i = 0; i < numOscillators; ++i)
+    {
+        const auto area = Rectangle<int> (layout::envX[i], layout::envY, layout::envW, layout::envH + layout::captionH + 2);
+        caption (String (romans[i]) + "  ENVELOPES", area.withHeight (layout::captionH));
+        p.envPanels[(size_t) i]->setBounds (area.withTrimmedTop (layout::captionH + 2));
+    }
 
     auto placeRow = [] (int y, int height, std::vector<std::pair<int, std::function<void (Rectangle<int>)>>> groups, int gap)
     {
@@ -759,12 +791,6 @@ void CelestialView::resized()
                       p.filterOn.setBounds (r.getX() + 36, r.getY() + contentY + 4, 44, 44);
                       p.filterType.setBounds (r.getX() + 2, r.getY() + contentY + 54, 108, 32);
                       knobRow (r.withTrimmedLeft (116), p.filterKnobs);
-                  } },
-                { 4 * layout::faderW, [&] (Rectangle<int> r)
-                  {
-                      caption ("FILTER ENV", r.withHeight (layout::captionH));
-                      for (size_t i = 0; i < p.filterEnv.size(); ++i)
-                          p.filterEnv[i]->setBounds (r.getX() + (int) i * layout::faderW, r.getY() + contentY, layout::faderW, 92);
                   } },
                 { 4 * layout::faderW, [&] (Rectangle<int> r)
                   {
@@ -1001,6 +1027,8 @@ void CelestialView::tick()
         if (o.waveEditor != nullptr)
             o.waveEditor->refresh();
     }
+    for (auto& panel : p.envPanels)
+        panel->refresh();
 
     p.statesReady = true;
 
@@ -1093,6 +1121,8 @@ void CelestialView::changeListenerCallback (ChangeBroadcaster*)
     for (auto& o : p.oscs)
         if (o.waveEditor != nullptr)
             o.waveEditor->refreshFromHost();
+    for (auto& panel : p.envPanels)
+        panel->refreshFromHost();
 
     p.topBar.refresh();
     p.hub.refresh();

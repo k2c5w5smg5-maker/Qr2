@@ -29,7 +29,6 @@ WavetableView::WavetableView (UiContext& c)
     : context (c),
       tableParam (c.params.getRawParameterValue (id::osc1Table)),
       positionParam (c.params.getRawParameterValue (id::osc1Position)),
-      sweepParam (c.params.getRawParameterValue (id::osc1Sweep)),
       voicesParam (c.params.getRawParameterValue (id::osc1Voices)),
       spreadParam (c.params.getRawParameterValue (oscParam (0, "Spread"))),
       onParam (c.params.getRawParameterValue (oscParam (0, "On"))),
@@ -37,7 +36,12 @@ WavetableView::WavetableView (UiContext& c)
 {
     setTooltip ("Oscillator 1, the wavetable synth. The stack is the table, its first frame at the front; the lit line is the frame "
                 "it plays. Drag up or down to move through the table (Position); double-click for the first frame. "
-                "Wave Sweep lets the filter envelope carry it further (the dotted line).");
+                "An envelope set to Position carries it further (the dotted line: where it goes at the envelope's top).");
+    for (int e = 0; e < numEnvelopes; ++e)
+    {
+        envTargets[(size_t) e] = c.params.getRawParameterValue (envParam (0, e, "Target"));
+        envAmounts[(size_t) e] = c.params.getRawParameterValue (envParam (0, e, "Amount"));
+    }
     setMouseCursor (MouseCursor::UpDownResizeCursor);
 
     tableMenu.addItemList (wavetableNames(), 1);
@@ -67,7 +71,10 @@ void WavetableView::refresh()
 {
     const int table = tableParam != nullptr ? roundToInt (tableParam->load()) : 0;
     const float position = positionParam != nullptr ? positionParam->load() : 0.0f;
-    const float sweep = sweepParam != nullptr ? sweepParam->load() : 0.0f;
+    float sweep = 0.0f;                                   // the envelopes to Position, at their top
+    for (int e = 0; e < numEnvelopes; ++e)
+        if (envTargets[(size_t) e] != nullptr && roundToInt (envTargets[(size_t) e]->load()) == (int) EnvTarget::position)
+            sweep += envAmounts[(size_t) e]->load();
     const int voices = voicesParam != nullptr ? roundToInt (voicesParam->load()) : 1;
     const float spread = spreadParam != nullptr ? spreadParam->load() : 0.0f;
     const int on = onParam != nullptr && onParam->load() >= 0.5f ? 1 : 0;
@@ -233,7 +240,7 @@ void WavetableView::paint (Graphics& g)
     auto dAt = [frames] (float pos) { return frames > 1 ? jlimit (0.0f, 1.0f, pos) : 0.0f; };
     const auto colour = look.trace.withMultipliedAlpha (alpha);
 
-    // where Wave Sweep takes it at the envelope's peak: a dotted line
+    // where its envelopes to Position take it at their top: a dotted line
     if (std::abs (shownSweep) > 0.005f && frames > 1)
     {
         const float d = dAt (shownPosition + shownSweep);

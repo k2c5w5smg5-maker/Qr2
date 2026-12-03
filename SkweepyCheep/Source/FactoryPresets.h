@@ -21,6 +21,12 @@ struct FactoryPreset
     int drawnWaveOsc3 = -1;                                 // a different shape for oscillator 3 (-1: the same)
 };
 
+// Drawn grid envelopes of the factory presets (by preset name; osc 0..2, envelope 0..3, the shape as text: see
+// SkweepyProcessor::encodeEnvelope). The envelopes a preset does not draw come from its filter envelope (fltAttack ...
+// fltEnvAmount, osc1Sweep), as for a sound saved before the grid envelopes.
+struct FactoryEnvelope { const char* preset; int osc, env; const char* shape; };
+inline const std::vector<FactoryEnvelope>& factoryEnvelopes();
+
 // 0 = sine, 1 = drawbar-organ mix, 2 = hollow / formant shape, 3 and up = extraWaves (FactoryWaves.h)
 inline EditorHost::WaveShape factoryWave (int which)
 {
@@ -1599,8 +1605,49 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             { "lfoRate", 14 }, { "lfoSync", 0 }, { "lfoDelay", 0 }, { "lfoRetrigger", 1 }, { "lfoToPitch", 0.8f }, { "delayOn", 1 },
             { "delayTime", 500 }, { "delayFeedback", 0.45f }, { "delayMix", 0.25f }, { "octave", 0 } },
           0, {} },
+
+        // ---- the grid envelopes (their shapes: factoryEnvelopes below) ----
+        { "Stutter Saw",   // a saw chopped into sixteenths against a square gated in eighth-note triplets: hold a note
+          { { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 1 }, { "osc2Spread", 8 }, { "osc3On", 1 }, { "osc3Wave", 3 }, { "osc3Semis", -12 },
+            { "osc3Level", 0.6f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 700 }, { "resonance", 0.35f }, { "drive", 0.3f },
+            { "keyTrack", 0.5f }, { "breathCutoff", 0.4f }, { "osc2Env1Target", 4 }, { "osc2Env1Amount", 1 }, { "osc2Env2Target", 1 },
+            { "osc2Env2Amount", 0.45f }, { "osc3Env1Target", 4 }, { "osc3Env1Amount", 1 }, { "ampAttack", 2 }, { "ampSustain", 1 },
+            { "ampRelease", 120 }, { "delayOn", 1 }, { "delayTime", 375 }, { "delayFeedback", 0.3f }, { "delayMix", 0.2f }, { "octave", 0 } },
+          0, {} },
+        { "Table Wobble",   // the tongue's Bass Growl table rocked back and forth in eighth notes, its filter riding along
+          { { "osc1On", 1 }, { "osc1Table", 14 }, { "osc1Position", 0.1f }, { "osc1Voices", 3 }, { "osc1Spread", 14 }, { "osc1Level", 1 },
+            { "osc2On", 0 }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 260 }, { "resonance", 0.4f }, { "drive", 0.4f },
+            { "keyTrack", 0.3f }, { "breathCutoff", 0.2f }, { "osc1Env1Target", 6 }, { "osc1Env1Amount", 0.75f }, { "osc1Env2Target", 1 },
+            { "osc1Env2Amount", 0.55f }, { "grit", 0.2f }, { "ampAttack", 3 }, { "ampSustain", 1 }, { "ampRelease", 90 }, { "poly", 0 },
+            { "octave", -1 } },
+          0, {} },
+        { "Drop Growl",   // every note dives an octave as it starts, then the growl swells in while you hold it
+          { { "osc1On", 1 }, { "osc1Table", 6 }, { "osc1Position", 0.3f }, { "osc1Voices", 2 }, { "osc1Spread", 10 }, { "osc1Level", 1 },
+            { "osc2On", 1 }, { "osc2Wave", 2 }, { "osc2Level", 0.55f }, { "filterOn", 1 }, { "filterType", 0 }, { "cutoff", 900 },
+            { "resonance", 0.3f }, { "drive", 0.35f }, { "keyTrack", 0.5f }, { "osc1Env1Target", 3 }, { "osc1Env1Amount", 0.5f },
+            { "osc2Env1Target", 3 }, { "osc2Env1Amount", 0.5f }, { "osc1Env3Target", 5 }, { "osc1Env3Amount", 0.55f }, { "osc2Env3Target", 5 },
+            { "osc2Env3Amount", 0.4f }, { "fmRatio", 1 }, { "ampAttack", 2 }, { "ampSustain", 1 }, { "ampRelease", 150 }, { "poly", 0 },
+            { "reverb", 0.15f }, { "octave", -1 } },
+          0, {} },
     };
     return presets;
+}
+
+inline const std::vector<FactoryEnvelope>& factoryEnvelopes()
+{
+    // "1;sync;sustain;loop;time:level:curve,..." (times in seconds, or quarter notes when synced)
+    static const char* const stutter16 = "1;1;3;0;0:1:0,0.12:1:0,0.125:0:0,0.25:0:0";
+    static const char* const gate8T    = "1;1;3;0;0:1:0,0.22:1:0,0.2333:0:0,0.33333:0:0";
+    static const char* const wobble8   = "1;1;2;0;0:0:0,0.25:1:-0.4,0.5:0:0.4";
+    static const char* const pluck     = "1;0;-1;-1;0:0:0,0.002:1:0,0.35:0:0.6";
+    static const char* const drop      = "1;0;-1;-1;0:1:0,0.12:1:0,0.7:0:0.5";
+    static const char* const swell     = "1;0;2;-1;0:0:0,1.2:1:-0.3,1.5:0.85:0,2.3:0:0.4";
+    static const std::vector<FactoryEnvelope> envelopes {
+        { "Stutter Saw", 1, 0, stutter16 }, { "Stutter Saw", 1, 1, pluck }, { "Stutter Saw", 2, 0, gate8T },
+        { "Table Wobble", 0, 0, wobble8 }, { "Table Wobble", 0, 1, wobble8 },
+        { "Drop Growl", 0, 0, drop }, { "Drop Growl", 1, 0, drop }, { "Drop Growl", 0, 2, swell }, { "Drop Growl", 1, 2, swell },
+    };
+    return envelopes;
 }
 
 } // namespace skweepy

@@ -133,8 +133,8 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   (below); press **CLOSE** to go back.
 - **The tongue (oscillator 1) is a wavetable synth**: pick one of 16 tables under its square window. The window shows
   every frame of the table with the playing one lit; drag or scroll it (or turn **Position**) to choose the frame,
-  double-click to go back to the start. **Sweep** moves through the table as the filter envelope opens (it works even
-  with the filter off; the dotted line shows where the sweep lands), and **Voices** (1 to 4) stacks detuned copies,
+  double-click to go back to the start. Set one of its envelopes to **Position** (below) to move through the table on
+  every note (the dotted line shows where the envelope's top takes it). **Voices** (1 to 4) stacks detuned copies,
   spread by **Detune**. **Level**, **Pitch** and **Fine** are as on the angels.
 - **The angels (oscillators 2 and 3)**: each has an on/off light, wave gems (Sine, Triangle, Saw, Square, Custom), its
   own square wave window and **Level**, **Pitch**, **Fine** and **Spread** (a detuned twin, for width). Draw on the
@@ -143,6 +143,25 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   the wave (under the tongue, the frame that is playing), **Load** puts a saved shape into that angel (as its Custom
   wave), **Delete** removes one, and **Show shapes folder** opens it. Shapes are `.skshape` files in a **Shapes**
   folder inside your presets folder, shared by every project.
+- **Envelopes**: every oscillator has its own filter and four envelopes, and all four run on every note. The grid under
+  each oscillator shows one of them: pick which in the drop-down (it names what each moves, e.g. "Env 2 Pitch").
+  - **What it moves**: the menu beside it: the oscillator's filter **Cutoff** (up to 6 octaves) or **Resonance**, its
+    **Pitch** (up to 2 octaves), its **Level**, its **Growl**, or on the tongue the wavetable **Position**; **Off**
+    turns it off. **Amount** (right of the grid) sets how far, negative turns it upside down.
+  - **Drawing**: click the grid to add a point, drag points to move them (they snap to the grid; hold Shift to place
+    them freely), drag the little diamond in the middle of a line up or down to bend it, double-click a point to remove
+    it (double-click a diamond to straighten the line). The mouse wheel zooms the time.
+  - **Sustain and loop**: right-click a point and choose **Sustain here**: a held note waits at that point (the dashed
+    line) and plays the rest when you let go. Right-click an earlier point and choose **Loop from here**: the part from
+    there to the sustain point repeats while you hold the note (shaded).
+  - **SYNC**: the times become notes at Live's tempo (1/16, 1/8, a bar) instead of seconds, so loops stay in time.
+  - **Ready-made shapes**: right-click an empty part of the grid, **Start over with**: Pluck, Swell, ADSR, Ramp Up,
+    Ramp Down, Stutter 1/16, Wobble 1/8, Gate 1/8 T, Drop.
+  - **LIBRARY**: **Save as...** names and saves the envelope on the grid, **Load** puts a saved one there, **Delete**
+    removes one. They are `.skenv` files in an **Envelopes** folder inside your presets folder, shared by every project.
+  - The dot on the grid shows where the newest note is in the envelope. Presets and projects keep all twelve envelopes;
+    presets from before the grids get their filter envelope as envelope 1 of every oscillator (and their Wave Sweep as
+    the tongue's envelope 2, to Position).
 - **The sound page** (**SOUND** button):
   - **LFO**: on, retrigger, shape (Sine, Triangle, Saw Down, Saw Up, Square, Random), sync (Free, or 2 Bars to
     1/32 including triplets, locked to Live's tempo and bar), **Rate** (when Free), **Delay** (fades the LFO in after
@@ -154,7 +173,8 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   - **Breath & MIDI**: which controller is the breath, what sets the loudness, MPE, the breath **Curve** (with its
     response drawn beside it), **Smooth** and **MPE Bend**; then **Poly** and the output scope.
 - **Filter types**: Ladder 24 dB, Low-pass 12 dB, Band-pass, High-pass, Notch and **Vowel**, a talking filter whose
-  formants move u-o-a-e-i as the cutoff rises: sweep it with breath, the filter envelope or the LFO.
+  formants move u-o-a-e-i as the cutoff rises: sweep it with breath, a Cutoff envelope or the LFO. Cutoff, Reso, Drive,
+  Key Trk and Breath are shared; each oscillator's envelopes move its own filter from there.
 - **Macros**: press **MAP** under a macro, click the knobs it should move (they light in the macro's colour; click
   again to unmap), then **DONE**. The count under each macro opens its targets: set how far each knob moves or
   unmap it.

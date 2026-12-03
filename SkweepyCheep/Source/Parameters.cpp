@@ -21,6 +21,23 @@ String oscParam (int oscIndex, const char* suffix)   { return "osc" + String (os
 
 String macroParam (int macroIndex)                  { return "macro" + String (macroIndex + 1); }
 
+String envParam (int oscIndex, int envIndex, const char* suffix)
+{
+    return "osc" + String (oscIndex + 1) + "Env" + String (envIndex + 1) + suffix;
+}
+
+bool isLegacyEnvelopeParam (const String& paramId)
+{
+    return paramId == "fltAttack" || paramId == "fltDecay" || paramId == "fltSustain" || paramId == "fltRelease"
+        || paramId == "fltEnvAmount" || paramId == "osc1Sweep";
+}
+
+const StringArray& envTargetNames()
+{
+    static const StringArray names { "Off", "Cutoff", "Resonance", "Pitch", "Level", "Growl", "Position" };
+    return names;
+}
+
 namespace
 {
     using Layout = AudioProcessorValueTreeState::ParameterLayout;
@@ -50,7 +67,7 @@ namespace
         return (v >= 100.0f ? String (roundToInt (v)) : String (v, 1)) + " ms";
     }
 
-    void addFloat (Layout& l, const char* paramId, const String& name, NormalisableRange<float> range, float def, TextFn text)
+    void addFloat (Layout& l, const String& paramId, const String& name, NormalisableRange<float> range, float def, TextFn text)
     {
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { paramId, 1 }, name, range, def,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction (std::move (text))));
@@ -82,11 +99,10 @@ Layout createParameterLayout()
         const String n = "Osc " + String (i + 1) + " ";
         const auto& d = oscDefaults[i];
         l.add (std::make_unique<AudioParameterBool>   (ParameterID { oscParam (i, "On"), 1 },   n + "On", d.on));
-        if (i == 0)      // the wavetable synth: a table, the position through it, Wave Sweep, and up to four detuned voices
+        if (i == 0)      // the wavetable synth: a table, the position through it, and up to four detuned voices
         {
             l.add (std::make_unique<AudioParameterChoice> (ParameterID { id::osc1Table, 1 }, n + "Wavetable", wavetableNames(), 0));
             addFloat (l, id::osc1Position, n + "Position", unit, 0.0f, percent);
-            addFloat (l, id::osc1Sweep,    n + "Wave Sweep", { -1.0f, 1.0f }, 0.0f, signedPercent);
             l.add (std::make_unique<AudioParameterInt> (ParameterID { id::osc1Voices, 1 }, n + "Voices", 1, 4, 1));
         }
         else
@@ -112,12 +128,17 @@ Layout createParameterLayout()
     addFloat  (l, id::drive,      "Filter Drive",  unit, 0.15f, percent);
     addFloat  (l, id::keyTrack,   "Key Tracking",  unit, 0.5f, percent);
     addFloat  (l, id::breathCutoff, "Breath to Cutoff", unit, 0.4f, percent);
-    addFloat  (l, id::fltEnvAmount, "Filter Env Amount", unit, 0.0f, percent);
 
-    addFloat  (l, id::fltAttack,  "Filter Attack",  skewed (0.5f, 5000.0f, 100.0f), 2.0f, millis);
-    addFloat  (l, id::fltDecay,   "Filter Decay",   skewed (2.0f, 10000.0f, 400.0f), 250.0f, millis);
-    addFloat  (l, id::fltSustain, "Filter Sustain", unit, 0.0f, percent);
-    addFloat  (l, id::fltRelease, "Filter Release", skewed (2.0f, 10000.0f, 400.0f), 150.0f, millis);
+    // each oscillator's four grid envelopes: what each moves and how far (the shapes are sound content, not parameters).
+    // The defaults offer one of each kind, all at 0: Cutoff, Pitch, Growl, then Position (the tongue) or Level (the angels).
+    for (int i = 0; i < numOscillators; ++i)
+        for (int e = 0; e < numEnvelopes; ++e)
+        {
+            const String n = "Osc " + String (i + 1) + " Env " + String (e + 1) + " ";
+            const int def[] = { 1, 3, 5, i == 0 ? 6 : 4 };
+            l.add (std::make_unique<AudioParameterChoice> (ParameterID { envParam (i, e, "Target"), 1 }, n + "Target", envTargetNames(), def[e]));
+            addFloat (l, envParam (i, e, "Amount"), n + "Amount", { -1.0f, 1.0f }, 0.0f, signedPercent);
+        }
 
     addFloat  (l, id::ampAttack,  "Amp Attack",     skewed (0.5f, 5000.0f, 100.0f), 3.0f, millis);
     addFloat  (l, id::ampDecay,   "Amp Decay",      skewed (2.0f, 10000.0f, 400.0f), 200.0f, millis);

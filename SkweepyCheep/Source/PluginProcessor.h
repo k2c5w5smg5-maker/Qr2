@@ -122,6 +122,20 @@ public:
     juce::File getShapeFolder() const override;
     void setShapeFolder (const juce::File& f)                       { shapeFolder = f; }     // for tests
 
+    EnvShape getEnvelope (int osc, int env) const override;
+    void setEnvelope (int osc, int env, const EnvShape&) override;
+    double getEnvelopePosition (int osc, int env) const override;
+    juce::StringArray getEnvelopeNames() const override;
+    juce::Result saveEnvelope (const juce::String& name, const EnvShape&) override;
+    bool loadEnvelope (const juce::String& name, EnvShape&) const override;
+    bool deleteEnvelope (const juce::String& name) override;
+    juce::File getEnvelopeFolder() const override;
+    void setEnvelopeFolder (const juce::File& f)                    { envelopeFolder = f; }  // for tests
+
+    // an envelope as text (presets, projects and library files) and back
+    static juce::String encodeEnvelope (const EnvShape&);
+    static bool decodeEnvelope (const juce::String&, EnvShape&);
+
     // ---- for tools and tests --------------------------------------------------------
     PresetManager& getPresetManager()                               { return *presets; }
     juce::ValueTree captureSound() const;
@@ -148,6 +162,7 @@ private:
     void  handleMidi (const juce::MidiMessage&);
 
     void setWaveInternal (int osc, const WaveShape&);
+    void setEnvelopesInternal (int osc, const std::array<EnvShape, numEnvelopes>&);
     void setMappingsInternal (const std::vector<MacroMapping>&);
     void rebuildMacroMatrix();
     void contentChanged();
@@ -172,7 +187,9 @@ private:
     std::array<WaveShape, numOscillators> waveShapes {};
     std::vector<MacroMapping> mappings;
     std::array<RtHandoff<Wavetable>, numOscillators> wavetableHandoffs;
-    juce::File shapeFolder;                         // empty: next to the user presets
+    std::array<std::array<EnvShape, numEnvelopes>, numOscillators> envShapes {};
+    std::array<RtHandoff<EnvSet>, numOscillators> envHandoffs;
+    juce::File shapeFolder, envelopeFolder;         // empty: in the user preset folder
 
     // audio thread
     Engine engine;
@@ -187,6 +204,7 @@ private:
     std::atomic<bool>  statusBreathDriven { false }, statusMpe { false };
     std::atomic<float> statusMod { 0.0f };          // the mod wheel as the engine hears it (the wheel or CC1)
     std::atomic<int>   statusVoices { 0 };
+    std::array<std::atomic<float>, numOscillators * numEnvelopes> statusEnvPos {};
     std::atomic<int>   statusBreathSource { 0 }, midiActivity { 0 };
     static constexpr int scopeSize = 8192;
     std::array<float, scopeSize> scope {};

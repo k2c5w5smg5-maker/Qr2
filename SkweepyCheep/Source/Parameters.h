@@ -12,18 +12,16 @@ namespace id
 
     // three oscillators, each with its own on/off switch
     SKWEEPY_PARAM (osc1On)   SKWEEPY_PARAM (osc1Level)  SKWEEPY_PARAM (osc1Semis)   SKWEEPY_PARAM (osc1Detune)  SKWEEPY_PARAM (osc1Spread)
-    // oscillator 1 is a wavetable synth (Kiwibird's tables): table, position, Wave Sweep (the filter envelope moves the
-    // position) and up to four voices, spread apart by osc1Spread
-    SKWEEPY_PARAM (osc1Table) SKWEEPY_PARAM (osc1Position) SKWEEPY_PARAM (osc1Sweep) SKWEEPY_PARAM (osc1Voices)
+    // oscillator 1 is a wavetable synth (Kiwibird's tables): table, position and up to four voices, spread apart by osc1Spread
+    SKWEEPY_PARAM (osc1Table) SKWEEPY_PARAM (osc1Position) SKWEEPY_PARAM (osc1Voices)
     SKWEEPY_PARAM (osc2On)   SKWEEPY_PARAM (osc2Wave)   SKWEEPY_PARAM (osc2Level)   SKWEEPY_PARAM (osc2Semis)   SKWEEPY_PARAM (osc2Detune)
     SKWEEPY_PARAM (osc3On)   SKWEEPY_PARAM (osc3Wave)   SKWEEPY_PARAM (osc3Level)   SKWEEPY_PARAM (osc3Semis)   SKWEEPY_PARAM (osc3Detune)
     SKWEEPY_PARAM (pulseWidth)    SKWEEPY_PARAM (noiseLevel)   SKWEEPY_PARAM (octave)
     // filter
     SKWEEPY_PARAM (filterOn)      SKWEEPY_PARAM (filterType)   SKWEEPY_PARAM (cutoff)
     SKWEEPY_PARAM (resonance)     SKWEEPY_PARAM (drive)        SKWEEPY_PARAM (keyTrack)
-    SKWEEPY_PARAM (breathCutoff)  SKWEEPY_PARAM (fltEnvAmount)
-    // envelopes
-    SKWEEPY_PARAM (fltAttack)     SKWEEPY_PARAM (fltDecay)     SKWEEPY_PARAM (fltSustain)   SKWEEPY_PARAM (fltRelease)
+    SKWEEPY_PARAM (breathCutoff)
+    // the amp envelope (each oscillator's four grid envelopes: envParam below)
     SKWEEPY_PARAM (ampAttack)     SKWEEPY_PARAM (ampDecay)     SKWEEPY_PARAM (ampSustain)   SKWEEPY_PARAM (ampRelease)
     // breath / controller
     SKWEEPY_PARAM (breathSource)  SKWEEPY_PARAM (dynamics)     SKWEEPY_PARAM (breathCurve)  SKWEEPY_PARAM (breathSmooth)
@@ -62,6 +60,7 @@ const juce::StringArray& mpeModeNames();       // Auto, Off, On
 const juce::StringArray& lfoShapeNames();      // Sine, Triangle, Saw Down, Saw Up, Square, Random
 const juce::StringArray& lfoSyncNames();       // Free, 2 Bars, 1 Bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/16 T, 1/32
 const juce::StringArray& glideModeNames();     // Controller (bite / CC5+CC65), Legato, Always
+const juce::StringArray& envTargetNames();     // Off, Cutoff, Resonance, Pitch, Level, Growl, Position (see EnvTarget)
 
 inline constexpr int numOscillators = 3;
 inline constexpr int numMacros = 4;
@@ -70,6 +69,13 @@ inline constexpr int numMacros = 4;
 juce::String oscParam (int oscIndex, const char* suffix);
 
 juce::String macroParam (int macroIndex);
+
+// Each oscillator's four grid envelopes: envParam (1, 0, "Amount") == "osc2Env1Amount". Suffixes: "Target", "Amount".
+inline constexpr int numEnvelopes = 4;
+juce::String envParam (int oscIndex, int envIndex, const char* suffix);
+
+// Parameters of older versions that a sound may still carry; they are turned into envelopes when it loads.
+bool isLegacyEnvelopeParam (const juce::String& paramId);   // fltAttack, fltDecay, fltSustain, fltRelease, fltEnvAmount, osc1Sweep
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 

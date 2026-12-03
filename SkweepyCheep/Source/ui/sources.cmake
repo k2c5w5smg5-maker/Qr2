@@ -4,6 +4,8 @@ set(SKWEEPY_UI_SOURCES
     Source/ui/Controls.cpp
     Source/ui/MacroTargetsPopup.cpp
     Source/ui/ShapeTool.cpp
+    Source/ui/EnvelopeGrid.cpp
+    Source/ui/EnvelopePanel.cpp
     Source/ui/WaveEditor.cpp
     Source/ui/WavetableView.cpp
     Source/ui/SoundDesignPage.cpp

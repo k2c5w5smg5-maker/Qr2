@@ -20,8 +20,8 @@ public:
         juce::Colour slot, wheelDark, wheelLight, ridge, marker, label;
     };
 
-    ModWheel (juce::RangedAudioParameter& param, std::function<float()> heard, Style s)
-        : style (s), heardValue (std::move (heard)),
+    ModWheel (juce::RangedAudioParameter& param, std::function<float()> heardNow, Style s)
+        : style (s), heardValue (std::move (heardNow)),
           attachment (param, [this] (float v) { value = v; repaint(); })
     {
         attachment.sendInitialUpdate();

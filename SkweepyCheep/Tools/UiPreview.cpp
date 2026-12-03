@@ -89,11 +89,37 @@ public:
 
         if (state == "celestial-table" || state == "table")    // the tongue's wavetable: another table, voices spread, Wave Sweep
         {
-            set ("osc1On", 1.0f);  set ("osc1Table", 5.0f);  set ("osc1Position", 0.35f);  set ("osc1Sweep", 0.4f);  set ("osc1Voices", 3.0f);  set ("osc1Spread", 18.0f);
+            set ("osc1On", 1.0f);  set ("osc1Table", 5.0f);  set ("osc1Position", 0.35f);  set ("osc1Env4Amount", 0.4f);  set ("osc1Voices", 3.0f);  set ("osc1Spread", 18.0f);
             set ("osc2On", 1.0f);  set ("osc2Wave", 2.0f);  set ("osc2Level", 0.7f);
             set ("osc3On", 0.0f);
             status.level = 0.5f;  status.breathDriven = true;  status.breathSource = "CC2";  status.midiActive = true;
             presetName = "Table Choir";
+            return true;
+        }
+
+        if (state == "envelopes")   // drawn envelopes on all three: a synced stutter, a table sweep, a pitch drop
+        {
+            set ("osc1On", 1.0f);  set ("osc1Table", 2.0f);  set ("osc1Voices", 2.0f);
+            set ("osc2On", 1.0f);  set ("osc2Wave", 2.0f);
+            set ("osc3On", 1.0f);  set ("osc3Wave", 3.0f);  set ("osc3Semis", -12.0f);
+            set ("filterOn", 1.0f);  set ("cutoff", 600.0f);
+            // the tongue: envelope 1 sweeps the table (a slow rise, a loop)
+            skweepy::EnvShape sweep;
+            sweep.add (0.0f, 0.0f, 0.0f);  sweep.add (0.5f, 1.0f, -0.4f);  sweep.add (1.0f, 0.3f, 0.3f);  sweep.add (1.25f, 0.0f, 0.0f);
+            sweep.sustain = 2;  sweep.loop = 0;  sweep.sync = true;
+            envs[0][0] = sweep;  set ("osc1Env1Target", 6.0f);  set ("osc1Env1Amount", 0.8f);
+            // the left angel: a 1/16 stutter on its level
+            skweepy::EnvShape stutter;
+            stutter.add (0.0f, 1.0f, 0.0f);  stutter.add (0.12f, 1.0f, 0.0f);  stutter.add (0.125f, 0.0f, 0.0f);  stutter.add (0.25f, 0.0f, 0.0f);
+            stutter.sustain = 3;  stutter.loop = 0;  stutter.sync = true;
+            envs[1][0] = stutter;  set ("osc2Env1Target", 4.0f);  set ("osc2Env1Amount", 1.0f);
+            // the right angel: a pitch drop and a growl swell
+            skweepy::EnvShape drop;
+            drop.add (0.0f, 1.0f, 0.0f);  drop.add (0.06f, 1.0f, 0.0f);  drop.add (0.5f, 0.0f, 0.6f);
+            envs[2][0] = drop;  set ("osc3Env1Target", 3.0f);  set ("osc3Env1Amount", 0.5f);
+            envPlaying = true;
+            status.level = 0.6f;  status.breathDriven = true;  status.breathSource = "CC2";  status.midiActive = true;
+            presetName = "Stutter Drop";
             return true;
         }
 
@@ -132,8 +158,12 @@ public:
             set ("pulseWidth", 0.38f);
             set ("octave", -1.0f);
             set ("filterOn", 1.0f); set ("filterType", 0.0f); set ("cutoff", 420.0f);    set ("resonance", 0.42f);
-            set ("drive", 0.45f);   set ("fltEnvAmount", 0.55f);
-            set ("fltAttack", 6.0f);   set ("fltDecay", 380.0f);  set ("fltSustain", 0.25f);  set ("fltRelease", 220.0f);
+            set ("drive", 0.45f);
+            for (int k = 0; k < 3; ++k)
+            {
+                envs[(size_t) k][0] = skweepy::EnvShape::fromAdsr (6.0f, 380.0f, 0.25f, 220.0f);
+                set (skweepy::envParam (k, 0, "Amount"), 0.55f);
+            }
             set ("ampAttack", 4.0f);   set ("ampDecay", 300.0f);  set ("ampSustain", 0.8f);   set ("ampRelease", 140.0f);
             set ("glide", 90.0f);
             set ("macro1", 0.55f);  set ("macro2", 0.3f);
@@ -225,6 +255,30 @@ public:
     juce::Result saveShape (const juce::String& name, const WaveShape& shape) override   { shapes[name] = shape; return juce::Result::ok(); }
     bool deleteShape (const juce::String& name) override                                  { return shapes.erase (name) > 0; }
     juce::File getShapeFolder() const override                                            { return juce::File::getSpecialLocation (juce::File::tempDirectory); }
+
+    // the grid envelopes and their library, in memory
+    skweepy::EnvShape getEnvelope (int osc, int env) const override        { return envs[(size_t) juce::jlimit (0, 2, osc)][(size_t) juce::jlimit (0, 3, env)]; }
+    void setEnvelope (int osc, int env, const skweepy::EnvShape& s) override { envs[(size_t) juce::jlimit (0, 2, osc)][(size_t) juce::jlimit (0, 3, env)] = s; }
+    double getEnvelopePosition (int osc, int env) const override           { return envPlaying ? envs[(size_t) osc][(size_t) env].time[1] * 0.6 + 0.03 * env : -1.0; }
+    juce::StringArray getEnvelopeNames() const override
+    {
+        juce::StringArray names;
+        for (const auto& s : envLibrary)
+            names.add (s.first);
+        names.sort (true);
+        return names;
+    }
+    juce::Result saveEnvelope (const juce::String& name, const skweepy::EnvShape& s) override { envLibrary[name] = s; return juce::Result::ok(); }
+    bool loadEnvelope (const juce::String& name, skweepy::EnvShape& s) const override
+    {
+        const auto it = envLibrary.find (name);
+        if (it == envLibrary.end())
+            return false;
+        s = it->second;
+        return true;
+    }
+    bool deleteEnvelope (const juce::String& name) override                { return envLibrary.erase (name) > 0; }
+    juce::File getEnvelopeFolder() const override                          { return juce::File::getSpecialLocation (juce::File::tempDirectory); }
 
     bool loadShape (const juce::String& name, WaveShape& shape) const override
     {
@@ -347,6 +401,18 @@ private:
     Status status;
     std::array<WaveShape, 3> waves {};
     std::map<juce::String, WaveShape> shapes;
+    std::array<std::array<skweepy::EnvShape, 4>, 3> envs = []
+    {
+        std::array<std::array<skweepy::EnvShape, 4>, 3> all;
+        for (auto& row : all)
+        {
+            row[0] = skweepy::EnvShape::fromAdsr (2.0f, 250.0f, 0.0f, 150.0f);
+            for (int e = 1; e < 4; ++e) row[(size_t) e] = skweepy::EnvShape::standard();
+        }
+        return all;
+    }();
+    std::map<juce::String, skweepy::EnvShape> envLibrary;
+    bool envPlaying = false;
     std::vector<MacroMapping> mappings;
     std::vector<float> scope;
     float editorScale = 1.0f;

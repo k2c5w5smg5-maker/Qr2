@@ -10,15 +10,21 @@ computer keys.
   top right opens the sound page (LFO, Growl, Breath & MIDI, Poly and the output scope); **CLOSE** goes back.
 - **The tongue is a wavetable synth** (oscillator 1): 16 tables (Basic Shapes, Pulse Width, Harmonic Sweep, Vowels,
   Choir, Glass, Hard Sync, Wavefold, Bass Growl, ...) in a large square window. **Position** picks the frame (drag
-  or scroll the window), **Sweep** moves through the table with the filter envelope, and **Voices** (1 to 4) with
-  **Spread** stacks detuned copies for width.
+  or scroll the window), an envelope set to **Position** moves through the table on every note, and **Voices**
+  (1 to 4) with **Spread** stacks detuned copies for width.
 - **The two angels** (oscillators 2 and 3) play sine, triangle, saw, square or a wave you draw in their square
   windows, each with **Spread**, a detuned twin.
 - **A shape library**: the **SHAPES** button under each window saves the wave (or the tongue's current frame) as a
   named shape, loads a saved shape into any angel, and deletes shapes. Shapes are shared by every project.
+- **Grid envelopes, four per oscillator**: each oscillator has its own filter and four envelopes that all run on every
+  note. Under each oscillator a grid shows one of them (pick it in the drop-down); draw it with points, bend the
+  segments, set a sustain point and a loop, sync it to the tempo (stutters, gates, wobbles). Each envelope moves its
+  oscillator's **Cutoff**, **Resonance**, **Pitch**, **Level** or **Growl** (or the tongue's wavetable **Position**) by its
+  **Amount**. The **LIBRARY** button saves, loads and deletes named envelopes, shared by every project.
 - **Shape it**: a switchable filter (24 dB ladder, 12 dB low-pass, band-pass, high-pass, notch, and **Vowel**, which
-  sings u-o-a-e-i as the cutoff moves), **Grit** (drive and wave-folding), **Growl** (a sine at a ratio of the note
-  that bends every oscillator's phase, for snarls and talk), noise, amp and filter ADSR envelopes, an **LFO** (six
+  sings u-o-a-e-i as the cutoff moves; every oscillator runs through its own), **Grit** (drive and wave-folding),
+  **Growl** (a sine at a ratio of the note that bends every oscillator's phase, for snarls and talk), noise, an amp
+  ADSR and the grid envelopes, an **LFO** (six
   shapes, free or synced to the host from 2 bars to 1/32, retrigger, fade-in delay) to cutoff, pitch, volume, pulse
   width and Growl, flanger, delay, reverb, master volume.
 - **Breath everywhere**: breath (CC 2 from the NuRAD) drives loudness and brightness, so blowing harder brightens the
@@ -26,7 +32,7 @@ computer keys.
 - **Init is a plain sine.** Over 60 factory presets: the classic ladder-filter bass **Bassist**, wobbles and growls
   (Wub Bass, Vowel Yoi, FM Growl, ...), keys, strings, winds, plucks and bells on the tongue's wavetables (FM Piano,
   FM Strings, FM Wind Lead, FM Ukulele, FM Chime, ...; the old names are kept), organs on drawn waves (House Organ,
-  Gospel Organ), Reese Bass, Sharkfin Pluck and more.
+  Gospel Organ), Reese Bass, Sharkfin Pluck, and grid-envelope sounds (Stutter Saw, Table Wobble, Drop Growl) and more.
 - **Presets**: save your own, step through them, and compare two sounds with the A and B buttons.
 - **Macros**: four macro knobs; click **MAP**, then click any knob to assign it (it lights in the macro's colour),
   and **DONE**. The count under each macro opens its list of targets.
@@ -125,7 +131,8 @@ need the quarantine step described in the Ableton guide.
 Source/
   dsp/            the sound engine, plain C++ with no framework (unit-tested on its own)
     SynthEngine.h   the voice: oscillators -> filter -> amp -> flanger -> delay
-    Filters.h       ladder and state-variable filters      Adsr.h      envelopes
+    Filters.h       ladder and state-variable filters      Adsr.h      the amp envelope
+    Envelope.h      the grid (breakpoint) envelopes: shapes, sustain, loops, tempo sync
     Wavetable.h     band-limited table from a drawn wave    WaveFromSample.h  one cycle from a recording
   wt/WtLibrary.h    the 16 built-in wavetables (shared with Kiwibird)
     Effects.h       flanger, delay, 2x decimator, limiter

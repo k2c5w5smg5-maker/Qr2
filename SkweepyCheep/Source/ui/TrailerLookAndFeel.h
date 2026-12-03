@@ -10,7 +10,7 @@ namespace skweepy::ui
 namespace design
 {
     inline constexpr int width  = 1240;
-    inline constexpr int height = 1118;
+    inline constexpr int height = 1312;
 }
 
 namespace palette

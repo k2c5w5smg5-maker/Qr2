@@ -12,6 +12,28 @@ ShapeTool::ShapeTool (UiContext& c) : TextButton ("SHAPES"), context (c)
     makeUnfocusable (*this);
     setMouseCursor (MouseCursor::NormalCursor);
     onClick = [this] { showMenu(); };
+
+    library.noun = "shape";
+    library.names = [this] { return context.host.getShapeNames(); };
+    library.save = [this] (const String& name)
+    {
+        return getShape != nullptr ? context.host.saveShape (name, getShape()) : Result::fail ("Nothing to save.");
+    };
+    library.load = [this] (const String& name)
+    {
+        EditorHost::WaveShape shape {};
+        if (onLoad == nullptr || ! context.host.loadShape (name, shape))
+            return false;
+        onLoad (shape);
+        return true;
+    };
+    library.remove = [this] (const String& name) { return context.host.deleteShape (name); };
+    library.folder = [this] { return context.host.getShapeFolder(); };
+}
+
+void ShapeTool::useLibrary (Library l)
+{
+    library = std::move (l);
 }
 
 ShapeTool::~ShapeTool()
@@ -22,39 +44,38 @@ ShapeTool::~ShapeTool()
 
 void ShapeTool::showMenu()
 {
-    const auto names = context.host.getShapeNames();
+    const auto names = library.names();
     PopupMenu menu, load, remove;
 
-    if (getShape != nullptr)
+    const bool shapes = library.noun == "shape";
+    const bool canLoad = ! shapes || onLoad != nullptr;
+    if (! shapes || getShape != nullptr)
         menu.addItem (saveTitle + "...", [this] { askForName(); });
 
     for (const auto& name : names)
     {
-        if (onLoad != nullptr)
+        if (canLoad)
             load.addItem (name, [this, name]
             {
-                EditorHost::WaveShape shape {};
-                if (context.host.loadShape (name, shape))
-                    onLoad (shape);
-                else
-                    tell ("Could not load", "The shape \"" + name + "\" could not be read.");
+                if (! library.load (name))
+                    tell ("Could not load", "The " + library.noun + " \"" + name + "\" could not be read.");
             });
 
         remove.addItem (name, [this, name] { confirmDelete (name); });
     }
 
-    if (onLoad != nullptr)
+    if (canLoad)
         menu.addSubMenu ("Load", load, ! names.isEmpty());
 
     menu.addSubMenu ("Delete", remove, ! names.isEmpty());
 
     if (names.isEmpty())
-        menu.addItem ("(no saved shapes yet)", false, false, nullptr);
+        menu.addItem ("(no saved " + library.noun + "s yet)", false, false, nullptr);
 
     menu.addSeparator();
-    menu.addItem ("Show shapes folder", [this]
+    menu.addItem ("Show " + library.noun + "s folder", [this]
     {
-        const auto folder = context.host.getShapeFolder();
+        const auto folder = library.folder();
         folder.createDirectory();
         folder.revealToUser();
     });
@@ -64,20 +85,18 @@ void ShapeTool::showMenu()
 
 Result ShapeTool::saveAs (const String& name)
 {
-    if (getShape == nullptr)
-        return Result::fail ("Nothing to save.");
-
-    return context.host.saveShape (name, getShape());
+    return library.save (name);
 }
 
 void ShapeTool::askForName()
 {
-    const auto existing = context.host.getShapeNames();
-    String suggestion = "My Shape";
+    const auto existing = library.names();
+    const auto base = "My " + library.noun.substring (0, 1).toUpperCase() + library.noun.substring (1);
+    String suggestion = base;
     for (int n = 2; existing.contains (suggestion); ++n)
-        suggestion = "My Shape " + String (n);
+        suggestion = base + " " + String (n);
 
-    dialog = std::make_unique<AlertWindow> (saveTitle, "Name your shape:", MessageBoxIconType::NoIcon, getTopLevelComponent());
+    dialog = std::make_unique<AlertWindow> (saveTitle, "Name your " + library.noun + ":", MessageBoxIconType::NoIcon, getTopLevelComponent());
     dialog->setLookAndFeel (&getLookAndFeel());
     dialog->addTextEditor ("name", suggestion);
     dialog->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
@@ -105,14 +124,14 @@ void ShapeTool::askForName()
                 safe->tell ("Could not save", saved.getErrorMessage());
         };
 
-        if (! safe->context.host.getShapeNames().contains (name))
+        if (! safe->library.names().contains (name))
         {
             save();
             return;
         }
 
-        safe->messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::QuestionIcon, "Replace shape?",
-                                                                                                 "You already have a shape called \"" + name + "\". Replace it?",
+        safe->messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::QuestionIcon, "Replace " + safe->library.noun + "?",
+                                                                                                 "You already have a " + safe->library.noun + " called \"" + name + "\". Replace it?",
                                                                                                  "Replace", "Cancel", safe->getTopLevelComponent())
                                                              .withParentComponent (safe->getTopLevelComponent()),
                                                          [save] (int answer) { if (answer == 1) save(); });
@@ -121,14 +140,14 @@ void ShapeTool::askForName()
 
 void ShapeTool::confirmDelete (const String& name)
 {
-    messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::WarningIcon, "Delete shape?",
-                                                                                       "Delete your shape \"" + name + "\"? This cannot be undone. "
-                                                                                       "Oscillators already playing it keep their wave.",
+    messageBox = AlertWindow::showScopedAsync (MessageBoxOptions::makeOptionsOkCancel (MessageBoxIconType::WarningIcon, "Delete " + library.noun + "?",
+                                                                                       "Delete your " + library.noun + " \"" + name + "\"? This cannot be undone. "
+                                                                                       "Sounds already using it keep it.",
                                                                                        "Delete", "Cancel", getTopLevelComponent())
                                                    .withParentComponent (getTopLevelComponent()),
                                                [safe = SafePointer<ShapeTool> (this), name] (int answer)
                                                {
-                                                   if (safe != nullptr && answer == 1 && ! safe->context.host.deleteShape (name))
+                                                   if (safe != nullptr && answer == 1 && ! safe->library.remove (name))
                                                        safe->tell ("Could not delete", "The file for \"" + name + "\" could not be removed.");
                                                });
 }

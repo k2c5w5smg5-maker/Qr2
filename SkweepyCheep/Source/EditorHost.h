@@ -8,6 +8,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "dsp/Envelope.h"
+
 namespace skweepy
 {
 
@@ -110,6 +112,19 @@ public:
     virtual bool loadShape (const juce::String& name, WaveShape&) const = 0;
     virtual bool deleteShape (const juce::String& name) = 0;
     virtual juce::File getShapeFolder() const = 0;
+
+    // ---- the grid envelopes: four per oscillator; what each moves and how far are parameters (envParam) -----------
+    virtual EnvShape getEnvelope (int osc, int env) const = 0;
+    virtual void setEnvelope (int osc, int env, const EnvShape&) = 0;    // cheap enough to call while dragging
+    // where the newest note is in that envelope (in its time units), -1 when no note is playing
+    virtual double getEnvelopePosition (int osc, int env) const = 0;
+
+    // the envelope library: shapes saved by name (one file each in getEnvelopeFolder()), shared by every project
+    virtual juce::StringArray getEnvelopeNames() const = 0;
+    virtual juce::Result saveEnvelope (const juce::String& name, const EnvShape&) = 0;
+    virtual bool loadEnvelope (const juce::String& name, EnvShape&) const = 0;
+    virtual bool deleteEnvelope (const juce::String& name) = 0;
+    virtual juce::File getEnvelopeFolder() const = 0;
 };
 
 } // namespace skweepy

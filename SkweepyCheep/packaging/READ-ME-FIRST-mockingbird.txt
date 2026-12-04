@@ -1,0 +1,21 @@
+MOCKINGBIRD  -  VST3 hybrid synth: two sounds cut into cycles and made into one
+
+Install on a Mac
+----------------
+1. Double-click "Install Mockingbird.command" and type your Mac password when asked.
+
+   If macOS says it can't open the installer (it isn't from the App Store), either:
+   - open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to
+     the message about "Install Mockingbird.command", then double-click it again; or
+   - skip the installer: open Terminal and paste these two lines (this folder must be
+     in your Downloads folder; adjust the path if it isn't):
+
+     sudo cp -R ~/Downloads/"Mockingbird"/"Mockingbird.vst3" /Library/Audio/Plug-Ins/VST3/
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"Mockingbird.vst3"
+
+2. Start Ableton Live. Settings (Live 11: Preferences) > Plug-Ins:
+   "Use VST3 Plug-In System Folders" On, then hold Option and click Rescan.
+
+3. Browser > Plug-Ins > VST3 > Skweepy > Mockingbird: drag it onto a MIDI track.
+
+The full guide is docs/MOCKINGBIRD.md in the project.

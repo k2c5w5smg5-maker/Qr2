@@ -1,0 +1,654 @@
+#include "HybEditor.h"
+
+#include "../HybProcessor.h"
+
+using namespace juce;
+
+namespace skweepy::hyb
+{
+using wt::APVTS;
+using wt::BarSlider;
+using wt::Choice;
+using wt::Knob;
+using wt::Panel;
+using wt::Toggle;
+using wt::layoutRow;
+using wt::paramValue;
+namespace kiwi = wt::kiwi;
+
+namespace
+{
+    Colour slotColour (int slot)     { return slot == 0 ? kiwi::amber : kiwi::sky; }
+
+    // one cycle of a sound at a place (0..1) along its cycles, as n points
+    void readCycle (const Analysis& a, float pos01, float* out, int n)
+    {
+        if (a.empty() || a.cycles.empty()) { std::fill (out, out + n, 0.0f); return; }
+        const int frame = jlimit (0, a.cycles.numFrames - 1, roundToInt (pos01 * (float) (a.cycles.numFrames - 1)));
+        const float* d = a.cycles.data (frame, 0);
+        for (int i = 0; i < n; ++i) out[i] = d[(size_t) i * (size_t) wt::frameSize / (size_t) n];
+    }
+
+    // ---- a sound, taken apart: its outline with the attack sample marked, its pitch curve and its amp curve ----------------
+    class SoundView final : public Component, public SettableTooltipClient
+    {
+    public:
+        SoundView (HybProcessor& p, int whichSlot) : proc (p), slot (whichSlot) {}
+
+        void refresh()                { analysis = proc.getAnalysis (slot); repaint(); }
+        void setDropHighlight (bool on)   { if (on != dropping) { dropping = on; repaint(); } }
+        void tick()
+        {
+            const auto st = proc.getStatus();
+            const float p = slot == 0 ? st.positionA : st.positionB;
+            if (std::abs (p - cursor) > 0.002f) { cursor = p; repaint(); }
+        }
+
+        void paint (Graphics& g) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            const Colour c = slotColour (slot);
+            g.setColour (kiwi::bgDeep);
+            g.fillRoundedRectangle (b, 5.0f);
+            const auto a = analysis;
+            if (a == nullptr || a->empty() || a->overviewSeconds <= 0.0f)
+            {
+                g.setColour (kiwi::textDim);
+                g.setFont (kiwi::font (13.0f));
+                g.drawText ("Nothing here could be cut into cycles. Drop a single held note.", b, Justification::centred);
+                return;
+            }
+            const auto area = b.reduced (6.0f, 16.0f);
+            const float total = a->overviewSeconds;
+            auto xAt = [&] (float seconds) { return area.getX() + area.getWidth() * jlimit (0.0f, 1.0f, seconds / total); };
+
+            // the attack sample's stretch
+            const float xAttack = xAt (a->attackSeconds);
+            g.setColour (kiwi::coral.withAlpha (0.16f));
+            g.fillRect (Rectangle<float> (area.getX(), b.getY() + 2, xAttack - area.getX(), b.getHeight() - 4));
+            g.setColour (kiwi::coral.withAlpha (0.8f));
+            g.fillRect (xAttack - 0.5f, b.getY() + 2, 1.0f, b.getHeight() - 4);
+
+            // the outline
+            Path top;
+            const int cols = (int) a->overview.size();
+            const float mid = area.getCentreY(), half = area.getHeight() * 0.5f;
+            top.startNewSubPath (area.getX(), mid);
+            for (int i = 0; i < cols; ++i) top.lineTo (area.getX() + area.getWidth() * (float) i / (float) (cols - 1), mid - half * a->overview[(size_t) i]);
+            for (int i = cols; --i >= 0;) top.lineTo (area.getX() + area.getWidth() * (float) i / (float) (cols - 1), mid + half * a->overview[(size_t) i]);
+            top.closeSubPath();
+            g.setColour (c.withAlpha (0.22f));
+            g.fillPath (top);
+
+            // the amp curve and the pitch curve (cents around the sound's middle pitch)
+            const int n = a->numCycles();
+            float span = 20.0f;
+            for (int i = 0; i < n; ++i) span = jmax (span, std::abs (1200.0f * std::log2 (jmax (1.0f, a->pitch[(size_t) i]) / a->basePitch)));
+            span = jmin (span, 400.0f);
+            Path amp, pitch;
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = xAt (a->attackSeconds + a->time[(size_t) i]);
+                const float ya = area.getBottom() - area.getHeight() * a->amp[(size_t) i];
+                const float cents = jlimit (-span, span, 1200.0f * std::log2 (jmax (1.0f, a->pitch[(size_t) i]) / a->basePitch));
+                const float yp = mid - half * 0.9f * cents / span;
+                if (i == 0) { amp.startNewSubPath (x, ya); pitch.startNewSubPath (x, yp); }
+                else        { amp.lineTo (x, ya);          pitch.lineTo (x, yp); }
+            }
+            g.setColour (c);
+            g.strokePath (amp, PathStrokeType (1.8f));
+            g.setColour (kiwi::text.withAlpha (0.9f));
+            g.strokePath (pitch, PathStrokeType (1.3f));
+
+            if (cursor >= 0.0f)
+            {
+                g.setColour (kiwi::green);
+                g.fillRect (xAt (a->attackSeconds + cursor * a->duration) - 0.75f, b.getY() + 2, 1.5f, b.getHeight() - 4);
+            }
+
+            g.setFont (kiwi::caps (9.0f));
+            g.setColour (kiwi::coral);
+            g.drawText ("ATTACK " + String (roundToInt (a->attackSeconds * 1000.0f)) + " MS", Rectangle<float> (area.getX() + 2, b.getY() + 3, 120, 11), Justification::centredLeft);
+            g.setColour (c);
+            g.drawText ("AMP CURVE", Rectangle<float> (b.getRight() - 210, b.getY() + 3, 70, 11), Justification::centredRight);
+            g.setColour (kiwi::text);
+            g.drawText ("PITCH CURVE  +/-" + String (roundToInt (span)) + " CENTS", Rectangle<float> (b.getRight() - 136, b.getY() + 3, 130, 11), Justification::centredRight);
+            g.setColour (kiwi::textDim);
+            g.drawText (String (n) + " CYCLES   " + (a->pitched ? String (a->basePitch, 1) + " HZ" : String ("NO STEADY PITCH")) + "   " + String (a->duration + a->attackSeconds, 2) + " S",
+                        Rectangle<float> (area.getX() + 2, b.getBottom() - 14, 300, 11), Justification::centredLeft);
+
+            if (dropping)
+            {
+                g.setColour (c);
+                g.drawRoundedRectangle (b.reduced (1.5f), 5.0f, 3.0f);
+            }
+        }
+
+    private:
+        HybProcessor& proc;
+        const int slot;
+        std::shared_ptr<const Analysis> analysis;
+        float cursor = -1.0f;
+        bool dropping = false;
+    };
+
+    // ---- the cycle being played: A's, B's and the hybrid made of them ---------------------------------------------------------
+    class CycleView final : public Component, public SettableTooltipClient
+    {
+    public:
+        CycleView (HybProcessor& p) : proc (p) {}
+
+        void refresh()                { a = proc.getAnalysis (0); b = proc.getAnalysis (1); key = -1.0f; tick(); }
+        void tick()
+        {
+            const auto st = proc.getStatus();
+            const float mix = paramValue (proc.apvts, "cyc_mix"), mode = paramValue (proc.apvts, "cyc_mode");
+            const float k = mix * 31.0f + mode * 7.0f + jmax (0.0f, st.positionA) * 3.0f + jmax (0.0f, st.positionB) * 5.0f;
+            if (std::abs (k - key) < 0.003f) return;
+            key = k;
+            posA = st.positionA < 0.0f ? 0.5f : st.positionA;
+            posB = st.positionB < 0.0f ? 0.5f : st.positionB;
+            repaint();
+        }
+
+        void paint (Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat();
+            g.setColour (kiwi::bgDeep);
+            g.fillRoundedRectangle (r, 5.0f);
+            if (a == nullptr || b == nullptr) return;
+            constexpr int n = 256;
+            float ca[n], cb[n];
+            readCycle (*a, posA, ca, n);
+            readCycle (*b, posB, cb, n);
+            const float mix = paramValue (proc.apvts, "cyc_mix");
+            const int mode = roundToInt (paramValue (proc.apvts, "cyc_mode"));
+
+            // what plays: two cycles in a row, so "alternate" shows its pattern
+            const auto area = r.reduced (8.0f, 16.0f);
+            float peak = 0.2f;
+            for (int i = 0; i < n; ++i) peak = jmax (peak, std::abs (ca[i]), std::abs (cb[i]));
+            const float mid = area.getCentreY(), half = area.getHeight() * 0.5f / peak;
+            const int cyclesShown = mode == cycleAlternate ? 4 : 2;
+            float acc = 0.0f;
+            for (int cyc = 0; cyc < cyclesShown; ++cyc)
+            {
+                bool useB = false;
+                if (mode == cycleAlternate) { acc += mix; if (acc >= 1.0f - 1.0e-4f) { acc -= 1.0f; useB = true; } }
+                Path p;
+                const float x0 = area.getX() + area.getWidth() * (float) cyc / (float) cyclesShown, w = area.getWidth() / (float) cyclesShown;
+                const float split = 1.0f - mix;
+                Colour colour = kiwi::green;
+                for (int i = 0; i <= n; ++i)
+                {
+                    const float ph = (float) i / (float) n;
+                    const float va = ca[i % n], vb = cb[i % n];
+                    float v = va;
+                    if (mode == cycleBlend) v = va + (vb - va) * mix;
+                    else if (mode == cycleAlternate) v = useB ? vb : va;
+                    else v = ph < split ? va : vb;
+                    const float x = x0 + w * ph, y = mid - half * v;
+                    if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+                }
+                if (mode == cycleAlternate) colour = slotColour (useB ? 1 : 0);
+                g.setColour (colour);
+                g.strokePath (p, PathStrokeType (1.8f));
+                if (mode == cycleSplice && mix > 0.01f && mix < 0.99f)
+                {
+                    g.setColour (kiwi::textFaint);
+                    g.fillRect (x0 + w * split - 0.5f, area.getY(), 1.0f, area.getHeight());
+                }
+                if (cyc > 0) { g.setColour (kiwi::outline); g.fillRect (x0 - 0.5f, area.getY(), 1.0f, area.getHeight()); }
+            }
+            g.setFont (kiwi::caps (9.0f));
+            g.setColour (kiwi::textDim);
+            static const char* what[] = { "EVERY CYCLE IS A MIX OF A'S AND B'S", "WHOLE CYCLES, SOME FROM A, SOME FROM B", "EACH CYCLE: A'S FRONT, B'S BACK" };
+            g.drawText (what[jlimit (0, 2, mode)], Rectangle<float> (r.getX() + 8, r.getY() + 3, r.getWidth() - 16, 11), Justification::centredLeft);
+        }
+
+    private:
+        HybProcessor& proc;
+        std::shared_ptr<const Analysis> a, b;
+        float key = -1.0f, posA = 0.5f, posB = 0.5f;
+    };
+
+    // ---- one "which sound?" row: the part's name, A, a slider, B -------------------------------------------------------------
+    class SourceRow final : public Component
+    {
+    public:
+        SourceRow (APVTS& s, const String& id, const String& partName) : slider (s, id, kiwi::green), part (partName)
+        {
+            addAndMakeVisible (slider);
+            aButton.setButtonText ("A");  bButton.setButtonText ("B");
+            aButton.setColour (TextButton::textColourOffId, slotColour (0));
+            bButton.setColour (TextButton::textColourOffId, slotColour (1));
+            aButton.setTooltip (part + " from sound A");  bButton.setTooltip (part + " from sound B");
+            aButton.onClick = [this] { slider.setValue (0.0, sendNotificationSync); };
+            bButton.onClick = [this] { slider.setValue (1.0, sendNotificationSync); };
+            addAndMakeVisible (aButton);  addAndMakeVisible (bButton);
+        }
+        void paint (Graphics& g) override
+        {
+            g.setColour (kiwi::text);
+            g.setFont (kiwi::caps (11.0f));
+            g.drawText (part.toUpperCase(), getLocalBounds().removeFromLeft (92), Justification::centredLeft);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            r.removeFromLeft (92);
+            aButton.setBounds (r.removeFromLeft (28));
+            bButton.setBounds (r.removeFromRight (28));
+            slider.setBounds (r.reduced (4, 2));
+        }
+        BarSlider slider;
+    private:
+        String part;
+        TextButton aButton, bButton;
+    };
+
+    class Meter final : public Component, public SettableTooltipClient
+    {
+    public:
+        explicit Meter (HybProcessor& p) : proc (p) {}
+        void tick()
+        {
+            const float v = jlimit (0.0f, 1.0f, std::sqrt (proc.getStatus().level) * 1.2f);
+            shown = std::max (v, shown * 0.85f);
+            if (std::abs (shown - drawn) > 0.004f) { drawn = shown; repaint(); }
+        }
+        void paint (Graphics& g) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            g.setColour (kiwi::bgDeep);
+            g.fillRoundedRectangle (b, 3.0f);
+            const auto bar = b.reduced (2.0f);
+            g.setColour (kiwi::green);
+            g.fillRoundedRectangle (bar.withTrimmedTop (bar.getHeight() * (1.0f - drawn)), 2.0f);
+        }
+    private:
+        HybProcessor& proc;
+        float shown = 0.0f, drawn = 0.0f;
+    };
+}
+
+// =================================================================================================================================
+class HybEditor::Content : public Component
+{
+public:
+    Content (HybProcessor& p) : proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard)
+    {
+        // header
+        prevButton.setButtonText ("<");  nextButton.setButtonText (">");
+        prevButton.onClick = [this] { proc.loadAdjacentPreset (-1); };
+        nextButton.onClick = [this] { proc.loadAdjacentPreset (1); };
+        prevButton.setTooltip ("Previous preset");  nextButton.setTooltip ("Next preset");
+        presetButton.setTooltip ("Choose a preset");
+        presetButton.onClick = [this] { presetMenu(); };
+        saveButton.setButtonText ("Save");
+        saveButton.setTooltip ("Save the hybrid (with its two sounds) as one of your presets");
+        saveButton.onClick = [this] { askToSave(); };
+        level.setTooltip ("Output level");
+        for (Component* c : { (Component*) &prevButton, (Component*) &nextButton, (Component*) &presetButton, (Component*) &saveButton, (Component*) &master, (Component*) &level })
+            addAndMakeVisible (c);
+
+        // the two sounds
+        for (int k = 0; k < 2; ++k)
+        {
+            auto& s = sounds[(size_t) k];
+            s.panel = std::make_unique<Panel> (k == 0 ? "SOUND A" : "SOUND B", slotColour (k));
+            s.view = std::make_unique<SoundView> (proc, k);
+            s.view->setTooltip ("The sound taken apart: the attack sample (shaded), then the cycles' amp curve and pitch curve. Drop an audio file here to use it.");
+            s.pick.setTooltip ("Choose one of the built-in sounds");
+            s.pick.onClick = [this, k] { soundMenu (k); };
+            s.load.setButtonText ("Load file...");
+            s.load.setTooltip ("Load a recording of one held note (WAV, AIFF, FLAC, OGG, MP3; up to 8 seconds are used)");
+            s.load.onClick = [this, k] { chooseFile (k); };
+            addAndMakeVisible (*s.panel);
+            s.panel->addAndMakeVisible (*s.view);
+            s.panel->addAndMakeVisible (s.pick);
+            s.panel->addAndMakeVisible (s.load);
+        }
+
+        // the hybrid
+        addAndMakeVisible (hybrid);
+        static const char* tipsText[] = {
+            "Whose cycles (the waveform, and how it changes through the note) are played",
+            "Whose pitch curve (glides, drift, vibrato) the note follows",
+            "Whose amp curve (swell, decay, tremolo) shapes the loudness",
+            "Whose attack sample starts the note" };
+        int i = 0;
+        for (auto* row : { &cyclesRow, &pitchRow, &ampRow, &attackRow })
+        {
+            row->slider.setTooltip (tipsText[i++]);
+            hybrid.addAndMakeVisible (*row);
+        }
+        cycleView.setTooltip ("The cycle being played. Blend mixes the two cycles; Alternate plays whole cycles from one or the other; Splice joins A's front to B's back.");
+        hybrid.addAndMakeVisible (cycleMode);
+        hybrid.addAndMakeVisible (cycleView);
+
+        addAndMakeVisible (curves);
+        for (auto* k : { &pitchAmt, &ampAmt, &atkLevel, &atkTrack }) curves.addAndMakeVisible (*k);
+        addAndMakeVisible (play);
+        for (Component* c : { (Component*) &speed, (Component*) &loopStart, (Component*) &loopMode, (Component*) &fadeIn, (Component*) &release, (Component*) &glide,
+                              (Component*) &mono, (Component*) &bend, (Component*) &vibrato, (Component*) &breath })
+            play.addAndMakeVisible (c);
+        mono.setTooltip ("One note at a time; held notes slide (Glide) without a new attack");
+
+        keyboard.setAvailableRange (24, 96);
+        keyboard.setKeyWidth (25.0f);
+        keyboard.setScrollButtonsVisible (false);
+        keyboard.setWantsKeyboardFocus (false);
+        addAndMakeVisible (keyboard);
+        setSize (baseWidth, baseHeight);
+        refreshSounds();
+        refreshPresetName();
+    }
+
+    void tick()
+    {
+        level.tick();
+        for (auto& s : sounds) if (s.view->isShowing()) s.view->tick();
+        if (cycleView.isShowing()) cycleView.tick();
+        refreshPresetName();
+    }
+
+    void refreshSounds()
+    {
+        for (int k = 0; k < 2; ++k)
+        {
+            sounds[(size_t) k].view->refresh();
+            sounds[(size_t) k].pick.setButtonText (proc.getSoundName (k));
+        }
+        cycleView.refresh();
+    }
+
+    void refreshPresetName()
+    {
+        const String n = proc.getCurrentPresetName() + (proc.isModified() ? " *" : "");
+        if (presetButton.getButtonText() != n) presetButton.setButtonText (n);
+    }
+
+    int slotAt (Point<int> p) const          // which sound a dropped file lands on (-1: neither)
+    {
+        for (int k = 0; k < 2; ++k)
+            if (sounds[(size_t) k].panel->getBounds().contains (p)) return k;
+        return -1;
+    }
+    void highlightDrop (int slot)             { for (int k = 0; k < 2; ++k) sounds[(size_t) k].view->setDropHighlight (k == slot); }
+
+    void load (int slot, const File& f)
+    {
+        const auto res = proc.loadFile (slot, f);
+        if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", res.getErrorMessage());
+    }
+
+    void paint (Graphics& g) override
+    {
+        g.fillAll (kiwi::bg);
+        auto head = getLocalBounds().removeFromTop (headerH).toFloat();
+        g.setGradientFill (ColourGradient (kiwi::panelHi, 0, 0, kiwi::bg, 0, head.getBottom(), false));
+        g.fillRect (head);
+        g.setColour (kiwi::outline);
+        g.fillRect (head.getX(), head.getBottom() - 1, head.getWidth(), 1.0f);
+
+        // the logo: two overlapping discs (the two sounds) with a small bird's bill, and the name
+        const auto c = Point<float> (34.0f, head.getCentreY());
+        g.setColour (kiwi::amber);  g.fillEllipse (Rectangle<float> (26, 26).withCentre (c.translated (-5, 0)));
+        g.setColour (kiwi::sky.withAlpha (0.85f));  g.fillEllipse (Rectangle<float> (26, 26).withCentre (c.translated (7, 0)));
+        Path bill;
+        bill.addTriangle (c.x + 18, c.y - 4, c.x + 18, c.y + 3, c.x + 28, c.y);
+        g.setColour (kiwi::text);  g.fillPath (bill);
+        g.setColour (kiwi::seed);  g.fillEllipse (Rectangle<float> (4, 4).withCentre (c.translated (11, -3)));
+        g.setColour (kiwi::text);
+        g.setFont (kiwi::font (25.0f, true).withExtraKerningFactor (0.1f));
+        g.drawText ("MOCKINGBIRD", Rectangle<float> (72, head.getY(), 230, head.getHeight()), Justification::centredLeft);
+        g.setColour (kiwi::textFaint);
+        g.setFont (kiwi::caps (9.5f));
+        g.drawText ("TWO SOUNDS, CUT INTO CYCLES, MADE INTO ONE", Rectangle<float> (74, head.getCentreY() + 11, 280, 12), Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        constexpr int gap = 8;
+        auto r = getLocalBounds();
+        auto head = r.removeFromTop (headerH).reduced (10, 8);
+        head.removeFromLeft (350);
+        auto right = head.removeFromRight (110);
+        level.setBounds (right.removeFromRight (12).reduced (0, 2));
+        right.removeFromRight (8);
+        master.setBounds (right.removeFromRight (64).withY (2).withHeight (headerH - 4));
+        auto pre = head.withSizeKeepingCentre (jmin (head.getWidth(), 400), 32);
+        prevButton.setBounds (pre.removeFromLeft (32));
+        nextButton.setBounds (pre.removeFromRight (32));
+        pre.reduce (4, 0);
+        saveButton.setBounds (pre.removeFromRight (58));
+        pre.removeFromRight (4);
+        presetButton.setBounds (pre);
+
+        keyboard.setBounds (r.removeFromBottom (keyboardH).reduced (10, 4));
+        r.reduce (10, 6);
+
+        auto top = r.removeFromTop (230);
+        for (int k = 0; k < 2; ++k)
+        {
+            auto& s = sounds[(size_t) k];
+            auto b = k == 0 ? top.removeFromLeft ((top.getWidth() - gap) / 2) : top.withTrimmedLeft (gap);
+            s.panel->setBounds (b);
+            auto body = s.panel->bodyArea();
+            auto bar = body.removeFromTop (26);
+            s.load.setBounds (bar.removeFromRight (96));
+            bar.removeFromRight (6);
+            s.pick.setBounds (bar);
+            body.removeFromTop (6);
+            s.view->setBounds (body);
+        }
+        r.removeFromTop (gap);
+
+        auto bottom = r;
+        auto rightCol = bottom.removeFromRight (430);
+        bottom.removeFromRight (gap);
+        hybrid.setBounds (bottom);
+        {
+            auto body = hybrid.bodyArea();
+            auto rows = body.removeFromLeft (330);
+            body.removeFromLeft (10);
+            const int h = jmin (34, (rows.getHeight() - 50) / 4);
+            for (auto* row : { &cyclesRow, &pitchRow, &ampRow, &attackRow })
+            {
+                row->setBounds (rows.removeFromTop (h).reduced (0, 3));
+                rows.removeFromTop (4);
+            }
+            cycleMode.setBounds (rows.removeFromBottom (44).withTrimmedLeft (92).withWidth (180));
+            cycleView.setBounds (body);
+        }
+        curves.setBounds (rightCol.removeFromTop (104));
+        layoutRow (curves.bodyArea().withSizeKeepingCentre (curves.bodyArea().getWidth(), 60), { &pitchAmt, &ampAmt, &atkLevel, &atkTrack }, 4);
+        rightCol.removeFromTop (gap);
+        play.setBounds (rightCol);
+        {
+            auto body = play.bodyArea();
+            const int h = (body.getHeight() - 8) / 2;
+            layoutRow (body.removeFromTop (h).withSizeKeepingCentre (body.getWidth(), jmin (h, 60)), { &speed, &loopStart, &loopMode, &fadeIn, &release }, 4);
+            body.removeFromTop (8);
+            auto row2 = body.withSizeKeepingCentre (body.getWidth(), jmin (h, 60));
+            layoutRow (row2, { &glide, &mono, &bend, &vibrato, &breath }, 4);
+            mono.setBounds (mono.getBounds().withSizeKeepingCentre (jmin (mono.getWidth(), 70), 24));
+        }
+    }
+
+private:
+    static constexpr int headerH = 60, keyboardH = 76;
+
+    void soundMenu (int slot)
+    {
+        PopupMenu m;
+        const auto names = builtInNames();
+        for (int i = 0; i < (int) names.size(); ++i) m.addItem (1 + i, String (names[(size_t) i]), true, proc.getBuiltInIndex (slot) == i);
+        m.addSeparator();
+        m.addItem (100, "Load a file...");
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (sounds[(size_t) slot].pick), [this, slot] (int r)
+        {
+            if (r == 100) chooseFile (slot);
+            else if (r > 0) proc.setBuiltIn (slot, r - 1);
+        });
+    }
+
+    void chooseFile (int slot)
+    {
+        chooser = std::make_unique<FileChooser> (String ("Choose a sound for ") + (slot == 0 ? "A" : "B"), File(), HybProcessor::fileWildcard());
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this, slot] (const FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f.existsAsFile()) load (slot, f);
+        });
+    }
+
+    void presetMenu()
+    {
+        PopupMenu m, factory, user;
+        m.addItem (1, "Init");
+        const auto& fp = proc.getFactoryPresets();
+        for (int i = 0; i < (int) fp.size(); ++i)
+            factory.addItem (100 + i, String (fp[(size_t) i].name), true, proc.getCurrentPresetName() == String (fp[(size_t) i].name));
+        m.addSubMenu ("Factory", factory);
+        const auto names = proc.getUserPresetNames();
+        for (int i = 0; i < names.size(); ++i) user.addItem (1000 + i, names[i], true, proc.getCurrentPresetName() == names[i]);
+        if (names.isEmpty()) user.addItem (-1, "(none saved yet)", false);
+        m.addSubMenu ("Your presets", user);
+        m.addSeparator();
+        m.addItem (2, "Save as...");
+        m.addItem (3, "Delete \"" + proc.getCurrentPresetName() + "\"", names.contains (proc.getCurrentPresetName()));
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (presetButton), [this, names] (int r)
+        {
+            if (r == 1) proc.initPatch();
+            else if (r == 2) askToSave();
+            else if (r == 3) proc.deleteUserPreset (proc.getCurrentPresetName());
+            else if (r >= 1000) proc.loadUserPreset (names[r - 1000]);
+            else if (r >= 100) proc.loadFactoryPreset (r - 100);
+        });
+    }
+
+    void askToSave()
+    {
+        auto* w = new AlertWindow ("Save preset", "Name your hybrid:", MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("name", proc.getCurrentPresetName() == "Init" ? String ("My Hybrid") : proc.getCurrentPresetName());
+        w->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
+        w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+        w->enterModalState (true, ModalCallbackFunction::create ([this, w] (int r)
+        {
+            if (r == 1)
+            {
+                const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
+                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", res.getErrorMessage());
+            }
+        }), true);
+    }
+
+    struct SoundUi
+    {
+        std::unique_ptr<Panel> panel;
+        std::unique_ptr<SoundView> view;
+        TextButton pick, load;
+    };
+
+    HybProcessor& proc;
+    APVTS& state;
+    TextButton prevButton, nextButton, presetButton, saveButton;
+    Knob master { state, "master", "Volume" };
+    Meter level { proc };
+    std::array<SoundUi, 2> sounds;
+
+    Panel hybrid { "HYBRID: WHICH SOUND DOES EACH PART COME FROM?", kiwi::green };
+    SourceRow cyclesRow { state, "cyc_mix", "Cycles" }, pitchRow { state, "pitch_mix", "Pitch curve" }, ampRow { state, "amp_mix", "Amp curve" }, attackRow { state, "atk_mix", "Attack" };
+    Choice cycleMode { state, "cyc_mode", "Cycle hybrid", kiwi::green };
+    CycleView cycleView { proc };
+
+    Panel curves { "CURVES AND ATTACK", kiwi::violet };
+    Knob pitchAmt { state, "pitch_amt", "Pitch Amt", kiwi::violet }, ampAmt { state, "amp_amt", "Amp Amt", kiwi::violet },
+         atkLevel { state, "atk_level", "Atk Level", kiwi::violet }, atkTrack { state, "atk_track", "Atk Key", kiwi::violet };
+
+    Panel play { "PLAY", kiwi::coral };
+    Knob speed { state, "speed", "Speed", kiwi::coral }, loopStart { state, "loop_start", "Loop From", kiwi::coral }, fadeIn { state, "fade_in", "Fade In", kiwi::coral },
+         release { state, "release", "Release", kiwi::coral }, glide { state, "glide", "Glide", kiwi::coral }, bend { state, "bend", "Bend", kiwi::coral },
+         vibrato { state, "vibrato", "Vibrato", kiwi::coral };
+    Choice loopMode { state, "loop_mode", "Loop", kiwi::coral }, breath { state, "breath", "Breath", kiwi::coral };
+    Toggle mono { state, "mono", "Mono", "pill", kiwi::coral };
+
+    MidiKeyboardComponent keyboard;
+    std::unique_ptr<FileChooser> chooser;
+};
+
+// =================================================================================================================================
+HybEditor::HybEditor (HybProcessor& p) : AudioProcessorEditor (p), proc (p)
+{
+    setLookAndFeel (&look);
+    content = std::make_unique<Content> (p);
+    addAndMakeVisible (*content);
+    tips = std::make_unique<TooltipWindow> (this, 700);
+    setResizable (true, true);
+    setResizeLimits (baseWidth * 6 / 10, baseHeight * 6 / 10, baseWidth * 2, baseHeight * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseWidth / baseHeight);
+    setSize (baseWidth, baseHeight);
+    proc.getPresetBroadcaster().addChangeListener (this);
+    proc.getSoundBroadcaster().addChangeListener (this);
+    startTimerHz (30);
+}
+
+HybEditor::~HybEditor()
+{
+    stopTimer();
+    proc.getPresetBroadcaster().removeChangeListener (this);
+    proc.getSoundBroadcaster().removeChangeListener (this);
+    tips.reset();
+    content.reset();
+    setLookAndFeel (nullptr);
+}
+
+void HybEditor::paint (Graphics& g)        { g.fillAll (kiwi::bg); }
+
+void HybEditor::resized()
+{
+    const float s = (float) getWidth() / (float) baseWidth;
+    content->setTransform (AffineTransform::scale (s));
+    content->setBounds (0, 0, baseWidth, baseHeight);
+}
+
+void HybEditor::timerCallback()            { content->tick(); }
+
+void HybEditor::changeListenerCallback (ChangeBroadcaster*)
+{
+    content->refreshSounds();
+    content->refreshPresetName();
+}
+
+bool HybEditor::isInterestedInFileDrag (const StringArray& files)
+{
+    for (const auto& f : files)
+        if (File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3")) return true;
+    return false;
+}
+
+void HybEditor::fileDragMove (const StringArray&, int x, int y)
+{
+    content->highlightDrop (content->slotAt (content->getLocalPoint (this, Point<int> (x, y))));
+}
+
+void HybEditor::fileDragExit (const StringArray&)    { content->highlightDrop (-1); }
+
+void HybEditor::filesDropped (const StringArray& files, int x, int y)
+{
+    content->highlightDrop (-1);
+    int slot = content->slotAt (content->getLocalPoint (this, Point<int> (x, y)));
+    if (slot < 0) slot = 0;
+    // one file: the sound it was dropped on. Two: A and B.
+    int used = 0;
+    for (const auto& f : files)
+    {
+        if (! File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3")) continue;
+        content->load (files.size() > 1 ? used : slot, File (f));
+        if (++used >= (files.size() > 1 ? 2 : 1)) break;
+    }
+}
+
+} // namespace skweepy::hyb

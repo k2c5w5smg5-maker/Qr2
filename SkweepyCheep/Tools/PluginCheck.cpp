@@ -260,6 +260,12 @@ namespace
             }
             else if (cmd == "cc")
                 events.push_back ({ t[1].getDoubleValue(), MidiMessage::controllerEvent (1, t[2].getIntValue(), t[3].getIntValue()) });
+            else if (cmd == "env" && t.size() >= 4)        // env <oscillator 1-3> <envelope 1-4> <shape as the library stores it>
+            {
+                skweepy::EnvShape shape;
+                if (! SkweepyProcessor::decodeEnvelope (t[3], shape)) { std::cerr << "bad envelope " << t[3] << std::endl; return 1; }
+                p.setEnvelope (t[1].getIntValue() - 1, t[2].getIntValue() - 1, shape);
+            }
         }
 
         // note-offs a hair later than note-ons at the same beat, so touching notes slur like a NuRAD's

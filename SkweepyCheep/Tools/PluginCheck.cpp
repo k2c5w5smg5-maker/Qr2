@@ -1,5 +1,6 @@
 // End-to-end checks of the whole plug-in (processor, MIDI, macros, waves from samples, presets, A/B, saved state)
 // without a host. Optionally writes audio demos:   skweepy_plugin_check [folder for demo WAVs]
+#include "ControllerChecks.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -917,6 +918,9 @@ int main (int argc, char** argv)
             check (t.writeWav (folder.getChildFile ("demo-wavetable-choir.wav")), "wrote the wavetable demo");
         }
     }
+
+    // wind controllers and MPE
+    skweepy::checks::controllerChecks<SkweepyProcessor> ([] (SkweepyProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
 
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;

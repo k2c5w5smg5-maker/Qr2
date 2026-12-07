@@ -136,6 +136,13 @@ public:
         return mcmSeen ? (lowerMembers > 0 || upperMembers > 0) : heuristicMpe;
     }
 
+    // for synths with many voices: what one MPE note's channel is doing (all zero for a channel that is not an MPE member)
+    bool isMemberChannel (int ch) const        { return ch >= 0 && ch < 16 && isMember (ch); }
+    float memberBendSemitones (int ch) const   { return isMemberChannel (ch) ? bend[ch] * (memberRangeRpn >= 0.0f ? memberRangeRpn : settings.mpeBendRange) : 0.0f; }
+    float masterBendSemitones (int memberCh) const { return bend[masterFor (memberCh)] * (masterRangeRpn >= 0.0f ? masterRangeRpn : settings.bendRange); }
+    float memberPressure (int ch) const        { return isMemberChannel (ch) ? pressureFor (ch) : 0.0f; }
+    float memberTimbre (int ch) const          { return isMemberChannel (ch) ? timbre[ch] : 0.0f; }
+
 private:
     struct Held { uint8_t note = 0, channel = 0, velocity = 0; };
     struct Candidate

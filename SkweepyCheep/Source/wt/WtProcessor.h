@@ -8,6 +8,7 @@
 #include <array>
 #include <memory>
 
+#include "../midi/PolyMidi.h"
 #include "WtEngine.h"
 #include "WtFx.h"
 #include "WtParameters.h"
@@ -101,6 +102,7 @@ private:
     juce::Reverb reverb;
     bool reverbRunning = false;
     float cc1 = 0.0f;
+    skweepy::PolyMidi polyMidi;
     std::vector<float> monoScratch;
     std::atomic<float> statusLevel { 0.0f }, statusMod { 0.0f };
     std::atomic<int> statusVoices { 0 };

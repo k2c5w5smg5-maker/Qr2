@@ -28,7 +28,7 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
 
-    static constexpr int baseWidth = 1100, baseHeight = 760;
+    static constexpr int baseWidth = 1100, baseHeight = 900;
 
 private:
     class Content;

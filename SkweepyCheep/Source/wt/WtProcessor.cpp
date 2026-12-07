@@ -49,6 +49,7 @@ bool WtProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void WtProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    polyMidi.prepare (sampleRate);
     engine.prepare (sampleRate);
     fxRack.prepare (sampleRate);
     reverb.setSampleRate (sampleRate);
@@ -60,15 +61,20 @@ void WtProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void WtProcessor::reset()
 {
     engine.reset();
+    polyMidi.reset();
     fxRack.reset();
     reverb.reset();
 }
 
 void WtProcessor::handleMidi (const MidiMessage& m)
 {
-    if (m.isNoteOn())                  engine.noteOn (m.getNoteNumber(), m.getFloatVelocity());
+    {
+        const auto* raw = m.getRawData();  const int size = m.getRawDataSize();
+        if (size >= 1) polyMidi.handle (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, engine);   // breath, MPE
+    }
+    if (m.isNoteOn())                  engine.noteOn (m.getNoteNumber(), m.getFloatVelocity(), m.getChannel() - 1);
     else if (m.isNoteOff())            engine.noteOff (m.getNoteNumber());
-    else if (m.isPitchWheel())         engine.setPitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f);
+    else if (m.isPitchWheel())         { if (polyMidi.bendsEveryNote (m.getChannel() - 1)) engine.setPitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f); }
     else if (m.isChannelPressure())    engine.setAftertouch ((float) m.getChannelPressureValue() / 127.0f);
     else if (m.isAftertouch())         engine.setAftertouch ((float) m.getAfterTouchValue() / 127.0f);
     else if (m.isController())
@@ -93,6 +99,7 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     engine.params.delayOn = false;                          // the delay is in the effects rack now
     binding.readFx (fxParams);
     engine.setModWheel (std::max (cc1, binding.modWheelParam()));
+    polyMidi.begin (engine.params.bendRange, true, engine);
     {
         double bpm = 120.0, ppq = -1.0;
         if (auto* head = getPlayHead())
@@ -114,9 +121,10 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     for (const auto meta : midi)
     {
         const int at = jlimit (position, numSamples, meta.samplePosition);
-        if (at > position) { engine.render (left + position, right + position, at - position);  position = at; }
+        if (at > position) { polyMidi.slice (at - position, engine);  engine.render (left + position, right + position, at - position);  position = at; }
         handleMidi (meta.getMessage());
     }
+    polyMidi.slice (numSamples - position, engine);
     if (position < numSamples) engine.render (left + position, right + position, numSamples - position);
     midi.clear();
     fxRack.process (left, right, numSamples);

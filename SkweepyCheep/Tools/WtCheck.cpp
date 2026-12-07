@@ -2,6 +2,7 @@
 //   skweepy_wt_check            the checks
 //   skweepy_wt_check --png out.png [preset index] [scale] [page]   render the editor to an image
 //   skweepy_wt_check --render score.txt out.wav     play a score through the plug-in (for demo tracks)
+#include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -421,6 +422,9 @@ int main (int argc, char** argv)
         check (p.getUserWavetableName (1).isEmpty() && (int) std::lround (getParam (p, pid::osc (1, "table"))) != Library::userIndex(), "clearing a wavetable goes back to a built-in table");
         check (p.loadUserPreset ("With Table") && p.getUserWavetableName (1) == "Morph", "and loading the preset brings the wavetable back");
     }
+
+    // wind controllers and MPE
+    skweepy::checks::controllerChecks<WtProcessor> ([] (WtProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
 
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;

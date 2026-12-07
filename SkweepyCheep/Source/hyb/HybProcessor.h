@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "../midi/PolyMidi.h"
 #include "HybEngine.h"
 #include "HybParameters.h"
 #include "HybPresets.h"
@@ -58,7 +59,7 @@ public:
     juce::ChangeBroadcaster& getSoundBroadcaster()                            { return soundBroadcaster; }
     static juce::String fileWildcard()                                        { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"; }
 
-    struct Status { float level = 0.0f, positionA = -1.0f, positionB = -1.0f; };
+    struct Status { float level = 0.0f, positionA = -1.0f, positionB = -1.0f, wobble = 1.0f; bool breathFound = false, mpe = false; };
     Status getStatus() const;
 
     // ---- presets
@@ -93,6 +94,7 @@ private:
     void restore (const juce::ValueTree&);
 
     Engine engine;
+    skweepy::PolyMidi polyMidi;
     Params params;
     Binding binding;
     std::vector<HybPreset> factory;
@@ -107,7 +109,8 @@ private:
     juce::ChangeBroadcaster presetBroadcaster, soundBroadcaster;
     juce::File userFolder;
     std::vector<float> monoScratch;
-    std::atomic<float> sLevel { 0.0f }, sPosA { -1.0f }, sPosB { -1.0f };
+    std::atomic<float> sLevel { 0.0f }, sPosA { -1.0f }, sPosB { -1.0f }, sWobble { 1.0f };
+    std::atomic<bool> sBreathFound { false }, sMpe { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HybProcessor)
 };

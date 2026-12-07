@@ -392,7 +392,16 @@ void SkweepyProcessor::handleMidi (const MidiMessage& m)
     const int size = m.getRawDataSize();
     if (size < 1 || size > 3 || raw[0] >= 0xF0)
         return;
+    if ((raw[0] & 0xF0) == 0x90 && size > 2 && raw[2] > 0)
+        engine.setKeyChannel (raw[1], raw[0] & 0x0F);
     router.handleMessage (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, engine);
+
+    // MPE: with poly on, every key's voice follows its own channel
+    const bool mpe = router.mpeActive();
+    engine.setMpe (mpe, router.activeBreathSource() == skweepy::BreathSource::aftertouch);
+    if (mpe)
+        for (int c = 0; c < 16; ++c)
+            engine.setChannelExpression (c, router.memberBendSemitones (c), router.isMemberChannel (c) ? router.masterBendSemitones (c) : 0.0f, router.memberPressure (c));
 }
 
 void SkweepyProcessor::consumeMidi (MidiBuffer& midi, int numSamples)

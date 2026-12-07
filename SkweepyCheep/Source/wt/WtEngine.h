@@ -397,6 +397,7 @@ public:
     {
         sr = sampleRate;  osRate = 2.0 * sampleRate;  osFactor = 2;
         (void) Library::get();                                         // build the tables now, not on the audio thread
+        breathCoef = 1.0f - std::exp (-1.0f / (0.010f * (float) osRate));
         for (int v = 0; v < maxVoices; ++v) voices[v].prepare (sr, osRate, 0x9e3779b9u * (uint32_t) (v + 1));
         for (int i = 0; i < numLfo; ++i) glfo[i].seed (0x51ed270bu + (uint32_t) i * 7919u);
         decL.reset();  decR.reset();
@@ -418,9 +419,10 @@ public:
     }
 
     // ---- performance input -------------------------------------------------------------------------------------------------------
-    void noteOn (int note, float velocity01)
+    void noteOn (int note, float velocity01, int channel = 0)
     {
         const float vel = detail::clamp01 (velocity01);
+        noteChan[note & 127] = (uint8_t) (channel & 15);
         for (int i = 0; i < numHeld; ++i) if (held[i].note == note) { removeHeldAt (i); break; }
         const bool wasEmpty = numHeld == 0;
         if (numHeld == maxHeld) removeHeldAt (0);
@@ -461,6 +463,14 @@ public:
     void setPitchBend (float norm)       { bendTarget = detail::clampf (norm, -1.0f, 1.0f); }      // -1..1
     void setModWheel (float v)           { modTarget = detail::clamp01 (v); }
     void setAftertouch (float v)         { atTarget = detail::clamp01 (v); }
+    // wind and MPE controllers (see midi/PolyMidi.h): breath as one level for every voice; each MPE note's own bend, pressure and slide
+    void setChannelExpression (int ch, float bendSemitones, float pressure, float slide)
+    {
+        chanBend[ch & 15] = bendSemitones;  chanPress[ch & 15] = detail::clamp01 (pressure);  chanSlide[ch & 15] = detail::clamp01 (slide);
+    }
+    void setPerNotePressure (bool on)    { perNotePressure = on; }
+    void setBreath (float v)             { breathTarget = detail::clamp01 (v); }
+    void setBreathOn (bool on)           { breathOn = on; }
     // a wavetable the user loaded, for "User Wavetable" (the caller keeps it alive while it is set)
     void setUserTable (int osc, const Table* t)  { if (osc >= 0 && osc < numOsc) userTable[osc].store (t, std::memory_order_release); }
     const Table* getUserTable (int osc) const    { return osc >= 0 && osc < numOsc ? userTable[osc].load (std::memory_order_acquire) : nullptr; }
@@ -511,6 +521,9 @@ public:
             bendNorm += (bendTarget - bendNorm) * slow;  modV += (modTarget - modV) * slow;  atV += (atTarget - atV) * slow;
             for (int m = 0; m < numMacro; ++m) macroSm[m] += (p.macro[m] - macroSm[m]) * slow;
             c.bendNorm = bendNorm;  c.bendSemis = bendNorm * p.bendRange;  c.mod = modV;  c.at = atV;
+            breathV += (breathTarget - breathV) * breathCoef;
+            c.breathGain = breathOn && ! perNotePressure ? breathV * std::sqrt (breathV) : 1.0f;
+            c.perNote = perNotePressure;  c.noteChan = noteChan;  c.chanBend = chanBend;  c.chanPress = chanPress;  c.chanSlide = chanSlide;
             for (int m = 0; m < numMacro; ++m) c.macro[m] = macroSm[m];
             tickGlobalLfos (p, c);
 
@@ -537,6 +550,8 @@ private:
         const Table* table[numOsc] = { nullptr, nullptr, nullptr };
         std::array<float, numDests> scale {};
         float bendNorm = 0.0f, bendSemis = 0.0f, mod = 0.0f, at = 0.0f;
+        float breathGain = 1.0f;  bool perNote = false;
+        const uint8_t* noteChan = nullptr;  const float* chanBend = nullptr;  const float* chanPress = nullptr;  const float* chanSlide = nullptr;
         float macro[numMacro] = {};
         float glfo[numLfo] = {};
         double glfoInc[numLfo] = {};
@@ -561,7 +576,7 @@ private:
         detail::WtFilter filt[numFilters][2];
         float fRes[numFilters] = { -1.0f, -1.0f }, fDrive[numFilters] = { -1.0f, -1.0f };
         float fOct[numFilters] = { -1.0e9f, -1.0e9f }, fCut[numFilters] = { 0.0f, 0.0f }, fHz[numFilters] = { 0.0f, 0.0f }, fG[numFilters] = { 0.0f, 0.0f };
-        float prevAmp = 0.0f, noiseL[3] = {}, noiseR[3] = {};
+        float prevAmp = 0.0f, press = 1.0f, noiseL[3] = {}, noiseR[3] = {};
         static constexpr int ctlEvery = 16;                                     // the control rate: one update per 16 samples
         int ctlLeft = 0;
         detail::OscFrame fr[numOsc];
@@ -658,7 +673,10 @@ private:
             }
             for (int m = 0; m < numMacro; ++m) src[sMacro1 + m] = c.macro[m];
             src[sVelocity] = vel;  src[sKey] = clampf (((float) pitch - 60.0f) / 48.0f, -1.0f, 1.0f);  bip[sKey] = true;
-            src[sModWheel] = c.mod;  src[sBend] = c.bendNorm;  bip[sBend] = true;  src[sAftertouch] = c.at;  src[sRandom] = rnd;  bip[sRandom] = true;
+            const int ch = c.noteChan[note & 127];
+            src[sModWheel] = std::max (c.mod, c.chanSlide[ch]);  src[sBend] = c.bendNorm;  bip[sBend] = true;
+            src[sAftertouch] = std::max (c.at, c.chanPress[ch]);  src[sRandom] = rnd;  bip[sRandom] = true;
+            press += ((c.perNote ? c.chanPress[ch] : 1.0f) - press) * 0.25f;
 
             // ---- the modulation matrix -----------------------------------------------------------------------------------------
             std::array<float, numDests>& d = lastD;
@@ -673,7 +691,7 @@ private:
             }
 
             // ---- pitch ------------------------------------------------------------------------------------------------------------
-            const float baseNote = (float) pitch + c.bendSemis + p.tune + d[dPitchAll];
+            const float baseNote = (float) pitch + c.bendSemis + c.chanBend[ch] + p.tune + d[dPitchAll];
 
             // ---- the oscillators ------------------------------------------------------------------------------------------------------
             for (int k = 0; k < numOsc; ++k)
@@ -730,7 +748,7 @@ private:
 
             // ---- amplitude -----------------------------------------------------------------------------------------------------------
             const float velScale = (1.0f - p.velocity) + p.velocity * vel;
-            ampK = velScale * 0.8f * std::max (0.0f, 1.0f + d[dMaster]);
+            ampK = velScale * 0.8f * std::max (0.0f, 1.0f + d[dMaster]) * c.breathGain * (c.perNote ? press * std::sqrt (press) : 1.0f);
 
         }
 
@@ -940,13 +958,15 @@ private:
         }
 
         const float level = clampf (bp.level + dl, 0.0f, 1.5f), drive = clamp01 (bp.drive + dd);
+        const int bassCh = c.noteChan[(int) std::lround (bass.target) & 127];
+        const float bassPress = c.chanPress[bassCh], bassExpr = c.perNote ? bassPress * std::sqrt (bassPress) : c.breathGain;
         const float toneK = 1.0f - std::exp (-6.2831853f * clampf (bp.tone, 60.0f, 12000.0f) / (float) c.osRate);
         const float dcK = 1.0f - std::exp (-6.2831853f * 22.0f / (float) c.osRate);
         const float driveGain = 1.0f + drive * 9.0f, driveNorm = 1.0f / std::tanh (driveGain);
         for (int sub = 0; sub < c.os; ++sub)
         {
             bass.pitch += (bass.target - bass.pitch) * c.bassGlideCoef;
-            const double n = bass.pitch + (double) (c.bendSemis + p.tune + dp);
+            const double n = bass.pitch + (double) (c.bendSemis + c.chanBend[bassCh] + p.tune + dp);
             const double inc = std::min (0.45, 440.0 * std::exp2 ((n - 69.0) / 12.0) / c.osRate);
             float x;
             switch (bp.shape)
@@ -972,7 +992,7 @@ private:
             bassLp1 += (x - bassLp1) * toneK;  bassLp2 += (bassLp1 - bassLp2) * toneK;       // tone: two poles
             float y = bassLp2;
             bassDcx += (y - bassDcx) * dcK;  y -= bassDcx;                                    // no DC or rumble below 22 Hz
-            y *= bass.env * level * 1.1f * (0.4f + 0.6f * (1.0f - p.velocity + p.velocity * bass.vel));
+            y *= bass.env * level * 1.1f * (0.4f + 0.6f * (1.0f - p.velocity + p.velocity * bass.vel)) * bassExpr;
             oL[sub] += y;  oR[sub] += y;
         }
     }
@@ -988,6 +1008,8 @@ private:
     bool pedal = false, hasPlayed = false, macroPrimed = false;
     double lastTarget = 60.0;
     float bendNorm = 0.0f, bendTarget = 0.0f, modV = 0.0f, modTarget = 0.0f, atV = 0.0f, atTarget = 0.0f, macroSm[numMacro] = {}, levelMeter = 0.0f;
+    float chanBend[16] = {}, chanPress[16] = {}, chanSlide[16] = {}, breathTarget = 0.0f, breathV = 0.0f, breathCoef = 0.002f;
+    uint8_t noteChan[128] = {};  bool perNotePressure = false, breathOn = false;
     Bass bass;
     float bassLp1 = 0.0f, bassLp2 = 0.0f, bassDcx = 0.0f;
     Decimator2x decL, decR;

@@ -265,6 +265,8 @@ public:
 
         const bool wasSilent = ! v.ampEnv.isActive();
         v.fromKey = true;
+        v.chan = keyChan[note & 127];
+        v.bendSm = chanBend[v.chan];
         v.note = note;
         v.targetPitch = (double) note;
         v.pitch = glide ? from : v.targetPitch;
@@ -274,7 +276,7 @@ public:
         v.provisionalSamples = 0;
         v.gate = true;
         if (wasSilent && ! v.noteUsesBreath)
-            v.dyn = v.velocity;
+            v.dyn = mpePressure && params.dynamics != Dynamics::velocity ? std::min (v.velocity, chanPress[v.chan]) : v.velocity;
         lead = (int) (&v - voices);
         hasPlayed = true;
     }
@@ -304,6 +306,15 @@ public:
     }
 
     void setPitchBendSemitones (float semis)       { bendTarget = semis; }
+
+    // MPE (LinnStrument, Seaboard...): with poly on, each key's voice takes the bend and pressure of its own channel.
+    // The processor passes these on from the MIDI router after every message.
+    void setMpe (bool perVoice, bool pressure)     { mpePoly = perVoice;  mpePressure = perVoice && pressure; }
+    void setKeyChannel (int note, int channel)     { keyChan[note & 127] = (uint8_t) (channel & 15); }
+    void setChannelExpression (int channel, float bendSemis, float masterSemis, float pressure)
+    {
+        chanBend[channel & 15] = bendSemis + masterSemis;  chanPress[channel & 15] = clamp01 (pressure);
+    }
     // The host's tempo and position (quarter notes since the song start), for a tempo-synced LFO.
     // Call before render; ppq < 0 = the transport is stopped (the LFO then runs freely at the synced rate).
     void setTempo (double bpm, double ppqAtBlockStart)
@@ -488,6 +499,9 @@ public:
             const float lfoUni = 0.5f + 0.5f * modLfoOut;                       // 0..1
 
             c.pitchOffset = 12.0f * (float) p.octave + bend + vibrato + modLfoOut * p.lfoToPitch * 12.0f;
+            c.lineBend = bend;  c.bendCoef = bendCoef;
+            c.perVoice = mpePoly && p.poly;  c.perVoicePressure = c.perVoice && mpePressure && p.dynamics != Dynamics::velocity;
+            c.chanBend = chanBend;  c.chanPress = chanPress;
 
             float levelSq = 0.0f;
             for (int k = 0; k < numOscs; ++k)
@@ -560,6 +574,9 @@ private:
         float ratio[numOscs] = {}, twinUp[numOscs] = {}, twinDown[numOscs] = {};
         bool  twinOn[numOscs] = {};
         float pitchOffset = 0.0f, mixNorm = 1.0f, pw = 0.5f, tremolo = 1.0f;
+        float lineBend = 0.0f, bendCoef = 1.0f;                    // MPE: what a key's voice swaps for its own channel's bend
+        bool  perVoice = false, perVoicePressure = false;
+        const float* chanBend = nullptr;  const float* chanPress = nullptr;
         double fmDepth = 0.0;
         float fmRatio = 2.0f, fmSm = 0.0f;
         float gritSm = 0.0f, gritGain = 1.0f, gritNorm = 1.0f, foldMix = 0.0f, noise = 0.0f, breath = 0.0f;
@@ -589,7 +606,8 @@ private:
         int wtMip = 0;
 
         bool  gate = false, noteUsesBreath = false, fromKey = false;
-        int   note = 60, provisionalSamples = 0;
+        int   note = 60, provisionalSamples = 0, chan = 0;
+        float bendSm = 0.0f;
         uint64_t stamp = 0;
         double startedAt = -1.0e12;
         float velocity = 1.0f, dyn = 0.0f, prevAmp = 0.0f;
@@ -746,8 +764,11 @@ private:
                 noteUsesBreath = false;             // no breath arrived after the note-on: a key press
             const float ampE = ampEnv.tick();
 
-            const float expression = noteUsesBreath ? c.breath : velocity;
-            dyn  += (expression - dyn) * (noteUsesBreath ? c.breathCoef : c.fastCoef);
+            const bool own = c.perVoice && fromKey;                 // an MPE key: its own channel's pressure and bend
+            const bool pressed = own && c.perVoicePressure;
+            const float expression = pressed ? c.chanPress[chan] : noteUsesBreath ? c.breath : velocity;
+            dyn  += (expression - dyn) * (pressed || noteUsesBreath ? c.breathCoef : c.fastCoef);
+            if (own) bendSm += (c.chanBend[chan] - bendSm) * c.bendCoef;
             pitch += (targetPitch - pitch) * (fromKey ? c.keyGlideCoef : c.glideCoef);
             noiseSm += (noiseTarget - noiseSm) * c.slowCoef;
 
@@ -788,7 +809,7 @@ private:
                     setCharacter (k, res, c.drive);
             }
 
-            const float played = (float) pitch + c.pitchOffset;
+            const float played = (float) pitch + c.pitchOffset + (own ? bendSm - c.lineBend : 0.0f);
             const float freq = 440.0f * std::pow (2.0f, (played - 69.0f) / 12.0f);
 
             double inc[numOscs], incTwin[numOscs];
@@ -928,6 +949,7 @@ private:
     bool keysPlay() const
     {
         if (! params.poly) return false;
+        if (mpePoly) return true;                                  // one channel per key: the keys play the voices, each with its own expression
         if (params.dynamics == Dynamics::breath) return false;
         if (params.dynamics == Dynamics::automatic && (breathExpected || samplesSinceBreath < 0.3 * sr)) return false;
         return true;
@@ -952,6 +974,9 @@ private:
     double samplesSinceBreath = 1.0e12, now = 0.0;
     uint64_t stamp = 0;
     float bendTarget = 0.0f, bend = 0.0f, modTarget = 0.0f, mod = 0.0f, brightness = 0.0f;
+    float chanBend[16] = {}, chanPress[16] = {};
+    uint8_t keyChan[128] = {};
+    bool mpePoly = false, mpePressure = false;
     bool  ctlGlide = false;
     float ctlGlideAmount = 0.0f;
     double lfoPhase = 0.0;

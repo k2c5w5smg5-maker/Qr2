@@ -40,6 +40,31 @@ With Cycles between A and B, **Cycle hybrid** chooses how the two waveforms are 
 
 The display beside the rows shows the cycle being played.
 
+## The wobble and the analog section
+
+Out of the box Mockingbird is a bass: an analog saw and a growl, an octave down, with a sub and a wobble in time with the song.
+
+**Wobble** (the four green knobs)
+
+- **Rate:** how fast the wobble goes round, in note lengths from a whole bar to 1/32, with triplets. It follows the host's
+  tempo (120 BPM when there is none) and starts again at its top on the first note of a phrase.
+- **Filter:** how far the wobble closes the filter. Fully up, the top end sweeps away and back each time.
+- **Morph:** how far the wobble turns the wave into the other sound and back. The cycle display follows it.
+- **Grit:** how much the wobble folds the wave over on itself at its top, after the filter. Fully up it bites hard.
+
+With Filter, Morph and Grit all down the sound holds still.
+
+**Analog** (the amber knobs)
+
+- **Octave:** shifts the keyboard up to two octaves either way. It starts one octave down.
+- **Sub:** a clean sine an octave under the note. It is added after the filter and the grit, so it stays solid.
+- **Thick:** two more copies of the sound, slightly out of tune, one each side. This is what makes it wide.
+- **Drift:** each voice wanders slowly in pitch, as analog oscillators do.
+- **Drive:** a lopsided saturation before the filter.
+- **Cutoff** and **Reso:** a four-pole ladder low-pass filter. Its feedback saturates, so high resonance sings without ringing harshly.
+
+The first ten presets are basses built on these. The other fourteen are the plain hybrids, with the wobble and most of the analog section off.
+
 ## The other controls
 
 **Curves and attack**
@@ -55,9 +80,20 @@ The display beside the rows shows the cycle being played.
 - **Loop** and **Loop From:** what a held note does at the end of the cycles: stop (Off), jump back (Forward) or turn round
   (Back and Forth). Loop From is where the loop begins.
 - **Fade In, Release, Glide, Mono, Bend, Vibrato** (the mod wheel's vibrato depth).
-- **Breath:** on Auto, breath from a wind controller (CC 2) sets the level as soon as it is seen.
+- **Breath:** on Auto, breath from a wind controller sets the level as soon as it is seen. Off ignores it.
 
 It plays eight notes at once. Mono plays one, and held notes slide without a new attack.
+
+## Wind controllers and MPE
+
+No setup is needed for a NuRAD, an EWI, a LinnStrument or any other MPE controller.
+
+- **NuRAD and EWI:** the breath is found by itself (CC 2, 11, 7, 20 or aftertouch) and sets the loudness of every note. With no
+  breath there is no sound. The pitch bend and the lip sensor (as the mod wheel) work as they do on Skweepy Cheep.
+- **LinnStrument and other MPE controllers:** MPE switches on when the controller announces it, or when notes arrive on several
+  channels at once. Every note then has its own pitch bend (48 semitones unless the controller says otherwise), its own
+  pressure for loudness, and its own slide (CC 74). A chord can have one finger sliding while the others stay still.
+- **A plain keyboard** plays by velocity, as before.
 
 ## Using your own sounds
 

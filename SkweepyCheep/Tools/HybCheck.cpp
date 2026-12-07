@@ -4,6 +4,7 @@
 //   skweepy_hyb_check --png out.png [preset index] [scale]     render the editor to an image
 //   skweepy_hyb_check --render score.txt out.wav     play a score through the plug-in (Kiwibird's score format, plus
 //                                                    "sound A|B <built-in name, index or audio file>")
+#include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -272,6 +273,67 @@ namespace
         return t.out;
     }
 
+    // the analog side and the wobble off, the keyboard at pitch: the plain hybrid, for measuring the four parts
+    void plain (HybProcessor& p)
+    {
+        for (const char* id : { "wob_filter", "wob_morph", "wob_grit", "sub", "thick", "drive", "reso", "drift" }) setParam (p, id, 0.0f);
+        setParam (p, "cutoff", 20000.0f);  setParam (p, "octave", 0.0f);  setParam (p, "master", 0.4f);
+    }
+
+    // how the top end (above about 300 Hz) moves over a held note: its quiet and loud levels, and how often it comes round
+    struct Motion { float lo, hi, rate; };
+    Motion motionOf (const AudioBuffer<float>& b, double from, double to)
+    {
+        const double k = 1.0 - std::exp (-MathConstants<double>::twoPi * 300.0 / sr);
+        std::vector<float> hpd ((size_t) b.getNumSamples());
+        double y1 = 0.0, y2 = 0.0;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double x = b.getSample (0, i);
+            y1 += k * (x - y1);  const double h1 = x - y1;
+            y2 += k * (h1 - y2);  hpd[(size_t) i] = (float) (h1 - y2);
+        }
+        std::vector<float> e;
+        const int win = roundToInt (0.03 * sr), hop = roundToInt (0.005 * sr);
+        for (int i = roundToInt (from * sr); i + win <= roundToInt (to * sr) && i + win <= (int) hpd.size(); i += hop)
+        {
+            double sq = 0.0;
+            for (int j = 0; j < win; ++j) sq += (double) hpd[(size_t) (i + j)] * hpd[(size_t) (i + j)];
+            e.push_back ((float) std::sqrt (sq / win));
+        }
+        auto sorted = e;  std::sort (sorted.begin(), sorted.end());
+        Motion m { sorted[sorted.size() / 10], sorted[sorted.size() * 9 / 10], 0.0f };
+        float mean = 0.0f;
+        for (float v : e) mean += v / (float) e.size();
+        auto corr = [&] (int lag) { double c = 0.0; for (size_t i = 0; i + (size_t) lag < e.size(); ++i) c += (double) (e[i] - mean) * (e[i + (size_t) lag] - mean); return c / (double) (e.size() - (size_t) lag); };
+        const double r0 = corr (0);
+        for (int lag = 8; lag < 140 && r0 > 0.0; ++lag)                    // the first clear repeat between 40 and 700 ms
+            if (corr (lag) > 0.4 * r0 && corr (lag) >= corr (lag - 1) && corr (lag) >= corr (lag + 1)) { m.rate = 1.0f / (0.005f * (float) lag); break; }
+        return m;
+    }
+
+    // how alike the wave is at two moments of a 55 Hz note (1 = the same shape), whatever its phase
+    float waveMatch (const AudioBuffer<float>& b, double t1, double t2)
+    {
+        // above 200 Hz only: under that it is the sub and the fundamental, the same whatever the wave
+        std::vector<double> h ((size_t) b.getNumSamples());
+        const double k = 1.0 - std::exp (-MathConstants<double>::twoPi * 200.0 / sr);
+        double y1 = 0.0, y2 = 0.0;
+        for (int i = 0; i < b.getNumSamples(); ++i) { const double x = b.getSample (0, i); y1 += k * (x - y1); const double h1 = x - y1; y2 += k * (h1 - y2); h[(size_t) i] = h1 - y2; }
+        const int n = roundToInt (sr / 55.0);  float best = -1.0f;
+        for (int shift = 0; shift < n; shift += 2)
+        {
+            double ab = 0.0, aa = 0.0, bb = 0.0;
+            for (int i = 0; i < n * 2; ++i)
+            {
+                const double x = h[(size_t) (roundToInt (t1 * sr) + i)], y = h[(size_t) (roundToInt (t2 * sr) + shift + i)];
+                ab += x * y;  aa += x * x;  bb += y * y;
+            }
+            best = jmax (best, (float) (ab / std::sqrt (jmax (1.0e-12, aa * bb))));
+        }
+        return best;
+    }
+
     float rmsOf (const AudioBuffer<float>& b, double from, double to)
     {
         const int a = jlimit (0, b.getNumSamples(), roundToInt (from * sr)), z = jlimit (a, b.getNumSamples(), roundToInt (to * sr));
@@ -314,7 +376,7 @@ int main (int argc, char** argv)
         std::cout << "      " << count << " parameters, " << p.getFactoryPresets().size() << " factory presets" << std::endl;
         bool four = true;
         for (const char* id : { "cyc_mix", "pitch_mix", "amp_mix", "atk_mix", "cyc_mode" }) four = four && p.apvts.getParameter (id) != nullptr;
-        check (count == 20 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
+        check (count == 31 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
         check (p.getName() == "Mockingbird" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Mockingbird");
         bool sounds = true;
         for (int k = 0; k < 2; ++k)
@@ -326,12 +388,12 @@ int main (int argc, char** argv)
     }
 
     {   // out of the box
-        HybProcessor p;  Player t (p);
+        HybProcessor p;  plain (p);  Player t (p);
         t.run (0.2);
         check (t.rms (0.2) < 1.0e-6f, "silent until played");
         t.on (57);  t.run (0.8);
-        std::cout << "      Init, A3: rms " << String (t.rms (0.3), 3) << "  peak " << String (t.peak(), 3) << "  pitch " << String (pitchOf (t, 0.2), 1) << " Hz" << std::endl;
-        check (t.rms (0.3) > 0.03f && t.finite(), "Init: a note sounds with no setup");
+        std::cout << "      plain, A3: rms " << String (t.rms (0.3), 3) << "  peak " << String (t.peak(), 3) << "  pitch " << String (pitchOf (t, 0.2), 1) << " Hz" << std::endl;
+        check (t.rms (0.3) > 0.03f && t.finite(), "a note sounds");
         check (std::abs (pitchOf (t, 0.2) / 220.0f - 1.0f) < 0.02f, "and it is in tune (A3 = 220 Hz)");
         t.off (57);  t.run (1.5);
         check (t.rms (0.1) < 1.0e-4f, "and stops when the key is released");
@@ -353,11 +415,11 @@ int main (int argc, char** argv)
             check (p.getCurrentPresetName() == name && ! p.isModified(), name + " loads");
         }
         for (auto& s : problems) std::cout << "      ^ " << s << " is too quiet, clips or is not finite" << std::endl;
-        check (p.getFactoryPresets().size() >= 12 && bad == 0, "every factory preset sounds at a sensible level, a three-note chord included");
+        check (p.getFactoryPresets().size() >= 24 && bad == 0, "every factory preset sounds at a sensible level, a three-note chord included");
     }
 
     {   // the four parts, each from A or from B (A = Organ: steady; B = Pluck: decays; Bowed: vibrato)
-        HybProcessor p;
+        HybProcessor p;  plain (p);
         p.setBuiltIn (0, 5);  p.setBuiltIn (1, 0);
         setParam (p, "loop_mode", 0);
         const auto allA = playNote (p, 57, 1.6, 0.2);
@@ -396,7 +458,7 @@ int main (int argc, char** argv)
     }
 
     {   // the three cycle hybrids
-        HybProcessor p;
+        HybProcessor p;  plain (p);
         p.setBuiltIn (0, 2);  p.setBuiltIn (1, 4);                 // Flute and Brass
         setParam (p, "pitch_amt", 0);  setParam (p, "amp_amt", 0);  setParam (p, "atk_level", 0);
         setParam (p, "cyc_mix", 0.5f);
@@ -426,7 +488,7 @@ int main (int argc, char** argv)
             stream.release();
             w->writeFromAudioSampleBuffer (b, 0, n);
         }
-        HybProcessor p;
+        HybProcessor p;  plain (p);
         const auto res = p.loadFile (0, file);
         const auto a = p.getAnalysis (0);
         std::cout << "      loaded \"" << p.getSoundName (0) << "\": " << String (a->basePitch, 1) << " Hz, " << a->numCycles() << " cycles, attack " << roundToInt (a->attackSeconds * 1000.0f) << " ms" << std::endl;
@@ -449,7 +511,7 @@ int main (int argc, char** argv)
         p.setUserPresetFolder (temp);
         check (p.saveUserPreset ("My Saw Hybrid").wasOk() && p.getUserPresetNames().contains ("My Saw Hybrid") && ! p.isModified(), "a user preset saves");
         p.initPatch();
-        check (p.getBuiltInIndex (0) == 5 && p.getCurrentPresetName() == "Init", "Init goes back to the built-in sounds");
+        check (p.getBuiltInIndex (0) == 6 && p.getCurrentPresetName() == "Init", "Init goes back to the built-in sounds");
         check (p.loadUserPreset ("My Saw Hybrid") && p.getSoundName (0) == "saw note" && std::abs (getParam (p, "cyc_mix") - 0.37f) < 1.0e-4f, "and loads back with its recording");
         p.loadAdjacentPreset (1);
         check (p.getCurrentPresetName() == "Init", "the preset arrows wrap around");
@@ -457,7 +519,7 @@ int main (int argc, char** argv)
     }
 
     {   // playing: bend, mono legato, sounds swapped while notes are held
-        HybProcessor p;  Player t (p);
+        HybProcessor p;  plain (p);  Player t (p);
         t.on (57);  t.run (0.4);
         t.pending.addEvent (MidiMessage::pitchWheel (1, 16383), 0);  t.run (0.4);
         const float bent = pitchOf (t, 0.15);
@@ -467,6 +529,65 @@ int main (int argc, char** argv)
         check (t.finite() && t.peak() < 1.5f, "sounds can be swapped while a note is held");
         t.cc (123, 0);  t.run (1.5);
         check (t.rms (0.1) < 1.0e-4f, "all-notes-off silences it");
+    }
+
+    {   // out of the box: a big, moving bass. 120 BPM (no host), so the eighth-note wobble goes round 4 times a second
+        HybProcessor p;
+        const auto big = playNote (p, 45, 2.0, 0.3);                       // the A under middle A, an octave down: sounds at 55 Hz
+        HybProcessor q;  plain (q);  setParam (q, "octave", -1.0f);
+        const auto thin = playNote (q, 45, 2.0, 0.3);
+        auto lows = [] (const AudioBuffer<float>& b)                         // RMS under about 150 Hz
+        {
+            double y = 0.0, e = 0.0;  const double k = 1.0 - std::exp (-MathConstants<double>::twoPi * 150.0 / sr);
+            for (int i = roundToInt (0.3 * sr); i < roundToInt (1.8 * sr); ++i) { y += k * (b.getSample (0, i) - y); e += y * y; }
+            return (float) std::sqrt (e / (1.5 * sr));
+        };
+        auto width = [] (const AudioBuffer<float>& b)
+        {
+            double m = 0.0, d = 0.0;
+            for (int i = roundToInt (0.3 * sr); i < roundToInt (1.8 * sr); ++i) { const double l = b.getSample (0, i), r = b.getSample (1, i); m += (l + r) * (l + r); d += (l - r) * (l - r); }
+            return (float) std::sqrt (d / jmax (1.0e-12, m));
+        };
+        const auto mo = motionOf (big, 0.3, 1.8), mt = motionOf (thin, 0.3, 1.8);
+        std::cout << "      out of the box: rms " << String (rmsOf (big, 0.3, 1.8), 3) << " (plain " << String (rmsOf (thin, 0.3, 1.8), 3) << "), lows " << String (lows (big), 3)
+                  << " (plain " << String (lows (thin), 3) << "), stereo width " << String (width (big), 2) << " (plain " << String (width (thin), 2) << ")" << std::endl;
+        std::cout << "      top end swings " << String (mo.lo, 4) << " to " << String (mo.hi, 4) << ", " << String (mo.rate, 1) << " times a second (plain: "
+                  << String (mt.lo, 4) << " to " << String (mt.hi, 4) << ")" << std::endl;
+        check (rmsOf (big, 0.3, 1.8) > 1.3f * rmsOf (thin, 0.3, 1.8) && lows (big) > 1.3f * lows (thin), "out of the box the bass is much bigger than the plain hybrid, above all in the lows");
+        check (width (big) > 0.1f && width (thin) < 0.01f, "and wide: the detuned layers sit left and right");
+        check (mo.hi > 2.5f * mo.lo && std::abs (mo.rate - 4.0f) < 0.8f, "and it wobbles in eighth notes with no setup");
+        float pk = 0.0f;
+        for (int c = 0; c < 2; ++c) pk = jmax (pk, big.getMagnitude (c, 0, big.getNumSamples()));
+        bool finite = true;
+        for (int i = 0; i < big.getNumSamples(); ++i) finite = finite && std::isfinite (big.getSample (0, i));
+        check (finite && pk < 0.99f, "without clipping");
+
+        // each of the four wobble knobs, turned up on its own from a still sound
+        auto still = [] (HybProcessor& x) { for (const char* id : { "wob_filter", "wob_morph", "wob_grit" }) setParam (x, id, 0.0f); };
+        HybProcessor s0;  still (s0);
+        const auto base = playNote (s0, 45, 2.0, 0.3);
+        const auto m0 = motionOf (base, 0.3, 1.8);
+        HybProcessor s1;  still (s1);  setParam (s1, "wob_filter", 1.0f);
+        const auto m1 = motionOf (playNote (s1, 45, 2.0, 0.3), 0.3, 1.8);
+        HybProcessor s2;  still (s2);  setParam (s2, "wob_morph", 1.0f);  setParam (s2, "thick", 0.0f);  setParam (s2, "drift", 0.0f);
+        const auto o2 = playNote (s2, 45, 2.0, 0.3);
+        HybProcessor s2b;  still (s2b);  setParam (s2b, "thick", 0.0f);  setParam (s2b, "drift", 0.0f);
+        const auto o2b = playNote (s2b, 45, 2.0, 0.3);
+        HybProcessor s3;  still (s3);  setParam (s3, "wob_grit", 1.0f);
+        const auto o3 = playNote (s3, 45, 2.0, 0.3);  const auto m3 = motionOf (o3, 0.3, 1.8);
+        HybProcessor s4;  setParam (s4, "wob_rate", 6.0f);
+        const auto m4 = motionOf (playNote (s4, 45, 2.0, 0.3), 0.3, 1.8);
+        const float stillMatch = waveMatch (o2b, 1.0, 1.125), morphMatch = waveMatch (o2, 1.0, 1.125);     // the wobble's top, and its bottom an eighth of a second on
+        std::cout << "      still: top end " << String (m0.lo, 4) << " to " << String (m0.hi, 4) << std::endl;
+        std::cout << "      Filter knob up: " << String (m1.lo, 4) << " to " << String (m1.hi, 4) << std::endl;
+        std::cout << "      Morph knob up: the wave at the wobble's top and at its bottom match " << String (morphMatch, 2) << " (still: " << String (stillMatch, 2) << ")" << std::endl;
+        std::cout << "      Grit knob up: top end " << String (m3.lo, 4) << " to " << String (m3.hi, 4) << std::endl;
+        std::cout << "      Rate knob at 1/16: " << String (m4.rate, 1) << " wobbles a second (at 1/8: " << String (mo.rate, 1) << ")" << std::endl;
+        check (m0.hi < 2.0f * m0.lo, "with the three depth knobs down the sound holds still");
+        check (m1.hi > 6.0f * m1.lo, "the Filter knob: the top end sweeps more than six-fold");
+        check (morphMatch < 0.7f && stillMatch > 0.9f, "the Morph knob: the wave turns into the other sound and back");
+        check (m3.hi > 2.0f * m3.lo && m3.hi > 1.5f * m0.hi, "the Grit knob: the drive pumps, brighter than anything in the still sound");
+        check (std::abs (m4.rate - 8.0f) < 1.5f, "the Rate knob: twice as fast at 1/16 as at 1/8");
     }
 
     {   // the editor
@@ -487,6 +608,9 @@ int main (int argc, char** argv)
         if (auto* target = dynamic_cast<FileDragAndDropTarget*> (ed.get()))
             check (target->isInterestedInFileDrag ({ "note.wav" }) && ! target->isInterestedInFileDrag ({ "notes.txt" }), "it accepts audio files only");
     }
+
+    // wind controllers and MPE
+    skweepy::checks::controllerChecks<HybProcessor> ([] (HybProcessor& p) { plain (p); }, [] (bool ok, const String& what) { check (ok, what); });
 
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;

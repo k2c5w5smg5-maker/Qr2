@@ -3,6 +3,7 @@
 //   skweepy_bass_check            the checks
 //   skweepy_bass_check --png out.png [preset index] [scale] [page]   render the editor to an image (page 0 Analog, 1 Wavetable, 2 FM)
 //   skweepy_bass_check --render score.txt out.wav     play a score through the plug-in (the same score format as Kiwibird's)
+#include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -491,6 +492,9 @@ int main (int argc, char** argv)
         p.getPresetBroadcaster().dispatchPendingMessages();
         check (be != nullptr && be->getPage() == fm, "loading a preset that only plays the FM synth shows the FM page");
     }
+
+    // wind controllers and MPE
+    skweepy::checks::controllerChecks<BassProcessor> ([] (BassProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); }, false, 0.5f);
 
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;

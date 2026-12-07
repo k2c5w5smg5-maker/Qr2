@@ -171,6 +171,17 @@ Your presets are `.skwt` files in:
 
 Changing presets keeps your **Quality** setting.
 
+## Wind controllers and MPE
+
+No setup is needed for a NuRAD, an EWI, a LinnStrument or any other MPE controller.
+
+- **NuRAD and EWI:** the breath is found by itself (CC 2, 11, 7, 20 or aftertouch) and sets the loudness of every note. With no
+  breath there is no sound. The pitch bend and the lip sensor (as the mod wheel) work as they do on Skweepy Cheep.
+- **LinnStrument and other MPE controllers:** MPE switches on when the controller announces it, or when notes arrive on several
+  channels at once. Every note then has its own pitch bend (48 semitones unless the controller says otherwise), its own
+  pressure for loudness, and its own slide (CC 74). Pressure also feeds the Aftertouch modulation source and slide the Mod Wheel source, per note. A chord can have one finger sliding while the others stay still.
+- **A plain keyboard** plays by velocity, as before.
+
 ## CPU and quality
 
 The oscillators read four samples at once (SSE on Intel, NEON on Apple silicon). Modulation is worked out every 16 samples, not every sample.

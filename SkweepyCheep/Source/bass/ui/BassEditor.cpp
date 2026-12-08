@@ -513,6 +513,17 @@ public:
         // the strip under the tabs
         g.setColour (kiwi::panel);
         g.fillRect (getLocalBounds().withTrimmedTop (headerH).removeFromTop (stripH).toFloat());
+
+        // the wobble: four big knobs for all three synths, and the swing itself drawn beside them
+        auto wobArea = getLocalBounds().withTrimmedTop (headerH + stripH).removeFromTop (wobbleH).reduced (10, 4).toFloat();
+        g.setColour (kiwi::panel);
+        g.fillRoundedRectangle (wobArea, 5.0f);
+        g.setColour (kiwi::green);
+        g.setFont (kiwi::caps (12.0f));
+        g.drawText ("WOBBLE", wobArea.withWidth (90.0f).translated (14.0f, 0.0f), Justification::centredLeft);
+        g.setColour (kiwi::textFaint);
+        g.setFont (kiwi::caps (9.5f));
+        g.drawText ("IN TIME WITH THE SONG, ON ALL THREE SYNTHS", wobArea.withTrimmedLeft (wobArea.getWidth() - 330.0f).withTrimmedRight (14.0f), Justification::centredRight);
     }
 
     void resized() override
@@ -551,12 +562,20 @@ public:
         for (auto& c : playControls) play.push_back (c.get());
         layoutRow (strip, play, 6);
 
+        auto wobRow = r.removeFromTop (wobbleH).reduced (10, 4);
+        wobRow.removeFromLeft (110);
+        for (auto* k : { &wobRate, &wobFilter, &wobMorph, &wobGrit })
+        {
+            k->setBounds (wobRow.removeFromLeft (120).reduced (4, 2));
+            wobRow.removeFromLeft (30);
+        }
+
         keyboard.setBounds (r.removeFromBottom (keyboardH).reduced (10, 4));
         for (auto& pg : pages) pg->setBounds (r.reduced (10, 6));
     }
 
 private:
-    static constexpr int headerH = 60, stripH = 56, keyboardH = 76;
+    static constexpr int headerH = 60, stripH = 56, wobbleH = 84, keyboardH = 76;
 
     // ---- header ----------------------------------------------------------------------------------------------------------
     void buildHeader()
@@ -611,6 +630,7 @@ private:
         knob ("bend", "Bend");
         knob ("modvib", "Vibrato");
         for (auto& c : playControls) addAndMakeVisible (*c);
+        for (auto* k : { &wobRate, &wobFilter, &wobMorph, &wobGrit }) addAndMakeVisible (*k);
     }
 
     void presetMenu()
@@ -821,6 +841,8 @@ private:
     TextButton prevButton, nextButton, presetButton, saveButton;
     Knob master { state, "master", "Master" };
     Knob octave { state, "octave", "Octave" };
+    Knob wobRate { state, "wob_rate", "Rate", kiwi::green }, wobFilter { state, "wob_filter", "Filter", kiwi::green },
+         wobMorph { state, "wob_morph", "Morph", kiwi::green }, wobGrit { state, "wob_grit", "Grit", kiwi::green };
     Label breathLabel;
     Meter breathMeter { proc, true }, levelMeter { proc, false };
     std::array<TextButton, numEngines> tabs;

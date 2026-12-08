@@ -29,7 +29,15 @@ namespace presets
     class PB
     {
     public:
-        explicit PB (const char* n)    { p.name = n; }
+        // steady = true: the wobble off and the analog synth's plainer starting point, for sounds that set their own movement
+        explicit PB (const char* n, bool steady = true)
+        {
+            p.name = n;
+            if (steady)
+                g ("wob_filter", 0.0f).g ("wob_morph", 0.0f).g ("wob_grit", 0.0f)
+                    .s (analog, "sub", 0.4f).s (analog, "w2", 1.0f).s (analog, "mix2", 0.0f).s (analog, "det2", 7.0f).s (analog, "cut", 700.0f).s (analog, "drive", 0.15f);
+        }
+        PB& wob (int rate, float filter, float morph, float grit) { return g ("wob_rate", (float) rate).g ("wob_filter", filter).g ("wob_morph", morph).g ("wob_grit", grit); }
         BassPreset done()              { return p; }
         PB& g (const juce::String& id, float v)        { p.values.push_back ({ id, v });  return *this; }
         PB& s (int k, const char* id, float v)         { return g (bid (k, id), v); }
@@ -57,6 +65,19 @@ namespace presets
     {
         constexpr int A = analog, W = wavetable, F = fm;
         std::vector<BassPreset> v;
+        // ---- wobble basses (rate: 0 1/1, 1 1/2, 2 1/4, 3 1/4 T, 4 1/8, 5 1/8 T, 6 1/16, 7 1/16 T, 8 1/32) --------------------------------
+        v.push_back (PB ("Big Wobble", false).done());
+        v.push_back (PB ("Talking Wobble", false).only (W).s (W, "table", (float) table ("Vowels")).s (W, "pos", 0.5f).s (W, "posenv", 0.0f).s (W, "sub", 0.6f)
+                         .filt (W, 0, 1800.0f, 0.3f, 0.1f).wob (4, 0.35f, 0.9f, 0.15f).done());
+        v.push_back (PB ("Growl Chew", false).only (W).s (W, "table", (float) table ("Bass Growl")).s (W, "pos", 0.5f).s (W, "posenv", 0.0f).s (W, "sub", 0.6f)
+                         .s (W, "voices", 2).s (W, "detune", 0.3f).filt (W, 0, 1500.0f, 0.35f, 0.1f).wob (6, 0.7f, 0.7f, 0.45f).done());
+        v.push_back (PB ("FM Yoi", false).only (F).s (F, "algo", 3).s (F, "i1", 0.45f).s (F, "i2", 0.3f).s (F, "fb", 0.3f).s (F, "ienv", 0.0f).s (F, "sub", 0.6f)
+                         .filt (F, 0, 2200.0f, 0.3f, 0.0f).wob (4, 0.5f, 0.8f, 0.35f).done());
+        v.push_back (PB ("Reese Tide", false).s (A, "det2", 22.0f).s (A, "mix2", 0.6f).filt (A, 0, 1100.0f, 0.2f, 0.05f).wob (1, 0.8f, 0.2f, 0.2f).done());
+        v.push_back (PB ("Grit Pump", false).s (A, "level", 0.55f).s (A, "shape", 1.0f).filt (A, 0, 1600.0f, 0.3f, 0.1f).wob (2, 0.3f, 0.2f, 1.0f).done());
+        v.push_back (PB ("Triplet Womp", false).s (A, "shape", 1.0f).s (A, "pw", 0.35f).filt (A, 0, 1200.0f, 0.5f, 0.1f).wob (5, 0.9f, 0.5f, 0.2f).done());
+        v.push_back (PB ("Stack Wobble", false).s (A, "on", 1).s (W, "on", 1).s (A, "level", 0.6f).s (W, "level", 0.5f).s (W, "table", (float) table ("Bass Growl"))
+                         .s (W, "sub", 0.0f).s (W, "posenv", 0.0f).s (W, "pos", 0.5f).filt (W, 0, 1600.0f, 0.3f, 0.1f).wob (4, 0.7f, 0.7f, 0.4f).done());
         // ---- analog -------------------------------------------------------------------------------------------------------------
         v.push_back (PB ("Moog Low").only (A).s (A, "shape", 0.66f).s (A, "sub", 0.6f).filt (A, 0, 480.0f, 0.3f, 0.4f, 260.0f, 0.2f).done());
         v.push_back (PB ("Wind Bass").only (A).s (A, "shape", 0.72f).s (A, "sub", 0.5f).filt (A, 0, 380.0f, 0.2f, 0.1f).s (A, "fbreath", 0.85f)

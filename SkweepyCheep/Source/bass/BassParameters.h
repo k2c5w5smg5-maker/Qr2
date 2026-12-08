@@ -33,6 +33,8 @@ inline const std::vector<std::string>& carrierNames()     { static const std::ve
 inline float carrierRatio (int i)                         { static const float r[] { 0.5f, 1.0f, 2.0f, 3.0f };  return r[std::max (0, std::min (3, i))]; }
 inline const std::vector<std::string>& dynamicsNames()    { static const std::vector<std::string> n { "Auto", "Breath", "Velocity" }; return n; }
 inline const std::vector<std::string>& glideModeNames()   { static const std::vector<std::string> n { "Off", "Always", "Legato" }; return n; }
+inline const std::vector<std::string>& wobbleRateNames()  { static const std::vector<std::string> n { "1/1", "1/2", "1/4", "1/4 T", "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }; return n; }
+inline double wobbleCyclesPerBeat (int i)                 { static const double c[] { 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0 };  return c[std::max (0, std::min (8, i))]; }
 inline const std::vector<std::string>& breathSourceNames(){ static const std::vector<std::string> n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74", "Aftertouch", "CC20" }; return n; }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -62,7 +64,7 @@ private:
         A algo, cratio, r1, r2, i1, i2, fb, ienv, ia, id, is, ir;
     };
     std::array<E, numEngines> e {};
-    A master, glide, gmode, octave, dyn, curve, modvib, breathSrc, bendRng;
+    A master, glide, gmode, octave, dyn, curve, modvib, breathSrc, bendRng, wobRate, wobFilter, wobMorph, wobGrit;
 };
 
 } // namespace skweepy::bass

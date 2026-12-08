@@ -29,7 +29,7 @@ public:
     void showPage (int index);                     // 0 Analog, 1 Wavetable, 2 FM
     int getPage() const                            { return page; }
 
-    static constexpr int baseWidth = 1240, baseHeight = 880;
+    static constexpr int baseWidth = 1240, baseHeight = 964;
 
 private:
     class Content;

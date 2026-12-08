@@ -68,6 +68,74 @@ namespace
         return prm->convertFrom0to1 (prm->getValue());
     }
 
+    // how the top end (above about 300 Hz) moves over a held note: its quiet and loud levels, and how often it comes round
+    struct Motion { float lo, hi, rate; };
+    Motion motionOf (const AudioBuffer<float>& b, double from, double to)
+    {
+        const double k = 1.0 - std::exp (-MathConstants<double>::twoPi * 300.0 / sr);
+        std::vector<float> hpd ((size_t) b.getNumSamples());
+        double y1 = 0.0, y2 = 0.0;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double x = b.getSample (0, i);
+            y1 += k * (x - y1);  const double h1 = x - y1;
+            y2 += k * (h1 - y2);  hpd[(size_t) i] = (float) (h1 - y2);
+        }
+        std::vector<float> e;
+        const int win = roundToInt (0.03 * sr), hop = roundToInt (0.005 * sr);
+        for (int i = roundToInt (from * sr); i + win <= roundToInt (to * sr) && i + win <= (int) hpd.size(); i += hop)
+        {
+            double sq = 0.0;
+            for (int j = 0; j < win; ++j) sq += (double) hpd[(size_t) (i + j)] * hpd[(size_t) (i + j)];
+            e.push_back ((float) std::sqrt (sq / win));
+        }
+        auto sorted = e;  std::sort (sorted.begin(), sorted.end());
+        Motion m { sorted[sorted.size() / 10], sorted[sorted.size() * 9 / 10], 0.0f };
+        float mean = 0.0f;
+        for (float v : e) mean += v / (float) e.size();
+        auto corr = [&] (int lag) { double c = 0.0; for (size_t i = 0; i + (size_t) lag < e.size(); ++i) c += (double) (e[i] - mean) * (e[i + (size_t) lag] - mean); return c / (double) (e.size() - (size_t) lag); };
+        const double r0 = corr (0);
+        for (int lag = 8; lag < 140 && r0 > 0.0; ++lag)                    // the first clear repeat between 40 and 700 ms
+            if (corr (lag) > 0.4 * r0 && corr (lag) >= corr (lag - 1) && corr (lag) >= corr (lag + 1)) { m.rate = 1.0f / (0.005f * (float) lag); break; }
+        return m;
+    }
+
+    // how alike the wave is at two moments of a 55 Hz note (1 = the same shape), whatever its phase
+    float waveMatch (const AudioBuffer<float>& b, double t1, double t2)
+    {
+        // above 200 Hz only: under that it is the sub and the fundamental, the same whatever the wave
+        std::vector<double> h ((size_t) b.getNumSamples());
+        const double k = 1.0 - std::exp (-MathConstants<double>::twoPi * 200.0 / sr);
+        double y1 = 0.0, y2 = 0.0;
+        for (int i = 0; i < b.getNumSamples(); ++i) { const double x = b.getSample (0, i); y1 += k * (x - y1); const double h1 = x - y1; y2 += k * (h1 - y2); h[(size_t) i] = h1 - y2; }
+        const int n = roundToInt (sr / 55.0);  float best = -1.0f;
+        for (int shift = 0; shift < n; shift += 2)
+        {
+            double ab = 0.0, aa = 0.0, bb = 0.0;
+            for (int i = 0; i < n * 2; ++i)
+            {
+                const double x = h[(size_t) (roundToInt (t1 * sr) + i)], y = h[(size_t) (roundToInt (t2 * sr) + shift + i)];
+                ab += x * y;  aa += x * x;  bb += y * y;
+            }
+            best = jmax (best, (float) (ab / std::sqrt (jmax (1.0e-12, aa * bb))));
+        }
+        return best;
+    }
+
+    float rmsOf (const AudioBuffer<float>& b, double from, double to)
+    {
+        const int a = jlimit (0, b.getNumSamples(), roundToInt (from * sr)), z = jlimit (a, b.getNumSamples(), roundToInt (to * sr));
+        return z > a ? b.getRMSLevel (0, a, z - a) : 0.0f;
+    }
+
+    AudioBuffer<float> playNote (BassProcessor& p, int note, double held, double after)
+    {
+        Player t (p);
+        p.reset();
+        t.on (note);  t.run (held);  t.off (note);  t.run (after);
+        return t.out;
+    }
+
     // ---- the score renderer ------------------------------------------------------------------------------------------------------
     // Score lines:  bpm <n> | tempo <beat> <bpm>  (a tempo change at that beat) | preset <factory name> | factory <index>
     //               param <id> <value> | length <beats> | note <startBeat> <lengthBeats> <midiNote> <velocity>
@@ -289,7 +357,7 @@ int main (int argc, char** argv)
         for (int k = 0; k < numEngines; ++k)
             for (const char* w : { "lshape", "ron", "don", "flon", "sweep" }) fx = fx && p.apvts.getParameter (bid (k, w)) != nullptr;
         check (fx, "each synth has its own LFO, ring mod, distortion, flanger and Wave Sweep");
-        check (p.getFactoryPresets().size() >= 24, "at least 24 factory presets");
+        check (p.getFactoryPresets().size() >= 32, "at least 32 factory presets");
         check (p.getName() == "Bittern" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Bittern");
     }
 
@@ -383,7 +451,7 @@ int main (int argc, char** argv)
 
     {   // a wind controller: breath, legato, glide
         BassProcessor p;  Player t (p);
-        p.loadFactoryPreset (1);                                   // Wind Bass
+        p.loadFactoryPreset (9);                                   // Wind Bass
         t.cc (2, 0);  t.on (40);  t.run (0.3);
         const float none = t.rms (0.1);
         t.cc (2, 110);  t.run (0.3);
@@ -452,19 +520,19 @@ int main (int argc, char** argv)
 
     {   // state and user presets
         BassProcessor p;
-        p.loadFactoryPreset (2);
+        p.loadFactoryPreset (10);
         setParam (p, "wt_cut", 1234.0f);  setParam (p, "fm_sweep", -0.4f);  setParam (p, "breath_src", 1);
         MemoryBlock state;  p.getStateInformation (state);
         BassProcessor q;  q.setStateInformation (state.getData(), (int) state.getSize());
         check (std::abs (getParam (q, "wt_cut") - 1234.0f) < 5.0f && std::abs (getParam (q, "fm_sweep") + 0.4f) < 0.01f && q.getCurrentPresetName() == p.getCurrentPresetName(),
                "a saved project restores every setting and the preset name");
-        p.loadFactoryPreset (5);
+        p.loadFactoryPreset (13);
         check ((int) getParam (p, "breath_src") == 1, "the breath source (the player's setting) stays when presets change");
 
         p.setUserPresetFolder (temp);
         setParam (p, "wt_cut", 1234.0f);
         check (p.saveUserPreset ("My Test Bass").wasOk() && p.getUserPresetNames().contains ("My Test Bass"), "a user preset saves to disk and is listed");
-        p.loadFactoryPreset (6);
+        p.loadFactoryPreset (14);
         check (p.loadUserPreset ("My Test Bass") && std::abs (getParam (p, "wt_cut") - 1234.0f) < 5.0f, "and loads back with its settings");
         check (p.deleteUserPreset ("My Test Bass") && ! p.getUserPresetNames().contains ("My Test Bass"), "and deletes");
         p.initPatch();
@@ -488,9 +556,65 @@ int main (int argc, char** argv)
             pages = be->getPage() == k;
         }
         check (ed != nullptr && ed->getWidth() > 400 && ed->getHeight() > 300 && pages, "the editor opens at a sensible size and draws all three synth pages");
-        p.loadFactoryPreset (16);                                  // an FM preset: the editor turns to the FM page
+        p.loadFactoryPreset (24);                                  // an FM preset: the editor turns to the FM page
         p.getPresetBroadcaster().dispatchPendingMessages();
         check (be != nullptr && be->getPage() == fm, "loading a preset that only plays the FM synth shows the FM page");
+    }
+
+    {   // out of the box: a big, moving bass. 120 BPM (no host), so the eighth-note wobble goes round 4 times a second
+        BassProcessor p;
+        const auto big = playNote (p, 45, 2.0, 0.3);                       // sounds at 55 Hz
+        auto plainer = [] (BassProcessor& x)                                 // the earlier starting sound: one oscillator, no wobble
+        {
+            for (const char* id : { "wob_filter", "wob_morph", "wob_grit", "an_mix2" }) setParam (x, id, 0.0f);
+            setParam (x, "an_sub", 0.4f);  setParam (x, "an_cut", 700.0f);  setParam (x, "an_drive", 0.15f);
+        };
+        BassProcessor q;  plainer (q);
+        const auto thin = playNote (q, 45, 2.0, 0.3);
+        auto lows = [] (const AudioBuffer<float>& b)                         // RMS under about 150 Hz
+        {
+            double y = 0.0, e = 0.0;  const double k = 1.0 - std::exp (-MathConstants<double>::twoPi * 150.0 / sr);
+            for (int i = roundToInt (0.3 * sr); i < roundToInt (1.8 * sr); ++i) { y += k * (b.getSample (0, i) - y); e += y * y; }
+            return (float) std::sqrt (e / (1.5 * sr));
+        };
+        const auto mo = motionOf (big, 0.3, 1.8);
+        std::cout << "      out of the box: rms " << String (rmsOf (big, 0.3, 1.8), 3) << " (before " << String (rmsOf (thin, 0.3, 1.8), 3) << "), lows " << String (lows (big), 3)
+                  << " (before " << String (lows (thin), 3) << "), peak " << String (big.getMagnitude (0, big.getNumSamples()), 3) << std::endl;
+        std::cout << "      top end swings " << String (mo.lo, 4) << " to " << String (mo.hi, 4) << ", " << String (mo.rate, 1) << " times a second" << std::endl;
+        check (rmsOf (big, 0.3, 1.8) > 1.3f * rmsOf (thin, 0.3, 1.8) && lows (big) > 1.3f * lows (thin), "out of the box the bass is much bigger than before, above all in the lows");
+        check (mo.hi > 3.0f * mo.lo && std::abs (mo.rate - 4.0f) < 0.6f, "and it wobbles in eighth notes");
+        check (big.getMagnitude (0, big.getNumSamples()) < 0.99f, "without clipping");
+
+        // each of the four wobble knobs, turned up on its own from a still sound, on each of the three synths
+        for (int k = 0; k < numEngines; ++k)
+        {
+            auto still = [k] (BassProcessor& x)
+            {
+                for (const char* id : { "wob_filter", "wob_morph", "wob_grit", "an_mix2" }) setParam (x, id, 0.0f);
+                for (int j = 0; j < numEngines; ++j) { setParam (x, bid (j, "on"), j == k ? 1.0f : 0.0f);  setParam (x, bid (j, "fenv"), 0.0f); }
+                setParam (x, "wt_posenv", 0.0f);  setParam (x, "fm_ienv", 0.0f);  setParam (x, "wt_cut", 1400.0f);
+            };
+            BassProcessor s0;  still (s0);
+            const auto base = playNote (s0, 45, 2.0, 0.3);  const auto m0 = motionOf (base, 0.3, 1.8);
+            BassProcessor s1;  still (s1);  setParam (s1, "wob_filter", 1.0f);
+            const auto m1 = motionOf (playNote (s1, 45, 2.0, 0.3), 0.3, 1.8);
+            BassProcessor s2;  still (s2);  setParam (s2, "wob_morph", 1.0f);
+            const auto o2 = playNote (s2, 45, 2.0, 0.3);
+            BassProcessor s3;  still (s3);  setParam (s3, "wob_grit", 1.0f);
+            const auto m3 = motionOf (playNote (s3, 45, 2.0, 0.3), 0.3, 1.8);
+            BassProcessor s4;  still (s4);  setParam (s4, "wob_filter", 1.0f);  setParam (s4, "wob_rate", 6.0f);
+            const auto m4 = motionOf (playNote (s4, 45, 2.0, 0.3), 0.3, 1.8);
+            const float stillMatch = waveMatch (base, 1.0, 1.125), morphMatch = waveMatch (o2, 1.0, 1.125);   // the wobble's top, and its bottom an eighth of a second on
+            const String n = engineName (k);
+            std::cout << "      " << n << ": still " << String (m0.lo, 4) << " to " << String (m0.hi, 4) << "; Filter up " << String (m1.lo, 4) << " to " << String (m1.hi, 4)
+                      << "; Morph up, wave match " << String (morphMatch, 2) << " (still " << String (stillMatch, 2) << "); Grit up " << String (m3.lo, 4) << " to " << String (m3.hi, 4)
+                      << "; Rate 1/16 " << String (m4.rate, 1) << " a second" << std::endl;
+            check (m0.hi < 2.0f * m0.lo, n + ": with the three depth knobs down the sound holds still");
+            check (m1.hi > 6.0f * m1.lo, n + ": the Filter knob sweeps the top end more than six-fold");
+            check (morphMatch < 0.7f && stillMatch > 0.9f, n + ": the Morph knob turns the wave into another and back");
+            check (m3.hi > 2.0f * m3.lo && m3.hi > 1.5f * m0.hi, n + ": the Grit knob bites, brighter than anything in the still sound");
+            check (std::abs (m4.rate - 8.0f) < 1.5f, n + ": the Rate knob at 1/16 is twice as fast as at 1/8");
+        }
     }
 
     // wind controllers and MPE

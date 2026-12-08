@@ -69,7 +69,7 @@ This project also builds **Bittern**, a third plug-in: a monophonic bass synth m
   - filter with 12 types and a large square filter editor;
   - Wave Sweep, where the filter envelope sweeps through the waves;
   - LFO, ring mod, distortion and flanger.
-- **Presets:** 24 factory presets.
+- **Presets:** 32 factory presets, and four wobble knobs (Rate, Filter, Morph, Grit) that move all three synths in time with the song.
 
 Read [the Bittern guide](docs/BITTERN.md). The downloads are `Bittern-macOS.zip`, `Bittern-Windows.zip` and `Bittern-Linux.tar.gz`.
 

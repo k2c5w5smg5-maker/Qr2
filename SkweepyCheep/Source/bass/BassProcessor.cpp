@@ -190,7 +190,12 @@ bool BassProcessor::loadUserPreset (const String& name)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;
     loading.store (true);
-    apvts.replaceState (ValueTree::fromXml (*xml));
+    const auto tree = ValueTree::fromXml (*xml);
+    const bool hasWobble = tree.getChildWithProperty ("id", "wob_filter").isValid();
+    apvts.replaceState (tree);
+    if (! hasWobble)                                   // saved before the wobble existed: it stays off
+        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
+            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
@@ -236,7 +241,12 @@ void BassProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
     loading.store (true);
-    apvts.replaceState (ValueTree::fromXml (*xml));
+    const auto tree = ValueTree::fromXml (*xml);
+    const bool hasWobble = tree.getChildWithProperty ("id", "wob_filter").isValid();
+    apvts.replaceState (tree);
+    if (! hasWobble)                                   // saved before the wobble existed: it stays off, so the sound is as it was
+        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
+            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);

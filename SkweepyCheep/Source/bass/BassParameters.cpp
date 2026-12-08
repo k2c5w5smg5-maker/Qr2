@@ -61,16 +61,16 @@ Layout createLayout()
         addI (l, id ("semi"), n + "Semitones", -12, 12, 0);
         addF (l, id ("fine"), n + "Fine", NormalisableRange<float> (-100.0f, 100.0f), 0.0f, cents);
         addF (l, id ("sweep"), n + "Wave Sweep", bipolarUnit, 0.0f, signedPercent);
-        addF (l, id ("sub"), n + "Sub", unit, k == analog ? 0.4f : 0.3f, percent);
+        addF (l, id ("sub"), n + "Sub", unit, k == analog ? 0.65f : 0.3f, percent);
 
         if (k == analog)
         {
             addF (l, id ("shape"), n + "Shape", unit, 0.66f, plain);
-            addC (l, id ("w2"), n + "Osc 2 Wave", analogWaveNames(), 1);
+            addC (l, id ("w2"), n + "Osc 2 Wave", analogWaveNames(), 0);
             addF (l, id ("pw"), n + "Pulse Width", NormalisableRange<float> (0.05f, 0.95f), 0.5f, percent);
-            addF (l, id ("mix2"), n + "Osc 2 Level", unit, 0.0f, percent);
+            addF (l, id ("mix2"), n + "Osc 2 Level", unit, 0.5f, percent);
             addI (l, id ("semi2"), n + "Osc 2 Semitones", -24, 24, 0);
-            addF (l, id ("det2"), n + "Osc 2 Detune", NormalisableRange<float> (0.0f, 50.0f), 7.0f, cents);
+            addF (l, id ("det2"), n + "Osc 2 Detune", NormalisableRange<float> (0.0f, 50.0f), 12.0f, cents);
             addC (l, id ("subwave"), n + "Sub Wave", subWaveNames(), 0);
             addC (l, id ("suboct"), n + "Sub Octave", subOctaveNames(), 0);
             addF (l, id ("noise"), n + "Noise", unit, 0.0f, percent);
@@ -103,9 +103,9 @@ Layout createLayout()
 
         // the filter: twelve types, edited on the big square
         addC (l, id ("ftype"), n + "Filter Type", filterTypeNames(), 0);
-        addF (l, id ("cut"), n + "Cutoff", skewed (20.0f, 20000.0f, 800.0f), k == fm ? 2500.0f : 700.0f, hertz);
+        addF (l, id ("cut"), n + "Cutoff", skewed (20.0f, 20000.0f, 800.0f), k == fm ? 2500.0f : k == analog ? 1400.0f : 700.0f, hertz);
         addF (l, id ("res"), n + "Resonance", unit, 0.25f, percent);
-        addF (l, id ("drive"), n + "Filter Drive", unit, 0.15f, percent);
+        addF (l, id ("drive"), n + "Filter Drive", unit, k == analog ? 0.35f : 0.15f, percent);
         addF (l, id ("fenv"), n + "Filter Envelope", bipolarUnit, 0.35f, signedPercent);
         addF (l, id ("key"), n + "Key Tracking", unit, 0.3f, percent);
         addF (l, id ("fbreath"), n + "Breath to Filter", unit, 0.4f, percent);
@@ -154,6 +154,11 @@ Layout createLayout()
     addC (l, "breath_src", "Breath Source", breathSourceNames(), 0);
     addF (l, "bend", "Bend Range", NormalisableRange<float> (0.0f, 24.0f, 1.0f), 2.0f, semis);
     addF (l, "modvib", "Mod Wheel Vibrato", NormalisableRange<float> (0.0f, 2.0f), 0.4f, semis);
+    // the wobble (new parameters go at the end)
+    addC (l, "wob_rate", "Wobble Rate", wobbleRateNames(), 4);
+    addF (l, "wob_filter", "Wobble Filter", unit, 0.65f, percent);
+    addF (l, "wob_morph", "Wobble Morph", unit, 0.45f, percent);
+    addF (l, "wob_grit", "Wobble Grit", unit, 0.3f, percent);
     (void) octaves;
     return l;
 }
@@ -186,6 +191,7 @@ Binding::Binding (AudioProcessorValueTreeState& s) : apvts (s)
     }
     master = get ("master"); octave = get ("octave"); glide = get ("glide"); gmode = get ("gmode"); dyn = get ("dyn"); curve = get ("curve");
     breathSrc = get ("breath_src"); bendRng = get ("bend"); modvib = get ("modvib");
+    wobRate = get ("wob_rate"); wobFilter = get ("wob_filter"); wobMorph = get ("wob_morph"); wobGrit = get ("wob_grit");
 }
 
 void Binding::read (Params& p) const
@@ -216,6 +222,8 @@ void Binding::read (Params& p) const
     p.master = val (master);  p.octave = (int) std::lround (val (octave));  p.glideMs = val (glide);
     p.glideMode = (GlideMode) (int) std::lround (val (gmode));  p.dynamics = (Dynamics) (int) std::lround (val (dyn));
     p.breathCurve = val (curve);  p.modToVibrato = val (modvib);
+    p.wobCyclesPerBeat = wobbleCyclesPerBeat ((int) std::lround (val (wobRate)));
+    p.wobFilter = val (wobFilter);  p.wobMorph = val (wobMorph);  p.wobGrit = val (wobGrit);
 }
 
 } // namespace skweepy::bass

@@ -49,6 +49,8 @@ No setup is needed. Bittern reads your controller the same way Skweepy Cheep doe
 - **Bend** sets the pitch-bend range. **Vibrato** sets how deep the mod wheel (CC1) vibrato goes.
 - **Octave** (in the header) shifts the whole instrument, for a controller that sits high.
 
+With an MPE controller such as a LinnStrument, Bittern plays the newest note, with that note's own bend, pressure and slide.
+
 ## The screens
 
 Each screen has three columns.
@@ -137,10 +139,24 @@ ring mod > filter > amp > distortion > flanger
 
 A soft limiter on the output keeps three synths at full tilt under 0 dBFS.
 
+## The wobble
+
+Four green knobs under the tabs move all three synths together, in time with the song (120 BPM when there is no host tempo).
+The wobble starts at its top on the first note of a phrase.
+
+- **Rate:** how fast it goes round, in note lengths from a whole bar to 1/32, with triplets.
+- **Filter:** how far it closes the filter each time round, up to five and a half octaves.
+- **Morph:** how far it swings the wave: the analog shape, the wavetable position, the FM depth.
+- **Grit:** how hard the wave is folded over at the top of each wobble. The lows go round the fold, so the bottom stays solid.
+
+With Filter, Morph and Grit all down the sound holds still. Out of the box Bittern opens as **Big Wobble**: two detuned saws, a
+strong sub, filter drive and an eighth-note wobble. Projects and presets saved before the wobble existed load with it off.
+
 ## Presets
 
-There are 24 factory presets:
+There are 32 factory presets:
 
+- **Wobble:** Big Wobble, Talking Wobble, Growl Chew, FM Yoi, Reese Tide, Grit Pump, Triplet Womp, Stack Wobble.
 - **Analog:** Moog Low, Wind Bass, Acid Squelch, Morph Sweep, Ring Thump, Flanged Pulse, Comb Pluck Bass, Fuzz Saw.
 - **Wavetable:** Growl Sweep, Vowel Wah, Fold Wobble, Sync Pluck, Reese Table, Stair Crush, Organ Bass, Glass Ring.
 - **FM:** DX Bass, Slap FM, FM Growl, Tine Sub, Metal Wobble, Breath FM.

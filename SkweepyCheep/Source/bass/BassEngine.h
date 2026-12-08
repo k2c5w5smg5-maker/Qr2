@@ -86,6 +86,11 @@ struct Params
     Dynamics dynamics = Dynamics::automatic;
     float breathCurve = 1.0f;            // > 1: more breath needed for the same level
     float modToVibrato = 0.4f;           // mod wheel / lip sensor: up to this many semitones of 5.5 Hz vibrato
+    // the wobble: one tempo-locked swing for all three synths. It starts at its top (open) on the first note of a phrase.
+    double wobCyclesPerBeat = 2.0;
+    float wobFilter = 0.0f;              // 0..1: how far it closes the filter (up to 5.5 octaves)
+    float wobMorph = 0.0f;               // 0..1: how far it swings the wave (shape / table position / FM depth)
+    float wobGrit = 0.0f;                // 0..1: how hard the wave is folded over at the top of the swing
 };
 
 // ---- building blocks -------------------------------------------------------------------------------------------------------
@@ -341,8 +346,9 @@ public:
             e.filterEnv.reset();  e.ampEnv.reset();  e.idxEnv.reset();  e.filter.reset();
             e.posEnv = 0.0f;  e.dcIn = e.dcOut = 0.0f;
         }
-        gate = false;  breath = 0.0f;  breathSmooth = 0.0f;  dyn = 0.0f;
+        gate = false;  breath = 0.0f;  breathSmooth = 0.0f;  dyn = 0.0f;  wobPhase = 0.0;  wobNow = 1.0f;
     }
+    float wobbleNow() const               { return wobNow; }
     void setParams (const Params& np)     { p = np; }
     void setTempo (double bpm)            { hostBpm = bpm > 1.0 && bpm < 1000.0 ? bpm : 120.0; }
 
@@ -365,6 +371,7 @@ public:
                 if (e.p().lfo.retrigger) e.lfo.restart();
             }
             if (wasSilent) dyn = usesBreath ? std::min (dyn, curve (breath)) : velocity;
+            if (wasSilent) wobPhase = 0.0;
         }
         gate = true;  hasPlayed = true;
     }
@@ -402,8 +409,12 @@ public:
         const float bendCoef = 1.0f - std::exp (-1.0f / (0.004f * (float) sr));
         const float breathCoef = 1.0f - std::exp (-1.0f / (0.006f * (float) sr));
         for (auto& e : eng) e.configure (sr, hostBpm);
+        const double wobInc = hostBpm / 60.0 * p.wobCyclesPerBeat / sr;
+        const bool wobbling = p.wobFilter > 0.001f || p.wobMorph > 0.001f || p.wobGrit > 0.001f;
         for (int i = 0; i < numSamples; ++i)
         {
+            wobPhase += wobInc;  if (wobPhase >= 1.0) wobPhase -= 1.0;
+            wobNow = wobbling ? 0.5f + 0.5f * std::cos (2.0f * pi * (float) wobPhase) : 1.0f;
             pitch += (targetPitch - pitch) * glideCoef;
             bend += (bendTarget - bend) * bendCoef;
             breathSmooth += (breath - breathSmooth) * breathCoef;
@@ -422,7 +433,7 @@ public:
             {
                 if (! e.p().on || ! e.ampEnv.isActive()) { if (! e.p().on) e.ampEnv.reset();  continue; }
                 float el, er;
-                e.tick (basePitch, open, dyn, el, er);
+                e.tick (basePitch, open, dyn, wobNow, el, er);
                 l += el;  r += er;
             }
             l *= p.master;  r *= p.master;
@@ -450,7 +461,7 @@ private:
         Flanger flanger;
         float posEnv = 0.0f;  int posStage = 0;  float posAttC = 1.0f, posDecC = 1.0f;
         double lfoInc = 0.0;  float toneCoef = 1.0f, sr = 44100.0f;
-        float dcIn = 0.0f, dcOut = 0.0f;
+        float dcIn = 0.0f, dcOut = 0.0f, gritLow = 0.0f, gritCoef = 0.02f;
         uint32_t noiseSeed = 22222u;
 
         void configure (double rate, double bpm)
@@ -465,9 +476,10 @@ private:
             toneCoef = 1.0f - std::exp (-2.0f * pi * q.dist.tone / sr);
             posAttC = 1.0f / std::max (1.0f, 0.001f * q.posAtt * sr);
             posDecC = 1.0f - std::exp (-1.0f / std::max (1.0f, 0.001f * q.posDec * sr / 4.6f));
+            gritCoef = 1.0f - std::exp (-2.0f * pi * 140.0f / sr);
         }
 
-        void tick (float basePitch, float breathOpen, float dyn, float& outL, float& outR)
+        void tick (float basePitch, float breathOpen, float dyn, float wob, float& outL, float& outR)
         {
             const auto& q = p();
             lfoValue = lfo.tick (q.lfo.shape, lfoInc);
@@ -475,7 +487,8 @@ private:
             const double hz = 440.0 * std::exp2 ((notePitch - 69.0f) / 12.0f);
             const double inc = std::min (0.45, hz / sr);
             const float fe = filterEnv.tick();
-            const float timbreMod = q.lfo.toTimbre * lfoValue + q.waveSweep * fe;      // the LFO and the filter envelope sweep the wave
+            const float timbreMod = q.lfo.toTimbre * lfoValue + q.waveSweep * fe      // the LFO and the filter envelope sweep the wave,
+                                  + 0.6f * all->wobMorph * (2.0f * wob - 1.0f);         // and so does the wobble
 
             // ---- the oscillators
             float x = 0.0f;
@@ -557,10 +570,18 @@ private:
 
             // ---- filter: envelope, key tracking, breath and the LFO move the cutoff, in octaves
             const float oct = 6.0f * q.filter.envAmount * fe + q.filter.keyTrack * (notePitch - 48.0f) / 12.0f
-                            + 5.0f * q.filter.breath * (breathOpen - 0.5f) + 4.0f * q.lfo.toCutoff * lfoValue;
+                            + 5.0f * q.filter.breath * (breathOpen - 0.5f) + 4.0f * q.lfo.toCutoff * lfoValue
+                            - 5.5f * all->wobFilter * (1.0f - wob);
             const float fc = std::max (20.0f, std::min (0.45f * sr, q.filter.cutoff * std::exp2 (oct)));
             x = filter.process (q.filter.type, x, fc);
             lastCutoff = fc;
+
+            // ---- the wobble's grit: the wave folds back on itself at the top of the swing. The lows go round it, so the bottom stays solid
+            if (const float grit = all->wobGrit * wob; grit > 0.001f)
+            {
+                gritLow += (x - gritLow) * gritCoef;
+                x = gritLow + std::sin ((x - gritLow) * (0.5f * pi) * (1.0f + 12.0f * grit)) * 0.6366f * (1.0f + 1.5f * grit);
+            }
 
             // ---- amplitude, then distortion and the flanger
             const float amp = ampEnv.tick() * dyn * (1.0f - 0.5f * q.lfo.toAmp * (1.0f - lfoValue));
@@ -587,7 +608,8 @@ private:
         for (int k = 0; k < numEngines; ++k) { a[(size_t) k].kind = k;  a[(size_t) k].all = &p; }
         return a;
     }();
-    double sr = 44100.0, hostBpm = 120.0, samplesSinceBreath = 1.0e9, vibPhase = 0.0;
+    double sr = 44100.0, hostBpm = 120.0, samplesSinceBreath = 1.0e9, vibPhase = 0.0, wobPhase = 0.0;
+    float wobNow = 1.0f;
     int note = 48, provisional = 0;
     float pitch = 48.0f, targetPitch = 48.0f, bend = 0.0f, bendTarget = 0.0f;
     float velocity = 0.8f, breath = 0.0f, breathSmooth = 0.0f, dyn = 0.0f, mod = 0.0f, brightness = 0.0f, levelMeter = 0.0f;

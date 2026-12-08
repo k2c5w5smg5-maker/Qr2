@@ -5,7 +5,7 @@ using namespace juce;
 namespace skweepy::hyb
 {
 
-const StringArray& cycleModeNames()   { static const StringArray n { "Blend", "Alternate", "Splice" }; return n; }
+const StringArray& cycleModeNames()   { static const StringArray n { "Layer", "Alternate", "Splice", "Morph" }; return n; }
 const StringArray& loopModeNames()    { static const StringArray n { "Off", "Forward", "Back and Forth" }; return n; }
 
 namespace
@@ -32,7 +32,7 @@ Layout createLayout()
 {
     Layout l;
     addF (l, "cyc_mix", "Cycles A to B", unit, 0.0f, aToB);
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "cyc_mode", 1 }, "Cycle Hybrid", cycleModeNames(), 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "cyc_mode", 1 }, "Cycle Hybrid", cycleModeNames(), 3));
     addF (l, "pitch_mix", "Pitch Curve A to B", unit, 0.0f, aToB);
     addF (l, "pitch_amt", "Pitch Curve Amount", NormalisableRange<float> (0.0f, 2.0f), 1.0f, percent);
     addF (l, "amp_mix", "Amp Curve A to B", unit, 0.0f, aToB);

@@ -4,21 +4,25 @@
 //   PITCH    the pitch movement (each sound's curve as cents around its own middle pitch), laid over the played note;
 //   AMP      the loudness movement;
 //   ATTACK   the attack sample played at the front of the note.
-// All of it happens on the waveform: cycles are crossfaded, alternated or spliced, never taken apart into partials.
+// Blend, Alternate and Splice work on the waveform: cycles are crossfaded, alternated or spliced. Morph makes ONE new wave whose
+// harmonics lie between the two sounds' (each harmonic's level and phase moved part of the way from A's to B's), so the result
+// is a single in-between sound, not the two heard together.
 // Framework-free; render() does not allocate or lock.
 #pragma once
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdint>
+#include <vector>
 
 #include "HybAnalysis.h"
 
 namespace skweepy::hyb
 {
 
-enum CycleMode { cycleBlend = 0, cycleAlternate, cycleSplice, numCycleModes };
+enum CycleMode { cycleBlend = 0, cycleAlternate, cycleSplice, cycleMorph, numCycleModes };
 enum LoopMode  { loopOff = 0, loopForward, loopPingPong, numLoopModes };
 
 struct Params
@@ -43,7 +47,13 @@ class Engine
 public:
     static constexpr int numVoices = 8, controlRate = 16;
 
-    void prepare (double sampleRate)                 { sr = sampleRate; reset(); }
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate;
+        for (auto& m : morphWave) m.assign ((size_t) morphSize + 1, 0.0f);
+        morphSpec.assign ((size_t) morphSize, std::complex<double> (0.0, 0.0));
+        reset();
+    }
     void reset()                                     { for (auto& v : voices) v = Voice(); numHeld = 0; breathSm = 0.0f; }
     void setParams (const Params& p)                 { params = p; }
     // The sounds stay owned by the caller, who must keep them alive while they are set here. Either may be null.
@@ -152,6 +162,7 @@ private:
         float altAcc = 0.0f;  bool useB = false, prevB = false;
         float shownA = -1.0f, shownB = -1.0f;
         int tick = 0;
+        int morphAge = 0, morphNewest = 0;  bool morphReady = false;     // Morph: two waves, the older fading into the newer
         // held between control ticks
         wt::Table::Pick pa, pb;  int mip = 0;  float ampTarget = 0.0f, incTarget = 0.0f, ampStep = 0.0f, incStep = 0.0f;
     };
@@ -215,6 +226,44 @@ private:
         return s.attack[(size_t) i] + (s.attack[(size_t) i + 1] - s.attack[(size_t) i]) * f;
     }
 
+    // Morph: one cycle whose every harmonic lies between A's and B's. The level moves on a decibel scale (so a harmonic only
+    // one sound has fades, it is not simply added) and the phase turns the short way round from A's to B's.
+    static constexpr int morphSize = 2048, morphShift = 21, morphEvery = 256;
+    void buildMorph (Voice& v, const Analysis& sa, const Analysis& sb, float m)
+    {
+        const int harmonics = std::max (1, std::min (morphHarmonics, (int) (0.45f / std::max (1.0e-5f, v.incTarget))));
+        const int a0 = v.pa.f0, a1 = std::min (sa.numCycles() - 1, a0 + 1), b0 = v.pb.f0, b1 = std::min (sb.numCycles() - 1, b0 + 1);
+        const float fa = v.pa.blend ? v.pa.frac : 0.0f, fb = v.pb.blend ? v.pb.frac : 0.0f;
+        const float* la0 = sa.logs (a0);  const float* la1 = sa.logs (a1);  const float* lb0 = sb.logs (b0);  const float* lb1 = sb.logs (b1);
+        const float* ma0 = sa.levels (a0);  const float* ma1 = sa.levels (a1);  const float* mb0 = sb.levels (b0);  const float* mb1 = sb.levels (b1);
+        const float* pa = sa.phases (fa < 0.5f ? a0 : a1);  const float* pb = sb.phases (fb < 0.5f ? b0 : b1);
+        std::fill (morphSpec.begin(), morphSpec.end(), std::complex<double> (0.0, 0.0));
+        double ea = 0.0, eb = 0.0, em = 0.0;
+        for (int k = 0; k < harmonics; ++k)
+        {
+            const float levelA = ma0[k] + (ma1[k] - ma0[k]) * fa, levelB = mb0[k] + (mb1[k] - mb0[k]) * fb;
+            const float logA = la0[k] + (la1[k] - la0[k]) * fa, logB = lb0[k] + (lb1[k] - lb0[k]) * fb;
+            const float level = m <= 0.0005f ? levelA : m >= 0.9995f ? levelB : std::exp (logA + (logB - logA) * m);
+            float turn = pb[k] - pa[k];
+            if (turn > 3.14159265f) turn -= 6.2831853f; else if (turn < -3.14159265f) turn += 6.2831853f;
+            const float phase = pa[k] + turn * m;
+            ea += (double) levelA * levelA;  eb += (double) levelB * levelB;  em += (double) level * level;
+            const std::complex<double> h (0.5 * level * std::cos (phase), 0.5 * level * std::sin (phase));
+            morphSpec[(size_t) k + 1] = h;
+            morphSpec[(size_t) (morphSize - 1 - k)] = std::conj (h);
+        }
+        wt::fft (morphSpec.data(), morphSize, true);
+        const float keep = em > 1.0e-12 ? (float) std::sqrt (((1.0 - m) * ea + m * eb) / em) : 1.0f;    // as loud as the two it lies between
+        const size_t vi = (size_t) (&v - voices.data()) * 2;
+        const int target = v.morphReady ? 1 - v.morphNewest : 0;
+        float* w = morphWave[vi + (size_t) target].data();
+        for (int i = 0; i < morphSize; ++i) w[i] = (float) morphSpec[(size_t) i].real() * keep;
+        w[morphSize] = w[0];
+        if (! v.morphReady) { morphWave[vi + 1] = morphWave[vi];  v.morphAge = morphEvery; }             // the first: nothing to fade from
+        else v.morphAge = 0;
+        v.morphNewest = target;  v.morphReady = true;
+    }
+
     static float smooth (float x)                    { x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; return x * x * (3.0f - 2.0f * x); }
 
     void renderVoice (Voice& v, const Analysis& sa, const Analysis& sb, float* out, int numSamples, bool useBreath, float breathStep)
@@ -247,6 +296,8 @@ private:
                 const float semis = chanBend[ch] + v.curNote - 69.0f + bend * p.bendRange + vib + cents / 100.0f;
                 v.incTarget = std::min (0.45f, 440.0f * std::pow (2.0f, semis / 12.0f) / (float) sr);
                 v.mip = wt::Table::mipFor (v.incTarget);
+                if (p.cycMode == cycleMorph && ! morphWave[0].empty() && (! v.morphReady || v.morphAge >= morphEvery))
+                    buildMorph (v, sa, sb, cm);
                 float curve = xa.amp + (xb.amp - xa.amp) * p.ampMix;
                 curve = 1.0f + p.ampAmount * (curve - 1.0f);
                 if (p.loopMode == loopOff && (v.ha.ended || v.hb.ended) && ((v.ha.ended && p.ampMix < 0.5f) || (v.hb.ended && p.ampMix >= 0.5f))) v.gate = false;
@@ -282,8 +333,23 @@ private:
                 wB = cm <= 0.001f ? 0.0f : cm >= 0.999f ? 1.0f : smooth ((frac - split) / width + 0.5f) * (1.0f - smooth ((frac - (1.0f - width)) / width));
             }
             float s = 0.0f;
-            if (wB < 0.999f) s += (1.0f - wB) * sa.bodyGain * sa.cycles.read (v.pa, v.phase, v.mip);
-            if (wB > 0.001f) s += wB * sb.bodyGain * sb.cycles.read (v.pb, v.phase, v.mip);
+            if (p.cycMode == cycleMorph && v.morphReady)
+            {
+                const size_t vi = (size_t) (&v - voices.data()) * 2;
+                const float* now = morphWave[vi + (size_t) v.morphNewest].data();
+                const float* was = morphWave[vi + (size_t) (1 - v.morphNewest)].data();
+                const uint32_t at = v.phase >> morphShift;
+                const float f = (float) (v.phase & ((1u << morphShift) - 1u)) * (1.0f / (float) (1u << morphShift));
+                const float x1 = now[at] + (now[at + 1] - now[at]) * f, x0 = was[at] + (was[at + 1] - was[at]) * f;
+                const float fadeIn = std::min (1.0f, (float) v.morphAge / (float) morphEvery);
+                s = (x0 + (x1 - x0) * fadeIn) * (sa.bodyGain + (sb.bodyGain - sa.bodyGain) * cm);
+                ++v.morphAge;
+            }
+            else
+            {
+                if (wB < 0.999f) s += (1.0f - wB) * sa.bodyGain * sa.cycles.read (v.pa, v.phase, v.mip);
+                if (wB > 0.001f) s += wB * sb.bodyGain * sb.cycles.read (v.pb, v.phase, v.mip);
+            }
             s *= v.amp;
 
             // ---- the attack sample
@@ -318,6 +384,8 @@ private:
     const Analysis* a = nullptr;
     const Analysis* b = nullptr;
     std::array<Voice, numVoices> voices;
+    std::array<std::vector<float>, numVoices * 2> morphWave;
+    std::vector<std::complex<double>> morphSpec;
     std::array<int, 16> held {};
     std::array<uint8_t, 128> noteChan {};
     std::array<float, 16> chanBend {}, chanPress {};

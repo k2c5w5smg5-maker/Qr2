@@ -78,8 +78,8 @@ Read [the Bittern guide](docs/BITTERN.md). The downloads are `Bittern-macOS.zip`
 This project also builds **Mockingbird**, a fourth plug-in: it makes one sound out of two.
 - **Each sound is taken apart** into an attack sample, its cycles (the recording cut at every repeat of its wave), a pitch curve and an
   amp curve.
-- **You choose, part by part, which sound each one comes from.** The cycles can also be blended, alternated or spliced.
-- It works on the waveform itself. It is not a spectral morph, a vocoder or additive resynthesis.
+- **The cycles are morphed** into one new wave whose harmonics lie between the two sounds'. You also choose, part by part, how much of each sound's pitch curve, amp curve and attack to use.
+- At half-way you hear one in-between sound, not the two played together. Layer, Alternate and Splice are there as other ways to combine the cycles.
 - **Sounds:** six built in, or drop in your own recordings. 14 factory presets.
 
 Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbird-macOS.zip`, `Mockingbird-Windows.zip` and

@@ -168,8 +168,25 @@ namespace
             const auto area = r.reduced (8.0f, 16.0f);
             float peak = 0.2f;
             for (int i = 0; i < n; ++i) peak = jmax (peak, std::abs (ca[i]), std::abs (cb[i]));
-            const float mid = area.getCentreY(), half = area.getHeight() * 0.5f / peak;
             const int cyclesShown = mode == cycleAlternate ? 4 : 2;
+            float cm[n];                                             // Morph: the one wave whose harmonics lie between the two
+            if (mode == cycleMorph)
+            {
+                const int ia = jlimit (0, a->numCycles() - 1, roundToInt (posA * (float) (a->numCycles() - 1)));
+                const int ib = jlimit (0, b->numCycles() - 1, roundToInt (posB * (float) (b->numCycles() - 1)));
+                const float* la = a->logs (ia);  const float* lb = b->logs (ib);  const float* pa = a->phases (ia);  const float* pb = b->phases (ib);
+                const float* ma = a->levels (ia);  const float* mb = b->levels (ib);
+                for (int i = 0; i < n; ++i) cm[i] = 0.0f;
+                for (int k = 0; k < 48; ++k)
+                {
+                    float turn = pb[k] - pa[k];
+                    if (turn > MathConstants<float>::pi) turn -= MathConstants<float>::twoPi; else if (turn < -MathConstants<float>::pi) turn += MathConstants<float>::twoPi;
+                    const float level = mix <= 0.0005f ? ma[k] : mix >= 0.9995f ? mb[k] : std::exp (la[k] + (lb[k] - la[k]) * mix), phase = pa[k] + turn * mix;
+                    for (int i = 0; i < n; ++i) cm[i] += level * std::cos (MathConstants<float>::twoPi * (float) (k + 1) * (float) i / (float) n + phase);
+                }
+                for (int i = 0; i < n; ++i) peak = jmax (peak, std::abs (cm[i]));
+            }
+            const float mid = area.getCentreY(), half = area.getHeight() * 0.5f / peak;
             float acc = 0.0f;
             for (int cyc = 0; cyc < cyclesShown; ++cyc)
             {
@@ -184,7 +201,8 @@ namespace
                     const float ph = (float) i / (float) n;
                     const float va = ca[i % n], vb = cb[i % n];
                     float v = va;
-                    if (mode == cycleBlend) v = va + (vb - va) * mix;
+                    if (mode == cycleMorph) v = cm[i % n];
+                    else if (mode == cycleBlend) v = va + (vb - va) * mix;
                     else if (mode == cycleAlternate) v = useB ? vb : va;
                     else v = ph < split ? va : vb;
                     const float x = x0 + w * ph, y = mid - half * v;
@@ -202,8 +220,9 @@ namespace
             }
             g.setFont (kiwi::caps (9.0f));
             g.setColour (kiwi::textDim);
-            static const char* what[] = { "EVERY CYCLE IS A MIX OF A'S AND B'S", "WHOLE CYCLES, SOME FROM A, SOME FROM B", "EACH CYCLE: A'S FRONT, B'S BACK" };
-            g.drawText (what[jlimit (0, 2, mode)], Rectangle<float> (r.getX() + 8, r.getY() + 3, r.getWidth() - 16, 11), Justification::centredLeft);
+            static const char* what[] = { "EVERY CYCLE IS A MIX OF A'S AND B'S", "WHOLE CYCLES, SOME FROM A, SOME FROM B", "EACH CYCLE: A'S FRONT, B'S BACK",
+                                          "ONE NEW WAVE: EVERY HARMONIC BETWEEN A'S AND B'S" };
+            g.drawText (what[jlimit (0, 3, mode)], Rectangle<float> (r.getX() + 8, r.getY() + 3, r.getWidth() - 16, 11), Justification::centredLeft);
         }
 
     private:
@@ -323,7 +342,7 @@ public:
             row->slider.setTooltip (tipsText[i++]);
             hybrid.addAndMakeVisible (*row);
         }
-        cycleView.setTooltip ("The cycle being played. Blend mixes the two cycles; Alternate plays whole cycles from one or the other; Splice joins A's front to B's back.");
+        cycleView.setTooltip ("The cycle being played. Morph makes one new wave between the two sounds; Layer plays both waves at once; Alternate plays whole cycles from one or the other; Splice joins A's front to B's back.");
         hybrid.addAndMakeVisible (cycleMode);
         hybrid.addAndMakeVisible (cycleView);
 

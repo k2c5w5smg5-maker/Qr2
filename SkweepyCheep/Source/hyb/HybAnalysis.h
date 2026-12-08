@@ -7,7 +7,8 @@
 //     frame of a table (band-limited copies for high notes: the same table Kiwibird's oscillators read);
 //   - a PITCH CURVE: how long each cycle was, as a frequency over time (vibrato, scoops, drift);
 //   - an AMP CURVE: how loud each cycle was over time (swells, decays, tremolo).
-// Nothing here is a spectral model of the sound: the cycles are pieces of the recording itself.
+// The cycles are pieces of the recording itself. For the Morph hybrid (one new wave whose harmonics lie between the two sounds')
+// each cycle's harmonics are also measured: their levels and where in the cycle each one starts.
 // Framework-free.
 #pragma once
 
@@ -17,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "../wt/Fft.h"
 #include "../wt/WtTable.h"
 
 namespace skweepy::hyb
@@ -25,6 +27,7 @@ namespace skweepy::hyb
 inline constexpr int maxCycles = 512;            // more than this and every second (third...) cycle is kept
 inline constexpr double maxSeconds = 8.0;        // longer recordings are cut here
 inline constexpr float lowestPitch = 55.0f, highestPitch = 1600.0f;
+inline constexpr int morphHarmonics = 192;       // per cycle, for the Morph hybrid
 
 struct Analysis
 {
@@ -43,6 +46,10 @@ struct Analysis
     std::vector<float> pitch;                    // per cycle: Hz
     std::vector<float> amp;                      // per cycle: 0..1 (1 = the loudest cycle)
     wt::Table cycles;                            // the cycles themselves
+    std::vector<float> harmLevel, harmLog, harmPhase;   // per cycle, morphHarmonics each: amplitude, its logarithm, phase (radians)
+    const float* levels (int cycle) const        { return &harmLevel[(size_t) cycle * morphHarmonics]; }
+    const float* logs (int cycle) const          { return &harmLog[(size_t) cycle * morphHarmonics]; }
+    const float* phases (int cycle) const        { return &harmPhase[(size_t) cycle * morphHarmonics]; }
 
     std::vector<float> overview;                 // the trimmed recording's peaks in 512 columns, for the display
     float overviewSeconds = 0.0f;
@@ -342,6 +349,27 @@ inline std::shared_ptr<Analysis> analyse (const float* input, int numInput, doub
     }
     for (float& v : a.amp) v /= top;
     a.bodyGain = top;
+
+    // every cycle's harmonics, from the table's own (level-matched) copy of it
+    {
+        const int size = wt::mipSize (0), cyclesN = a.cycles.numFrames;
+        a.harmLevel.assign ((size_t) cyclesN * morphHarmonics, 0.0f);  a.harmLog = a.harmLevel;  a.harmPhase = a.harmLevel;
+        std::vector<std::complex<double>> spec ((size_t) size);
+        for (int c = 0; c < cyclesN; ++c)
+        {
+            const float* d = a.cycles.data (c, 0);
+            for (int i = 0; i < size; ++i) spec[(size_t) i] = (double) d[i];
+            wt::fft (spec.data(), size, false);
+            for (int k = 1; k <= morphHarmonics; ++k)
+            {
+                const size_t at = (size_t) c * morphHarmonics + (size_t) (k - 1);
+                const float level = (float) (2.0 * std::abs (spec[(size_t) k]) / size);
+                a.harmLevel[at] = level;
+                a.harmLog[at] = std::log (level + 1.0e-5f);
+                a.harmPhase[at] = (float) std::arg (spec[(size_t) k]);
+            }
+        }
+    }
     return out;
 }
 

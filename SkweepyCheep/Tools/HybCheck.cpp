@@ -489,6 +489,50 @@ int main (int argc, char** argv)
             check (target->isInterestedInFileDrag ({ "note.wav" }) && ! target->isInterestedInFileDrag ({ "notes.txt" }), "it accepts audio files only");
     }
 
+    {   // Morph: one new wave between the two sounds. Each harmonic's level lies between A's and B's (half-way in decibels at 50%),
+        // where Blend simply plays both waves at once
+        auto harmonics = [] (int mode, float mix)
+        {
+            HybProcessor p;  p.setBuiltIn (0, 2);  p.setBuiltIn (1, 4);                    // a flute and a brass note
+            for (const char* id : { "pitch_amt", "amp_amt", "atk_level", "pitch_mix", "amp_mix" }) setParam (p, id, 0.0f);
+            setParam (p, "cyc_mode", (float) mode);  setParam (p, "cyc_mix", mix);
+            const auto out = playNote (p, 57, 1.2, 0.1);
+            std::vector<double> level;
+            const int from = roundToInt (0.5 * sr), n = roundToInt (0.5 * sr);
+            for (int k = 1; k <= 12; ++k)
+            {
+                double re = 0.0, im = 0.0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double w = 0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / (n - 1)), a = MathConstants<double>::twoPi * 220.0 * k * i / sr;
+                    re += w * out.getSample (0, from + i) * std::cos (a);  im += w * out.getSample (0, from + i) * std::sin (a);
+                }
+                level.push_back (4.0 * std::sqrt (re * re + im * im) / n + 1.0e-7);
+            }
+            return level;
+        };
+        const auto a = harmonics (3, 0.0f), b = harmonics (3, 1.0f), half = harmonics (3, 0.5f), blend = harmonics (0, 0.5f), plainA = harmonics (0, 0.0f);
+        auto miss = [&] (const std::vector<double>& x)                  // how far, in dB, the harmonics are from half-way between A's and B's
+        {
+            std::vector<double> d;
+            for (size_t k = 0; k < x.size(); ++k) d.push_back (20.0 * std::log10 (x[k]) - 10.0 * std::log10 (a[k] * b[k]));
+            double mean = 0.0, dev = 0.0;
+            for (double v : d) mean += v / (double) d.size();
+            for (double v : d) dev += std::abs (v - mean) / (double) d.size();
+            return dev;
+        };
+        double same = 0.0;
+        for (size_t k = 0; k < a.size(); ++k) if (plainA[k] > 0.01 * plainA[0]) same = jmax (same, std::abs (20.0 * std::log10 (a[k] / plainA[k])));   // the harmonics that are there
+        std::cout << "      Morph at 50%: its harmonics are " << String (miss (half), 1) << " dB from half-way between the two sounds (Blend: " << String (miss (blend), 1)
+                  << " dB); Morph at 0% is within " << String (same, 1) << " dB of sound A" << std::endl;
+        check (miss (half) < 2.0 && miss (blend) > 2.0 * miss (half), "Morph makes one wave half-way between the two sounds; Blend does not");
+        check (same < 1.5, "and Morph at 0% is sound A itself");
+        HybProcessor p;  setParam (p, "cyc_mode", 3.0f);  Player t (p);
+        for (int n = 0; n < 8; ++n) t.on (40 + n * 5);
+        for (int i = 0; i < 20; ++i) { setParam (p, "cyc_mix", (float) i / 19.0f);  t.run (0.05); }
+        check (t.finite() && t.peak() < 1.0f, "eight morphing notes with the mix moving stay clean");
+    }
+
     // wind controllers and MPE
     skweepy::checks::controllerChecks<HybProcessor> ([] (HybProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
 

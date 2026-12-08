@@ -17,8 +17,8 @@ When a sound goes into slot A or B, Mockingbird works on the recording itself (t
    The white line in the display.
 4. **The amp curve.** How loud each cycle was: the swell, the decay, the tremolo. The coloured line in the display.
 
-It is not a spectral morph, a vocoder or additive resynthesis. Nothing is split into frequencies or rebuilt from sine waves. The hybrid
-is made by playing one sound's real cycles with the other sound's curves and attack.
+The two sounds are morphed, not layered. Every cycle of each sound is measured as a set of harmonics, and the note you hear is one new
+wave whose harmonics lie between the two sounds' harmonics, played with a pitch curve and an amp curve that lie between theirs.
 
 ## Making a hybrid
 
@@ -33,7 +33,9 @@ For example, with Organ in A and Voice in B: Cycles on A and both curves on B gi
 
 With Cycles between A and B, **Cycle hybrid** chooses how the two waveforms are combined:
 
-- **Blend:** every cycle is a mix of A's cycle and B's cycle.
+- **Morph** (the default): one new wave is made for every cycle. Each of its harmonics lies between A's and B's: the level moves on a
+  decibel scale and the phase turns the short way round. At half-way you hear a single sound that is neither A nor B, not the two together.
+- **Layer:** both cycles are played at once, crossfaded.
 - **Alternate:** whole cycles are played, some from A and some from B. At the half-way point every other cycle is B's, which adds a tone
   an octave below the note.
 - **Splice:** every cycle is A's front joined to B's back. The slider moves the join.

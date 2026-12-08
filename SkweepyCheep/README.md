@@ -80,9 +80,7 @@ This project also builds **Mockingbird**, a fourth plug-in: it makes one sound o
   amp curve.
 - **You choose, part by part, which sound each one comes from.** The cycles can also be blended, alternated or spliced.
 - It works on the waveform itself. It is not a spectral morph, a vocoder or additive resynthesis.
-- **A big bass out of the box:** an analog saw and a growl an octave down, with a sub, detuned copies each side, drive and a
-  four-pole ladder filter. Four **wobble** knobs (Rate, Filter, Morph, Grit) move it in time with the song.
-- **Sounds:** nine built in, or drop in your own recordings. 24 factory presets.
+- **Sounds:** six built in, or drop in your own recordings. 14 factory presets.
 
 Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbird-macOS.zip`, `Mockingbird-Windows.zip` and
 `Mockingbird-Linux.tar.gz`.

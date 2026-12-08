@@ -7,8 +7,6 @@ namespace skweepy::hyb
 
 const StringArray& cycleModeNames()   { static const StringArray n { "Blend", "Alternate", "Splice" }; return n; }
 const StringArray& loopModeNames()    { static const StringArray n { "Off", "Forward", "Back and Forth" }; return n; }
-const StringArray& wobbleRateNames()  { static const StringArray n { "1/1", "1/2", "1/4", "1/4 T", "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }; return n; }
-float wobbleCyclesPerBeat (int i)     { static const float c[] { 0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f }; return c[jlimit (0, 8, i)]; }
 
 namespace
 {
@@ -21,7 +19,6 @@ namespace
     String aToB (float v, int)          { return v < 0.005f ? String ("A") : v > 0.995f ? String ("B") : "A " + String (roundToInt ((1.0f - v) * 100.0f)) + " : " + String (roundToInt (v * 100.0f)) + " B"; }
     String millis (float v, int)        { return v < 10.0f ? String (v, 1) + " ms" : v < 1000.0f ? String (roundToInt (v)) + " ms" : String (v / 1000.0f, 2) + " s"; }
     String times (float v, int)         { return String (v, 2) + " x"; }
-    String hertz (float v, int)         { return v < 1000.0f ? String (roundToInt (v)) + " Hz" : String (v / 1000.0f, 1) + " kHz"; }
     String semis (float v, int)         { return String (v, 1) + " st"; }
     String decibels (float v, int)      { return v <= 0.0001f ? String ("-inf dB") : String (Decibels::gainToDecibels (v), 1) + " dB"; }
 
@@ -53,19 +50,7 @@ Layout createLayout()
     addF (l, "bend", "Bend Range", NormalisableRange<float> (0.0f, 24.0f, 1.0f), 2.0f, semis);
     addF (l, "vibrato", "Mod Wheel Vibrato", NormalisableRange<float> (0.0f, 2.0f), 0.3f, semis);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "breath", 1 }, "Breath", StringArray { "Auto", "Off" }, 0));
-    addF (l, "master", "Volume", NormalisableRange<float> (0.0f, 1.5f), 0.55f, decibels);
-    // the analog side and the wobble: on from the start, so the first note is a big moving bass
-    l.add (std::make_unique<AudioParameterInt> (ParameterID { "octave", 1 }, "Octave", -2, 2, -1));
-    addF (l, "sub", "Sub", unit, 0.6f, percent);
-    addF (l, "thick", "Thick", unit, 0.55f, percent);
-    addF (l, "drift", "Drift", unit, 0.35f, percent);
-    addF (l, "drive", "Drive", unit, 0.35f, percent);
-    addF (l, "cutoff", "Cutoff", skewed (40.0f, 20000.0f, 900.0f), 3200.0f, hertz);
-    addF (l, "reso", "Resonance", unit, 0.3f, percent);
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "wob_rate", 1 }, "Wobble Rate", wobbleRateNames(), 4));
-    addF (l, "wob_filter", "Wobble Filter", unit, 0.65f, percent);
-    addF (l, "wob_morph", "Wobble Morph", unit, 0.6f, percent);
-    addF (l, "wob_grit", "Wobble Grit", unit, 0.3f, percent);
+    addF (l, "master", "Volume", NormalisableRange<float> (0.0f, 1.5f), 0.4f, decibels);
     return l;
 }
 
@@ -76,8 +61,6 @@ Binding::Binding (AudioProcessorValueTreeState& s)
     atkMix = g ("atk_mix"); atkLevel = g ("atk_level"); atkTrack = g ("atk_track"); speed = g ("speed"); loopStart = g ("loop_start"); loopMode = g ("loop_mode");
     fadeIn = g ("fade_in"); release = g ("release"); glide = g ("glide"); mono = g ("mono"); bend = g ("bend"); vibrato = g ("vibrato"); breath = g ("breath");
     master = g ("master");
-    octave = g ("octave"); sub = g ("sub"); thick = g ("thick"); drift = g ("drift"); drive = g ("drive"); cutoff = g ("cutoff"); reso = g ("reso");
-    wobRate = g ("wob_rate"); wobFilter = g ("wob_filter"); wobMorph = g ("wob_morph"); wobGrit = g ("wob_grit");
 }
 
 void Binding::read (Params& p) const
@@ -87,9 +70,6 @@ void Binding::read (Params& p) const
     p.speed = speed->load(); p.loopStart = loopStart->load(); p.loopMode = roundToInt (loopMode->load());
     p.fadeInMs = fadeIn->load(); p.releaseMs = release->load(); p.glideMs = glide->load(); p.mono = mono->load() > 0.5f;
     p.bendRange = bend->load(); p.vibrato = vibrato->load(); p.gain = master->load();
-    p.octave = roundToInt (octave->load()); p.sub = sub->load(); p.thick = thick->load(); p.drift = drift->load(); p.drive = drive->load();
-    p.cutoff = cutoff->load(); p.reso = reso->load(); p.wobRate = wobbleCyclesPerBeat (roundToInt (wobRate->load()));
-    p.wobFilter = wobFilter->load(); p.wobMorph = wobMorph->load(); p.wobGrit = wobGrit->load();
 }
 
 } // namespace skweepy::hyb

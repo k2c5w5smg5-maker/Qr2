@@ -14,7 +14,7 @@ namespace skweepy::hyb
 inline constexpr double builtInRate = 44100.0;
 inline const std::vector<std::string>& builtInNames()
 {
-    static const std::vector<std::string> n { "Pluck", "Bowed", "Flute", "Voice", "Brass", "Organ", "Analog Saw", "Analog Square", "Growl" };
+    static const std::vector<std::string> n { "Pluck", "Bowed", "Flute", "Voice", "Brass", "Organ" };
     return n;
 }
 
@@ -89,30 +89,6 @@ inline std::vector<float> makeBuiltIn (int which)
             const double bright = 0.55 + 0.3 * std::min (1.0, amp);
             for (int k = 1; k <= 20; ++k) v += std::pow (bright, k - 1) * std::sin (k * phase + 0.3 * k);
             v *= 0.4;
-        }
-        else if (which == 6)                            // analog saw: a hard start, the filter opening and settling back
-        {
-            cents = 14.0 * (1.0 - ramp (t, 0.0, 0.03));
-            amp = ramp (t, 0.0, 0.002) * (0.85 + 0.15 * (1.0 - ramp (t, 0.0, 0.25))) * release * 0.6;
-            const double open = 0.35 + 0.5 * ramp (t, 0.0, 0.2) - 0.25 * ramp (t, 0.3, 2.2);
-            for (int k = 1; k <= 48; ++k) v += std::sin (k * phase) / k * std::exp (-(k - 1) * (0.02 + 0.12 * (1.0 - open)));
-            v *= 0.75;
-        }
-        else if (which == 7)                            // analog square: the pulse width swinging slowly, so the cycles keep changing
-        {
-            amp = ramp (t, 0.0, 0.003) * release * 0.55;
-            const double width = 0.5 - 0.36 * (0.5 - 0.5 * std::cos (twoPi * 0.42 * t));
-            for (int k = 1; k <= 40; ++k) v += std::sin (3.14159265358979 * k * width) / k * std::cos (k * phase);
-            v *= 0.8;
-        }
-        else if (which == 8)                            // growl: a saw through a mouth that moves from "ah" to "ee" to "oh"
-        {
-            amp = ramp (t, 0.0, 0.004) * release * 0.9;
-            const double m = ramp (t, 0.0, 1.2), m2 = ramp (t, 1.2, 2.4);
-            const double f1 = 720.0 - 430.0 * m + 180.0 * m2, f2 = 1200.0 + 1100.0 * m - 1500.0 * m2;
-            double pulse = 0.0;
-            for (int k = 1; k <= 48; ++k) pulse += std::sin (k * phase) / k;
-            v = 3.2 * resonate (r1, pulse, f1, 90.0) + 2.4 * resonate (r2, pulse, f2, 110.0) + 0.25 * pulse;
         }
         else                                            // organ: starts at once with a key click, a steady 7 Hz tremolo, no vibrato
         {

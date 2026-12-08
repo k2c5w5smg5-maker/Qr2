@@ -142,10 +142,7 @@ namespace
         void tick()
         {
             const auto st = proc.getStatus();
-            const float mode = paramValue (proc.apvts, "cyc_mode");
-            float mix = paramValue (proc.apvts, "cyc_mix");
-            if (st.positionA >= 0.0f) mix = jlimit (0.0f, 1.0f, mix + (mix < 0.5f ? 1.0f : -1.0f) * paramValue (proc.apvts, "wob_morph") * (1.0f - st.wobble));
-            shownMix = mix;
+            const float mix = paramValue (proc.apvts, "cyc_mix"), mode = paramValue (proc.apvts, "cyc_mode");
             const float k = mix * 31.0f + mode * 7.0f + jmax (0.0f, st.positionA) * 3.0f + jmax (0.0f, st.positionB) * 5.0f;
             if (std::abs (k - key) < 0.003f) return;
             key = k;
@@ -164,7 +161,7 @@ namespace
             float ca[n], cb[n];
             readCycle (*a, posA, ca, n);
             readCycle (*b, posB, cb, n);
-            const float mix = shownMix;
+            const float mix = paramValue (proc.apvts, "cyc_mix");
             const int mode = roundToInt (paramValue (proc.apvts, "cyc_mode"));
 
             // what plays: two cycles in a row, so "alternate" shows its pattern
@@ -212,7 +209,7 @@ namespace
     private:
         HybProcessor& proc;
         std::shared_ptr<const Analysis> a, b;
-        float key = -1.0f, posA = 0.5f, posB = 0.5f, shownMix = 0.0f;
+        float key = -1.0f, posA = 0.5f, posB = 0.5f;
     };
 
     // ---- one "which sound?" row: the part's name, A, a slider, B -------------------------------------------------------------
@@ -330,16 +327,6 @@ public:
         hybrid.addAndMakeVisible (cycleMode);
         hybrid.addAndMakeVisible (cycleView);
 
-        addAndMakeVisible (wobble);
-        static const char* wobTips[] = {
-            "How fast the wobble goes, in time with the song",
-            "How far the wobble sweeps the filter down from the Cutoff",
-            "How far the wobble pushes the cycles from one sound toward the other",
-            "How hard the wobble pumps the drive" };
-        int w = 0;
-        for (auto* k : { &wobRate, &wobFilter, &wobMorph, &wobGrit }) { k->slider.setTooltip (wobTips[w++]); wobble.addAndMakeVisible (*k); }
-        addAndMakeVisible (analog);
-        for (auto* k : { &octave, &sub, &thick, &drift, &drive, &cutoff, &reso }) analog.addAndMakeVisible (*k);
         addAndMakeVisible (curves);
         for (auto* k : { &pitchAmt, &ampAmt, &atkLevel, &atkTrack }) curves.addAndMakeVisible (*k);
         addAndMakeVisible (play);
@@ -456,14 +443,6 @@ public:
             body.removeFromTop (6);
             s.view->setBounds (body);
         }
-        r.removeFromTop (gap);
-
-        auto strip = r.removeFromTop (132);
-        wobble.setBounds (strip.removeFromLeft (430));
-        strip.removeFromLeft (gap);
-        analog.setBounds (strip);
-        layoutRow (wobble.bodyArea(), { &wobRate, &wobFilter, &wobMorph, &wobGrit }, 6);
-        layoutRow (analog.bodyArea().withSizeKeepingCentre (analog.bodyArea().getWidth(), 70), { &octave, &sub, &thick, &drift, &drive, &cutoff, &reso }, 4);
         r.removeFromTop (gap);
 
         auto bottom = r;
@@ -584,14 +563,6 @@ private:
     SourceRow cyclesRow { state, "cyc_mix", "Cycles" }, pitchRow { state, "pitch_mix", "Pitch curve" }, ampRow { state, "amp_mix", "Amp curve" }, attackRow { state, "atk_mix", "Attack" };
     Choice cycleMode { state, "cyc_mode", "Cycle hybrid", kiwi::green };
     CycleView cycleView { proc };
-
-    Panel wobble { "WOBBLE", kiwi::green };
-    Knob wobRate { state, "wob_rate", "Rate", kiwi::green }, wobFilter { state, "wob_filter", "Filter", kiwi::green },
-         wobMorph { state, "wob_morph", "Morph", kiwi::green }, wobGrit { state, "wob_grit", "Grit", kiwi::green };
-    Panel analog { "ANALOG", kiwi::amber };
-    Knob octave { state, "octave", "Octave", kiwi::amber }, sub { state, "sub", "Sub", kiwi::amber }, thick { state, "thick", "Thick", kiwi::amber },
-         drift { state, "drift", "Drift", kiwi::amber }, drive { state, "drive", "Drive", kiwi::amber }, cutoff { state, "cutoff", "Cutoff", kiwi::amber },
-         reso { state, "reso", "Reso", kiwi::amber };
 
     Panel curves { "CURVES AND ATTACK", kiwi::violet };
     Knob pitchAmt { state, "pitch_amt", "Pitch Amt", kiwi::violet }, ampAmt { state, "amp_amt", "Amp Amt", kiwi::violet },

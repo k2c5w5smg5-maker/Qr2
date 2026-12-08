@@ -33,8 +33,8 @@ HybProcessor::HybProcessor()
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             apvts.addParameterListener (r->getParameterID(), this);
-    setBuiltIn (0, 6);                                   // Init: the analog saw ...
-    setBuiltIn (1, 8);                                   // ... wobbling toward the growl
+    setBuiltIn (0, 5);                                   // Init: the organ's cycles ...
+    setBuiltIn (1, 3);                                   // ... ready to borrow from the voice
     modified.store (false);
 }
 
@@ -80,9 +80,6 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     engine.setBreathUsed (binding.breathUsed());
     polyMidi.begin (params.bendRange, binding.breathUsed(), engine);
     engine.setSounds (live[0].get(), live[1].get());
-    if (auto* head = getPlayHead())
-        if (const auto pos = head->getPosition())
-            if (const auto b = pos->getBpm()) engine.setTempo (*b);
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
     float* left = buffer.getWritePointer (0);
@@ -115,24 +112,20 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     renderTo (numSamples);
     midi.clear();
 
-    // big chords: above 0.75 the output bends over smoothly and never passes 0.97
+    // big chords: above 0.8 the output bends over smoothly and never passes 1
     for (float* ch : { left, right })
         for (int i = 0; i < numSamples; ++i)
-            if (const float a = std::abs (ch[i]); a > 0.75f)
-                ch[i] = std::copysign (0.75f + 0.22f * std::tanh ((a - 0.75f) * 4.5f), ch[i]);
+            if (const float a = std::abs (ch[i]); a > 0.8f)
+                ch[i] = std::copysign (0.8f + 0.2f * std::tanh ((a - 0.8f) * 5.0f), ch[i]);
 
     sLevel.store (engine.level(), std::memory_order_relaxed);
     sPosA.store (engine.positionA(), std::memory_order_relaxed);
     sPosB.store (engine.positionB(), std::memory_order_relaxed);
-    sWobble.store (engine.wobbleNow(), std::memory_order_relaxed);
-    sBreathFound.store (polyMidi.breathFound(), std::memory_order_relaxed);
-    sMpe.store (polyMidi.mpeActive(), std::memory_order_relaxed);
 }
 
 HybProcessor::Status HybProcessor::getStatus() const
 {
-    return { sLevel.load (std::memory_order_relaxed), sPosA.load (std::memory_order_relaxed), sPosB.load (std::memory_order_relaxed), sWobble.load (std::memory_order_relaxed),
-             sBreathFound.load (std::memory_order_relaxed), sMpe.load (std::memory_order_relaxed) };
+    return { sLevel.load (std::memory_order_relaxed), sPosA.load (std::memory_order_relaxed), sPosB.load (std::memory_order_relaxed) };
 }
 
 AudioProcessorEditor* HybProcessor::createEditor()   { return new HybEditor (*this); }
@@ -223,8 +216,8 @@ void HybProcessor::applyValues (const HybPreset* preset, const String& name)
         for (const auto& [id, value] : preset->values)
             if (auto* p = apvts.getParameter (id))
                 p->setValueNotifyingHost (p->convertTo0to1 (value));
-    setBuiltIn (0, preset != nullptr ? preset->soundA : 6);
-    setBuiltIn (1, preset != nullptr ? preset->soundB : 8);
+    setBuiltIn (0, preset != nullptr ? preset->soundA : 5);
+    setBuiltIn (1, preset != nullptr ? preset->soundB : 3);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);

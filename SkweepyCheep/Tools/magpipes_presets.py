@@ -3,7 +3,8 @@
 
 Twenty families (organ bass, Reese, donk, wobble, talk bass, acid, FM bass, sub, square stack, rubber, metal, growl, formant,
 jackin' stabs, garage keys, plucks, sync leads, pipe leads, pads, effects), fifteen variations of each, made with a fixed seed so
-the bank is the same every time. Then:  skweepy_magpipes_check --levels  measures each one through the plug-in, and
+the bank is the same every time. Every preset is thick and layered (thicken()): wide detuned unison, a second oscillator layer, and
+for the basses a solid mono sub under the wide top. Then:  skweepy_magpipes_check --levels  measures each one through the plug-in, and
   magpipes_presets.py --levels levels.txt  writes the bank again with every preset's Master set so it plays at its family's level.
 
     python3 Tools/magpipes_presets.py [--levels levels.txt]
@@ -191,6 +192,55 @@ def fx_sound(r):
     p.fx(0, 'Phaser', .3, .6, .5, .3).fx(1, 'Reverb', .8, .4, .4, .4)
     return p
 
+def thicken(p, fam, cat, r):
+    """Every preset big, thick and layered: wide detuned unison, a second oscillator layer, and for the basses a solid mono sub
+    (a SOLO oscillator or the Oscillator insert a octave down) so the low end stays tight under the wide top."""
+    has2 = p.get('o2_on', 0) == 1
+    saw = dict(table='Basic Shapes', pos=.66)
+    def layer2(oct=0, level=.5):
+        p.osc(1, saw['table'], pos=saw['pos'], oct=oct, fine=r.choice([-1, 1]) * r.uniform(7, 14), level=level)
+    def sub_insert(level):
+        used = {k for k in 'ABC' if p.get('ins%s_type' % k, 0)}
+        for k, x in enumerate('ABC'):
+            if x not in used:
+                p.ins(k, 'Osc', .375, 0.0, level); return      # p1 .375 = an octave down, p2 0 = a sine
+    if cat == 'Bass':
+        if fam == 'Sub':
+            p.update(unison=3, unidetune=r.uniform(.12, .2), unispread=r.uniform(.5, .7), o1_uni=0)      # the sine stays solid
+            p['o2_level'] = max(p.get('o2_level', .2), .3)
+            return p
+        p.update(unison=max(p.get('unison', 1), r.choice([3, 4, 5])), unidetune=max(p.get('unidetune', 0), r.uniform(.15, .3)),
+                 unispread=max(p.get('unispread', 0), r.uniform(.6, .85)))
+        if has2 and (p.get('o2_table') == T['Sub Blend'] or p.get('o2_oct', 0) < 0):
+            p['o2_uni'] = 0;  p['o2_level'] = max(p['o2_level'], .55)                                  # its sub layer: solo, solid
+        else:
+            if not has2: layer2(0, r.uniform(.4, .55))
+            sub_insert(r.uniform(.35, .5))
+    elif cat == 'Lead':
+        p.update(unison=r.choice([5, 6, 7]), unidetune=r.uniform(.18, .3), unispread=r.uniform(.8, .95), o1_oct=0)
+        if fam == 'Sync Lead': layer2(-1, r.uniform(.5, .62))
+        else: p.update(o2_oct=-1, o2_level=r.uniform(.45, .55))
+        p.fx(2, 'Dimension', .5, .5, .5, r.uniform(.25, .4))
+    elif cat == 'Pad':
+        p.update(unison=r.choice([7, 8]), unidetune=r.uniform(.25, .35), unispread=.95, o2_level=r.uniform(.45, .6), o2_fine=-9)
+        p.fx(2, 'Dimension', .5, .5, .5, .3)
+    elif cat == 'Keys':
+        p.update(unison=3, unidetune=r.uniform(.08, .12), unispread=.7, o2_level=max(p.get('o2_level', .3), .4))
+        p.fx(2, 'Dimension', .4, .5, .5, .25)
+    elif cat == 'Pluck':
+        p.update(unison=r.choice([4, 5]), unidetune=r.uniform(.12, .2), unispread=.8)
+        if not has2: layer2(0, r.uniform(.4, .5))
+        sub_insert(.25)
+        p.fx(2, 'Dimension', .4, .5, .5, .25)
+    elif cat == 'Stab':
+        p.update(unidetune=r.uniform(.12, .18), unispread=.85)          # its unison voices are the chord
+        if not has2: layer2(0, r.uniform(.5, .6))
+        p.fx(2, 'Dimension', .5, .5, .5, .3)
+    else:   # FX
+        p.update(unison=4, unidetune=r.uniform(.25, .4), unispread=1.0)
+        if not has2: layer2(0, .4)
+    return p
+
 def update_ret(self, **kv): self.update(kv); return self
 P.update_ret = update_ret
 
@@ -226,6 +276,7 @@ def build():
             p = make(r)
             p.performance()
             if cat == 'Bass' and r.random() < .35: p.fx(2, r.choice(['Dimension', 'Expander', 'Nonlinear']), .4, .4, .4, r.uniform(.1, .3))
+            thicken(p, fam, cat, random.Random('%s %s' % (fam, w)))
             vals = {k2: v for k2, v in p.items()}
             out.append((w, cat + ' / ' + fam, vals))
     names = [o[0] for o in out]

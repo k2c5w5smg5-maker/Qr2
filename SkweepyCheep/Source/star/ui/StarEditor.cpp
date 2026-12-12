@@ -435,6 +435,8 @@ public:
             O.auxSrc = &choice (*O.box, pid::osc (k, "auxsrc"), "aux from");
             O.key = &button (*O.box, pid::osc (k, "key"), "FIXED", "KEYS");
             O.free = &button (*O.box, pid::osc (k, "free"), "RESET", "FREE");
+            O.uni = &button (*O.box, pid::osc (k, "uni"), "SOLO", "UNISON");
+            O.uni->setTooltip ("UNISON: the unison voices play this oscillator. SOLO: one voice in the middle (a solid sub under a wide layer)");
             O.phase = &knob (*O.box, pid::osc (k, "phase"), "phase");
             O.load = own (new TextButton ("LOAD"));
             O.load->setTooltip ("Load your own wavetable from a .wav file (frames of 2048 samples)");
@@ -474,9 +476,9 @@ public:
             O.pic->setBounds (b.removeFromLeft (190));
             b.removeFromLeft (8);
             auto r1 = b.removeFromTop (b.getHeight() / 2);
-            lay (r1, { { O.on, 54 }, { O.table, 196 }, { O.mode, 112 }, { O.pos, 0 }, { O.a, 0 }, { O.b, 0 }, { O.level, 0 }, { O.pan, 0 } });
+            lay (r1, { { O.on, 54 }, { O.uni, 66 }, { O.table, 196 }, { O.mode, 112 }, { O.pos, 0 }, { O.a, 0 }, { O.b, 0 }, { O.level, 0 }, { O.pan, 0 } });
             lay (b, { { O.oct, 0 }, { O.semi, 0 }, { O.fine, 0 }, { O.pm1, 0 }, { O.pm2, 0 }, { O.aux, 0 }, { O.auxSrc, 96 }, { O.key, 52 }, { O.free, 52 }, { O.phase, 0 }, { O.load, 52 } });
-            for (auto* c : { (Component*) O.on, (Component*) O.key, (Component*) O.free, (Component*) O.load })
+            for (auto* c : { (Component*) O.on, (Component*) O.uni, (Component*) O.key, (Component*) O.free, (Component*) O.load })
                 c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
         }
         pmBox->setBounds (leftW + 8, 0, getWidth() - leftW - 8, 190);
@@ -524,7 +526,7 @@ private:
         });
     }
 
-    struct Osc { Group* box = nullptr;  TablePic* pic = nullptr;  ParamButton *on = nullptr, *key = nullptr, *free = nullptr;  Choice *table = nullptr, *mode = nullptr, *auxSrc = nullptr;
+    struct Osc { Group* box = nullptr;  TablePic* pic = nullptr;  ParamButton *on = nullptr, *key = nullptr, *free = nullptr, *uni = nullptr;  Choice *table = nullptr, *mode = nullptr, *auxSrc = nullptr;
                  Knob *pos = nullptr, *a = nullptr, *b = nullptr, *level = nullptr, *pan = nullptr, *oct = nullptr, *semi = nullptr, *fine = nullptr, *pm1 = nullptr, *pm2 = nullptr,
                       *aux = nullptr, *phase = nullptr;  TextButton* load = nullptr; };
     struct Pm { Title* name = nullptr;  Knob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };

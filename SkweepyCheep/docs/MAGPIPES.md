@@ -34,6 +34,8 @@ the sixteen macros and a keyboard. There is only a night look.
   - **pm 1, pm 2 and aux** set how much phase modulator 1, phase modulator 2 and the **aux from** source bend the wave. The aux source
     can be the other oscillator, noise, an insert, the filter or the voice output.
   - **Phase** is where each note starts. **FREE** lets the oscillator run on instead.
+  - **UNISON / SOLO**: whether the unison voices play this oscillator. SOLO keeps it as one voice in the middle, so a bass can have a
+    wide detuned top over a solid mono sub.
 - **Phase modulators 1 and 2**: sines that bend the oscillators' phase, for FM-like bite. **Ratio** to the note, **fine**, **level**,
   and **FIXED** for a pitch that ignores the keys.
 - **Noise 1 and 2**: twelve types (White, Pink, Brown, Violet, Digital, Crackle, Metal, Wind, Hiss, Rumble, Static, Geiger), each with
@@ -134,6 +136,13 @@ See [How it reads the NuRAD](NURAD.md) for what the NuRAD sends.
 |---|---|
 | Bass | Organ Bass, Reese, Donk, Wobble, Talk Bass, Acid, FM Bass, Sub, Square Stack, Rubber, Metal, Growl, Formant |
 | Other | Stab, Garage Keys, Pluck, Sync Lead, Pipe Lead, Pad, FX |
+
+Every preset is thick and layered:
+- **Basses**: a wide detuned unison top (three to five voices) over a solid mono sub, either the second oscillator set to SOLO or the
+  Oscillator insert playing a sine an octave down. The low end stays tight in mono.
+- **Leads**: five to seven unison voices spread wide, a second layer an octave below, and Dimension for width.
+- **Pads**: seven or eight voices, wide and detuned, with Dimension.
+- **Keys, plucks and stabs**: unison, a second oscillator layer and Dimension. Stabs keep their unison voices as the chord.
 
 Each was rendered playing a bass-house riff and levelled to its family's loudness. The check tool plays every one of them on each
 build: each must sound, stay clean and not clip.

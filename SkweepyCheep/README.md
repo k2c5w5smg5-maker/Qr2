@@ -110,7 +110,7 @@ Massive X's.
 - **Eight modulators** (envelopes, exciters, LFOs), **three performers** (drawn step patterns, switched from the keys), **four
   trackers**, **sixteen macros** and a 32-row matrix.
 - **Three effects**, unison up to eight voices with chords, MPE, and breath from a NuRAD with nothing to set up.
-- **300 factory presets** in twenty families: organ basses, Reeses, donks, wobbles, talk basses, growls, stabs, garage keys, leads,
+- **300 thick, layered factory presets** in twenty families: organ basses, Reeses, donks, wobbles, talk basses, growls, stabs, garage keys, leads,
   pads and more.
 - **The window is a flying saucer** from an old science-fiction film, with the waves drawn in its glass dome.
 

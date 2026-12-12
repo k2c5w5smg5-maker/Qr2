@@ -74,6 +74,7 @@ namespace
             B.b (pid::osc (k, "key"), n + "Follows Keys", true, [z] (Params& p, float x) { p.osc[z].keytrack = yes (x); });
             B.f (pid::osc (k, "phase"), n + "Start Phase", unit, 0.0f, percent, [z] (Params& p, float x) { p.osc[z].phase = x; });
             B.b (pid::osc (k, "free"), n + "Free Running", false, [z] (Params& p, float x) { p.osc[z].freeRun = yes (x); });
+            B.b (pid::osc (k, "uni"), n + "Unison", true, [z] (Params& p, float x) { p.osc[z].unison = yes (x); });
         }
         for (int k = 0; k < numPm; ++k)
         {

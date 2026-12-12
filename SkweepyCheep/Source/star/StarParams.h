@@ -24,6 +24,7 @@ struct OscParams                     // a wavetable oscillator
     bool keytrack = true;
     float phase = 0.0f;              // where a note starts in the cycle, 0..1
     bool freeRun = false;            // the phase is not reset by a note
+    bool unison = true;              // the unison voices play this oscillator (off: one voice in the middle, e.g. a solid sub under a wide layer)
 };
 
 struct PmParams                      // a phase-modulation oscillator: a sine at a ratio of the note

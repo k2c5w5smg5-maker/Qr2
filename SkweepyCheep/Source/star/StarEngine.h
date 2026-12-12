@@ -668,20 +668,22 @@ private:
             auto& o = v.osc[k];
             o.on = op.on;
             if (! op.on) continue;
-            o.tab = table[k];  o.mode = op.mode;  o.uni = uni;  o.auxSrc = std::max (0, std::min (7, op.auxSrc));
+            const int ou = op.unison ? uni : 1;                                   // a solo oscillator: one voice in the middle
+            o.tab = table[k];  o.mode = op.mode;  o.uni = ou;  o.auxSrc = std::max (0, std::min (7, op.auxSrc));
             o.pk = o.tab->pick (detail::clamp01 (op.pos + d[oscDest (k, odPos)]));
             const float a = detail::clamp01 (op.a + d[oscDest (k, odA)]), b = detail::clamp01 (op.b + d[oscDest (k, odB)]);
             const float base = (op.keytrack ? notePitch : 60.0f + P.pitch) + (float) (12 * op.octave + op.semi) + (op.fine + d[oscDest (k, odFine)]) * 0.01f + d[oscDest (k, odPitch)];
             const float pan = op.pan + d[oscDest (k, odPan)];
             float maxInc = 0.0f;
-            for (int u = 0; u < uni; ++u)
+            for (int u = 0; u < ou; ++u)
             {
-                const float pitch = base + detune * place[u] * (1.0f + 0.13f * (float) (u & 1)) + (float) chord[u];
+                const float pl = ou > 1 ? place[u] : 0.0f, wt = ou > 1 ? weight[u] * norm : 1.0f;
+                const float pitch = base + detune * pl * (1.0f + 0.13f * (float) (u & 1)) + (float) chord[u];
                 const float incF = std::min (0.45f, detail::noteHz (pitch) / os);
                 o.incF[u] = incF;  o.inc[u] = detail::u32 (incF);  maxInc = std::max (maxInc, incF);
-                const float pp = detail::clampf (pan + place[u] * spread, -1.0f, 1.0f);
-                o.gl[u] = detail::sinC (0.25f + (pp + 1.0f) * 0.125f) * weight[u] * norm;
-                o.gr[u] = detail::sinC ((pp + 1.0f) * 0.125f) * weight[u] * norm;
+                const float pp = detail::clampf (pan + pl * spread, -1.0f, 1.0f);
+                o.gl[u] = detail::sinC (0.25f + (pp + 1.0f) * 0.125f) * wt;
+                o.gr[u] = detail::sinC ((pp + 1.0f) * 0.125f) * wt;
             }
             float rich = 1.0f;                                                     // how much brighter the mode makes the table: a duller mip keeps it clean
             o.mipFrac = 0.0f;

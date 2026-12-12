@@ -1,22 +1,71 @@
-// Magpie: the window. (Placeholder until the UFO screen is in: a plain list of every control.)
+// Magpie: the editor, dressed as a flying saucer from an old science-fiction film. Up top the saucer: a chrome hull with a ring of
+// running lights that glow with what is playing, a glass dome where the oscillators' waves are drawn in phosphor green, the preset
+// browser on the left of the hull and the output on the right. Under it, six pages chosen with porthole buttons (oscillators,
+// shape, motion, perform, matrix, FX and voice), then the sixteen macros on the control deck and a keyboard.
+// Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+
+#include <memory>
+
+#include "../../bass/ui/BitternLook.h"
 
 namespace skweepy::star
 {
 class StarProcessor;
 
-class StarEditor final : public juce::AudioProcessorEditor
+// deep space, phosphor green light, chrome caps in a black trim
+inline bass::ui::Palette ufoPalette()
+{
+    bass::ui::Palette p;
+    p.accent = juce::Colour (0xff3dffb0);
+    p.bgTop = juce::Colour (0xff060a12);  p.bgBottom = juce::Colour (0xff010204);
+    p.display = juce::Colour (0xff020806);  p.displayGrid = juce::Colour (0x1c7dffc8);  p.line = juce::Colour (0xffa6ffdb);  p.fill = juce::Colour (0x333dffb0);
+    p.control = juce::Colour (0xffe9edf2);  p.trim = juce::Colours::black;  p.ink = juce::Colour (0xff0b1014);
+    p.onFill = juce::Colour (0xff1fbf82);  p.onInk = juce::Colours::white;
+    p.title = juce::Colour (0xffc8ffe9);  p.label = juce::Colour (0xccffffff);
+    p.shadow = juce::Colour (0x80000000);
+    p.tone = { p.accent, juce::Colour (0xfff4f7fa), juce::Colour (0xff8f99a4), p.ink, juce::Colours::black };
+    return p;
+}
+inline juce::Colour runningLight()                     { return juce::Colour (0xffffb347); }
+
+class StarEditor final : public juce::AudioProcessorEditor, private juce::Timer, private juce::ChangeListener
 {
 public:
     explicit StarEditor (StarProcessor&);
+    ~StarEditor() override;
+
     void paint (juce::Graphics&) override;
     void resized() override;
-    void showPage (int) {}
+
+    // what the mouse does, without it (for the check tool)
+    void showPage (int page);
+    int currentPage() const;
+    static const juce::StringArray& pageNames();
+    juce::String shownPresetName() const;
+    int countControls() const;                         // controls tied to a parameter, on every page
+    juce::StringArray controlledParameters() const;    // their parameter ids
+    void selectModulator (int slot);
+    void selectPerformer (int perf);
+    void drawStep (int step, float value);             // as if the step's bar were dragged to this height
+    void refreshForTests();
+
+    static constexpr int baseWidth = 1280, baseHeight = 900;
 
 private:
+    class Content;
+    void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+
     StarProcessor& proc;
-    juce::GenericAudioProcessorEditor generic;
+    bass::ui::BitternLook look { ufoPalette() };
+    std::unique_ptr<Content> content;
+    std::unique_ptr<juce::TooltipWindow> tips;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarEditor)
 };
+
 } // namespace skweepy::star

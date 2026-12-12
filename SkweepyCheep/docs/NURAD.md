@@ -69,7 +69,7 @@ Cheep's MPE support is for MPE controllers and hosts:
   per-note pressure acts as breath, and slide (CC 74) brightens the filter.
 - With **Poly** on, every key has its own voice with its own bend and pressure, so one finger can slide while the rest of a
   chord stays still. With Poly off the newest note sounds.
-- **Kiwibird** and **Mockingbird** read wind controllers and MPE the same way, with a voice per note. **Bittern** has one
+- **Kiwibird**, **Mockingbird** and **Magpie** read wind controllers and MPE the same way, with a voice per note. **Bittern** has one
   voice: in MPE the newest note sounds, with its own bend, pressure and slide.
 
 ## Things the NuRAD can do that a one-voice synth cannot

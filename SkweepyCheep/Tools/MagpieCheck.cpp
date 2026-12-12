@@ -446,6 +446,37 @@ int main (int argc, char** argv)
         check (problems.isEmpty(), "every factory preset sounds, without clipping (" + String (n) + ")");
     }
 
+    {   // the editor: the saucer, its six pages, every parameter within reach
+        StarProcessor p;
+        p.loadFactoryPreset (3);
+        std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+        auto* ed = dynamic_cast<StarEditor*> (base.get());
+        check (ed != nullptr && ed->getWidth() == StarEditor::baseWidth && ed->getHeight() == StarEditor::baseHeight, "the editor opens at its size");
+        if (ed != nullptr)
+        {
+            bool pagesOk = true;
+            for (int i = 0; i < StarEditor::pageNames().size(); ++i) { ed->showPage (i);  ed->refreshForTests();  pagesOk = pagesOk && ed->currentPage() == i; }
+            check (pagesOk && StarEditor::pageNames().size() == 6, "six pages, each can be shown");
+            const auto shown = ed->controlledParameters();
+            StringArray missing;
+            for (auto* prm : p.getParameters())
+                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm); w != nullptr && ! shown.contains (w->paramID)) missing.add (w->paramID);
+            if (missing.size() > 0) std::cout << "      not on any page: " << missing.joinIntoString (", ") << std::endl;
+            check (missing.isEmpty(), "every parameter has a control on a page (" + String (shown.size()) + " controls)");
+            ed->refreshForTests();
+            check (ed->shownPresetName() == String (p.getFactoryPresets()[3].name), "the hull shows the preset's name");
+            ed->selectPerformer (1);
+            const int pat = roundToInt (p.apvts.getRawParameterValue (pid::perf (1, "pattern"))->load()) - 1;
+            ed->drawStep (5, 0.25f);
+            check (std::abs (p.getPerfValue (1, pat, 5) - 0.25f) < 1.0e-4f, "drawing a performer step sets it");
+            ed->selectModulator (6);
+            check (ed->currentPage() == 2, "choosing a modulator shows the motion page");
+            ed->setSize (StarEditor::baseWidth / 2 * 3 / 2, StarEditor::baseHeight / 2 * 3 / 2);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
+            check (img.isValid(), "draws at another size");
+        }
+    }
+
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

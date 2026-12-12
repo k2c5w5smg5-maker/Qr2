@@ -1,6 +1,6 @@
 name: Skweepy Cheep
 
-# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird and Woodpecker: the VST3 (and a standalone app; Woodpecker is an effect and has
+# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker and Magpie: the VST3 (and a standalone app; Woodpecker is an effect and has
 # none) for macOS (universal: Apple silicon + Intel), Windows and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
@@ -133,6 +133,22 @@ jobs:
           done
           (cd dist && ditto -c -k --keepParent "Woodpecker" "../Woodpecker-macOS.zip")
 
+          # the bass house wavetable synth, packaged like Mockingbird
+          G="build/Magpie_artefacts/Release"
+          OUTG="dist/Magpie"
+          mkdir -p "$OUTG"
+          cp -R "$G/VST3/Magpie.vst3" "$G/Standalone/Magpie.app" "$OUTG/"
+          cp SkweepyCheep/packaging/install-mac-magpie.command "$OUTG/Install Magpie.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-magpie.txt "$OUTG/READ-ME-FIRST.txt"
+          chmod +x "$OUTG/Install Magpie.command"
+          for bundle in "$OUTG"/*.vst3 "$OUTG"/*.app; do
+            codesign --force --deep --sign - "$bundle"
+            binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            lipo "$binary" -verify_arch arm64 x86_64
+            echo "$bundle: $(lipo -archs "$binary")"
+          done
+          (cd dist && ditto -c -k --keepParent "Magpie" "../Magpie-macOS.zip")
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -161,6 +177,11 @@ jobs:
           New-Item -ItemType Directory -Force "dist/Woodpecker" | Out-Null
           Copy-Item -Recurse "$p/VST3/Woodpecker.vst3" "dist/Woodpecker/"
           Compress-Archive -Path "dist/Woodpecker" -DestinationPath "Woodpecker-Windows.zip"
+          $g = "build/Magpie_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Magpie" | Out-Null
+          Copy-Item -Recurse "$g/VST3/Magpie.vst3" "dist/Magpie/"
+          Copy-Item "$g/Standalone/Magpie.exe" "dist/Magpie/"
+          Compress-Archive -Path "dist/Magpie" -DestinationPath "Magpie-Windows.zip"
 
       - name: Package (Linux) and render checks
         if: runner.os == 'Linux'
@@ -186,6 +207,10 @@ jobs:
           mkdir -p "dist/Woodpecker"
           cp -R "$P/VST3/Woodpecker.vst3" "dist/Woodpecker/"
           tar -C dist -czf Woodpecker-Linux.tar.gz "Woodpecker"
+          G="build/Magpie_artefacts/Release"
+          mkdir -p "dist/Magpie"
+          cp -R "$G/VST3/Magpie.vst3" "$G/Standalone/Magpie" "dist/Magpie/"
+          tar -C dist -czf Magpie-Linux.tar.gz "Magpie"
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor.png 2
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
@@ -195,6 +220,9 @@ jobs:
           done
           build/skweepy_hyb_check_artefacts/Release/skweepy_hyb_check --png checks/mockingbird-editor.png 2 2
           build/skweepy_stut_check_artefacts/Release/skweepy_stut_check --png checks/woodpecker-editor.png 1 2
+          for page in 0 1 2 3 4 5; do
+            build/skweepy_magpie_check_artefacts/Release/skweepy_magpie_check --png checks/magpie-page-$page.png 7 2 $page
+          done
 
       # one plain file per platform (no zip inside a zip)
       - uses: actions/upload-artifact@v7
@@ -229,6 +257,13 @@ jobs:
         if: runner.os == 'macOS'
         with:
           path: Woodpecker-macOS.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: Magpie-macOS.zip
           archive: false
           if-no-files-found: error
 
@@ -268,6 +303,13 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          path: Magpie-Windows.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
           path: SkweepyCheep-Linux.tar.gz
@@ -299,6 +341,13 @@ jobs:
         if: runner.os == 'Linux'
         with:
           path: Woodpecker-Linux.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          path: Magpie-Linux.tar.gz
           archive: false
           if-no-files-found: error
 

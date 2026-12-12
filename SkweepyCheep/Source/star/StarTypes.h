@@ -1,0 +1,166 @@
+// Starling: the names and numbers every part of the synth shares.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "../wt/WtTypes.h"
+
+namespace skweepy::star
+{
+
+inline constexpr int numWt = 2, numPm = 2, numNoise = 2, numIns = 3, numFx = 3, numMod = 8, numPerf = 3, numTrack = 4, numMacro = 16, numSlots = 32;
+inline constexpr int maxVoices = 16, maxUnison = 8, perfPatterns = 12, perfSteps = 16, trackPoints = 5;
+
+using StrList = std::vector<std::string>;
+
+// ---- the wavetable oscillators: ten ways to read a table, each with two controls ---------------------------------------------
+enum OscMode { omStandard = 0, omBend, omMirror, omSync, omWrap, omFormant, omFracture, omBeast, omRandom, omJitter, numOscModes };
+inline const StrList& oscModeNames()   { static const StrList n { "Standard", "Bend", "Mirror", "Sync", "Wrap", "Formant", "Fracture", "Beast", "Random", "Jitter" }; return n; }
+// what the two mode controls do, for the screen
+inline const char* oscModeLabel (int mode, int which)
+{
+    static const char* l[numOscModes][2] = { { "Skew", "Soften" }, { "Bend", "Both Sides" }, { "Mirror", "Pivot" }, { "Ratio", "Window" }, { "Gain", "Fold" },
+                                             { "Formant", "Repeat" }, { "Steps", "Ghost" }, { "Drive", "Flavour" }, { "Amount", "Smooth" }, { "Jitter", "Flutter" } };
+    return l[mode < 0 || mode >= numOscModes ? 0 : mode][which & 1];
+}
+// the aux bus: one more thing that can modulate the phase of either wavetable oscillator
+inline const StrList& auxNames()       { static const StrList n { "Osc 1", "Osc 2", "Noise 1", "Insert A", "Insert B", "Insert C", "Filter", "Voice Out" }; return n; }
+
+// ---- noise ---------------------------------------------------------------------------------------------------------------------
+enum NoiseType { ntWhite = 0, ntPink, ntBrown, ntViolet, ntDigital, ntCrackle, ntMetal, ntWind, ntHiss, ntRumble, ntStatic, ntGeiger, numNoiseTypes };
+inline const StrList& noiseNames()     { static const StrList n { "White", "Pink", "Brown", "Violet", "Digital", "Crackle", "Metal", "Wind", "Hiss", "Rumble", "Static", "Geiger" }; return n; }
+
+// ---- the three insert slots ----------------------------------------------------------------------------------------------------
+enum InsType { itOff = 0, itOsc, itPhase, itCrush, itDist, itFold, itShift, itRing, itHold, itComb, itUtil, itAnima, numInsTypes };
+inline const StrList& insNames()       { static const StrList n { "Off", "Oscillator", "Phase Mod", "Bit Crusher", "Distortion", "Wavefolder", "Freq Shifter", "Ring Mod",
+                                                                    "Sample & Hold", "Track Delay", "Utility", "Anima" }; return n; }
+inline const char* insLabel (int type, int which)
+{
+    static const char* l[numInsTypes][2] = { { "-", "-" }, { "Pitch", "Shape" }, { "Pitch", "Depth" }, { "Rate", "Bits" }, { "Drive", "Type" }, { "Fold", "Bias" },
+                                             { "Shift", "Feedback" }, { "Pitch", "AM / Ring" }, { "Rate", "Smooth" }, { "Pitch", "Feedback" }, { "Low Cut", "High Cut" }, { "Stretch", "Ring Time" } };
+    return l[type < 0 || type >= numInsTypes ? 0 : type][which & 1];
+}
+
+// ---- the filter: nine types, each with up to six modes and a third control ---------------------------------------------------
+enum FilType { ftLadder = 0, ftMono, ftComb, ftCreak, ftVowel, ftScanner, ftSvf, ftSvfPar, ftSvfSer, numFilTypes };
+inline const StrList& filNames()       { static const StrList n { "Ladder", "Mono Ladder", "Comb", "Creak", "Vowel", "Scanner", "SVF", "SVF Parallel", "SVF Serial" }; return n; }
+inline constexpr int numFilModes = 6;
+inline const char* filModeName (int type, int mode)
+{
+    static const char* l[numFilTypes][numFilModes] = {
+        { "LP 24", "LP 18", "LP 12", "LP 6", "BP", "HP" },
+        { "MM 24", "LP 12", "BP", "HP", "MM 24", "MM 24" },
+        { "Positive", "Negative", "Positive", "Negative", "Positive", "Negative" },
+        { "Dry", "Wet", "Dry", "Wet", "Dry", "Wet" },
+        { "Chest", "Head", "Chest", "Head", "Chest", "Head" },
+        { "12 dB", "24 dB", "12 dB", "24 dB", "12 dB", "24 dB" },
+        { "LP 12", "LP 24", "BP 12", "HP 12", "HP 24", "Notch" },
+        { "LP + LP", "BP + BP", "LP + HP", "HP + HP", "LP + BP", "Notch x2" },
+        { "LP > LP", "BP > BP", "HP > LP", "HP > HP", "LP > BP", "Notch x2" } };
+    return l[type < 0 || type >= numFilTypes ? 0 : type][mode < 0 || mode >= numFilModes ? 0 : mode];
+}
+inline int filModeCount (int type)     { static const int c[numFilTypes] = { 6, 4, 2, 2, 2, 2, 6, 6, 6 }; return c[type < 0 || type >= numFilTypes ? 0 : type]; }
+inline const char* filThirdLabel (int type)
+{
+    static const char* l[numFilTypes] = { "Drive", "Drive", "Damping", "Spread", "Throat", "Scan", "Drive", "Spread", "Spread" };
+    return l[type < 0 || type >= numFilTypes ? 0 : type];
+}
+
+// ---- signal flow -----------------------------------------------------------------------------------------------------------------
+enum Route { rSerial = 0, rInsFirst, rFilterFirst, rSplit, rParallel, rDual, numRoutes };
+inline const StrList& routeNames()     { static const StrList n { "A > B > Filter > C", "A > B > C > Filter", "Filter > A > B > C", "Osc 1 > A, Osc 2 > B, > Filter > C",
+                                                                    "A | B | Filter, > C", "Osc 1 > A > Filter, Osc 2 > B, > C" }; return n; }
+inline const StrList& fbTapNames()     { static const StrList n { "After Filter", "After Inserts", "Voice Out" }; return n; }
+
+// ---- the three stereo effects ------------------------------------------------------------------------------------------------------
+enum FxType { fxOff = 0, fxDimension, fxEq, fxFlanger, fxNonlinear, fxPhaser, fxChorus, fxReverb, fxDelay, fxExpander, numFxTypes };
+inline const StrList& fxNames()        { static const StrList n { "Off", "Dimension", "Equalizer", "Flanger", "Nonlinear Lab", "Phaser", "Quad Chorus", "Reverb", "Stereo Delay", "Stereo Expander" }; return n; }
+inline const char* fxLabel (int type, int which)
+{
+    static const char* l[numFxTypes][3] = { { "-", "-", "-" }, { "Size", "Depth", "Tone" }, { "Low", "Mid", "High" }, { "Rate", "Depth", "Feedback" }, { "Drive", "Type", "Tone" },
+                                            { "Rate", "Depth", "Feedback" }, { "Rate", "Depth", "Spread" }, { "Size", "Damping", "Pre-delay" }, { "Time", "Feedback", "Tone" }, { "Width", "Bass Mono", "Haas" } };
+    return l[type < 0 || type >= numFxTypes ? 0 : type][which < 0 || which > 2 ? 0 : which];
+}
+inline const StrList& fxRouteNames()   { static const StrList n { "X > Y > Z", "X | Y, > Z", "X | Y | Z" }; return n; }
+
+// ---- modulators ------------------------------------------------------------------------------------------------------------------
+enum ModType { mtEnv = 0, mtExciter, mtLfo, mtRandom, numModTypes };
+inline const StrList& modTypeNames()   { static const StrList n { "Envelope", "Exciter", "LFO", "Random LFO" }; return n; }
+inline const StrList& perfRateNames()  { static const StrList n { "1/32", "1/16 T", "1/16", "1/8 T", "1/8", "1/4 T", "1/4", "1/2", "1 bar" }; return n; }
+inline double perfRateBeats (int i)    { static const double b[] { 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 2.0, 4.0 }; return i >= 0 && i < 9 ? b[i] : 0.25; }
+inline const StrList& perfTrigNames()  { static const StrList n { "Song", "Note", "Free" }; return n; }
+inline const StrList& remoteNames()    { static const StrList n { "Off", "C-1", "C0", "C1", "C2" }; return n; }       // the octave whose 12 keys choose the performers' pattern
+inline int remoteBase (int i)          { return i <= 0 ? -1 : 12 * i; }                                                // MIDI note of that C (C-1 = 12 here, where middle C is C3 = 60)
+
+// ---- voices ------------------------------------------------------------------------------------------------------------------------
+inline const StrList& harmonyNames()   { static const StrList n { "Off", "Octaves", "Fifths", "Major", "Minor", "Sus 4", "Minor 7", "Major 7", "Dominant 7", "Minor 9", "Fourths", "Sub + Fifth" }; return n; }
+inline const int* harmonySteps (int h)
+{
+    static const int t[12][maxUnison] = { { 0, 0, 0, 0, 0, 0, 0, 0 }, { 0, 12, -12, 24, 0, 12, -12, 24 }, { 0, 7, 12, 19, -12, -5, 24, 0 }, { 0, 4, 7, 12, 16, 19, -12, 24 },
+                                          { 0, 3, 7, 12, 15, 19, -12, 24 }, { 0, 5, 7, 12, 17, 19, -12, 24 }, { 0, 3, 7, 10, 12, 15, 19, 22 }, { 0, 4, 7, 11, 12, 16, 19, 23 },
+                                          { 0, 4, 7, 10, 12, 16, 19, 22 }, { 0, 3, 7, 10, 14, 12, 15, 19 }, { 0, 5, 10, 15, 20, -7, 12, 17 }, { 0, -12, 7, 12, -5, 19, 0, -12 } };
+    return t[h < 0 || h > 11 ? 0 : h];
+}
+inline const StrList& windNames()      { static const StrList n { "Auto", "Off", "On" }; return n; }
+
+// ---- modulation sources and destinations ---------------------------------------------------------------------------------------------
+enum Source { sNone = 0, sAmpEnv, sMod1, sPerf1 = sMod1 + numMod, sTrack1 = sPerf1 + numPerf, sMacro1 = sTrack1 + numTrack, sVelocity = sMacro1 + numMacro,
+              sKey, sModWheel, sBend, sAftertouch, sBreath, sRandom1, sRandom2, numSources };
+inline const StrList& sourceNames()
+{
+    static const StrList n = []
+    {
+        StrList v { "None", "Amp Env" };
+        for (int i = 1; i <= numMod; ++i) v.push_back ("Mod " + std::to_string (i));
+        for (int i = 1; i <= numPerf; ++i) v.push_back ("Performer " + std::to_string (i));
+        for (int i = 1; i <= numTrack; ++i) v.push_back ("Tracker " + std::to_string (i));
+        for (int i = 1; i <= numMacro; ++i) v.push_back ("Macro " + std::to_string (i));
+        for (auto* s : { "Velocity", "Key", "Mod Wheel", "Pitch Bend", "Aftertouch", "Breath", "Random 1", "Random 2" }) v.push_back (s);
+        return v;
+    }();
+    return n;
+}
+// tracker inputs (a short list of the plain performance sources)
+inline const StrList& trackSrcNames()  { static const StrList n { "Key", "Velocity", "Mod Wheel", "Aftertouch", "Breath", "Pitch Bend", "Random", "Macro 1", "Macro 2", "Macro 3", "Macro 4" }; return n; }
+
+enum OscDest { odPitch = 0, odFine, odPos, odA, odB, odLevel, odPan, odPm1, odPm2, odAux, numOscDests };
+enum Dest { dNone = 0, dPitch, dOsc0, dPm1Pitch = dOsc0 + numWt * numOscDests, dPm1Level, dPm2Pitch, dPm2Level, dNoise1Level, dNoise1Color, dNoise2Level, dNoise2Color,
+            dIns0, dCutoff = dIns0 + numIns * 3, dRes, dFilThird, dFilMix, dAmp, dPan, dFeedback, dUniDetune, dUniSpread, dFx0, dModRate0 = dFx0 + numFx * 3,
+            numDests = dModRate0 + numMod };
+inline constexpr int oscDest (int osc, int which)  { return dOsc0 + osc * numOscDests + which; }
+inline constexpr int insDest (int slot, int which) { return dIns0 + slot * 3 + which; }          // 0 first control, 1 second, 2 mix
+inline constexpr int fxDest (int slot, int which)  { return dFx0 + slot * 3 + which; }           // 0 first control, 1 second, 2 mix
+inline const StrList& destNames()
+{
+    static const StrList n = []
+    {
+        StrList v { "None", "Pitch (all)" };
+        const char* what[] = { "Pitch", "Fine", "Position", "Mode A", "Mode B", "Level", "Pan", "PM 1 Depth", "PM 2 Depth", "Aux Depth" };
+        for (int o = 1; o <= numWt; ++o) for (auto* w : what) v.push_back ("Osc " + std::to_string (o) + " " + w);
+        for (auto* s : { "PM 1 Pitch", "PM 1 Level", "PM 2 Pitch", "PM 2 Level", "Noise 1 Level", "Noise 1 Colour", "Noise 2 Level", "Noise 2 Colour" }) v.push_back (s);
+        const char* ins[] = { "A", "B", "C" };  const char* iw[] = { "Control 1", "Control 2", "Mix" };
+        for (auto* i : ins) for (auto* w : iw) v.push_back (std::string ("Insert ") + i + " " + w);
+        for (auto* s : { "Filter Cutoff", "Filter Resonance", "Filter Third", "Filter Mix", "Amp Level", "Pan", "Feedback", "Unison Detune", "Unison Spread" }) v.push_back (s);
+        const char* fx[] = { "X", "Y", "Z" };
+        for (auto* f : fx) for (auto* w : iw) v.push_back (std::string ("FX ") + f + " " + w);
+        for (int i = 1; i <= numMod; ++i) v.push_back ("Mod " + std::to_string (i) + " Rate");
+        return v;
+    }();
+    return n;
+}
+// how far one unit of (source x amount) moves each destination, in the destination's own units
+inline float destScale (int d)
+{
+    if (d == dPitch || d == dPm1Pitch || d == dPm2Pitch) return 24.0f;                     // semitones
+    if (d >= dOsc0 && d < dPm1Pitch)
+    {
+        const int w = (d - dOsc0) % numOscDests;
+        return w == odPitch ? 24.0f : w == odFine ? 100.0f : 1.0f;                         // semitones, cents, else 0..1
+    }
+    if (d == dCutoff) return 8.0f;                                                         // octaves
+    if (d >= dModRate0) return 4.0f;                                                       // octaves
+    return 1.0f;
+}
+
+} // namespace skweepy::star

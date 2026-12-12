@@ -1,4 +1,4 @@
-// Starling: the plug-in's parameters. One table says what each is (id, name, range, default) and where its value goes in the
+// Magpie: the plug-in's parameters. One table says what each is (id, name, range, default) and where its value goes in the
 // engine's Params; the layout and the binding are both made from it.
 #pragma once
 

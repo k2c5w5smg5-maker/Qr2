@@ -1,4 +1,4 @@
-// Starling: the plug-in (VST3 / Standalone). Polyphonic MIDI in (MPE and a wind controller's breath too), stereo audio out.
+// Magpie: the plug-in (VST3 / Standalone). Polyphonic MIDI in (MPE and a wind controller's breath too), stereo audio out.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -30,7 +30,7 @@ public:
     void reset() override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                        { return true; }
-    const juce::String getName() const override            { return "Starling"; }
+    const juce::String getName() const override            { return "Magpie"; }
     bool acceptsMidi() const override                      { return true; }
     bool producesMidi() const override                     { return false; }
     bool isMidiEffect() const override                     { return false; }

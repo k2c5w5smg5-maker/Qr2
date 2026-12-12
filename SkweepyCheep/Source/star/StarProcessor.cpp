@@ -11,22 +11,22 @@ namespace skweepy::star
 
 namespace
 {
-    const char* presetExtension = ".skst";
+    const char* presetExtension = ".skmp";
     File defaultUserFolder()
     {
        #if JUCE_MAC
-        return File ("~/Library/Audio/Presets/Skweepy/Starling");
+        return File ("~/Library/Audio/Presets/Skweepy/Magpie");
        #elif JUCE_WINDOWS
-        return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("VST3 Presets/Skweepy/Starling");
+        return File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("VST3 Presets/Skweepy/Magpie");
        #else
-        return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Starling/Presets");
+        return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Magpie/Presets");
        #endif
     }
 }
 
 StarProcessor::StarProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "SKWEEPY_STARLING", createLayout()),
+      apvts (*this, nullptr, "SKWEEPY_MAGPIE", createLayout()),
       engine (std::make_unique<Engine>()),
       binding (apvts),
       factory (presets::factory())
@@ -269,7 +269,7 @@ Result StarProcessor::loadUserWavetable (int osc, const File& file)
     AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<AudioFormatReader> reader (fm.createReaderFor (file));
-    if (reader == nullptr) return Result::fail ("Starling can't read " + file.getFileName() + ": use a .wav, .aif or .flac file.");
+    if (reader == nullptr) return Result::fail ("Magpie can't read " + file.getFileName() + ": use a .wav, .aif or .flac file.");
     const int len = (int) std::min<int64> (reader->lengthInSamples, (int64) frameSize * 256);
     if (len < 8) return Result::fail (file.getFileName() + " is too short to be a wavetable.");
     AudioBuffer<float> buf (1, len);

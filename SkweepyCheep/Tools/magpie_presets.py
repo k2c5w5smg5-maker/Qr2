@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Writes Source/star/StarPresetBank.h: Starling's 300 factory presets for bass house.
+"""Writes Source/star/StarPresetBank.h: Magpie's 300 factory presets for bass house.
 
 Twenty families (organ bass, Reese, donk, wobble, talk bass, acid, FM bass, sub, square stack, rubber, metal, growl, formant,
 jackin' stabs, garage keys, plucks, sync leads, pipe leads, pads, effects), fifteen variations of each, made with a fixed seed so
-the bank is the same every time. Then:  skweepy_star_check --levels  measures each one through the plug-in, and
-  star_presets.py --levels levels.txt  writes the bank again with every preset's Master set so it plays at its family's level.
+the bank is the same every time. Then:  skweepy_magpie_check --levels  measures each one through the plug-in, and
+  magpie_presets.py --levels levels.txt  writes the bank again with every preset's Master set so it plays at its family's level.
 
-    python3 Tools/star_presets.py [--levels levels.txt]
+    python3 Tools/magpie_presets.py [--levels levels.txt]
 """
 import os, random, sys
 
@@ -135,7 +135,7 @@ def metal(r):
 def growl(r):
     p = P(vmode=1, unison=r.choice([1, 2])).osc(0, r.choice(['Bass Growl', 'FM Growl', 'Wavefold']), pos=r.uniform(.2, .8), mode='Beast', a=r.uniform(.3, .7), b=r.uniform(0, 1))
     p.osc(1, 'Sub Blend', oct=-1, level=.5)
-    p.fil(r.choice(['Ladder', 'Creak', 'Scanner']), r.choice([0, 1]), r.uniform(500, 1600), r.uniform(.2, .5), r.uniform(.2, .6)).amp(1, 500, .9, 100)
+    p.fil(r.choice(['Ladder', 'Creak', 'Ladder']), r.choice([0, 1]), r.uniform(500, 1600), r.uniform(.2, .5), r.uniform(.2, .6)).amp(1, 500, .9, 100)
     p.update_ret(perf1_on=1, perf1_rate=r.choice([2, 4]), perf1_pattern=r.choice([1, 3, 7, 11])).slot(S_PERF, OSC(0, 'pos'), r.uniform(.3, .6)).slot(S_PERF, D_CUT, r.uniform(.2, .4))
     p.ins(2, 'Dist', r.uniform(.2, .5), r.uniform(0, 1), .5)
     return p
@@ -164,8 +164,8 @@ def pluck(r):
     p.fx(0, 'Delay', r.choice([.25, .4, .5]), .35, .5, r.uniform(.12, .25)).fx(1, 'Reverb', .5, .5, .3, .15)
     return p
 def sync_lead(r):
-    p = P(vmode=2, glide=r.uniform(30, 80), unison=r.choice([1, 2, 3]), unidetune=.15).osc(0, r.choice(['Hard Sync', 'Basic Shapes']), pos=r.uniform(.3, .8), mode='Sync', a=r.uniform(.2, .5), oct=2)
-    p.fil('SVF', 0, r.uniform(2000, 5000), .2).amp(4, 500, .85, 150)
+    p = P(vmode=2, glide=r.uniform(30, 80), unison=r.choice([1, 2, 3]), unidetune=.15).osc(0, r.choice(['Hard Sync', 'Basic Shapes']), pos=r.uniform(.2, .5), mode='Sync', a=r.uniform(.2, .5), oct=2)
+    p.fil('SVF', 0, r.uniform(3000, 6500), .2).amp(4, 500, .85, 150)
     p.env(1, 0, r.uniform(200, 500)).slot(S_MOD, OSC(0, 'a'), r.uniform(.3, .5))
     p.lfo(5, 'free', 0, 5.2, fade=400).slot(S_MOD + 4, D_PITCH, .012)
     p.fx(0, 'Delay', .4, .4, .5, .18).fx(1, 'Reverb', .5, .5, .3, .15)
@@ -234,11 +234,11 @@ def build():
     return out
 
 def write(bank, gains=None):
-    lines = ['// Written by Tools/star_presets.py: do not edit by hand.', '#pragma once', '#include <vector>', 'namespace skweepy::star::presets', '{',
+    lines = ['// Written by Tools/magpie_presets.py: do not edit by hand.', '#pragma once', '#include <vector>', 'namespace skweepy::star::presets', '{',
              'inline const std::vector<BankEntry>& bank()', '{', '    static const std::vector<BankEntry> b {']
     for i, (name, cat, vals) in enumerate(bank):
         v = dict(vals)
-        if gains and name in gains: v['master'] = round(max(-24.0, min(6.0, gains[name])), 2)
+        if gains and name in gains: v['master'] = round(max(-24.0, min(12.0, gains[name])), 2)
         body = ';'.join('%s=%s' % (k, ('%g' % x) if isinstance(x, float) else x) for k, x in v.items())
         lines.append('        { "%s", "%s", "%s" },' % (name, cat, body))
     lines += ['    };', '    return b;', '}', '} // namespace skweepy::star::presets', '']

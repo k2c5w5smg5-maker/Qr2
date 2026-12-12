@@ -1,4 +1,4 @@
-// Starling: its wavetables. Every table Kiwibird has, plus twelve made for house basses and stabs (all generated here from
+// Magpie: its wavetables. Every table Kiwibird has, plus twelve made for house basses and stabs (all generated here from
 // harmonic recipes; nothing is sampled). Position 0 is the first frame and 1 the last.
 #pragma once
 
@@ -112,7 +112,7 @@ namespace tgen
     }
 }
 
-// All of Starling's built-in tables: Kiwibird's (shared, built once) followed by its own.
+// All of Magpie's built-in tables: Kiwibird's (shared, built once) followed by its own.
 class Tables
 {
 public:

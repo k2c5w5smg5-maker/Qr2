@@ -1,4 +1,4 @@
-// Starling: the sound engine. Up to sixteen voices; each is two wavetable oscillators (ten ways of reading a table, unison of up to
+// Magpie: the sound engine. Up to sixteen voices; each is two wavetable oscillators (ten ways of reading a table, unison of up to
 // eight with chords), two phase-modulation oscillators, two noises, three insert effects, a filter and feedback, in one of six
 // orders. Eight modulators, three performers, four trackers and sixteen macros go to anything through a 32-row matrix.
 // Everything runs at twice the sample rate and comes down through a half-band filter. Plain C++; nothing is allocated while playing.
@@ -378,7 +378,7 @@ public:
         }
         fx.configure (fp, params.fxRoute, hostBpm);
         fx.process (left, right, numSamples);
-        const float master = std::pow (10.0f, params.master / 20.0f);
+        const float master = 2.0f * std::pow (10.0f, params.master / 20.0f);     // +6 dB of make-up: the voices are mixed with headroom
         for (int i = 0; i < numSamples; ++i)
         {
             left[i] = detail::softLimit (left[i] * master);  right[i] = detail::softLimit (right[i] * master);

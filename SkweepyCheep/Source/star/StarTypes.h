@@ -1,4 +1,4 @@
-// Starling: the names and numbers every part of the synth shares.
+// Magpie: the names and numbers every part of the synth shares.
 #pragma once
 
 #include <string>

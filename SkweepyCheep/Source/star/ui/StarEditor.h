@@ -1,4 +1,4 @@
-// Starling: the window. (Placeholder until the UFO screen is in: a plain list of every control.)
+// Magpie: the window. (Placeholder until the UFO screen is in: a plain list of every control.)
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>

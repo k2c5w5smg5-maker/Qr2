@@ -1,4 +1,4 @@
-// Starling: the three stereo effects after the voices (X, Y, Z). Nine kinds, each with three controls and a mix.
+// Magpie: the three stereo effects after the voices (X, Y, Z). Nine kinds, each with three controls and a mix.
 // Plain C++, nothing allocated while playing.
 #pragma once
 

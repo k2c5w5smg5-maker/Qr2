@@ -216,7 +216,7 @@ namespace
             B.f (pid::fx (k, "mix"), n + "Mix", unit, 0.3f, percent, [z] (Params& p, float x) { p.fx[z].mix = x; });
         }
         B.c ("fxroute", "FX Order", list (fxRouteNames()), 0, [] (Params& p, float x) { p.fxRoute = whole (x); });
-        B.f ("master", "Master", Range (-24.0f, 6.0f), 0.0f, decibels, [] (Params& p, float x) { p.master = x; });
+        B.f ("master", "Master", Range (-24.0f, 12.0f), 0.0f, decibels, [] (Params& p, float x) { p.master = x; });
         return std::move (B.v);
     }
 }

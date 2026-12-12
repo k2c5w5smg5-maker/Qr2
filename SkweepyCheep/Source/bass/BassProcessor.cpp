@@ -32,10 +32,15 @@ BassProcessor::BassProcessor()
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             apvts.addParameterListener (r->getParameterID(), this);
     for (auto& a : sCutoff) a.store (-1.0f);
+    for (auto& a : sEnvPos) a.store (-1.0f);
+    for (int e = 0; e < numEnvs; ++e) { shapeIndex[(size_t) e] = defaultShapeIndex (e);  shapes[(size_t) e] = libraryShape (defaultShapeIndex (e)); }
+    loadFactoryPreset (getPresetOrder().front());         // opens on the first performance preset; Init is one step back
+    startTimerHz (20);
 }
 
 BassProcessor::~BassProcessor()
 {
+    stopTimer();
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             apvts.removeParameterListener (r->getParameterID(), this);
@@ -74,13 +79,14 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     buffer.clear();
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
+    if (shapeVersion.load (std::memory_order_relaxed) != shapeVersionPlayed) pushShapes();
     binding.read (params);
     engine.setParams (params);
     routerSettings.breathSource = (BreathSource) binding.breathSource();
     routerSettings.bendRange = binding.bendRange();
     if (auto* head = getPlayHead())
         if (const auto pos = head->getPosition())
-            if (const auto b = pos->getBpm()) engine.setTempo (*b);
+            if (const auto b = pos->getBpm()) { engine.setTempo (*b);  lastBpm.store (*b, std::memory_order_relaxed); }
     router.applySettings (routerSettings, engine);
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
@@ -111,6 +117,14 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     sLevel.store (engine.currentLevel(), std::memory_order_relaxed);
     sBreath.store (engine.breathLevel(), std::memory_order_relaxed);
     sNote.store (engine.currentNote(), std::memory_order_relaxed);
+    if (engine.currentNote() >= 0) lastNote.store (engine.currentNote(), std::memory_order_relaxed);
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        sEnvPos[(size_t) e].store (engine.envPosition (e), std::memory_order_relaxed);
+        sEnvValue[(size_t) e].store (engine.envValue (e), std::memory_order_relaxed);
+    }
+    sSeed.store (engine.seedPlaying(), std::memory_order_relaxed);
+    sLowHz.store (engine.crossoverLowHz(), std::memory_order_relaxed);  sHighHz.store (engine.crossoverHighHz(), std::memory_order_relaxed);
     sBreathFound.store (router.activeBreathSource() != BreathSource::automatic, std::memory_order_relaxed);
     for (int k = 0; k < numEngines; ++k)
     {
@@ -129,21 +143,42 @@ BassProcessor::Status BassProcessor::getStatus() const
         s.lfo[(size_t) k] = sLfo[(size_t) k].load (std::memory_order_relaxed);
         s.cutoff[(size_t) k] = sCutoff[(size_t) k].load (std::memory_order_relaxed);
     }
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        s.envPos[(size_t) e] = sEnvPos[(size_t) e].load (std::memory_order_relaxed);
+        s.envValue[(size_t) e] = sEnvValue[(size_t) e].load (std::memory_order_relaxed);
+    }
+    s.seed = sSeed.load (std::memory_order_relaxed);  s.lowHz = sLowHz.load (std::memory_order_relaxed);  s.highHz = sHighHz.load (std::memory_order_relaxed);
     return s;
 }
 
 AudioProcessorEditor* BassProcessor::createEditor()   { return new BassEditor (*this); }
 
 // ---- presets -------------------------------------------------------------------------------------------------------------------
-void BassProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
+void BassProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name, const std::array<int, numEnvs>* presetShapes)
 {
     loading.store (true);
     for (auto* p : getParameters())
         if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "breath_src")
             p->setValueNotifyingHost (p->getDefaultValue());               // the breath source is the player's setting: it stays
+    bool setsGlide = false, setsFall = false;  float glideValue = 0.0f;
     for (const auto& [id, value] : values)
+    {
         if (auto* p = apvts.getParameter (id))
             p->setValueNotifyingHost (p->convertTo0to1 (value));
+        if (id == "glide") { setsGlide = true;  glideValue = value; }
+        if (id == "glide_fall") setsFall = true;
+    }
+    if (setsGlide && ! setsFall)                                           // one glide time: it goes for up and down
+        if (auto* p = apvts.getParameter ("glide_fall")) p->setValueNotifyingHost (p->convertTo0to1 (glideValue));
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        const int idx = presetShapes != nullptr && (*presetShapes)[(size_t) e] >= 0 ? (*presetShapes)[(size_t) e] : defaultShapeIndex (e);
+        const SpinLock::ScopedLockType sl (shapeLock);
+        shapes[(size_t) e] = libraryShape (idx);  shapeIndex[(size_t) e] = idx;
+    }
+    shapeVersion.fetch_add (1);
+    enginePending.store (false);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
@@ -153,10 +188,156 @@ void BassProcessor::applyValues (const std::vector<std::pair<String, float>>& va
 void BassProcessor::loadFactoryPreset (int index)
 {
     if (isPositiveAndBelow (index, (int) factory.size()))
-        applyValues (factory[(size_t) index].values, String (factory[(size_t) index].name));
+        applyValues (factory[(size_t) index].values, String (factory[(size_t) index].name), &factory[(size_t) index].shapes);
 }
 
 void BassProcessor::initPatch()       { applyValues ({}, "Init"); }
+
+std::vector<int> BassProcessor::getPresetOrder() const
+{
+    std::vector<int> order;
+    for (int pass = 0; pass < 2; ++pass)
+        for (int i = 0; i < (int) factory.size(); ++i)
+            if ((factory[(size_t) i].tag != "Classic") == (pass == 0)) order.push_back (i);
+    return order;
+}
+
+// ---- the drawn shapes -------------------------------------------------------------------------------------------------------------
+Shape BassProcessor::getShape (int env) const
+{
+    const SpinLock::ScopedLockType sl (const_cast<SpinLock&> (shapeLock));
+    return shapes[(size_t) jlimit (0, numEnvs - 1, env)];
+}
+int BassProcessor::getShapeLibraryIndex (int env) const
+{
+    const SpinLock::ScopedLockType sl (const_cast<SpinLock&> (shapeLock));
+    return shapeIndex[(size_t) jlimit (0, numEnvs - 1, env)];
+}
+void BassProcessor::setShape (int env, const Shape& sh, int libraryIndex)
+{
+    if (! isPositiveAndBelow (env, numEnvs)) return;
+    {
+        const SpinLock::ScopedLockType sl (shapeLock);
+        shapes[(size_t) env] = sh;  shapeIndex[(size_t) env] = libraryIndex;
+    }
+    shapeVersion.fetch_add (1);
+    if (! loading.load()) modified.store (true);
+}
+void BassProcessor::pushShapes()
+{
+    const SpinLock::ScopedTryLockType sl (shapeLock);          // the audio thread never waits: a shape being drawn arrives a block later
+    if (! sl.isLocked()) return;
+    shapeVersionPlayed = shapeVersion.load (std::memory_order_relaxed);
+    for (int e = 0; e < numEnvs; ++e) engine.setShape (e, shapes[(size_t) e]);
+}
+void BassProcessor::writeShapes (ValueTree& state) const
+{
+    ValueTree t ("SHAPES");
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        const auto sh = getShape (e);
+        String hex;
+        hex.preallocateBytes ((size_t) shapePoints * 4 + 8);
+        for (float v : sh) hex << String::toHexString (jlimit (0, 65535, roundToInt (v * 65535.0f))).paddedLeft ('0', 4);
+        t.setProperty ("s" + String (e), hex, nullptr);
+        t.setProperty ("i" + String (e), getShapeLibraryIndex (e), nullptr);
+    }
+    state.removeChild (state.getChildWithName ("SHAPES"), nullptr);
+    state.appendChild (t, nullptr);
+}
+void BassProcessor::readShapes (const ValueTree& state)
+{
+    const auto t = state.getChildWithName ("SHAPES");
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        Shape sh = libraryShape (defaultShapeIndex (e));
+        int idx = defaultShapeIndex (e);
+        const String hex = t.getProperty ("s" + String (e)).toString();
+        if (t.isValid() && hex.length() >= shapePoints * 4)
+        {
+            for (int i = 0; i < shapePoints; ++i) sh[(size_t) i] = (float) hex.substring (i * 4, i * 4 + 4).getHexValue32() / 65535.0f;
+            idx = (int) t.getProperty ("i" + String (e), -1);
+        }
+        const SpinLock::ScopedLockType sl (shapeLock);
+        shapes[(size_t) e] = sh;  shapeIndex[(size_t) e] = idx;
+    }
+    shapeVersion.fetch_add (1);
+}
+
+// ---- the engines ----------------------------------------------------------------------------------------------------------------
+void BassProcessor::applyEngine (int recipeIndex)
+{
+    if (recipeIndex < 1 || recipeIndex > numEngineRecipes()) return;
+    const bool wasLoading = loading.exchange (true);
+    for (auto* p : getParameters())
+        if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p))
+            if (withId->paramID.startsWith ("an_") || withId->paramID.startsWith ("wt_") || withId->paramID.startsWith ("fm_"))
+                p->setValueNotifyingHost (p->getDefaultValue());
+    for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })       // the envelopes do the moving now
+        if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (0.0f);
+    for (const auto& [id, value] : recipes::all()[(size_t) (recipeIndex - 1)].values)
+        if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (value));
+    if (auto* p = apvts.getParameter ("core_engine")) p->setValueNotifyingHost (p->convertTo0to1 ((float) recipeIndex));
+    enginePending.store (false);
+    loading.store (wasLoading);
+    modified.store (true);
+}
+
+void BassProcessor::syncEngine()
+{
+    if (! enginePending.exchange (false)) return;
+    applyEngine (roundToInt (apvts.getRawParameterValue ("core_engine")->load()));
+}
+
+void BassProcessor::markCustom()
+{
+    if (roundToInt (apvts.getRawParameterValue ("core_engine")->load()) == 0) return;
+    const bool wasLoading = loading.exchange (true);
+    if (auto* p = apvts.getParameter ("core_engine")) p->setValueNotifyingHost (0.0f);
+    loading.store (wasLoading);
+    modified.store (true);
+}
+
+// ---- the last note, as a file ----------------------------------------------------------------------------------------------------
+File BassProcessor::exportLastNote (double seconds)
+{
+    const double rate = 48000.0, bpm = lastBpm.load();
+    const double held = seconds > 0.0 ? seconds : 240.0 / bpm;              // one bar unless told otherwise
+    auto synth = std::make_unique<BassEngine>();
+    Params q;
+    binding.read (q);
+    synth->prepare (rate);
+    for (int e = 0; e < numEnvs; ++e) synth->setShape (e, getShape (e));
+    synth->setTempo (bpm);
+    synth->setParams (q);
+    const int note = lastNote.load();
+    const int heldSamples = (int) (held * rate), maxSamples = heldSamples + (int) (6.0 * rate), block = 256;
+    AudioBuffer<float> out (2, maxSamples);
+    out.clear();
+    synth->noteOn (note, 0.8f, false);
+    int done = 0;  bool released = false;
+    while (done < maxSamples)
+    {
+        if (! released && done >= heldSamples) { synth->noteOff();  released = true; }
+        const int n = jmin (block, maxSamples - done);
+        synth->render (out.getWritePointer (0) + done, out.getWritePointer (1) + done, n);
+        done += n;
+        if (released && ! synth->anyActive()) break;
+    }
+    const auto folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("Bittern");
+    folder.createDirectory();
+    const auto file = folder.getChildFile (File::createLegalFileName (getCurrentPresetName() + " " + MidiMessage::getMidiNoteName (note, true, true, 3) + ".wav"));
+    file.deleteFile();
+    WavAudioFormat wav;
+    if (auto stream = file.createOutputStream())
+        if (auto* writer = wav.createWriterFor (stream.get(), rate, 2, 24, {}, 0))
+        {
+            stream.release();
+            std::unique_ptr<AudioFormatWriter> w (writer);
+            w->writeFromAudioSampleBuffer (out, 0, done);
+        }
+    return file;
+}
 
 File BassProcessor::getUserPresetFolder() const   { return userFolder != File() ? userFolder : defaultUserFolder(); }
 
@@ -173,14 +354,15 @@ void BassProcessor::loadAdjacentPreset (int delta)
 {
     StringArray all;
     all.add ("Init");
-    for (const auto& p : factory) all.add (String (p.name));
+    const auto order = getPresetOrder();
+    for (int i : order) all.add (String (factory[(size_t) i].name));
     const int nFactory = (int) factory.size();
     for (const auto& u : getUserPresetNames()) all.add (u);
     int current = all.indexOf (getCurrentPresetName());
     if (current < 0) current = 0;
     const int next = (current + delta + all.size()) % all.size();
     if (next == 0) initPatch();
-    else if (next <= nFactory) loadFactoryPreset (next - 1);
+    else if (next <= nFactory) loadFactoryPreset (order[(size_t) (next - 1)]);
     else loadUserPreset (all[next]);
 }
 
@@ -189,18 +371,33 @@ bool BassProcessor::loadUserPreset (const String& name)
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;
-    loading.store (true);
-    const auto tree = ValueTree::fromXml (*xml);
-    const bool hasWobble = tree.getChildWithProperty ("id", "wob_filter").isValid();
-    apvts.replaceState (tree);
-    if (! hasWobble)                                   // saved before the wobble existed: it stays off
-        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
-            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);
-    loading.store (false);
+    loadTree (ValueTree::fromXml (*xml));
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();
     return true;
+}
+
+// a saved patch or project: whatever it does not contain (it was saved by an older version) is set so that it sounds as it did
+void BassProcessor::loadTree (const ValueTree& tree)
+{
+    loading.store (true);
+    const bool hasWobble = tree.getChildWithProperty ("id", "wob_filter").isValid();
+    const bool hasLayer = tree.getChildWithProperty ("id", "ev_gain_amt").isValid();
+    apvts.replaceState (tree);
+    if (! hasWobble)                                   // saved before the wobble existed: it stays off
+        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
+            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);
+    if (! hasLayer)                                    // saved before the envelopes existed: they stay out of the way
+    {
+        for (const auto& id : performanceParameterIds())
+            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (prm->getDefaultValue());
+        if (auto* fall = apvts.getParameter ("glide_fall"))
+            fall->setValueNotifyingHost (fall->convertTo0to1 (apvts.getRawParameterValue ("glide")->load()));
+    }
+    readShapes (tree);
+    enginePending.store (false);
+    loading.store (false);
 }
 
 Result BassProcessor::saveUserPreset (const String& name)
@@ -209,7 +406,9 @@ Result BassProcessor::saveUserPreset (const String& name)
     if (cleaned.isEmpty()) return Result::fail ("Give the preset a name.");
     const auto folder = getUserPresetFolder();
     if (! folder.createDirectory()) return Result::fail ("Could not create " + folder.getFullPathName());
-    const auto xml = apvts.copyState().createXml();
+    auto state = apvts.copyState();
+    writeShapes (state);
+    const auto xml = state.createXml();
     if (xml == nullptr || ! xml->writeTo (folder.getChildFile (cleaned + presetExtension))) return Result::fail ("Could not write the preset.");
     { const ScopedLock sl (lock); presetName = cleaned; }
     modified.store (false);
@@ -231,6 +430,7 @@ void BassProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("presetName", getCurrentPresetName(), nullptr);
+    writeShapes (state);
     if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -240,14 +440,7 @@ void BassProcessor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
-    loading.store (true);
-    const auto tree = ValueTree::fromXml (*xml);
-    const bool hasWobble = tree.getChildWithProperty ("id", "wob_filter").isValid();
-    apvts.replaceState (tree);
-    if (! hasWobble)                                   // saved before the wobble existed: it stays off, so the sound is as it was
-        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
-            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);
-    loading.store (false);
+    loadTree (ValueTree::fromXml (*xml));
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();

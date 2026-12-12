@@ -141,6 +141,7 @@ namespace
     //               param <id> <value> | length <beats> | note <startBeat> <lengthBeats> <midiNote> <velocity>
     //               cc <beat> <number> <value> | set <beat> <id> <value> | ramp <beat0> <beat1> <id> <value0> <value1>
     //               bend <beat> <-1..1> | bendramp <beat0> <beat1> <value0> <value1>   (the pitch wheel)
+    //               engine <name> | shape <envelope 0..11> <library shape index>
     // Values are real values (Hz, ms, 0..1); a choice takes its index.
     struct ScorePlayHead : AudioPlayHead
     {
@@ -157,6 +158,7 @@ namespace
     {
         static constexpr double rate = 44100.0;
         BassProcessor p;
+        p.initPatch();                                 // a score with no preset line starts from Init
         ScorePlayHead head;
         p.setPlayHead (&head);
         p.setPlayConfigDetails (0, 2, rate, block);
@@ -200,6 +202,15 @@ namespace
                 if (timed) changes.push_back ({ t[1].getDoubleValue(), prm, v });
                 else       prm->setValueNotifyingHost (prm->convertTo0to1 (v));
             }
+            else if (cmd == "engine")                                                   // engine <name>: the engine under the hood
+            {
+                const auto name = line.fromFirstOccurrenceOf (" ", false, false).trim().unquoted();
+                int found = 0;
+                for (int i = 0; i < numEngineRecipes(); ++i) if (String (recipes::all()[(size_t) i].name) == name) found = i + 1;
+                if (found == 0) { std::cerr << "no engine called " << name << std::endl; return 1; }
+                p.applyEngine (found);
+            }
+            else if (cmd == "shape")   p.setLibraryShape (t[1].getIntValue(), t[2].getIntValue());   // shape <envelope 0..11> <library shape>
             else if (cmd == "length")  lengthBeats = t[1].getDoubleValue();
             else if (cmd == "tempo")   tempos.push_back ({ t[1].getDoubleValue(), t[2].getDoubleValue(), 0.0 });
             else if (cmd == "bend")    events.push_back ({ t[1].getDoubleValue(), wheel (t[2].getDoubleValue()) });
@@ -306,6 +317,528 @@ namespace
         }
         return x2 > 0.0 ? (float) (std::sqrt (d2 / x2) * sr / MathConstants<double>::twoPi) : 0.0f;
     }
+
+    // ---- the performance layer: the twelve envelopes and what goes with them ---------------------------------------------------------
+    // the level of one band of a stretch of sound: four high-passes at lo and four low-passes at hi (rough, for large differences)
+    float bandLevel (const AudioBuffer<float>& b, double from, double to, double lo, double hi, bool side = false)
+    {
+        const double kl = 1.0 - std::exp (-MathConstants<double>::twoPi * lo / sr), kh = 1.0 - std::exp (-MathConstants<double>::twoPi * hi / sr);
+        double a1 = 0.0, a2 = 0.0, a3 = 0.0, a4 = 0.0, c1 = 0.0, c2 = 0.0, c3 = 0.0, c4 = 0.0, sq = 0.0;
+        const int i0 = jlimit (0, b.getNumSamples(), roundToInt (from * sr)), i1 = jlimit (i0, b.getNumSamples(), roundToInt (to * sr));
+        const int warm = jmax (0, i0 - roundToInt (0.05 * sr));
+        for (int i = warm; i < i1; ++i)
+        {
+            double x = side ? 0.5 * (b.getSample (0, i) - b.getSample (1, i)) : 0.5 * (b.getSample (0, i) + b.getSample (1, i));
+            if (lo > 0.0) { a1 += kl * (x - a1);  x -= a1;  a2 += kl * (x - a2);  x -= a2;  a3 += kl * (x - a3);  x -= a3;  a4 += kl * (x - a4);  x -= a4; }
+            if (hi > 0.0) { c1 += kh * (x - c1);  c2 += kh * (c1 - c2);  c3 += kh * (c2 - c3);  c4 += kh * (c3 - c4);  x = c4; }
+            if (i >= i0) sq += x * x;
+        }
+        return i1 > i0 ? (float) std::sqrt (sq / (double) (i1 - i0)) : 0.0f;
+    }
+    // the pitch of a plain tone over a stretch, from its upward zero crossings
+    float pitchOf (const AudioBuffer<float>& b, double from, double to)
+    {
+        const int i0 = jlimit (1, b.getNumSamples(), roundToInt (from * sr)), i1 = jlimit (i0, b.getNumSamples(), roundToInt (to * sr));
+        double first = -1.0, last = -1.0;  int n = 0;
+        for (int i = i0; i < i1; ++i)
+        {
+            const float x0 = b.getSample (0, i - 1), x1 = b.getSample (0, i);
+            if (x0 < 0.0f && x1 >= 0.0f)
+            {
+                const double at = (double) (i - 1) + (double) (-x0 / (x1 - x0));
+                if (first < 0.0) first = at;  else ++n;
+                last = at;
+            }
+        }
+        return n > 0 ? (float) ((double) n * sr / (last - first)) : 0.0f;
+    }
+    float semis (float hz, float ref)            { return 12.0f * std::log2 (jmax (1.0e-3f, hz) / ref); }
+    bool sameSound (const AudioBuffer<float>& a, const AudioBuffer<float>& b, float tolerance = 0.0f)
+    {
+        if (a.getNumSamples() != b.getNumSamples()) return false;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < a.getNumSamples(); ++i) if (std::abs (a.getSample (c, i) - b.getSample (c, i)) > tolerance) return false;
+        return true;
+    }
+    // a plain sine with nothing else going on: for measuring pitch and level
+    void plainSine (BassProcessor& p)
+    {
+        p.initPatch();
+        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" }) setParam (p, id, 0.0f);
+        setParam (p, "an_shape", 0.0f);  setParam (p, "an_mix2", 0.0f);  setParam (p, "an_sub", 0.0f);  setParam (p, "an_fenv", 0.0f);
+        setParam (p, "an_cut", 6000.0f);  setParam (p, "an_res", 0.0f);  setParam (p, "an_drive", 0.0f);  setParam (p, "an_key", 0.0f);  setParam (p, "an_fbreath", 0.0f);
+    }
+    // a bright, steady saw with a sub: for measuring tone and bands
+    void brightSaw (BassProcessor& p)
+    {
+        p.initPatch();
+        for (const char* id : { "wob_filter", "wob_morph", "wob_grit" }) setParam (p, id, 0.0f);
+        setParam (p, "an_shape", 0.66f);  setParam (p, "an_mix2", 0.0f);  setParam (p, "an_sub", 0.6f);  setParam (p, "an_fenv", 0.0f);
+        setParam (p, "an_cut", 9000.0f);  setParam (p, "an_res", 0.0f);  setParam (p, "an_key", 0.0f);  setParam (p, "an_fbreath", 0.0f);
+    }
+    void setEnv (BassProcessor& p, int e, float amount, int shape, float speed, bool loop = false, float ls = 0.0f, float le = 1.0f)
+    {
+        setParam (p, envId (e, "amt"), amount);  p.setLibraryShape (e, shape);  setParam (p, envSpeedId (e), speed);
+        setParam (p, envId (e, "loop"), loop ? 1.0f : 0.0f);  setParam (p, envId (e, "ls"), ls);  setParam (p, envId (e, "le"), le);
+    }
+
+    void layerChecks (const File& temp)
+    {
+        std::cout << "---- the performance layer" << std::endl;
+        {   // parameters and engines
+            BassProcessor p;
+            bool all = true;
+            for (const auto& id : performanceParameterIds()) all = all && p.apvts.getParameter (id) != nullptr;
+            check (all && performanceParameterIds().size() == numEnvs * 8 + 25, "twelve envelopes with eight controls each, the modifiers, the core, the pitch glide and the crossover are all parameters");
+            const auto ids = p.getParameters();
+            int firstNew = -1, lastOld = -1;
+            for (int i = 0; i < ids.size(); ++i)
+                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]))
+                {
+                    if (performanceParameterIds().contains (w->paramID)) { if (firstNew < 0) firstNew = i; }
+                    else lastOld = i;
+                }
+            check (firstNew > lastOld, "the new parameters come after every older one (automation in old projects still points at the right knob)");
+            check (numEngineRecipes() == 20 && engineRecipeNames().size() == 21, "twenty engines, and Custom for a sound set by hand");
+            check (p.getCurrentPresetName() == "Low Rider" && ! p.isModified(), "the plug-in opens on the first performance preset");
+        }
+
+        {   // with every amount at zero the layer is out of the way: not one sample changes
+            bool same = true;
+            for (int preset : { 0, 9, 17, 24, 30 })
+            {
+                BassProcessor a;  a.loadFactoryPreset (preset);
+                const auto ref = playNote (a, 40, 0.8, 0.4);
+                BassProcessor b;  b.loadFactoryPreset (preset);
+                for (int e = 0; e < numEnvs; ++e)
+                {
+                    b.setLibraryShape (e, 21);  setParam (b, envId (e, "loop"), 1.0f);  setParam (b, envId (e, "drift"), 1.0f);
+                    setParam (b, envSpeedId (e), isPitchEnv (e) ? 50.0f : 8.0f);
+                }
+                for (const char* id : { "mod_depth", "mod_smooth", "mod_contrast", "imp_colour", "imp_out", "x_mix", "band_res" }) setParam (b, id, 1.0f);
+                setParam (b, "pitch_hold", 1.0f);
+                same = same && sameSound (ref, playNote (b, 40, 0.8, 0.4));
+            }
+            check (same, "with every envelope amount at zero nothing changes, whatever the shapes, rates and modifiers are (five older presets, sample for sample)");
+        }
+
+        {   // a project saved before the layer existed
+            BassProcessor p;  p.loadFactoryPreset (10);
+            setParam (p, "glide", 222.0f);
+            MemoryBlock state;  p.getStateInformation (state);
+            auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+            const auto newIds = performanceParameterIds();
+            for (int i = xml->getNumChildElements(); --i >= 0;)
+            {
+                auto* c = xml->getChildElement (i);
+                if (c->hasTagName ("SHAPES") || newIds.contains (c->getStringAttribute ("id"))) xml->removeChildElement (c, true);
+            }
+            MemoryBlock old;  AudioProcessor::copyXmlToBinary (*xml, old);
+            BassProcessor q;                                                // opens on a performance preset: envelopes up, an engine chosen
+            setParam (q, "width", 1.0f);  setParam (q, "seed", 77.0f);
+            q.setStateInformation (old.getData(), (int) old.getSize());
+            bool neutral = true;
+            for (int e = 0; e < numEnvs; ++e) neutral = neutral && std::abs (getParam (q, envId (e, "amt"))) < 1.0e-6f && q.getShapeLibraryIndex (e) == defaultShapeIndex (e);
+            neutral = neutral && getParam (q, "width") < 1.0e-6f && getParam (q, "seed") < 0.5f && (int) getParam (q, "core_engine") == 0
+                   && std::abs (getParam (q, "glide_mix") - 1.0f) < 1.0e-6f && std::abs (getParam (q, "vel_sens") - 1.0f) < 1.0e-6f && (int) getParam (q, "oct_shift") == 1;
+            check (neutral, "a project saved by the older version loads with the envelopes, seed, width and octave jump out of the way");
+            check (std::abs (getParam (q, "glide_fall") - 222.0f) < 2.0f, "and its one glide time goes for up and down");
+            BassProcessor r;  r.loadFactoryPreset (10);  setParam (r, "glide", 222.0f);  setParam (r, "glide_fall", 222.0f);
+            check (sameSound (playNote (q, 40, 0.8, 0.4), playNote (r, 40, 0.8, 0.4)), "and it sounds the same, sample for sample");
+        }
+
+        {   // pitch impact, pitch drop, hold, absolute
+            BassProcessor p;  plainSine (p);
+            const float ref = pitchOf (playNote (p, 45, 0.8, 0.1), 0.3, 0.7);
+            setEnv (p, envPitchImpact, 12.0f, 18, 150.0f);
+            auto b = playNote (p, 45, 0.8, 0.1);
+            const float early = pitchOf (b, 0.0, 0.012), late = pitchOf (b, 0.4, 0.7);
+            std::cout << "      pitch impact +12: starts " << String (semis (early, ref), 1) << " st above, settles at " << String (semis (late, ref), 2) << std::endl;
+            check (semis (early, ref) > 6.0f && std::abs (semis (late, ref)) < 0.1f, "pitch impact: the note starts high and falls onto its pitch");
+            setParam (p, "pi_abs", 1.0f);  setParam (p, envId (envPitchImpact, "amt"), 0.0f);                      // absolute: every note starts from middle C
+            setParam (p, envSpeedId (envPitchImpact), 2000.0f);  p.setLibraryShape (envPitchImpact, 0);
+            const float lowNote = pitchOf (playNote (p, 33, 0.5, 0.1), 0.1, 0.4), highNote = pitchOf (playNote (p, 52, 0.5, 0.1), 0.1, 0.4);
+            std::cout << "      absolute: A1 starts at " << String (lowNote, 1) << " Hz, E3 at " << String (highNote, 1) << " Hz" << std::endl;
+            check (std::abs (semis (lowNote, 261.63f)) < 0.3f && std::abs (semis (highNote, 261.63f)) < 0.3f, "pitch impact, absolute: every note starts from the same set pitch");
+
+            plainSine (p);
+            setEnv (p, envPitchDrop, 12.0f, 6, 300.0f);
+            b = playNote (p, 57, 1.0, 0.1);
+            const float ref57 = 220.0f;
+            std::cout << "      pitch drop 12: " << String (semis (pitchOf (b, 0.0, 0.03), ref57), 1) << " st at the start, " << String (semis (pitchOf (b, 0.14, 0.16), ref57), 1)
+                      << " half way, " << String (semis (pitchOf (b, 0.5, 0.9), ref57), 2) << " after" << std::endl;
+            check (std::abs (semis (pitchOf (b, 0.5, 0.9), ref57) + 12.0f) < 0.15f && semis (pitchOf (b, 0.14, 0.16), ref57) < -4.0f && semis (pitchOf (b, 0.14, 0.16), ref57) > -8.0f,
+                   "pitch drop: the note falls by the set amount over the set time, along the drawn line");
+            setParam (p, "pitch_hold", 1.0f);  setParam (p, "pitch_hold_ms", 300.0f);  setParam (p, envId (envPitchDrop, "rel"), 60.0f);
+            b = playNote (p, 57, 1.0, 0.1);
+            check (std::abs (semis (pitchOf (b, 0.26, 0.3), ref57) + 12.0f) < 1.0f && std::abs (semis (pitchOf (b, 0.6, 0.9), ref57)) < 0.15f,
+                   "hold: the pitch envelopes last a set time, then let the note back to its pitch (gate: they stay as long as it sounds)");
+        }
+
+        {   // core gain, looping, drift, sync
+            BassProcessor p;  brightSaw (p);
+            setEnv (p, envGain, 1.0f, 14, 1.0f, true);                             // four gates a bar: at 120 BPM on for 0.25 s, off for 0.25 s
+            auto b = playNote (p, 40, 2.4, 0.2);
+            const float on1 = rmsOf (b, 0.05, 0.2), off1 = rmsOf (b, 0.3, 0.45), on2 = rmsOf (b, 2.05, 2.2), off2 = rmsOf (b, 2.3, 2.4);
+            std::cout << "      core gain, Gate x4 over a bar, looped: on " << String (on1, 3) << " off " << String (off1, 4) << "; second bar on " << String (on2, 3) << " off " << String (off2, 4) << std::endl;
+            check (on1 > 0.05f && off1 < 0.02f * on1, "core gain: the drawn line is the level (a gate shape chops the note)");
+            check (on2 > 0.05f && off2 < 0.02f * on2, "looping: the shape plays through, then goes round for as long as the note is held");
+            setParam (p, envId (envGain, "loop"), 0.0f);
+            b = playNote (p, 40, 2.6, 0.2);
+            check (rmsOf (b, 2.05, 2.5) < 1.0e-3f, "not looped: the shape plays once and stays at its end");
+            setParam (p, envId (envGain, "loop"), 1.0f);  setParam (p, envId (envGain, "ls"), 0.0f);  setParam (p, envId (envGain, "ls"), 0.0625f);  setParam (p, envId (envGain, "le"), 0.1875f);   // half of the first gate and half of its gap: twice as fast
+            b = playNote (p, 40, 3.2, 0.2);
+            std::cout << "      loop on an eighth: " << String (rmsOf (b, 2.02, 2.1), 3) << " " << String (rmsOf (b, 2.15, 2.23), 4) << " " << String (rmsOf (b, 2.27, 2.35), 3) << " " << String (rmsOf (b, 2.4, 2.48), 4) << std::endl;
+            check (rmsOf (b, 2.02, 2.1) > 0.05f && rmsOf (b, 2.15, 2.23) < 0.01f && rmsOf (b, 2.27, 2.35) > 0.05f && rmsOf (b, 2.4, 2.48) < 0.01f,
+                   "the loop markers pick the part that goes round (an eighth of the shape: on and off twice as fast)");
+            // tempo: at 60 BPM a bar lasts 4 s, so the same gate is on for 0.5 s
+            setParam (p, envId (envGain, "ls"), 0.0f);  setParam (p, envId (envGain, "le"), 1.0f);
+            { Player t (p);  p.reset();  p.getEngineForTests().setTempo (60.0);  t.on (40);  t.run (1.2);
+              std::cout << "      at 60 BPM: " << String (rmsOf (t.out, 0.3, 0.45), 3) << " then " << String (rmsOf (t.out, 0.6, 0.9), 4) << std::endl;
+              check (rmsOf (t.out, 0.3, 0.45) > 0.05f && rmsOf (t.out, 0.6, 0.9) < 0.01f, "sync: the envelopes last in bars, so they follow the tempo");
+              p.getEngineForTests().setTempo (120.0); }
+            setParam (p, "ev_sync", 0.0f);  setParam (p, envSpeedId (envGain), 2.0f);                          // free: twice a second, whatever the tempo
+            { Player t (p);  p.reset();  p.getEngineForTests().setTempo (60.0);  t.on (40);  t.run (0.6);
+              std::cout << "      free, twice a second: " << String (rmsOf (t.out, 0.02, 0.05), 3) << " then " << String (rmsOf (t.out, 0.08, 0.11), 4) << std::endl;
+              check (rmsOf (t.out, 0.02, 0.05) > 0.05f && rmsOf (t.out, 0.08, 0.11) < 0.01f, "free: the rate is in times a second, whatever the tempo");
+              p.getEngineForTests().setTempo (120.0); }
+            // attack and release fade the envelope's effect in and out
+            brightSaw (p);  setParam (p, "an_ar", 2000.0f);
+            setEnv (p, envGain, 1.0f, 0, 1.0f);  setParam (p, envId (envGain, "att"), 400.0f);  setParam (p, envId (envGain, "rel"), 100.0f);
+            b = playNote (p, 40, 1.0, 0.6);
+            check (rmsOf (b, 0.02, 0.08) < 0.4f * rmsOf (b, 0.6, 0.9) && rmsOf (b, 1.3, 1.5) < 0.02f * rmsOf (b, 0.6, 0.9),
+                   "attack and release: an envelope's effect fades in after the key goes down and out after it comes up");
+            // drift
+            brightSaw (p);  setEnv (p, envGain, 1.0f, 12, 4.0f, true);
+            auto steady = playNote (p, 40, 3.0, 0.1);
+            setParam (p, envId (envGain, "drift"), 1.0f);
+            auto drifting = playNote (p, 40, 3.0, 0.1);
+            auto loopLevels = [] (const AudioBuffer<float>& x) { std::vector<float> v; for (int i = 2; i < 5; ++i) v.push_back (rmsOf (x, 0.5 * i, 0.5 * i + 0.5)); return v; };
+            const auto s1 = loopLevels (steady), d1 = loopLevels (drifting);
+            const float sSpread = *std::max_element (s1.begin(), s1.end()) / *std::min_element (s1.begin(), s1.end());
+            const float dSpread = *std::max_element (d1.begin(), d1.end()) / *std::min_element (d1.begin(), d1.end());
+            std::cout << "      drift: loop levels spread " << String (sSpread, 4) << " without, " << String (dSpread, 3) << " with" << std::endl;
+            check (sSpread < 1.02f && dSpread > 1.03f, "drift: without it every loop is the same; with it the loop wanders");
+        }
+
+        {   // colour, bottom, mutate and the seed
+            BassProcessor p;  brightSaw (p);  setParam (p, "an_shape", 0.0f);  setParam (p, "an_sub", 0.0f);
+            setEnv (p, envColour, 1.0f, 6, 1.0f);
+            auto b = playNote (p, 33, 2.0, 0.1);
+            const float dark = bandLevel (b, 0.05, 0.25, 400.0, 0.0), bright = bandLevel (b, 1.7, 1.95, 400.0, 0.0);
+            std::cout << "      colour, Line Up over a bar: above 400 Hz " << String (dark, 4) << " at the start, " << String (bright, 4) << " at the end" << std::endl;
+            check (bright > 5.0f * dark, "colour: the line sweeps the synth's own tone (here a sine becoming a square)");
+
+            brightSaw (p);  setParam (p, "an_suboct", 1.0f);                            // the sub two octaves down: 110 Hz under a 440 Hz note
+            auto withSub = playNote (p, 69, 0.6, 0.1);
+            setEnv (p, envBottom, 1.0f, 23, 1.0f);
+            auto noSub = playNote (p, 69, 0.6, 0.1);
+            const float subBefore = bandLevel (withSub, 0.2, 0.5, 0.0, 150.0), subAfter = bandLevel (noSub, 0.2, 0.5, 0.0, 150.0);
+            std::cout << "      bottom: below 150 Hz " << String (subBefore, 3) << " with the sub, " << String (subAfter, 3) << " with the line at nothing" << std::endl;
+            check (subAfter < 0.35f * subBefore && bandLevel (noSub, 0.2, 0.5, 600.0, 0.0) > 0.9f * bandLevel (withSub, 0.2, 0.5, 600.0, 0.0),
+                   "bottom: the line is the level of the sub oscillator, and of nothing else");
+
+            auto seeded = [] (float seed, bool touch) { BassProcessor q;  brightSaw (q);  if (touch) setParam (q, "seed", seed);  return playNote (q, 40, 0.6, 0.2); };
+            const auto plain = seeded (0.0f, false);
+            check (sameSound (plain, seeded (0.0f, true)), "seed 0: the synths exactly as set");
+            const auto s137 = seeded (137.0f, true), s137again = seeded (137.0f, true), s138 = seeded (138.0f, true);
+            check (sameSound (s137, s137again) && ! sameSound (s137, plain, 0.01f) && ! sameSound (s137, s138, 0.01f) && rmsOf (s137, 0.2, 0.5) > 0.03f,
+                   "seed: each number is one variation of the sound, the same every time it is chosen");
+            brightSaw (p);
+            int quiet = 0, loud = 0;
+            for (int seed = 1; seed <= 999; seed += 37)
+            {
+                setParam (p, "seed", (float) seed);
+                const auto x = playNote (p, 40, 0.4, 0.1);
+                if (rmsOf (x, 0.1, 0.4) < 0.03f) ++quiet;
+                if (x.getMagnitude (0, x.getNumSamples()) > 0.999f) ++loud;
+            }
+            check (quiet == 0 && loud == 0, "seeds across the whole range all sound, none clipping");
+            setParam (p, "seed", 5.0f);  setEnv (p, envMutate, 1.0f, 6, 1.0f);
+            b = playNote (p, 45, 2.0, 0.1);
+            auto tone = [] (const AudioBuffer<float>& x, double at) { return bandLevel (x, at, at + 0.15, 500.0, 0.0) / jmax (1.0e-6f, bandLevel (x, at, at + 0.15, 0.0, 200.0)); };
+            float lo = 1.0e9f, hi = 0.0f;
+            for (int i = 0; i < 9; ++i) { const float v = tone (b, 0.1 + 0.2 * i);  lo = jmin (lo, v);  hi = jmax (hi, v); }
+            setParam (p, envId (envMutate, "amt"), 0.0f);
+            const auto fixed = playNote (p, 45, 2.0, 0.1);
+            float flo = 1.0e9f, fhi = 0.0f;
+            for (int i = 0; i < 9; ++i) { const float v = tone (fixed, 0.1 + 0.2 * i);  flo = jmin (flo, v);  fhi = jmax (fhi, v); }
+            float worstStep = 0.0f;                                         // the variation moves smoothly as the seed does, also across whole numbers
+            for (int kind = 0; kind < numEngines; ++kind)
+                for (float sd = 0.0f; sd < 30.0f; sd += 0.01f)
+                {
+                    float m0[numMutations], m1[numMutations];
+                    mutationVector (sd, kind, m0);  mutationVector (sd + 0.01f, kind, m1);
+                    for (int i = 0; i < numMutations; ++i) worstStep = jmax (worstStep, std::abs (m1[i] - m0[i]));
+                }
+            std::cout << "      core mutate, Line Up over a bar: the tone (highs against lows) runs from " << String (lo, 3) << " to " << String (hi, 3) << "; without it " << String (flo, 3) << " to " << String (fhi, 3)
+                      << "; largest move for a hundredth of a seed " << String (worstStep, 3) << std::endl;
+            check (hi > 1.5f * lo && fhi < 1.1f * flo && worstStep < 0.04f && b.getMagnitude (0, b.getNumSamples()) < 0.999f,
+                   "core mutate: the line moves the seed, so the tone travels through variations without a jump");
+        }
+
+        {   // the bands: filter, highs, lows, crossover, width
+            BassProcessor p;  brightSaw (p);
+            const auto ref = playNote (p, 33, 1.0, 0.2);                           // 55 Hz, sub at 27.5
+            auto lows = [] (const AudioBuffer<float>& x, double a, double b2) { return bandLevel (x, a, b2, 0.0, 90.0); };
+            auto highs = [] (const AudioBuffer<float>& x, double a, double b2) { return bandLevel (x, a, b2, 3000.0, 0.0); };
+            const float refLow = lows (ref, 0.3, 0.9), refHigh = highs (ref, 0.3, 0.9), refMid = bandLevel (ref, 0.3, 0.9, 300.0, 900.0);
+
+            setEnv (p, envHighBody, 1.0f, 0, 1.0f);                                // the bands in play, every gain at one: the three add back up
+            auto b = playNote (p, 33, 1.0, 0.2);
+            std::cout << "      bands in, gains at one: lows " << String (lows (b, 0.3, 0.9) / refLow, 3) << "x, middle " << String (bandLevel (b, 0.3, 0.9, 300.0, 900.0) / refMid, 3)
+                      << "x, highs " << String (highs (b, 0.3, 0.9) / refHigh, 3) << "x of the sound without them" << std::endl;
+            check (std::abs (lows (b, 0.3, 0.9) / refLow - 1.0f) < 0.06f && std::abs (bandLevel (b, 0.3, 0.9, 300.0, 900.0) / refMid - 1.0f) < 0.06f && std::abs (highs (b, 0.3, 0.9) / refHigh - 1.0f) < 0.06f,
+                   "the crossover: lows, middle and highs add back up to the sound that went in");
+
+            setEnv (p, envHighBody, 1.0f, 23, 1.0f);
+            b = playNote (p, 33, 1.0, 0.2);
+            std::cout << "      high body at nothing: highs " << String (highs (b, 0.3, 0.9) / refHigh, 4) << "x, lows " << String (lows (b, 0.3, 0.9) / refLow, 3) << "x" << std::endl;
+            check (highs (b, 0.3, 0.9) < 0.05f * refHigh && std::abs (lows (b, 0.3, 0.9) / refLow - 1.0f) < 0.06f, "high body: the line is the level of the highs; the lows stay");
+            setEnv (p, envHighBody, 0.0f, 0, 1.0f);  setEnv (p, envLowBody, 1.0f, 23, 1.0f);
+            b = playNote (p, 33, 1.0, 0.2);
+            check (lows (b, 0.3, 0.9) < 0.1f * refLow && std::abs (highs (b, 0.3, 0.9) / refHigh - 1.0f) < 0.1f, "low body: the line is the level of the lows; the highs stay");
+
+            setEnv (p, envLowBody, 0.0f, 0, 1.0f);  setEnv (p, envFilterBody, 1.0f, 3, 1.0f);
+            b = playNote (p, 33, 2.0, 0.2);
+            const float topStart = highs (b, 0.02, 0.15), topEnd = highs (b, 1.7, 1.95);
+            std::cout << "      filter body, Line Down over a bar: highs " << String (topStart, 4) << " to " << String (topEnd, 5) << ", lows " << String (lows (b, 1.5, 1.95) / refLow, 2) << "x" << std::endl;
+            check (topStart > 30.0f * topEnd && std::abs (lows (b, 1.5, 1.95) / refLow - 1.0f) < 0.1f, "filter body: the line closes the filter over the note, and the lows never go through it");
+            setEnv (p, envFilterBody, 0.0f, 0, 1.0f);  setEnv (p, envFilterImpact, 0.8f, 2, 4.0f);
+            b = playNote (p, 33, 1.0, 0.2);
+            check (highs (b, 0.0, 0.03) > 10.0f * highs (b, 0.5, 0.9) && highs (b, 0.5, 0.9) < 0.3f * refHigh, "filter impact: the filter snaps open at the start of the note and closes by the amount");
+
+            setEnv (p, envFilterImpact, 0.0f, 2, 4.0f);  setEnv (p, envHighImpact, 1.0f, 2, 4.0f);
+            b = playNote (p, 33, 1.0, 0.2);
+            check (highs (b, 0.0, 0.03) > 1.5f * highs (b, 0.5, 0.9) && std::abs (highs (b, 0.5, 0.9) / refHigh - 1.0f) < 0.1f, "high impact: a burst of highs at the start, on top of the sound");
+            setParam (p, "imp_out", 0.0f);
+            b = playNote (p, 33, 1.0, 0.2);
+            check (highs (b, 0.0, 0.03) < 1.2f * highs (b, 0.5, 0.9), "the impact Output knob sets how hard the bursts hit (at zero: not at all)");
+            setParam (p, "imp_out", 1.0f);  setEnv (p, envHighImpact, 0.0f, 2, 4.0f);  setEnv (p, envLowImpact, 1.0f, 19, 4.0f);
+            b = playNote (p, 33, 1.0, 0.2);
+            check (lows (b, 0.01, 0.06) > 1.4f * lows (b, 0.5, 0.9) && std::abs (lows (b, 0.5, 0.9) / refLow - 1.0f) < 0.1f, "low impact: a thump of lows at the start");
+
+            // the impact envelopes also push the tone: the Colour knob between them
+            p.initPatch();  brightSaw (p);  setParam (p, "an_shape", 0.0f);  setParam (p, "an_sub", 0.0f);
+            setEnv (p, envHighImpact, 1.0f, 0, 1.0f);  setParam (p, "imp_out", 0.0f);  setParam (p, "imp_colour", 0.0f);
+            const float plainTop = bandLevel (playNote (p, 33, 0.6, 0.1), 0.2, 0.5, 400.0, 0.0);
+            setParam (p, "imp_colour", 1.0f);
+            std::cout << "      impact colour: above 400 Hz " << String (plainTop, 4) << " without, " << String (bandLevel (playNote (p, 33, 0.6, 0.1), 0.2, 0.5, 400.0, 0.0), 4) << " with" << std::endl;
+            check (bandLevel (playNote (p, 33, 0.6, 0.1), 0.2, 0.5, 400.0, 0.0) > 5.0f * plainTop, "the impact Colour knob sets how far the impact envelopes also push the synths' tone");
+
+            // the crossover points follow the note, or stay fixed
+            brightSaw (p);  setEnv (p, envHighBody, 1.0f, 0, 1.0f);
+            setParam (p, "x_mix", 0.0f);  setParam (p, "x_lratio", 2.0f);  setParam (p, "x_hratio", 16.0f);
+            { Player t (p);  p.reset();  t.on (33);  t.run (0.2);  const auto a = p.getStatus();  t.off (33);  t.on (45);  t.run (0.2);  const auto c = p.getStatus();
+              check (std::abs (a.lowHz - 110.0f) < 3.0f && std::abs (c.lowHz - 220.0f) < 6.0f && std::abs (a.highHz - 880.0f) < 20.0f && std::abs (c.highHz - 1760.0f) < 40.0f,
+                     "crossover, ratio: the two points sit at a multiple of the note and move with it"); }
+            setParam (p, "x_mix", 1.0f);  setParam (p, "x_lfreq", 200.0f);  setParam (p, "x_hfreq", 3000.0f);
+            { Player t (p);  p.reset();  t.on (33);  t.run (0.2);  const auto a = p.getStatus();  t.off (33);  t.on (45);  t.run (0.2);  const auto c = p.getStatus();
+              check (std::abs (a.lowHz - 200.0f) < 4.0f && std::abs (c.lowHz - 200.0f) < 4.0f && std::abs (c.highHz - 3000.0f) < 60.0f, "crossover, fixed: the two points stay where they are set"); }
+
+            // width
+            auto widthAt = [] (float w) { BassProcessor q;  brightSaw (q);  setEnv (q, envHighBody, 1.0f, 0, 1.0f);  setParam (q, "width", w);  return playNote (q, 33, 1.0, 0.2); };
+            const auto narrow = widthAt (0.0f), wide = widthAt (1.0f);
+            bool monoSame = narrow.getNumSamples() == wide.getNumSamples();
+            for (int i = 0; monoSame && i < narrow.getNumSamples(); ++i)
+                monoSame = std::abs ((narrow.getSample (0, i) + narrow.getSample (1, i)) - (wide.getSample (0, i) + wide.getSample (1, i))) < 1.0e-4f;
+            const float sideAll = bandLevel (wide, 0.3, 0.9, 0.0, 0.0, true), sideLow = bandLevel (wide, 0.3, 0.9, 0.0, 100.0, true), midAll = bandLevel (wide, 0.3, 0.9, 0.0, 0.0);
+            std::cout << "      width up: side " << String (sideAll, 4) << " (below 100 Hz " << String (sideLow, 6) << "), mid " << String (midAll, 3) << std::endl;
+            check (monoSame, "width: the mono sum does not change at all");
+            check (sideAll > 0.01f && bandLevel (narrow, 0.3, 0.9, 0.0, 0.0, true) < 1.0e-5f && sideLow < 0.02f * sideAll, "width: the highs spread left and right, the lows stay in the centre");
+        }
+
+        {   // the modifiers reshape all twelve at once
+            BassProcessor p;  Player t (p);
+            auto played = [&] (int e) { t.run (0.02);  return p.getEngineForTests().playedShape (e); };
+            auto diff = [] (const Shape& a, const Shape& b) { float d = 0.0f; for (int i = 0; i < shapePoints; ++i) d += std::abs (a[(size_t) i] - b[(size_t) i]); return d / (float) shapePoints; };
+            auto rough = [] (const Shape& a) { float d = 0.0f; for (int i = 1; i < shapePoints; ++i) d += std::abs (a[(size_t) i] - a[(size_t) i - 1]); return d; };
+            auto cuts = [] (const Shape& a) { int n = 0; for (int i = 1; i < shapePoints; ++i) if (std::abs (a[(size_t) i] - a[(size_t) i - 1]) > 0.04f) ++n; return n; };
+            p.initPatch();
+            for (int e = 0; e < numEnvs; ++e) p.setLibraryShape (e, 7);
+            const Shape plain = played (0);
+            check (diff (plain, libraryShape (7)) < 1.0e-6f, "modifiers at zero: an envelope plays exactly as drawn");
+            setParam (p, "mod_depth", 6.0f);
+            bool allMoved = true;  Shape cut0 {};
+            for (int e = 0; e < numEnvs; ++e) { const Shape s = played (e);  if (e == 0) cut0 = s;  allMoved = allMoved && diff (s, plain) > 0.03f; }
+            std::cout << "      modifiers: a smooth hump has " << cuts (plain) << " cuts as drawn, " << cuts (cut0) << " at depth 6" << std::endl;
+            check (allMoved && cuts (plain) == 0 && cuts (cut0) >= 6, "depth: every one of the twelve lines is cut into pieces that move up and down");
+            setParam (p, "mod_depth", 2.0f);  const int few = cuts (played (0));
+            setParam (p, "mod_depth", 10.0f);  const int many = cuts (played (0));
+            std::cout << "      depth 2: " << few << " cuts, depth 10: " << many << std::endl;
+            check (few >= 1 && many > 3 * few, "more depth: more, smaller pieces");
+            setParam (p, "mod_depth", 6.0f);  setParam (p, "mod_offset", 0.37f);
+            check (diff (played (0), cut0) > 0.03f, "offset: slides the pattern along the line");
+            setParam (p, "mod_offset", 0.0f);  setParam (p, "mod_smooth", 1.0f);
+            check (cuts (played (0)) == 0 && rough (played (0)) < rough (cut0), "smooth: rounds the corners off again");
+            setParam (p, "mod_depth", 0.0f);  setParam (p, "mod_smooth", 0.0f);  setParam (p, "mod_contrast", 1.0f);
+            const Shape hard = played (0);
+            check (hard[12] < plain[12] - 0.1f && hard[64] > 0.99f && std::abs (readShape (hard, 1.0 / 6.0) - 0.5f) < 0.05f, "contrast: the low parts go lower and the high parts higher, around the middle");
+            // warping bends a whole shape by one point
+            const Shape w = warpShape (libraryShape (6), 0.5f, 0.5f, 0.25f, 0.8f);
+            check (std::abs (readShape (w, 0.25) - 0.8f) < 0.02f && w[0] < 0.01f && w[shapePoints - 1] > 0.99f, "warp: the point that was dragged is where it was put, the ends stay");
+        }
+
+        {   // glide: up and down at their own speeds, the mix, retrigger, the octave jump
+            BassProcessor p;  plainSine (p);
+            setParam (p, "glide", 400.0f);  setParam (p, "glide_fall", 20.0f);  setParam (p, "gmode", 2.0f);
+            Player t (p);  p.reset();
+            t.on (45);  t.run (0.5);  t.on (57);  t.run (0.1);                    // legato, an octave up: 100 ms in
+            const float risingAt100 = semis (pitchOf (t.out, 0.585, 0.6), 110.0f);
+            t.run (1.0);  t.clear();
+            t.off (57);  t.run (0.1);                                            // back down to 45, which is still held
+            const float fallingAt100 = semis (pitchOf (t.out, 0.085, 0.1), 110.0f);
+            std::cout << "      glide 400 ms up, 20 ms down: 100 ms into an octave up " << String (risingAt100, 1) << " st, 100 ms into the way back " << String (fallingAt100, 2) << " st" << std::endl;
+            check (risingAt100 > 3.0f && risingAt100 < 10.0f && std::abs (fallingAt100) < 0.3f, "glide: going up and coming down have their own times");
+            setParam (p, "glide_mix", 0.0f);  setParam (p, "glide_fall", 400.0f);
+            p.reset();  t.clear();  t.on (45);  t.run (0.3);  t.on (57);  t.run (0.1);
+            check (std::abs (semis (pitchOf (t.out, 0.33, 0.4), 220.0f)) < 0.2f, "glide mix at zero: no glide is heard");
+            setParam (p, "glide_mix", 0.5f);
+            p.reset();  t.clear();  t.on (45);  t.run (0.3);  t.on (57);  t.run (0.05);
+            const float half = semis (pitchOf (t.out, 0.32, 0.345), 220.0f);
+            check (half < -1.0f && half > -6.5f, "glide mix half way: the note jumps half the distance and glides the rest");
+            // retrigger (glide on every note) against legato only
+            setParam (p, "glide_mix", 1.0f);  setParam (p, "gmode", 2.0f);
+            p.reset();  t.clear();  t.on (45);  t.run (0.3);  t.off (45);  t.run (0.3);  t.clear();  t.on (57);  t.run (0.08);
+            const float detached = semis (pitchOf (t.out, 0.04, 0.08), 220.0f);
+            setParam (p, "gmode", 1.0f);
+            p.reset();  t.clear();  t.on (45);  t.run (0.3);  t.off (45);  t.run (0.3);  t.clear();  t.on (57);  t.run (0.08);
+            const float retrig = semis (pitchOf (t.out, 0.04, 0.08), 220.0f);
+            check (std::abs (detached) < 0.2f && retrig < -3.0f, "retrigger: the glide runs on every note, not only on tied ones");
+            // the octave jump slides at its own times
+            plainSine (p);  setParam (p, "oct_rise", 300.0f);  setParam (p, "oct_fall", 20.0f);
+            p.reset();  t.clear();  t.on (45);  t.run (0.3);  setParam (p, "oct_shift", 2.0f);  t.run (0.08);
+            const float goingUp = semis (pitchOf (t.out, 0.36, 0.38), 110.0f);
+            t.run (1.2);
+            const float up = semis (pitchOf (t.out, 1.4, 1.58), 110.0f);
+            setParam (p, "oct_shift", 1.0f);  t.run (0.3);
+            const float back = semis (pitchOf (t.out, 1.7, 1.88), 110.0f);
+            check (goingUp > 2.0f && goingUp < 10.0f && std::abs (up - 12.0f) < 0.1f && std::abs (back) < 0.1f, "the octave button: the note slides up an octave over the rise time and back over the fall time");
+        }
+
+        {   // velocity sensitivity
+            BassProcessor p;  brightSaw (p);  Player t (p);
+            auto levelAt = [&] (int vel) { p.reset();  t.clear();  t.on (40, vel);  t.run (0.4);  const float r = t.rms (0.2);  t.off (40);  t.run (0.3);  return r; };
+            const float soft1 = levelAt (30), hard1 = levelAt (127);
+            setParam (p, "vel_sens", 0.0f);
+            const float soft0 = levelAt (30), hard0 = levelAt (127);
+            std::cout << "      velocity 30 / 127: " << String (soft1, 3) << " / " << String (hard1, 3) << " at full sensitivity, " << String (soft0, 3) << " / " << String (hard0, 3) << " at none" << std::endl;
+            check (hard1 > 1.5f * soft1 && std::abs (hard0 / soft0 - 1.0f) < 0.02f, "velocity sensitivity: from following the keys to every note as loud as the next");
+        }
+
+        {   // the engines
+            BassProcessor p;  p.initPatch();
+            bool allSound = true, allNamed = true;  std::vector<float> tones;  String report;
+            for (int i = 1; i <= numEngineRecipes(); ++i)
+            {
+                p.applyEngine (i);
+                allNamed = allNamed && (int) getParam (p, "core_engine") == i;
+                const auto b = playNote (p, 36, 0.8, 0.3);
+                const float r = rmsOf (b, 0.2, 0.7), pk = b.getMagnitude (0, b.getNumSamples());
+                tones.push_back (bandLevel (b, 0.2, 0.7, 500.0, 0.0) / jmax (1.0e-6f, r));
+                report << recipes::all()[(size_t) (i - 1)].name << " " << String (r, 2) << (i % 7 == 0 ? "\n      " : "   ");
+                if (r < 0.06f || r > 0.5f || pk > 0.99f) { allSound = false;  std::cout << "      " << recipes::all()[(size_t) (i - 1)].name << ": rms " << r << " peak " << pk << std::endl; }
+            }
+            std::cout << "      " << report << std::endl;
+            check (allSound && allNamed, "all twenty engines sound at a sensible level without clipping, and the Engine menu shows which one is in");
+            setParam (p, "core_engine", 6.0f);  p.syncEngine();                                   // as the host or the editor would: change the parameter
+            const auto* growl = p.apvts.getParameter ("wt_on");
+            check (growl->getValue() > 0.5f && p.apvts.getParameter ("an_on")->getValue() < 0.5f && getParam (p, "wob_filter") < 1.0e-6f,
+                   "choosing an engine sets the three synths under the hood");
+            setParam (p, envId (envGain, "amt"), 0.6f);  p.setLibraryShape (envGain, 9);
+            p.applyEngine (2);
+            check (std::abs (getParam (p, envId (envGain, "amt")) - 0.6f) < 1.0e-4f && p.getShapeLibraryIndex (envGain) == 9, "and leaves the envelopes as they were");
+            p.markCustom();
+            check ((int) getParam (p, "core_engine") == 0 && p.apvts.getParameter ("an_on")->getValue() > 0.5f, "a sound changed by hand under the hood reads Custom, and stays as it is");
+        }
+
+        {   // the drawn shapes are part of the patch
+            BassProcessor p;
+            Shape drawn;
+            for (int i = 0; i < shapePoints; ++i) drawn[(size_t) i] = 0.5f + 0.5f * std::sin (0.37f * (float) i) * std::cos (0.011f * (float) i * (float) i);
+            p.setShape (envColour, drawn);  p.setLibraryShape (envGain, 17);
+            check (p.isModified() && p.getShapeLibraryIndex (envColour) == -1 && p.getShapeLibraryIndex (envGain) == 17, "drawing on an envelope marks the preset modified; a library shape is remembered by name");
+            MemoryBlock state;  p.getStateInformation (state);
+            BassProcessor q;  q.setStateInformation (state.getData(), (int) state.getSize());
+            float worst = 0.0f;
+            const Shape back = q.getShape (envColour);
+            for (int i = 0; i < shapePoints; ++i) worst = jmax (worst, std::abs (back[(size_t) i] - drawn[(size_t) i]));
+            check (worst < 1.0e-4f && q.getShapeLibraryIndex (envColour) == -1 && q.getShapeLibraryIndex (envGain) == 17, "a saved project brings every drawn shape back");
+            p.setUserPresetFolder (temp);
+            check (p.saveUserPreset ("Drawn").wasOk(), "a user preset saves");
+            p.loadFactoryPreset (3);
+            check (p.getShapeLibraryIndex (envColour) == defaultShapeIndex (envColour), "a factory preset sets its own shapes");
+            worst = 1.0f;
+            if (p.loadUserPreset ("Drawn")) { worst = 0.0f;  const Shape u = p.getShape (envColour);  for (int i = 0; i < shapePoints; ++i) worst = jmax (worst, std::abs (u[(size_t) i] - drawn[(size_t) i])); }
+            check (worst < 1.0e-4f, "and loads back with its drawn shapes");
+            p.deleteUserPreset ("Drawn");
+            // the shape reaches the sound
+            brightSaw (p);  setParam (p, envId (envGain, "amt"), 1.0f);
+            Shape half;  for (int i = 0; i < shapePoints; ++i) half[(size_t) i] = i < shapePoints / 2 ? 1.0f : 0.0f;
+            p.setShape (envGain, half);
+            const auto b = playNote (p, 40, 2.0, 0.1);
+            check (rmsOf (b, 0.2, 0.8) > 0.05f && rmsOf (b, 1.2, 1.9) < 1.0e-3f, "a shape drawn by hand is what plays");
+        }
+
+        {   // the performance presets
+            BassProcessor p;  Player t (p);
+            const auto order = p.getPresetOrder();
+            int quiet = 0, loud = 0, performance = 0;  bool finite = true, first = true;  StringArray tags;
+            for (size_t n = 0; n < order.size(); ++n)
+            {
+                const auto& pr = p.getFactoryPresets()[(size_t) order[n]];
+                if (pr.tag == "Classic") continue;
+                if ((int) n != performance) first = false;
+                ++performance;  tags.addIfNotAlreadyThere (pr.tag);
+                p.loadFactoryPreset (order[n]);  p.reset();  t.clear();
+                t.on (36);  t.run (1.0);  t.off (36);  t.on (43);  t.run (1.0);  t.off (43);  t.run (0.4);
+                const float pk = t.peak(), r = rmsOf (t.out, 0.0, 2.0);
+                finite = finite && t.finite();
+                if (r < 0.03f) { ++quiet;  std::cout << "      quiet: " << pr.name << " " << r << std::endl; }
+                if (pk > 0.99f) { ++loud;  std::cout << "      loud: " << pr.name << " " << pk << std::endl; }
+            }
+            std::cout << "      " << performance << " performance presets in " << tags.size() << " groups: " << tags.joinIntoString (", ") << std::endl;
+            check (performance >= 20 && first && tags.size() >= 4, "at least twenty performance presets, listed first and in groups");
+            check (finite && quiet == 0 && loud == 0, "every performance preset sounds at a sensible level without clipping");
+        }
+
+        {   // the last note as a file
+            BassProcessor p;  Player t (p);
+            t.on (38);  t.run (0.3);  t.off (38);  t.run (0.3);
+            const auto file = p.exportLastNote();
+            WavAudioFormat wav;
+            std::unique_ptr<AudioFormatReader> reader (wav.createReaderFor (file.createInputStream().release(), true));
+            bool ok = reader != nullptr && reader->numChannels == 2 && reader->lengthInSamples > (int64) (1.9 * reader->sampleRate);
+            float level = 0.0f;
+            if (ok) { AudioBuffer<float> b (2, (int) reader->lengthInSamples);  reader->read (&b, 0, b.getNumSamples(), 0, true, true);  level = b.getRMSLevel (0, 0, jmin (b.getNumSamples(), 48000)); }
+            check (ok && level > 0.03f && p.getLastNote() == 38 && file.getFileName().contains ("D"), "the last played note exports as a WAV file: one bar of it and its tail, named after the preset and the note");
+            file.deleteFile();
+        }
+
+        {   // other sample rates, and the cost
+            for (double rate : { 44100.0, 96000.0 })
+            {
+                BassProcessor p;  brightSaw (p);  setEnv (p, envGain, 1.0f, 14, 1.0f, true);  setEnv (p, envFilterBody, 0.6f, 12, 2.0f, true);  setParam (p, "width", 0.5f);
+                p.setPlayConfigDetails (0, 2, rate, block);  p.prepareToPlay (rate, block);
+                MidiBuffer midi;  midi.addEvent (MidiMessage::noteOn (1, 40, (uint8) 100), 0);
+                AudioBuffer<float> all (2, (int) (rate * 0.5));  all.clear();
+                for (int pos = 0; pos + block <= all.getNumSamples(); pos += block)
+                {
+                    AudioBuffer<float> b (all.getArrayOfWritePointers(), 2, pos, block);
+                    p.processBlock (b, midi);  midi.clear();
+                }
+                const float on = all.getRMSLevel (0, (int) (0.05 * rate), (int) (0.15 * rate)), off = all.getRMSLevel (0, (int) (0.3 * rate), (int) (0.15 * rate));
+                check (on > 0.05f && off < 0.02f * on, "at " + String (rate / 1000.0, 1) + " kHz the envelopes keep the same timing");
+            }
+            BassProcessor p;  p.loadFactoryPreset (p.getPresetOrder()[4]);        // Chewer: three envelopes looping, the bands in
+            setParam (p, "width", 0.7f);  setParam (p, "seed", 40.0f);
+            Player t (p);  t.on (36);
+            const auto t0 = Time::getMillisecondCounterHiRes();
+            t.run (10.0);
+            const double ms = Time::getMillisecondCounterHiRes() - t0;
+            std::cout << "      ten seconds of a busy performance preset render in " << String (ms, 0) << " ms (" << String (10000.0 / ms, 0) << " times faster than real time)" << std::endl;
+            check (ms < 2500.0, "the layer is cheap: more than four times faster than real time, even unoptimised hosts aside");
+        }
+    }
 }
 
 int main (int argc, char** argv)
@@ -317,8 +850,8 @@ int main (int argc, char** argv)
 
     if (argc >= 3 && String (argv[1]) == "--png")
     {
-        BassProcessor p;
-        if (argc >= 4) p.loadFactoryPreset (String (argv[3]).getIntValue());
+        BassProcessor p;                                           // as it opens; a preset index of -1 keeps that
+        if (argc >= 4 && String (argv[3]).getIntValue() >= 0) p.loadFactoryPreset (String (argv[3]).getIntValue());
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         if (argc >= 6)
             if (auto* be = dynamic_cast<BassEditor*> (ed.get())) be->showPage (String (argv[5]).getIntValue());
@@ -338,7 +871,7 @@ int main (int argc, char** argv)
     temp.createDirectory();
 
     {   // parameters
-        BassProcessor p;
+        BassProcessor p;  p.initPatch();
         int count = 0;  StringArray ids;  bool unique = true, defaultsOk = true;
         for (auto* prm : p.getParameters())
             if (auto* r = dynamic_cast<RangedAudioParameter*> (prm))
@@ -362,7 +895,7 @@ int main (int argc, char** argv)
     }
 
     {   // out of the box
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         t.run (0.2);
         check (t.rms (0.2) < 1.0e-6f, "silent until played");
         t.on (40);  t.run (0.5);
@@ -373,7 +906,7 @@ int main (int argc, char** argv)
     }
 
     {   // every factory preset: bass notes, level and cleanliness
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         int quiet = 0, loud = 0;  bool allFinite = true;
         StringArray problems;
         for (int i = 0; i < (int) p.getFactoryPresets().size(); ++i)
@@ -383,8 +916,9 @@ int main (int argc, char** argv)
             float pk = 0.0f, r = 0.0f;
             for (int n : { 33, 40, 45 })
             {
+                const double at = t.out.getNumSamples() / sr;
                 t.on (n, 100);  t.run (0.6);
-                pk = jmax (pk, t.peak());  r = jmax (r, t.rms (0.3));
+                pk = jmax (pk, t.peak());  r = jmax (r, t.rms (0.3), rmsOf (t.out, at, at + 0.3));
                 t.off (n);  t.run (0.15);
             }
             const String name (p.getFactoryPresets()[(size_t) i].name);
@@ -400,7 +934,7 @@ int main (int argc, char** argv)
     }
 
     {   // the twelve filters, on each synth
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         bool ok = true;  StringArray problems;
         for (int k = 0; k < numEngines; ++k)
             for (int type = 0; type < 12; ++type)
@@ -424,7 +958,7 @@ int main (int argc, char** argv)
     }
 
     {   // Wave Sweep: the filter envelope moves the wave itself
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         bool ok = true;
         for (int k = 0; k < numEngines; ++k)
         {
@@ -450,7 +984,7 @@ int main (int argc, char** argv)
     }
 
     {   // a wind controller: breath, legato, glide
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         p.loadFactoryPreset (9);                                   // Wind Bass
         t.cc (2, 0);  t.on (40);  t.run (0.3);
         const float none = t.rms (0.1);
@@ -469,7 +1003,7 @@ int main (int argc, char** argv)
     }
 
     {   // last-note priority on a keyboard
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         t.on (40);  t.run (0.1);  t.on (47);  t.run (0.1);
         check (p.getStatus().note == 47, "mono: the newest key plays");
         t.off (47);  t.run (0.1);
@@ -478,7 +1012,7 @@ int main (int argc, char** argv)
     }
 
     {   // the effects on each synth
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         bool ok = true;  StringArray problems;
         const std::vector<std::vector<std::pair<const char*, float>>> setups {
             { { "ron", 1 }, { "rratio", 1.5f }, { "rmix", 1 } }, { { "ron", 1 }, { "rmode", 1 }, { "rhz", 900 } },
@@ -505,7 +1039,7 @@ int main (int argc, char** argv)
     }
 
     {   // all three at once, at full tilt
-        BassProcessor p;  Player t (p);
+        BassProcessor p;  p.initPatch();  Player t (p);
         for (int k = 0; k < numEngines; ++k)
         {
             setParam (p, bid (k, "on"), 1);  setParam (p, bid (k, "level"), 1);  setParam (p, bid (k, "res"), 1);
@@ -519,11 +1053,11 @@ int main (int argc, char** argv)
     }
 
     {   // state and user presets
-        BassProcessor p;
+        BassProcessor p;  p.initPatch();
         p.loadFactoryPreset (10);
         setParam (p, "wt_cut", 1234.0f);  setParam (p, "fm_sweep", -0.4f);  setParam (p, "breath_src", 1);
         MemoryBlock state;  p.getStateInformation (state);
-        BassProcessor q;  q.setStateInformation (state.getData(), (int) state.getSize());
+        BassProcessor q;  q.initPatch();  q.setStateInformation (state.getData(), (int) state.getSize());
         check (std::abs (getParam (q, "wt_cut") - 1234.0f) < 5.0f && std::abs (getParam (q, "fm_sweep") + 0.4f) < 0.01f && q.getCurrentPresetName() == p.getCurrentPresetName(),
                "a saved project restores every setting and the preset name");
         p.loadFactoryPreset (13);
@@ -545,7 +1079,7 @@ int main (int argc, char** argv)
     }
 
     {   // the editor: opens, and shows each synth's page
-        BassProcessor p;
+        BassProcessor p;  p.initPatch();
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         auto* be = dynamic_cast<BassEditor*> (ed.get());
         bool pages = be != nullptr;
@@ -562,14 +1096,14 @@ int main (int argc, char** argv)
     }
 
     {   // out of the box: a big, moving bass. 120 BPM (no host), so the eighth-note wobble goes round 4 times a second
-        BassProcessor p;
+        BassProcessor p;  p.initPatch();
         const auto big = playNote (p, 45, 2.0, 0.3);                       // sounds at 55 Hz
         auto plainer = [] (BassProcessor& x)                                 // the earlier starting sound: one oscillator, no wobble
         {
             for (const char* id : { "wob_filter", "wob_morph", "wob_grit", "an_mix2" }) setParam (x, id, 0.0f);
             setParam (x, "an_sub", 0.4f);  setParam (x, "an_cut", 700.0f);  setParam (x, "an_drive", 0.15f);
         };
-        BassProcessor q;  plainer (q);
+        BassProcessor q;  q.initPatch();  plainer (q);
         const auto thin = playNote (q, 45, 2.0, 0.3);
         auto lows = [] (const AudioBuffer<float>& b)                         // RMS under about 150 Hz
         {
@@ -594,15 +1128,15 @@ int main (int argc, char** argv)
                 for (int j = 0; j < numEngines; ++j) { setParam (x, bid (j, "on"), j == k ? 1.0f : 0.0f);  setParam (x, bid (j, "fenv"), 0.0f); }
                 setParam (x, "wt_posenv", 0.0f);  setParam (x, "fm_ienv", 0.0f);  setParam (x, "wt_cut", 1400.0f);
             };
-            BassProcessor s0;  still (s0);
+            BassProcessor s0;  s0.initPatch();  still (s0);
             const auto base = playNote (s0, 45, 2.0, 0.3);  const auto m0 = motionOf (base, 0.3, 1.8);
-            BassProcessor s1;  still (s1);  setParam (s1, "wob_filter", 1.0f);
+            BassProcessor s1;  s1.initPatch();  still (s1);  setParam (s1, "wob_filter", 1.0f);
             const auto m1 = motionOf (playNote (s1, 45, 2.0, 0.3), 0.3, 1.8);
-            BassProcessor s2;  still (s2);  setParam (s2, "wob_morph", 1.0f);
+            BassProcessor s2;  s2.initPatch();  still (s2);  setParam (s2, "wob_morph", 1.0f);
             const auto o2 = playNote (s2, 45, 2.0, 0.3);
-            BassProcessor s3;  still (s3);  setParam (s3, "wob_grit", 1.0f);
+            BassProcessor s3;  s3.initPatch();  still (s3);  setParam (s3, "wob_grit", 1.0f);
             const auto m3 = motionOf (playNote (s3, 45, 2.0, 0.3), 0.3, 1.8);
-            BassProcessor s4;  still (s4);  setParam (s4, "wob_filter", 1.0f);  setParam (s4, "wob_rate", 6.0f);
+            BassProcessor s4;  s4.initPatch();  still (s4);  setParam (s4, "wob_filter", 1.0f);  setParam (s4, "wob_rate", 6.0f);
             const auto m4 = motionOf (playNote (s4, 45, 2.0, 0.3), 0.3, 1.8);
             const float stillMatch = waveMatch (base, 1.0, 1.125), morphMatch = waveMatch (o2, 1.0, 1.125);   // the wobble's top, and its bottom an eighth of a second on
             const String n = engineName (k);
@@ -617,8 +1151,10 @@ int main (int argc, char** argv)
         }
     }
 
+    layerChecks (temp);
+
     // wind controllers and MPE
-    skweepy::checks::controllerChecks<BassProcessor> ([] (BassProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); }, false, 0.5f);
+    skweepy::checks::controllerChecks<BassProcessor> ([] (BassProcessor& cp) { cp.initPatch(); }, [] (bool ok, const String& what) { check (ok, what); }, false, 0.5f);
 
     temp.deleteRecursively();
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;

@@ -10,12 +10,13 @@
 #include "../midi/MidiRouter.h"
 #include "BassEngine.h"
 #include "BassParameters.h"
+#include "BassEngines.h"
 #include "BassPresets.h"
 
 namespace skweepy::bass
 {
 
-class BassProcessor final : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener
+class BassProcessor final : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener, private juce::Timer
 {
 public:
     BassProcessor();
@@ -50,6 +51,8 @@ public:
     {
         float level = 0.0f, breath = 0.0f;  int note = -1;  bool breathFound = false;
         std::array<float, numEngines> lfo {}, cutoff {};
+        std::array<float, numEnvs> envPos {}, envValue {};     // where each envelope is along its shape (-1: silent), and its effect now
+        float seed = 0.0f, lowHz = 150.0f, highHz = 1200.0f;
     };
     Status getStatus() const;
 
@@ -66,13 +69,43 @@ public:
     juce::File getUserPresetFolder() const;
     void setUserPresetFolder (const juce::File& f)             { userFolder = f; }
     juce::ChangeBroadcaster& getPresetBroadcaster()            { return presetBroadcaster; }
+    std::vector<int> getPresetOrder() const;                   // the factory presets as the menu lists them: the performance presets first
+
+    // ---- the twelve drawn shapes (message thread) ----
+    Shape getShape (int env) const;
+    int getShapeLibraryIndex (int env) const;                  // which library shape it is, -1 once it has been drawn on
+    void setShape (int env, const Shape&, int libraryIndex = -1);
+    void setLibraryShape (int env, int libraryIndex)           { setShape (env, libraryShape (libraryIndex), libraryIndex); }
+
+    // ---- the engines ----
+    void applyEngine (int recipeIndex);                        // 1..n: resets the three synths under the hood and sets that engine
+    void syncEngine();                                         // applies the engine if the Engine parameter was changed (by the editor or the host)
+    void markCustom();                                         // something under the hood was changed by hand: the engine reads "Custom"
+
+    // ---- the last played note as a WAV file (for dragging into a sampler or a track) ----
+    juce::File exportLastNote (double seconds = 0.0);
+    int getLastNote() const                                    { return lastNote.load(); }
+
+    // what the editor remembers between openings: "advanced", "dark", "page"
+    int getUiValue (const juce::Identifier& key, int fallback) const   { return (int) apvts.state.getProperty (key, fallback); }
+    void setUiValue (const juce::Identifier& key, int v)               { apvts.state.setProperty (key, v, nullptr); }
 
     // for the check tool: the engine, played directly
     BassEngine& getEngineForTests()                            { return engine; }
 
 private:
-    void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
-    void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name);
+    void parameterChanged (const juce::String& id, float) override
+    {
+        if (loading.load()) return;
+        modified.store (true);
+        if (id == "core_engine") enginePending.store (true);
+    }
+    void timerCallback() override                              { syncEngine(); }
+    void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name, const std::array<int, numEnvs>* shapes = nullptr);
+    void loadTree (const juce::ValueTree&);
+    void writeShapes (juce::ValueTree&) const;
+    void readShapes (const juce::ValueTree&);
+    void pushShapes();
     void handleMidi (const juce::MidiMessage&);
 
     BassEngine engine;
@@ -91,6 +124,18 @@ private:
     std::atomic<int> sNote { -1 };
     std::atomic<bool> sBreathFound { false };
     std::array<std::atomic<float>, numEngines> sLfo {}, sCutoff {};
+    std::array<std::atomic<float>, numEnvs> sEnvPos {}, sEnvValue {};
+    std::atomic<float> sSeed { 0.0f }, sLowHz { 150.0f }, sHighHz { 1200.0f };
+    std::atomic<int> lastNote { 36 };
+    std::atomic<double> lastBpm { 120.0 };
+    std::atomic<bool> enginePending { false };
+
+    // the drawn shapes: kept here, handed to the engine at the start of a block
+    std::array<Shape, numEnvs> shapes {};
+    std::array<int, numEnvs> shapeIndex {};
+    juce::SpinLock shapeLock;
+    std::atomic<int> shapeVersion { 1 };
+    int shapeVersionPlayed = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BassProcessor)
 };

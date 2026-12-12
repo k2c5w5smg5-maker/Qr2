@@ -1,4 +1,5 @@
 #include "BassParameters.h"
+#include "BassEngines.h"
 
 using namespace juce;
 
@@ -27,6 +28,15 @@ namespace
     String octaves (float v, int)        { return (v > 0.0f ? "+" : "") + String (roundToInt (v)) + " oct"; }
     String plain (float v, int)          { return String (v, 2); }
     String decibelsMaster (float v, int) { return String (20.0f * std::log10 (std::max (1.0e-4f, v)), 1) + " dB"; }
+    String signedSemis (float v, int)    { return (v > 0.0f ? "+" : "") + String (v, 1) + " st"; }
+    String envRate (float v, int)        { return String (syncRateName (nearestSyncRate (v))) + "  (" + String (v, v < 10.0f ? 2 : 1) + " Hz free)"; }
+    String depthText (float v, int)      { return String (v, 1); }
+    NormalisableRange<float> logRange (float lo, float hi)
+    {
+        return { lo, hi, [] (float a, float b, float t) { return a * std::pow (b / a, t); },
+                         [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); },
+                         [] (float a, float b, float v) { return jlimit (a, b, v); } };
+    }
 
     void addF (Layout& l, const String& id, const String& name, NormalisableRange<float> r, float def, String (*fmt) (float, int))
     {
@@ -160,7 +170,63 @@ Layout createLayout()
     addF (l, "wob_morph", "Wobble Morph", unit, 0.45f, percent);
     addF (l, "wob_grit", "Wobble Grit", unit, 0.3f, percent);
     (void) octaves;
+
+    // ---- the performance layer (added after the wobble; every amount starts at zero, so nothing changes until one is turned up) ----
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        const String n = String (envName (e)).toLowerCase().replaceCharacter (' ', '_');
+        const String nice = String (envName (e)).substring (0, 1) + String (envName (e)).substring (1).toLowerCase() + " ";
+        const bool impact = e == envFilterImpact || e == envHighImpact || e == envLowImpact;
+        if (isPitchEnv (e)) addF (l, envId (e, "amt"), nice + "Pitch", NormalisableRange<float> (-48.0f, 48.0f, 0.1f), 0.0f, signedSemis);
+        else                addF (l, envId (e, "amt"), nice + "Amount", unit, 0.0f, percent);
+        addF (l, envId (e, "att"), nice + "Attack", skewed (0.0f, 2000.0f, 60.0f), 1.0f, millis);
+        addF (l, envId (e, "rel"), nice + "Release", skewed (1.0f, 4000.0f, 200.0f), 120.0f, millis);
+        if (isPitchEnv (e)) addF (l, envId (e, "dur"), nice + "Duration", skewed (5.0f, 4000.0f, 300.0f), e == envPitchImpact ? 120.0f : 600.0f, millis);
+        else                addF (l, envId (e, "rate"), nice + "Rate", logRange (0.125f, 32.0f), impact ? 4.0f : 1.0f, envRate);
+        addF (l, envId (e, "drift"), nice + "Drift", unit, 0.0f, percent);
+        addB (l, envId (e, "loop"), nice + "Loop", false);
+        addF (l, envId (e, "ls"), nice + "Loop Start", unit, 0.5f, percent);
+        addF (l, envId (e, "le"), nice + "Loop End", unit, 1.0f, percent);
+    }
+    addF (l, "mod_depth", "Modifier Depth", NormalisableRange<float> (0.0f, 10.0f), 0.0f, depthText);
+    addF (l, "mod_offset", "Modifier Offset", unit, 0.0f, percent);
+    addF (l, "mod_smooth", "Modifier Smooth", unit, 0.0f, percent);
+    addF (l, "mod_contrast", "Modifier Contrast", unit, 0.0f, percent);
+    addC (l, "core_engine", "Engine", engineRecipeNames(), 0);
+    addI (l, "seed", "Seed", 0, 999, 0);
+    addF (l, "width", "Stereo Width", unit, 0.0f, percent);
+    addB (l, "pi_abs", "Pitch Impact Absolute", false);
+    addB (l, "pitch_hold", "Pitch Hold", false);
+    addF (l, "pitch_hold_ms", "Pitch Hold Time", skewed (10.0f, 4000.0f, 400.0f), 400.0f, millis);
+    addC (l, "oct_shift", "Octave Jump", octaveShiftNames(), 1);
+    addF (l, "oct_rise", "Octave Rise", skewed (0.0f, 2000.0f, 150.0f), 80.0f, millis);
+    addF (l, "oct_fall", "Octave Fall", skewed (0.0f, 2000.0f, 150.0f), 80.0f, millis);
+    addF (l, "glide_fall", "Glide Fall", skewed (0.0f, 2000.0f, 150.0f), 60.0f, millis);
+    addF (l, "glide_mix", "Glide Mix", unit, 1.0f, percent);
+    addF (l, "x_hfreq", "Crossover High", skewed (400.0f, 12000.0f, 2000.0f), 1200.0f, hertz);
+    addF (l, "x_lfreq", "Crossover Low", skewed (40.0f, 800.0f, 180.0f), 150.0f, hertz);
+    addF (l, "x_mix", "Crossover Fixed", unit, 0.5f, percent);
+    addF (l, "x_hratio", "Crossover High Ratio", NormalisableRange<float> (2.0f, 32.0f, 0.0f, 0.5f), 12.0f, times);
+    addF (l, "x_lratio", "Crossover Low Ratio", NormalisableRange<float> (1.0f, 8.0f, 0.0f, 0.6f), 2.5f, times);
+    addF (l, "band_res", "Band Filter Resonance", unit, 0.2f, percent);
+    addF (l, "imp_colour", "Impact Colour", unit, 0.5f, percent);
+    addF (l, "imp_out", "Impact Output", NormalisableRange<float> (0.0f, 2.0f), 1.0f, percent);
+    addF (l, "vel_sens", "Velocity Sensitivity", unit, 1.0f, percent);
+    addB (l, "ev_sync", "Envelope Sync", true);
     return l;
+}
+
+StringArray performanceParameterIds()
+{
+    StringArray a;
+    for (int e = 0; e < numEnvs; ++e)
+        for (const char* w : { "amt", "att", "rel", "drift", "loop", "ls", "le" }) a.add (envId (e, w));
+    for (int e = 0; e < numEnvs; ++e) a.add (envSpeedId (e));
+    for (const char* id : { "mod_depth", "mod_offset", "mod_smooth", "mod_contrast", "core_engine", "seed", "width", "pi_abs", "pitch_hold", "pitch_hold_ms",
+                            "oct_shift", "oct_rise", "oct_fall", "glide_fall", "glide_mix", "x_hfreq", "x_lfreq", "x_mix", "x_hratio", "x_lratio", "band_res",
+                            "imp_colour", "imp_out", "vel_sens", "ev_sync" })
+        a.add (id);
+    return a;
 }
 
 Binding::A Binding::get (const String& id)
@@ -192,6 +258,17 @@ Binding::Binding (AudioProcessorValueTreeState& s) : apvts (s)
     master = get ("master"); octave = get ("octave"); glide = get ("glide"); gmode = get ("gmode"); dyn = get ("dyn"); curve = get ("curve");
     breathSrc = get ("breath_src"); bendRng = get ("bend"); modvib = get ("modvib");
     wobRate = get ("wob_rate"); wobFilter = get ("wob_filter"); wobMorph = get ("wob_morph"); wobGrit = get ("wob_grit");
+    for (int k = 0; k < numEnvs; ++k)
+    {
+        auto& x = ev[(size_t) k];
+        x.amt = get (envId (k, "amt")); x.att = get (envId (k, "att")); x.rel = get (envId (k, "rel")); x.speed = get (envSpeedId (k));
+        x.drift = get (envId (k, "drift")); x.loop = get (envId (k, "loop")); x.ls = get (envId (k, "ls")); x.le = get (envId (k, "le"));
+    }
+    modDepth = get ("mod_depth"); modOffset = get ("mod_offset"); modSmooth = get ("mod_smooth"); modContrast = get ("mod_contrast");
+    seed = get ("seed"); width = get ("width"); piAbs = get ("pi_abs"); pitchHold = get ("pitch_hold"); pitchHoldMs = get ("pitch_hold_ms");
+    octShift = get ("oct_shift"); octRise = get ("oct_rise"); octFall = get ("oct_fall"); glideFall = get ("glide_fall"); glideMix = get ("glide_mix");
+    xHigh = get ("x_hfreq"); xLow = get ("x_lfreq"); xMix = get ("x_mix"); xHighRatio = get ("x_hratio"); xLowRatio = get ("x_lratio");
+    bandRes = get ("band_res"); impColour = get ("imp_colour"); impOut = get ("imp_out"); velSens = get ("vel_sens"); evSync = get ("ev_sync");
 }
 
 void Binding::read (Params& p) const
@@ -224,6 +301,24 @@ void Binding::read (Params& p) const
     p.breathCurve = val (curve);  p.modToVibrato = val (modvib);
     p.wobCyclesPerBeat = wobbleCyclesPerBeat ((int) std::lround (val (wobRate)));
     p.wobFilter = val (wobFilter);  p.wobMorph = val (wobMorph);  p.wobGrit = val (wobGrit);
+
+    p.envSync = val (evSync) > 0.5f;
+    for (int k = 0; k < numEnvs; ++k)
+    {
+        const auto& x = ev[(size_t) k];
+        auto& q = p.env[(size_t) k];
+        q.amount = val (x.amt);  q.attackMs = val (x.att);  q.releaseMs = val (x.rel);  q.drift = val (x.drift);
+        q.loop = val (x.loop) > 0.5f;  q.loopStart = val (x.ls);  q.loopEnd = val (x.le);
+        if (isPitchEnv (k)) q.seconds = 0.001f * val (x.speed);                                            // a length
+        else                q.seconds = 1.0f / (p.envSync ? syncRateAt (nearestSyncRate (val (x.speed))) : val (x.speed));   // bars, or seconds
+    }
+    p.mods = { val (modDepth), val (modOffset), val (modSmooth), val (modContrast) };
+    p.seed = val (seed);  p.width = val (width);  p.pitchAbsolute = val (piAbs) > 0.5f;
+    p.pitchHold = val (pitchHold) > 0.5f;  p.pitchHoldMs = val (pitchHoldMs);
+    p.octShift = (int) std::lround (val (octShift)) - 1;  p.octRiseMs = val (octRise);  p.octFallMs = val (octFall);
+    p.glideFallMs = val (glideFall);  p.glideMix = val (glideMix);
+    p.xHighHz = val (xHigh);  p.xLowHz = val (xLow);  p.xMix = val (xMix);  p.xHighRatio = val (xHighRatio);  p.xLowRatio = val (xLowRatio);
+    p.bandRes = val (bandRes);  p.impactColour = val (impColour);  p.impactOut = val (impOut);  p.velSens = val (velSens);
 }
 
 } // namespace skweepy::bass

@@ -37,6 +37,25 @@ inline const std::vector<std::string>& wobbleRateNames()  { static const std::ve
 inline double wobbleCyclesPerBeat (int i)                 { static const double c[] { 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0 };  return c[std::max (0, std::min (8, i))]; }
 inline const std::vector<std::string>& breathSourceNames(){ static const std::vector<std::string> n { "Auto", "CC2 Breath", "CC11 Expression", "CC7 Volume", "CC1 Mod Wheel", "CC74", "Aftertouch", "CC20" }; return n; }
 
+inline const std::vector<std::string>& octaveShiftNames() { static const std::vector<std::string> n { "-1 Oct", "Off", "+1 Oct" }; return n; }
+
+// ---- the envelopes' speed: how many times the shape plays in one bar (sync) or in one second (free) ------------------------------
+inline constexpr int numSyncRates = 13;
+inline float syncRateAt (int i)                           { static const float r[numSyncRates] { 0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f, 12.0f, 16.0f, 24.0f, 32.0f };  return r[std::max (0, std::min (numSyncRates - 1, i))]; }
+inline const char* syncRateName (int i)                   { static const char* n[numSyncRates] { "8 bars", "4 bars", "2 bars", "1 bar", "1/2", "1/2 T", "1/4", "1/4 T", "1/8", "1/8 T", "1/16", "1/16 T", "1/32" };  return n[std::max (0, std::min (numSyncRates - 1, i))]; }
+inline int nearestSyncRate (float rate)
+{
+    int best = 0;  float bestD = 1.0e9f;
+    for (int i = 0; i < numSyncRates; ++i) { const float d = std::abs (std::log (std::max (0.01f, rate) / syncRateAt (i)));  if (d < bestD) { bestD = d;  best = i; } }
+    return best;
+}
+inline juce::String envId (int e, const char* what)       { return juce::String (envPrefix (e)) + what; }
+// the envelope's speed parameter: the two pitch envelopes have a length in milliseconds ("dur"), the others a rate
+inline juce::String envSpeedId (int e)                    { return envId (e, isPitchEnv (e) ? "dur" : "rate"); }
+
+// every parameter of the performance layer (the twelve envelopes and what goes with them), in the order they were added
+juce::StringArray performanceParameterIds();
+
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
 class Binding
@@ -65,6 +84,10 @@ private:
     };
     std::array<E, numEngines> e {};
     A master, glide, gmode, octave, dyn, curve, modvib, breathSrc, bendRng, wobRate, wobFilter, wobMorph, wobGrit;
+    struct V { A amt, att, rel, speed, drift, loop, ls, le; };
+    std::array<V, numEnvs> ev {};
+    A modDepth, modOffset, modSmooth, modContrast, seed, width, piAbs, pitchHold, pitchHoldMs, octShift, octRise, octFall, glideFall, glideMix,
+      xHigh, xLow, xMix, xHighRatio, xLowRatio, bandRes, impColour, impOut, velSens, evSync;
 };
 
 } // namespace skweepy::bass

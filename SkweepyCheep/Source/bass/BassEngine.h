@@ -18,6 +18,7 @@
 #include "../dsp/Adsr.h"
 #include "../dsp/Filters.h"
 #include "../wt/WtLibrary.h"
+#include "BassShape.h"
 
 namespace skweepy::bass
 {
@@ -91,7 +92,66 @@ struct Params
     float wobFilter = 0.0f;              // 0..1: how far it closes the filter (up to 5.5 octaves)
     float wobMorph = 0.0f;               // 0..1: how far it swings the wave (shape / table position / FM depth)
     float wobGrit = 0.0f;                // 0..1: how hard the wave is folded over at the top of the swing
+
+    // ---- the performance layer: twelve drawn envelopes play the three synths as one instrument.
+    // Everything here is neutral by default, so a patch made before this layer existed sounds exactly as it did.
+    std::array<EnvP, numEnvs> env;       // EnvP::seconds: the pitch envelopes in seconds; the others in bars (sync) or seconds
+    bool envSync = true;                 // the ten shaping envelopes run in bars at the host tempo
+    Modifiers mods;                      // reshape all twelve at once
+    float seed = 0.0f;                   // 0 = the synths exactly as set; every other number is one variation of them
+    float width = 0.0f;                  // 0..1: spreads the highs left and right (the mono sum does not change)
+    bool pitchAbsolute = false;          // pitch impact: start from one fixed pitch, whatever note is played
+    bool pitchHold = false;              // the pitch envelopes last a set time (hold) instead of as long as the note (gate)
+    float pitchHoldMs = 400.0f;
+    float glideFallMs = 60.0f;           // glideMs is the time going up, this the time going down
+    float glideMix = 1.0f;               // 0..1: how much of the glide is heard
+    int octShift = 0;                    // -1, 0, +1: an octave jump that slides
+    float octRiseMs = 80.0f, octFallMs = 80.0f;
+    float xHighHz = 1200.0f, xLowHz = 150.0f;        // the crossover points, fixed ...
+    float xHighRatio = 12.0f, xLowRatio = 2.5f;      // ... or as a multiple of the note
+    float xMix = 0.5f;                   // 0 = follows the note, 1 = fixed
+    float bandRes = 0.2f;                // resonance of the band filter
+    float impactColour = 0.5f;           // how far the impact envelopes also push the synths' tone
+    float impactOut = 1.0f;              // 0..2: how loud the impact envelopes hit
+    float velSens = 1.0f;                // 0 = every note as loud as the next, 1 = follows the keys
+    bool bandsActive() const             { for (int e = envFilterImpact; e <= envLowBody; ++e) if (env[(size_t) e].amount > 0.0f) return true;  return width > 0.0f; }
 };
+
+// what a seed does to one synth's settings
+inline void applyMutation (EngineP& q, int kind, float seed)
+{
+    if (seed <= 0.0f) return;
+    float m[numMutations];
+    mutationVector (seed, kind, m);
+    auto c01 = [] (float v) { return std::max (0.0f, std::min (1.0f, v)); };
+    auto c11 = [] (float v) { return std::max (-1.0f, std::min (1.0f, v)); };
+    q.filter.cutoff = std::max (30.0f, std::min (18000.0f, q.filter.cutoff * std::exp2 (1.2f * m[0])));
+    q.filter.resonance = std::max (0.0f, std::min (0.92f, q.filter.resonance + 0.18f * m[1]));
+    q.filter.drive = c01 (q.filter.drive + 0.15f * m[2]);
+    q.filter.envAmount = c11 (q.filter.envAmount + 0.3f * m[3]);
+    q.waveSweep = c11 (q.waveSweep + 0.35f * m[4]);
+    q.level = c01 (q.level * (1.0f + 0.2f * m[5]));
+    if (kind == 0)
+    {
+        q.shape = c01 (q.shape + 0.3f * m[6]);
+        q.pulseWidth = std::max (0.08f, std::min (0.92f, q.pulseWidth + 0.25f * m[7]));
+        q.mix2 = c01 (q.mix2 + 0.4f * m[8]);
+        q.detune2 = std::max (0.0f, std::min (50.0f, q.detune2 + 12.0f * m[9]));
+    }
+    else if (kind == 1)
+    {
+        q.position = c01 (q.position + 0.35f * m[6]);
+        q.posEnv = c11 (q.posEnv + 0.35f * m[7]);
+        q.detune = c01 (q.detune + 0.25f * m[8]);
+    }
+    else
+    {
+        q.index1 = c01 (q.index1 + 0.35f * m[6]);
+        q.index2 = c01 (q.index2 + 0.35f * m[7]);
+        q.feedback = c01 (q.feedback + 0.3f * m[8]);
+        q.indexEnv = c01 (q.indexEnv + 0.3f * m[9]);
+    }
+}
 
 // ---- building blocks -------------------------------------------------------------------------------------------------------
 inline float polyBlep (float t, float dt)
@@ -337,6 +397,8 @@ public:
             e.filterEnv.setSampleRate (sr);  e.ampEnv.setSampleRate (sr);  e.idxEnv.setSampleRate (sr);
             e.filter.setSampleRate (sr);  e.filter.reset();  e.flanger.prepare (sr);
         }
+        widthBuf.assign ((size_t) widthSize, 0.0f);
+        shapesStale = true;
         reset();
     }
     void reset()
@@ -347,15 +409,24 @@ public:
             e.posEnv = 0.0f;  e.dcIn = e.dcOut = 0.0f;
         }
         gate = false;  breath = 0.0f;  breathSmooth = 0.0f;  dyn = 0.0f;  wobPhase = 0.0;  wobNow = 1.0f;
+        for (auto& r : run) { r.start (1u);  r.silence(); }
+        for (auto& v : envNow) v = 0.0f;
+        pitchOff = pitchOffT = 0.0f;  coreGain = coreGainT = 1.0f;  colour = colourT = 0.0f;  subGain = subGainT = 1.0f;
+        gHigh = gHighT = 1.0f;  gLow = gLowT = 1.0f;  octNow = 0.0f;  seedNow = p.seed;  ctlCount = 0;  noteTime = 0.0;
+        lowX.reset();  highX.reset();  alignX.reset();  sideX.reset();  bandIc[0] = bandIc[1] = 0.0f;
+        std::fill (widthBuf.begin(), widthBuf.end(), 0.0f);  widthPos = 0;  bandsWere = false;
     }
+    // a drawn shape, from the editor or a preset (not on the audio thread while it renders: the processor hands them over between blocks)
+    void setShape (int e, const Shape& s) { if (e >= 0 && e < numEnvs) { rawShape[(size_t) e] = s;  shapesStale = true; } }
+    const Shape& playedShape (int e) const { return shape[(size_t) std::max (0, std::min (numEnvs - 1, e))]; }
     float wobbleNow() const               { return wobNow; }
-    void setParams (const Params& np)     { p = np; }
+    void setParams (const Params& np)     { p = np;  refreshEngines(); }
     void setTempo (double bpm)            { hostBpm = bpm > 1.0 && bpm < 1000.0 ? bpm : 120.0; }
 
     // ---- what the MidiRouter calls ----
     void noteOn (int n, float velocity01, bool legato)
     {
-        note = n;  velocity = clamp01 (velocity01);
+        note = n;  velocity = clamp01 (0.8f + (clamp01 (velocity01) - 0.8f) * p.velSens);
         targetPitch = (float) n;
         const bool glide = p.glideMode == GlideMode::always || (p.glideMode == GlideMode::legato && legato) || (ctlGlide && legato);
         if (! glide || ! hasPlayed) pitch = targetPitch;
@@ -372,6 +443,8 @@ public:
             }
             if (wasSilent) dyn = usesBreath ? std::min (dyn, curve (breath)) : velocity;
             if (wasSilent) wobPhase = 0.0;
+            for (int k = 0; k < numEnvs; ++k) run[(size_t) k].start (++noteCount * 2654435761u + (uint32_t) k * 97u);
+            noteTime = 0.0;  ctlCount = 0;
         }
         gate = true;  hasPlayed = true;
     }
@@ -401,11 +474,32 @@ public:
     float cutoffNow (int k) const       { return eng[(size_t) k].ampEnv.isActive() ? eng[(size_t) k].lastCutoff : -1.0f; }   // Hz, -1 when silent
     int currentNote() const             { return anyActive() ? note : -1; }
     bool anyActive() const              { for (auto& e : eng) if (e.ampEnv.isActive()) return true;  return false; }
+    float envPosition (int e) const     { return anyActive() ? (float) run[(size_t) e].position() : -1.0f; }     // 0..1 along the shape, -1 when silent
+    float envValue (int e) const        { return envNow[(size_t) e]; }
+    float seedPlaying() const           { return seedNow; }
+    float crossoverLowHz() const        { return fLow; }
+    float crossoverHighHz() const       { return fHigh; }
 
     void render (float* left, float* right, int numSamples)
     {
-        const float glideMs = ctlGlide ? std::max (p.glideMs, 20.0f + 480.0f * ctlGlideAmount) : p.glideMs;
-        const float glideCoef = glideMs <= 0.5f ? 1.0f : 1.0f - std::exp (-1.0f / (0.001f * glideMs * (float) sr / 4.6f));
+        auto slide = [this] (float ms) { return ms <= 0.5f ? 1.0f : 1.0f - std::exp (-1.0f / (0.001f * ms * (float) sr / 4.6f)); };
+        const float glideCoef = slide (ctlGlide ? std::max (p.glideMs, 20.0f + 480.0f * ctlGlideAmount) : p.glideMs);
+        const float glideFallCoef = slide (ctlGlide ? std::max (p.glideFallMs, 20.0f + 480.0f * ctlGlideAmount) : p.glideFallMs);
+        const float octRiseCoef = slide (p.octRiseMs), octFallCoef = slide (p.octFallMs);
+        const float ctlCoef = 1.0f - std::exp (-1.0f / (0.0015f * (float) sr));
+        if (shapesStale || ! (p.mods == modsApplied))
+        {
+            for (int k = 0; k < numEnvs; ++k) modifyShape (rawShape[(size_t) k], shape[(size_t) k], p.mods);
+            modsApplied = p.mods;  shapesStale = false;
+        }
+        const bool bands = p.bandsActive();
+        if (bands && ! bandsWere)
+        {
+            lowX.reset();  highX.reset();  alignX.reset();  sideX.reset();  bandIc[0] = bandIc[1] = 0.0f;
+            std::fill (widthBuf.begin(), widthBuf.end(), 0.0f);
+            ctlCount = 0;
+        }
+        bandsWere = bands;
         const float bendCoef = 1.0f - std::exp (-1.0f / (0.004f * (float) sr));
         const float breathCoef = 1.0f - std::exp (-1.0f / (0.006f * (float) sr));
         for (auto& e : eng) e.configure (sr, hostBpm);
@@ -415,7 +509,9 @@ public:
         {
             wobPhase += wobInc;  if (wobPhase >= 1.0) wobPhase -= 1.0;
             wobNow = wobbling ? 0.5f + 0.5f * std::cos (2.0f * pi * (float) wobPhase) : 1.0f;
-            pitch += (targetPitch - pitch) * glideCoef;
+            pitch += (targetPitch - pitch) * (targetPitch >= pitch ? glideCoef : glideFallCoef);
+            const float octTarget = 12.0f * (float) p.octShift;
+            octNow += (octTarget - octNow) * (octTarget >= octNow ? octRiseCoef : octFallCoef);
             bend += (bendTarget - bend) * bendCoef;
             breathSmooth += (breath - breathSmooth) * breathCoef;
             samplesSinceBreath += 1.0;
@@ -425,7 +521,11 @@ public:
 
             vibPhase += 5.5 / sr;  if (vibPhase >= 1.0) vibPhase -= 1.0;
             const float vib = mod * p.modToVibrato * std::sin (2.0f * pi * (float) vibPhase);
-            const float basePitch = pitch + bend + vib + 12.0f * (float) p.octave;
+            if (ctlCount <= 0) { ctlCount = ctlEvery;  controlTick (bands); }
+            --ctlCount;
+            pitchOff += (pitchOffT - pitchOff) * ctlCoef;  coreGain += (coreGainT - coreGain) * ctlCoef;
+            colour += (colourT - colour) * ctlCoef;        subGain += (subGainT - subGain) * ctlCoef;
+            const float basePitch = targetPitch + (pitch - targetPitch) * p.glideMix + octNow + pitchOff + bend + vib + 12.0f * (float) p.octave;
             const float open = std::max (usesBreath ? breathSmooth : velocity, brightness);   // breath, or how hard a key was hit
 
             float l = 0.0f, r = 0.0f;
@@ -433,14 +533,21 @@ public:
             {
                 if (! e.p().on || ! e.ampEnv.isActive()) { if (! e.p().on) e.ampEnv.reset();  continue; }
                 float el, er;
-                e.tick (basePitch, open, dyn, wobNow, el, er);
+                e.tick (basePitch, open, dyn, wobNow, colour, subGain, el, er);
                 l += el;  r += er;
+            }
+            l *= coreGain;  r *= coreGain;
+            if (bands)
+            {
+                gHigh += (gHighT - gHigh) * ctlCoef;  gLow += (gLowT - gLow) * ctlCoef;
+                processBands (l, r);
             }
             l *= p.master;  r *= p.master;
             left[i] = softLimit (l);  right[i] = softLimit (r);
             levelMeter = std::max (levelMeter * 0.9995f, std::abs (left[i]));
         }
         for (auto& e : eng) e.filter.flushDenormals();
+        if (bands) { lowX.flush();  highX.flush();  alignX.flush();  sideX.flush();  for (auto& v : bandIc) if (std::abs (v) < 1.0e-20f) v = 0.0f; }
     }
 
 private:
@@ -448,7 +555,8 @@ private:
     {
         int kind = 0;
         const Params* all = nullptr;
-        const EngineP& p() const            { return all->engine[(size_t) kind]; }
+        EngineP eff;                                              // this synth's settings as played: as set, plus what the seed does to them
+        const EngineP& p() const            { return eff; }
 
         AnalogOsc o1, o2, subOsc;
         std::array<uint32_t, 4> wtPhase { 0u, 0x40000000u, 0x80000000u, 0xc0000000u };
@@ -479,7 +587,7 @@ private:
             gritCoef = 1.0f - std::exp (-2.0f * pi * 140.0f / sr);
         }
 
-        void tick (float basePitch, float breathOpen, float dyn, float wob, float& outL, float& outR)
+        void tick (float basePitch, float breathOpen, float dyn, float wob, float colour, float subGain, float& outL, float& outR)
         {
             const auto& q = p();
             lfoValue = lfo.tick (q.lfo.shape, lfoInc);
@@ -488,7 +596,8 @@ private:
             const double inc = std::min (0.45, hz / sr);
             const float fe = filterEnv.tick();
             const float timbreMod = q.lfo.toTimbre * lfoValue + q.waveSweep * fe      // the LFO and the filter envelope sweep the wave,
-                                  + 0.6f * all->wobMorph * (2.0f * wob - 1.0f);         // and so does the wobble
+                                  + 0.6f * all->wobMorph * (2.0f * wob - 1.0f)          // and so does the wobble,
+                                  + colour;                                             // and the colour envelope
 
             // ---- the oscillators
             float x = 0.0f;
@@ -498,7 +607,7 @@ private:
                 x = o1.morph (inc, q.shape + timbreMod, pw) * (1.0f - 0.5f * q.mix2);
                 if (q.mix2 > 0.0f)
                     x += o2.tick (q.wave2, std::min (0.45, inc * (double) semisToRatio (q.semis2 + 0.01f * q.detune2)), pw) * q.mix2;
-                x += subOsc.tick (q.subSquare ? (int) AnalogWave::square : (int) AnalogWave::sine, inc / (double) (1 << q.subOctave), 0.5f) * q.sub;
+                x += subOsc.tick (q.subSquare ? (int) AnalogWave::square : (int) AnalogWave::sine, inc / (double) (1 << q.subOctave), 0.5f) * q.sub * subGain;
                 if (q.noise > 0.0f) { noiseSeed = noiseSeed * 1664525u + 1013904223u;  x += ((float) (noiseSeed >> 8) / 8388608.0f - 1.0f) * q.noise * 0.5f; }
                 x *= 0.55f;
             }
@@ -519,7 +628,7 @@ private:
                     wtPhase[(size_t) v] += wt::toPhase (vinc);
                 }
                 x = sum / std::sqrt ((float) n);
-                x += subOsc.tick ((int) AnalogWave::sine, inc * 0.5, 0.5f) * q.sub;
+                x += subOsc.tick ((int) AnalogWave::sine, inc * 0.5, 0.5f) * q.sub * subGain;
                 x *= 0.75f;
             }
             else
@@ -557,7 +666,7 @@ private:
                 }
                 fmPrev1 = 0.5f * (fmPrev1 + m1);  fmPrev2 = 0.5f * (fmPrev2 + m2);  carPrev = 0.5f * (carPrev + car);
                 for (int k = 0; k < 3; ++k) { fmPh[k] += (k == 0 ? incC : k == 1 ? inc1 : inc2);  fmPh[k] -= std::floor (fmPh[k]); }
-                x = car * 0.6f + subOsc.tick ((int) AnalogWave::sine, inc * 0.5, 0.5f) * q.sub * 0.6f;
+                x = car * 0.6f + subOsc.tick ((int) AnalogWave::sine, inc * 0.5, 0.5f) * q.sub * subGain * 0.6f;
             }
 
             // ---- ring modulator (before the filter, so the filter can tame it)
@@ -598,6 +707,109 @@ private:
         }
     };
 
+    // the synths' settings as played: as set, plus the seed
+    void refreshEngines()
+    {
+        for (auto& e : eng)
+        {
+            e.eff = p.engine[(size_t) e.kind];
+            applyMutation (e.eff, e.kind, seedNow);
+        }
+    }
+
+    // every few samples: move the twelve envelopes on and work out what each one does
+    void controlTick (bool bands)
+    {
+        const double dt = (double) ctlEvery / sr;
+        const bool sounding = anyActive();
+        if (sounding) noteTime += dt;
+        const double bar = 240.0 / hostBpm;
+        float v[numEnvs];
+        for (int k = 0; k < numEnvs; ++k)
+        {
+            EnvP q = p.env[(size_t) k];
+            if (! isPitchEnv (k) && p.envSync) q.seconds = (float) (q.seconds * bar);
+            // the pitch envelopes last as long as the sound (gate) or a set time (hold); the others follow the key
+            const bool held = isPitchEnv (k) ? (p.pitchHold ? noteTime < 0.001 * (double) p.pitchHoldMs : true) : gate;
+            if (sounding) v[k] = run[(size_t) k].advance (shape[(size_t) k], q, dt, held);
+            else { v[k] = 0.0f;  run[(size_t) k].silence(); }
+            envNow[(size_t) k] = v[k];
+        }
+        auto amt = [this] (int k) { return p.env[(size_t) k].amount; };
+        auto body = [&] (int k) { return 1.0f - clamp01 (amt (k)) * (1.0f - v[k]); };
+
+        const float impactPitch = p.pitchAbsolute ? (60.0f + amt (envPitchImpact) - targetPitch) : amt (envPitchImpact);
+        pitchOffT = impactPitch * v[envPitchImpact] - amt (envPitchDrop) * v[envPitchDrop];
+        coreGainT = body (envGain);
+        subGainT = body (envBottom);
+        const float hit = std::max (amt (envFilterImpact) * v[envFilterImpact], std::max (amt (envHighImpact) * v[envHighImpact], amt (envLowImpact) * v[envLowImpact]));
+        colourT = amt (envColour) * v[envColour] + p.impactColour * hit;
+
+        const float seedWas = seedNow;
+        seedNow = p.seed + 8.0f * amt (envMutate) * v[envMutate];
+        if (seedNow < seedWas || seedNow > seedWas)
+        {
+            refreshEngines();
+            for (auto& e : eng) e.filter.setCharacter (e.eff.filter.resonance, e.eff.filter.drive);
+        }
+
+        if (! bands) return;
+        gHighT = body (envHighBody) + p.impactOut * amt (envHighImpact) * v[envHighImpact];
+        gLowT  = body (envLowBody)  + p.impactOut * amt (envLowImpact)  * v[envLowImpact];
+        // the crossover points: a multiple of the note, a fixed frequency, or anywhere between
+        const float noteHz = 440.0f * std::exp2 ((targetPitch + (pitch - targetPitch) * p.glideMix + octNow + 12.0f * (float) p.octave - 69.0f) / 12.0f);
+        auto between = [this, noteHz] (float ratio, float fixed)
+        {
+            return std::exp (std::log (std::max (20.0f, ratio * noteHz)) * (1.0f - p.xMix) + std::log (std::max (20.0f, fixed)) * p.xMix);
+        };
+        fLow = std::max (30.0f, std::min (2000.0f, between (p.xLowRatio, p.xLowHz)));
+        fHigh = std::max (fLow * 1.5f, std::min (16000.0f, between (p.xHighRatio, p.xHighHz)));
+        lowX.set (fLow, (float) sr);  highX.set (fHigh, (float) sr);  alignX.set (fHigh, (float) sr);  sideX.set (fLow, (float) sr);
+        // the band filter (it never touches the lows): each of its two envelopes closes it by its amount wherever its line is low,
+        // so the impact envelope is the snap open at the start of a note and the body envelope is the movement after it
+        const float openness = body (envFilterBody) * body (envFilterImpact);
+        const float fc = 20000.0f * std::exp2 (-8.0f * (1.0f - openness));
+        bandOn = amt (envFilterBody) > 0.0f || amt (envFilterImpact) > 0.0f;
+        const float g = std::tan (pi * std::max (30.0f, std::min (0.45f * (float) sr, std::min (20000.0f, fc))) / (float) sr);
+        bandK = 2.0f - 1.9f * clamp01 (p.bandRes);
+        bandA1 = 1.0f / (1.0f + g * (g + bandK));  bandA2 = g * bandA1;  bandA3 = g * bandA2;
+    }
+
+    // the bands: the lows, the middle and the highs of the three synths together, each with its own level; the lows stay in the centre
+    void processBands (float& l, float& r)
+    {
+        const float m = 0.5f * (l + r), s = 0.5f * (l - r);
+        float low, rest;
+        lowX.process (m, low, rest);
+        if (bandOn)
+        {
+            const float v3 = rest - bandIc[1], v1 = bandA1 * bandIc[0] + bandA2 * v3, v2 = bandIc[1] + bandA2 * bandIc[0] + bandA3 * v3;
+            bandIc[0] = 2.0f * v1 - bandIc[0];  bandIc[1] = 2.0f * v2 - bandIc[1];
+            rest = v2;
+        }
+        float mid, high;
+        highX.process (rest, mid, high);
+        float la, lb;
+        alignX.process (low, la, lb);                             // the lows pass the same phase turn as the rest, so the three add up flat
+        low = (la + lb) * gLow;
+        high *= gHigh;
+        float sl, sh;
+        sideX.process (s, sl, sh);                                // nothing below the low crossover is left or right
+        float side = sh;
+        if (p.width > 0.0f)
+        {
+            widthBuf[(size_t) widthPos] = high;
+            widthLfo += 0.31 / sr;  if (widthLfo >= 1.0) widthLfo -= 1.0;
+            const float d = (0.009f + 0.003f * std::sin (2.0f * pi * (float) widthLfo)) * (float) sr;
+            float rp = (float) widthPos - d;  if (rp < 0.0f) rp += (float) widthSize;
+            const int i0 = (int) rp;  const float fr = rp - (float) i0;
+            side += p.width * 0.8f * (widthBuf[(size_t) (i0 & widthMask)] * (1.0f - fr) + widthBuf[(size_t) ((i0 + 1) & widthMask)] * fr);
+            widthPos = (widthPos + 1) & widthMask;
+        }
+        const float mono = low + mid + high;
+        l = mono + side;  r = mono - side;
+    }
+
     float curve (float b) const          { return std::pow (clamp01 (b), p.breathCurve); }
     static float softLimit (float x)     { return std::abs (x) < 0.8f ? x : (x > 0 ? 1.0f : -1.0f) * (0.8f + 0.2f * std::tanh ((std::abs (x) - 0.8f) / 0.2f)); }
 
@@ -615,6 +827,23 @@ private:
     float velocity = 0.8f, breath = 0.0f, breathSmooth = 0.0f, dyn = 0.0f, mod = 0.0f, brightness = 0.0f, levelMeter = 0.0f;
     float ctlGlideAmount = 0.0f;
     bool gate = false, hasPlayed = false, usesBreath = false, breathExpected = false, ctlGlide = false;
+
+    // the performance layer
+    static constexpr int ctlEvery = 16, widthSize = 4096, widthMask = widthSize - 1;
+    std::array<Shape, numEnvs> rawShape = [] { std::array<Shape, numEnvs> a;  for (int k = 0; k < numEnvs; ++k) a[(size_t) k] = libraryShape (defaultShapeIndex (k));  return a; }();
+    std::array<Shape, numEnvs> shape = rawShape;                  // as played: the drawn shapes after the modifiers
+    std::array<EnvRun, numEnvs> run;
+    std::array<float, numEnvs> envNow {};
+    Modifiers modsApplied;
+    bool shapesStale = true, bandsWere = false, bandOn = false;
+    int ctlCount = 0;  uint32_t noteCount = 0;
+    double noteTime = 0.0, widthLfo = 0.0;
+    float pitchOff = 0.0f, pitchOffT = 0.0f, coreGain = 1.0f, coreGainT = 1.0f, colour = 0.0f, colourT = 0.0f, subGain = 1.0f, subGainT = 1.0f;
+    float gHigh = 1.0f, gHighT = 1.0f, gLow = 1.0f, gLowT = 1.0f, octNow = 0.0f, seedNow = 0.0f, fLow = 150.0f, fHigh = 1200.0f;
+    CrossoverFilter lowX, highX, alignX, sideX;
+    float bandIc[2] = { 0.0f, 0.0f }, bandA1 = 1.0f, bandA2 = 0.0f, bandA3 = 0.0f, bandK = 1.6f;
+    std::vector<float> widthBuf = std::vector<float> ((size_t) widthSize, 0.0f);
+    int widthPos = 0;
 };
 
 } // namespace skweepy::bass

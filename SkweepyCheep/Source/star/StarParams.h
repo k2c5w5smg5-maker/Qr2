@@ -24,7 +24,6 @@ struct OscParams                     // a wavetable oscillator
     bool keytrack = true;
     float phase = 0.0f;              // where a note starts in the cycle, 0..1
     bool freeRun = false;            // the phase is not reset by a note
-    bool intoA = true, intoB = false;   // where it goes when the routing lets it choose (to insert A's chain, to insert B's)
 };
 
 struct PmParams                      // a phase-modulation oscillator: a sine at a ratio of the note
@@ -39,8 +38,7 @@ struct NoiseParams
 {
     bool on = false;
     int type = ntWhite;
-    float color = 0.5f, level = 0.3f, rate = 0.5f;
-    bool intoA = true, intoB = false;
+    float color = 0.5f, level = 0.3f;
 };
 
 struct InsParams
@@ -148,7 +146,6 @@ struct Params
     int wind = 0;                    // windNames(): auto notices breath arriving
     float breathLevel = 1.0f;        // how much the breath is the loudness (0 none, 1 all of it)
     float breathSmooth = 12.0f;      // ms
-    int breathCc = 2;                // 2 breath, 11 expression, 7 volume, 1 mod wheel; 0 = aftertouch
 
     std::array<FxParams, numFx> fx;
     int fxRoute = 0;                 // fxRouteNames()

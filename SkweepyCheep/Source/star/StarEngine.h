@@ -1,0 +1,901 @@
+// Starling: the sound engine. Up to sixteen voices; each is two wavetable oscillators (ten ways of reading a table, unison of up to
+// eight with chords), two phase-modulation oscillators, two noises, three insert effects, a filter and feedback, in one of six
+// orders. Eight modulators, three performers, four trackers and sixteen macros go to anything through a 32-row matrix.
+// Everything runs at twice the sample rate and comes down through a half-band filter. Plain C++; nothing is allocated while playing.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "../dsp/Effects.h"
+#include "StarDsp.h"
+#include "StarFx.h"
+#include "StarParams.h"
+#include "StarTables.h"
+
+namespace skweepy::star
+{
+
+namespace detail
+{
+    using dsp::clamp01;  using dsp::clampf;  using dsp::sinC;  using dsp::tanhA;
+    inline uint32_t u32 (float cycles)           { return (uint32_t) (int64_t) ((double) cycles * 4294967296.0); }
+    inline float noteHz (float note)             { return 440.0f * std::exp2 ((note - 69.0f) * (1.0f / 12.0f)); }
+    inline float softLimit (float x)             { const float a = std::abs (x); return a < 0.8f ? x : std::copysign (0.8f + 0.2f * tanhA ((a - 0.8f) * 5.0f), x); }
+    inline float bow (float x, float c)          { return x * (1.0f - c) + c * x * x * x; }             // 0..1 > 0..1, more curved with c
+    inline float bow4 (float x, float c)         { const float x2 = x * x; return x * (1.0f - c) + c * x2 * x2; }
+
+    // delay, attack, hold, decay, sustain, release; run once per control period
+    struct Env
+    {
+        enum { idle = 0, delay, attack, hold, decay, sustain, release };
+        int st = idle;
+        float t = 0.0f, v = 0.0f, from = 0.0f;
+        void on (bool fromZero)                  { st = delay; t = 0.0f; if (fromZero) v = 0.0f; from = v; }
+        void off()                               { if (st != idle && st != release) { st = release; t = 0.0f; from = v; } }
+        void kill()                              { st = idle; t = v = from = 0.0f; }
+        bool done() const                        { return st == idle; }
+        float tick (float dMs, float aMs, float hMs, float decMs, float sus, float rMs, float curve, float dt, bool loop, bool oneShot)
+        {
+            if (st == delay)   { t += dt;  if (t >= dMs) { st = attack; t = 0.0f; from = v; } }
+            if (st == attack)
+            {
+                t += dt / std::max (0.1f, aMs);
+                if (t >= 1.0f) { v = 1.0f; st = hold; t = 0.0f; }
+                else v = from + (1.0f - from) * (1.0f - bow (1.0f - t, curve));
+            }
+            if (st == hold)    { t += dt;  if (t >= hMs) { st = decay; t = 0.0f; } }
+            if (st == decay)
+            {
+                t += dt / std::max (0.1f, decMs);
+                if (t >= 1.0f)
+                {
+                    v = sus;
+                    if (oneShot)   { st = idle; v = 0.0f; }
+                    else if (loop) { st = attack; t = 0.0f; from = v; }
+                    else st = sustain;
+                }
+                else v = sus + (1.0f - sus) * bow4 (1.0f - t, curve);
+            }
+            else if (st == sustain) v = sus;
+            if (st == release)
+            {
+                t += dt / std::max (0.1f, rMs);
+                if (t >= 1.0f) { v = 0.0f; st = idle; }
+                else v = from * bow4 (1.0f - t, curve);
+            }
+            return v;
+        }
+    };
+
+    struct ModState
+    {
+        Env env;
+        float phase = 0.0f, fade = 0.0f, cur = 0.0f, next = 0.0f, speed = 1.0f, out = 0.0f;
+    };
+
+    // one control period of a modulator
+    inline float modTick (ModState& m, const ModParams& p, dsp::Rng& rng, float dtMs, double bpm, float rateOct, float velocity)
+    {
+        if (p.type == mtEnv || p.type == mtExciter)
+        {
+            const bool ex = p.type == mtExciter;
+            const float v = m.env.tick (p.delay, p.attack, p.hold, p.decay, ex ? 0.0f : p.sustain, p.release, ex ? std::min (1.0f, p.curve + 0.3f) : p.curve, dtMs, p.loop && ! ex, ex);
+            return m.out = v * (1.0f - p.velocity + p.velocity * velocity);
+        }
+        const double beats = wt::lfoSyncBeats (p.sync);
+        float hz = beats > 0.0 ? (float) (bpm / (60.0 * beats)) : p.rate;
+        if (std::abs (rateOct) > 1.0e-6f) hz *= std::exp2 (rateOct);
+        m.phase += hz * dtMs * 0.001f * m.speed;
+        bool wrapped = false;
+        while (m.phase >= 1.0f) { m.phase -= 1.0f; wrapped = true; }
+        if (wrapped)
+        {
+            m.cur = m.next;  m.next = rng.next();
+            m.speed = p.type == mtRandom ? std::exp2 (1.5f * p.jitter * rng.next()) : 1.0f;
+        }
+        float v = 0.0f;
+        if (p.type == mtRandom)
+        {
+            const float sm = clamp01 (p.smooth);
+            float s = sm > 0.001f ? clamp01 ((m.phase - (1.0f - sm)) / sm) : 0.0f;
+            s = s * s * (3.0f - 2.0f * s);
+            v = m.cur + (m.next - m.cur) * s;
+        }
+        else
+            switch (p.shape)
+            {
+                case wt::lsTriangle:      v = m.phase < 0.25f ? 4.0f * m.phase : m.phase < 0.75f ? 2.0f - 4.0f * m.phase : 4.0f * m.phase - 4.0f; break;
+                case wt::lsSawUp:         v = 2.0f * m.phase - 1.0f; break;
+                case wt::lsSawDown:       v = 1.0f - 2.0f * m.phase; break;
+                case wt::lsSquare:        v = m.phase < 0.5f ? 1.0f : -1.0f; break;
+                case wt::lsRandom:        v = m.cur; break;
+                case wt::lsSmoothRandom:  { const float s = m.phase * m.phase * (3.0f - 2.0f * m.phase); v = m.cur + (m.next - m.cur) * s; break; }
+                default:                  v = sinC (m.phase); break;
+            }
+        m.fade = p.fadeIn > 0.5f ? std::min (1.0f, m.fade + dtMs / p.fadeIn) : 1.0f;
+        return m.out = (p.bipolar ? v : 0.5f + 0.5f * v) * m.fade;
+    }
+    inline void modStart (ModState& m, const ModParams& p, dsp::Rng& rng, bool fromZero)
+    {
+        m.env.on (fromZero);
+        if (p.retrig) { m.phase = p.phase - std::floor (p.phase);  m.fade = 0.0f;  m.cur = rng.next();  m.next = rng.next();  m.speed = 1.0f; }
+    }
+
+    // a wavetable oscillator while it plays
+    struct OscRun
+    {
+        bool on = false;
+        const Table* tab = nullptr;
+        Table::Pick pk;
+        int mode = omStandard, mip = 0, mip2 = 0, uni = 1, auxSrc = 0;
+        float mipFrac = 0.0f, k1 = 0.0f, k2 = 0.0f, k3 = 0.0f;
+        uint32_t ph[maxUnison] = {}, inc[maxUnison] = {};
+        float incF[maxUnison] = {}, gl[maxUnison] = {}, gr[maxUnison] = {}, prev[maxUnison] = {}, rndT[maxUnison] = {}, wob[maxUnison] = {};
+        float level = 0.0f, levelInc = 0.0f, pm1 = 0.0f, pm1Inc = 0.0f, pm2 = 0.0f, pm2Inc = 0.0f, aux = 0.0f, auxInc = 0.0f;
+    };
+
+    // one sample of one unison voice: base is its own phase, ph the same with the phase modulation added
+    inline float oscRead (OscRun& o, int u, uint32_t base, uint32_t ph, dsp::Rng& rng)
+    {
+        constexpr float toF = 1.0f / 4294967296.0f;
+        const Table& t = *o.tab;
+        switch (o.mode)
+        {
+            case omBend:
+            {
+                const float p = (float) ph * toF, c = o.k1;
+                const float qp = p / (p + (1.0f - p) * c);                                              // pushed late
+                const float f = p < 0.5f ? 2.0f * p : 2.0f - 2.0f * p, fs = f / (f + (1.0f - f) * c);
+                const float qs = p < 0.5f ? 0.5f * fs : 1.0f - 0.5f * fs;                               // both halves
+                float q;
+                if (o.k2 < 0.5f) q = qp + (qs - qp) * (2.0f * o.k2);
+                else { const float qm = p * c / (p * c + 1.0f - p);  q = qs + (qm - qs) * (2.0f * o.k2 - 1.0f); }   // pushed early
+                return t.read (o.pk, u32 (q), o.mip);
+            }
+            case omMirror:
+            {
+                const float p = (float) ph * toF, pv = o.k2;
+                const float qm = p < pv ? p / pv : (1.0f - p) / (1.0f - pv);                            // forwards, then back again
+                return t.read (o.pk, u32 (p + (qm - p) * o.k1), o.mip);
+            }
+            case omSync:
+            {
+                const float p = (float) ph * toF;
+                float s = t.read (o.pk, u32 (p * o.k1), o.mip);
+                const float w = std::max (1.0e-6f, 2.0f * o.incF[u]);
+                if (p > 1.0f - w) s += (t.read (o.pk, u32 ((p - 1.0f) * o.k1), o.mip) - s) * ((p - (1.0f - w)) / w);   // the restart, rounded off
+                if (o.k2 > 0.0f) s *= 1.0f - o.k2 * (0.5f - 0.5f * sinC (0.25f + 0.5f * p));
+                return s;
+            }
+            case omWrap:
+            {
+                const float s = t.read (o.pk, ph, o.mip) * o.k1;
+                const float wr = s - 2.0f * std::round (s * 0.5f), fo = dsp::foldTri (s);
+                return wr + (fo - wr) * o.k2;
+            }
+            case omFormant:
+            {
+                const float p = (float) ph * toF, x = p * o.k1, p2 = p * p;
+                return t.read (o.pk, u32 (x), o.mip) * (x < 1.0f ? 1.0f : o.k2) * (1.0f - p2 * p2);
+            }
+            case omFracture:
+            {
+                const float p = (float) ph * toF;
+                float s = t.read (o.pk, u32 (std::floor (p * o.k1) / o.k1), o.mip);
+                if (o.k2 > 0.0f) s += 0.5f * o.k2 * t.read (o.pk, ph << 1, o.mip2);
+                return s;
+            }
+            case omBeast:
+            {
+                const float fb = o.prev[u], d = fb + (fb * std::abs (fb) - fb) * o.k2;
+                const float s = t.read (o.pk, ph + u32 (d * o.k1), o.mip);
+                o.prev[u] = 0.5f * (s + o.prev[u]);
+                return s;
+            }
+            case omRandom:
+            {
+                if (base < o.inc[u]) o.rndT[u] = rng.next();                                            // a new bend each cycle
+                o.wob[u] += (o.rndT[u] - o.wob[u]) * o.k2;
+                const float p = (float) ph * toF, x = 0.8f * o.k1 * o.wob[u], c = (1.0f - x) / (1.0f + x);
+                return t.read (o.pk, u32 (p / (p + (1.0f - p) * c)), o.mip);
+            }
+            case omJitter:
+                o.wob[u] += (rng.next() - o.wob[u]) * o.k2;
+                return t.read (o.pk, ph + u32 (o.wob[u] * o.k1), o.mip);
+            case omStandard:
+            default:
+            {
+                uint32_t q = ph;
+                if (o.k1 < 0.499f) { const float p = (float) ph * toF, m = o.k1;  q = u32 (p < m ? 0.5f * p / m : 0.5f + 0.5f * (p - m) / (1.0f - m)); }
+                float s = t.read (o.pk, q, o.mip);
+                if (o.mipFrac > 0.0f) s += (t.read (o.pk, q, o.mip2) - s) * o.mipFrac;
+                return s;
+            }
+        }
+    }
+}
+
+class Engine
+{
+public:
+    Params params;
+
+    Engine()                                     { for (auto& t : userTable) t.store (nullptr); }
+
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate;  osRate = 2.0 * sampleRate;
+        dtMs = (float) (1000.0 * ctl / osRate);
+        uint32_t seed = 0x9e3779b9u;
+        for (auto& v : voices)
+        {
+            for (auto& pair : v.ins) for (auto& i : pair) i.prepare();
+            for (auto& f : v.fil) f.prepare (osRate);
+            seed = seed * 1664525u + 1013904223u;  v.rng.s = seed | 1u;
+            for (int k = 0; k < numNoise; ++k) v.noise[k].seed (seed ^ (0x51ed27u * (uint32_t) (k + 1)));
+        }
+        fx.prepare (sampleRate);
+        reset();
+        beginBlock();
+    }
+
+    void reset()
+    {
+        for (auto& v : voices) v.kill();
+        decL.reset();  decR.reset();  fx.reset();
+        held.clear();  sustain = false;  anyGate = false;
+        bend = bendTarget = wheel = wheelTarget = at = atTarget = breath = breathTarget = 0.0f;
+        for (auto& g : gmod) g = detail::ModState();
+        for (auto& p : perf) p = PerfState();
+        toTick = 0;  levelMeter = 0.0f;  remotePattern = -1;  lastNote = -1.0f;  songBeats = 0.0;
+        for (auto& s : gsrc) s = 0.0f;
+        for (auto& d : gdest) d = 0.0f;
+    }
+
+    // ---- playing -----------------------------------------------------------------------------------------------------------------
+    void noteOn (int note, float velocity01, int channel = 0)
+    {
+        if (isRemote (note)) { remotePattern = note - remoteBase (params.remote); return; }
+        velocity01 = detail::clamp01 (velocity01);
+        const bool wasSilent = held.empty();
+        held.erase (std::remove_if (held.begin(), held.end(), [note] (const Held& h) { return h.note == note; }), held.end());
+        if (held.size() < 32) held.push_back ({ note, velocity01, channel });
+        const bool overlap = ! wasSilent;
+        if (params.voiceMode == 0)
+        {
+            Voice& v = allocate (note);
+            const bool glideNow = params.glide > 0.5f && lastNote >= 0.0f && (params.glideAlways || overlap);
+            start (v, note, velocity01, channel, glideNow ? lastNote : (float) note);
+        }
+        else
+        {
+            Voice& v = voices[0];
+            const bool sounding = v.active && v.gate;
+            if (params.voiceMode == 2 && sounding)                                 // legato: the note moves, nothing starts again
+            {
+                v.note = note;  v.channel = channel;
+                if (params.glide <= 0.5f) v.pitch = (float) note;
+            }
+            else
+            {
+                const bool glideNow = params.glide > 0.5f && v.active && (params.glideAlways || overlap);
+                start (v, note, velocity01, channel, glideNow ? v.pitch : (float) note);
+            }
+        }
+        lastNote = (float) note;
+        if (wasSilent)                                                             // the first note after silence restarts what is shared
+        {
+            for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
+            for (int i = 0; i < numPerf; ++i) if (params.perf[(size_t) i].trig == 1) perf[i].beats = 0.0;
+        }
+    }
+
+    void noteOff (int note)
+    {
+        if (isRemote (note)) return;
+        held.erase (std::remove_if (held.begin(), held.end(), [note] (const Held& h) { return h.note == note; }), held.end());
+        if (params.voiceMode == 0)
+        {
+            for (auto& v : voices)
+                if (v.active && v.gate && v.note == note) { if (sustain) v.sustained = true; else release (v); }
+        }
+        else
+        {
+            Voice& v = voices[0];
+            if (! (v.active && v.gate && v.note == note)) return;
+            if (! held.empty())                                                    // back to the note still held under it
+            {
+                const Held& h = held.back();
+                v.note = h.note;  v.channel = h.channel;
+                if (params.glide <= 0.5f) v.pitch = (float) h.note;
+                if (params.voiceMode == 1) { const float from = v.pitch;  start (v, h.note, h.velocity, h.channel, from); }
+            }
+            else if (sustain) v.sustained = true;
+            else release (v);
+        }
+    }
+
+    void setSustain (bool on)
+    {
+        sustain = on;
+        if (! on) for (auto& v : voices) if (v.active && v.sustained) { v.sustained = false; release (v); }
+    }
+    void allNotesOff()                           { held.clear(); for (auto& v : voices) if (v.active) { v.sustained = false; release (v); } }
+
+    void setPitchBend (float norm)               { bendTarget = detail::clampf (norm, -1.0f, 1.0f); }
+    void setModWheel (float v)                   { wheelTarget = detail::clamp01 (v); }
+    void setAftertouch (float v)                 { atTarget = detail::clamp01 (v); }
+    void setChannelExpression (int ch, float bendSemitones, float pressure, float slide)
+    {
+        if (ch < 0 || ch > 15) return;
+        chBend[ch] = bendSemitones;  chPressure[ch] = pressure;  chSlide[ch] = slide;
+    }
+    void setPerNotePressure (bool on)            { perNotePressure = on; }
+    void setBreath (float v)                     { breathTarget = detail::clamp01 (v); }
+    void setBreathOn (bool on)                   { breathFound = on; }
+    void setUserTable (int osc, const Table* t)  { if (osc >= 0 && osc < numWt) userTable[osc].store (t, std::memory_order_release); }
+    void setTempo (double bpm, double ppqAtBlockStart)   { hostBpm = bpm > 1.0 && bpm < 1000.0 ? bpm : 120.0; hostPpq = ppqAtBlockStart; }
+
+    // ---- for the screen ------------------------------------------------------------------------------------------------------------
+    int soundingVoices() const                   { int n = 0; for (auto& v : voices) n += v.active ? 1 : 0; return n; }
+    float currentLevel() const                   { return levelMeter; }
+    float breathNow() const                      { return breath; }
+    bool windActive() const                      { return params.wind == 2 || (params.wind == 0 && breathFound); }
+    float sourceNow (int s) const                { return s >= 0 && s < numSources ? gsrc[s] : 0.0f; }
+    int performerStep (int i) const              { return i >= 0 && i < numPerf ? perf[i].step : 0; }
+    int patternNow (int i) const                 { return remotePattern >= 0 ? remotePattern : (i >= 0 && i < numPerf ? params.perf[(size_t) i].pattern : 0); }
+
+    // ---- sound ---------------------------------------------------------------------------------------------------------------------
+    void render (float* left, float* right, int numSamples)
+    {
+        beginBlock();
+        int done = 0;
+        while (done < numSamples)
+        {
+            if (toTick <= 0) { controlTick();  toTick = ctl / 2; }
+            const int m = std::min (numSamples - done, toTick);
+            float bl[ctl] = {}, br[ctl] = {};
+            for (auto& v : voices) if (v.active) renderVoice (v, bl, br, 2 * m);
+            for (int i = 0; i < m; ++i)
+            {
+                left[done + i] = decL.process (bl[2 * i], bl[2 * i + 1]);
+                right[done + i] = decR.process (br[2 * i], br[2 * i + 1]);
+            }
+            done += m;  toTick -= m;
+        }
+        FxParams fp[numFx];
+        for (int i = 0; i < numFx; ++i)
+        {
+            fp[i] = params.fx[(size_t) i];
+            fp[i].p1 = detail::clamp01 (fp[i].p1 + gdest[fxDest (i, 0)]);  fp[i].p2 = detail::clamp01 (fp[i].p2 + gdest[fxDest (i, 1)]);
+            fp[i].mix = detail::clamp01 (fp[i].mix + gdest[fxDest (i, 2)]);
+        }
+        fx.configure (fp, params.fxRoute, hostBpm);
+        fx.process (left, right, numSamples);
+        const float master = std::pow (10.0f, params.master / 20.0f);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            left[i] = detail::softLimit (left[i] * master);  right[i] = detail::softLimit (right[i] * master);
+            levelMeter += (std::max (std::abs (left[i]), std::abs (right[i])) - levelMeter) * 0.0015f;
+        }
+        for (auto& v : voices) if (v.active) v.flush();
+        if (hostPpq >= 0.0) hostPpq += (double) numSamples / sr * hostBpm / 60.0;
+    }
+
+private:
+    static constexpr int ctl = 16;                                                 // oversampled samples per control period
+
+    struct Held { int note; float velocity; int channel; };
+    struct PerfState { double beats = 0.0; float sm = 0.0f, out = 0.0f; int step = 0; };
+
+    struct Voice
+    {
+        bool active = false, gate = false, sustained = false;
+        int note = 60, channel = 0;
+        float velocity = 1.0f, pitch = 60.0f;
+        uint64_t age = 0;
+        detail::Env amp;
+        detail::ModState mod[numMod];
+        float rnd[2] = {};
+        detail::OscRun osc[numWt];
+        float pmPh[numPm] = {}, pmInc[numPm] = {}, pmLevel[numPm] = {};
+        dsp::Noise noise[numNoise];
+        bool noiseOn[numNoise] = {};
+        int noiseType[numNoise] = {};
+        float noiseLevel[numNoise] = {}, noiseColor[numNoise] = {};
+        dsp::Insert ins[numIns][2];
+        int insType[numIns] = {};
+        float insMix[numIns] = {};
+        dsp::Filter fil[2];
+        bool filOn = false;
+        float filMix = 1.0f, filGain = 1.0f;
+        int route = rSerial, fbTap = 0, parallelLive = 1;
+        float fbAmt = 0.0f, fbL = 0.0f, fbR = 0.0f;
+        float gainL = 0.0f, gainR = 0.0f, gainLInc = 0.0f, gainRInc = 0.0f;
+        float aux[8] = {};                                                         // auxNames(): last sample of each
+        float src[numSources] = {}, dest[numDests] = {};
+        dsp::Rng rng;
+
+        void kill()
+        {
+            active = gate = sustained = false;  amp.kill();
+            for (auto& m : mod) m = detail::ModState();
+            clearSound();
+        }
+        void clearSound()
+        {
+            for (auto& pair : ins) for (auto& i : pair) i.reset();
+            for (auto& f : fil) f.reset();
+            for (auto& n : noise) n.reset();
+            fbL = fbR = 0.0f;  gainL = gainR = gainLInc = gainRInc = 0.0f;
+            for (auto& a : aux) a = 0.0f;
+            for (auto& o : osc) { o.level = o.levelInc = 0.0f; for (int u = 0; u < maxUnison; ++u) o.prev[u] = o.wob[u] = o.rndT[u] = 0.0f; }
+            for (auto& d : dest) d = 0.0f;
+        }
+        void flush()
+        {
+            for (auto& pair : ins) for (auto& i : pair) i.flush();
+            for (auto& f : fil) f.flush();
+            if (std::abs (fbL) < 1.0e-20f) fbL = 0.0f;
+            if (std::abs (fbR) < 1.0e-20f) fbR = 0.0f;
+        }
+    };
+
+    bool isRemote (int note) const
+    {
+        const int base = remoteBase (params.remote);
+        return base >= 0 && note >= base && note < base + perfPatterns;
+    }
+
+    Voice& allocate (int note)
+    {
+        const int limit = std::max (1, std::min (maxVoices, params.voices));
+        for (int i = 0; i < limit; ++i) if (voices[i].active && voices[i].note == note && ! voices[i].gate) return voices[i];     // its own tail
+        for (int i = 0; i < limit; ++i) if (! voices[i].active) return voices[i];
+        Voice* best = &voices[0];
+        for (int i = 0; i < limit; ++i)                                            // the oldest released voice, else the oldest
+        {
+            Voice& v = voices[i];
+            const bool vr = ! v.gate, br = ! best->gate;
+            if ((vr && ! br) || (vr == br && v.age < best->age)) best = &v;
+        }
+        return *best;
+    }
+
+    void start (Voice& v, int note, float vel, int channel, float fromPitch)
+    {
+        const bool fresh = ! v.active;
+        if (fresh) v.clearSound();
+        v.active = true;  v.gate = true;  v.sustained = false;
+        v.note = note;  v.channel = channel;  v.velocity = vel;  v.pitch = fromPitch;  v.age = ++ageCounter;
+        v.amp.on (fresh);
+        for (int i = 0; i < numMod; ++i) detail::modStart (v.mod[i], params.mod[(size_t) i], v.rng, true);
+        v.rnd[0] = v.rng.next();  v.rnd[1] = v.rng.next();
+        if (fresh)
+        {
+            for (int k = 0; k < numWt; ++k)
+            {
+                const auto& op = params.osc[(size_t) k];
+                if (op.freeRun) continue;
+                for (int u = 0; u < maxUnison; ++u)
+                    v.osc[k].ph[u] = params.unison > 1 && u > 0 ? (uint32_t) (v.rng.uni() * 4294967040.0f) : detail::u32 (op.phase);
+            }
+            for (auto& p : v.pmPh) p = 0.0f;
+        }
+        control (v, true);
+    }
+
+    void release (Voice& v)
+    {
+        v.gate = false;
+        v.amp.off();
+        for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].type == mtEnv) v.mod[i].env.off();
+    }
+
+    // ---- once per block ---------------------------------------------------------------------------------------------------------------
+    void beginBlock()
+    {
+        beatsInBlock = 0.0;
+        numLive = 0;
+        for (int i = 0; i < numSlots; ++i)
+        {
+            const auto& s = params.slot[(size_t) i];
+            if (s.src > sNone && s.src < numSources && s.dst > dNone && s.dst < numDests && std::abs (s.amount) > 1.0e-5f) live[numLive++] = i;
+        }
+        for (int k = 0; k < numWt; ++k)
+        {
+            const int idx = params.osc[(size_t) k].table;
+            const Table* u = userTable[k].load (std::memory_order_acquire);
+            table[k] = idx >= Tables::userIndex() ? (u != nullptr ? u : &Tables::get().table (0)) : &Tables::get().table (idx);
+        }
+        glideCoef = params.glide > 0.5f ? 1.0f - std::exp (-dtMs / (params.glide * 0.33f)) : 1.0f;
+        breathCoef = 1.0f - std::exp (-dtMs / std::max (1.0f, params.breathSmooth));
+    }
+
+    void matrix (const float* src, float* dest) const
+    {
+        for (int d = 0; d < numDests; ++d) dest[d] = 0.0f;
+        for (int i = 0; i < numLive; ++i)
+        {
+            const auto& s = params.slot[(size_t) live[i]];
+            float v = src[s.src] * s.amount;
+            if (s.via > sNone && s.via < numSources) v *= src[s.via];
+            dest[s.dst] += v * destScale (s.dst);
+        }
+    }
+
+    // ---- once per control period: everything shared ------------------------------------------------------------------------------
+    void controlTick()
+    {
+        bend += (bendTarget - bend) * 0.25f;  wheel += (wheelTarget - wheel) * 0.12f;  at += (atTarget - at) * 0.12f;
+        breath += (breathTarget - breath) * breathCoef;
+        const double beatsPerTick = hostBpm / 60.0 * (double) dtMs * 0.001;
+        songBeats = hostPpq >= 0.0 ? hostPpq + beatsInBlock : songBeats + beatsPerTick;
+        beatsInBlock += beatsPerTick;
+
+        for (auto& s : gsrc) s = 0.0f;
+        for (int i = 0; i < numMod; ++i)
+            if (params.mod[(size_t) i].global && params.mod[(size_t) i].type >= mtLfo)
+                gsrc[sMod1 + i] = detail::modTick (gmod[i], params.mod[(size_t) i], grng, dtMs, hostBpm, gdest[dModRate0 + i], 1.0f);
+        for (int i = 0; i < numPerf; ++i) gsrc[sPerf1 + i] = performer (i, beatsPerTick);
+        for (int i = 0; i < numMacro; ++i) gsrc[sMacro1 + i] = params.macro[(size_t) i];
+        gsrc[sModWheel] = wheel;  gsrc[sBend] = bend;  gsrc[sAftertouch] = at;  gsrc[sBreath] = breath;
+
+        Voice* newest = nullptr;
+        for (auto& v : voices)
+            if (v.active)
+            {
+                control (v, false);
+                if (v.active && (newest == nullptr || v.age > newest->age)) newest = &v;
+            }
+        if (newest != nullptr)
+        {
+            for (int d = 0; d < numDests; ++d) gdest[d] = newest->dest[d];
+            for (int s = 0; s < numSources; ++s) gsrc[s] = newest->src[s];
+        }
+        else
+        {
+            for (int i = 0; i < numTrack; ++i) gsrc[sTrack1 + i] = tracker (i, gsrc, 0.5f, 0.0f, 0.5f);
+            matrix (gsrc, gdest);
+        }
+    }
+
+    float performer (int i, double beatsPerTick)
+    {
+        const auto& p = params.perf[(size_t) i];
+        PerfState& st = perf[i];
+        if (! p.on) { st.out = st.sm = 0.0f; return 0.0f; }
+        const double len = perfRateBeats (p.rate);
+        const double beats = p.trig == 0 && hostPpq >= 0.0 ? songBeats : (st.beats += beatsPerTick);
+        const int n = std::max (1, std::min (perfSteps, p.steps));
+        double pos = beats / len;                                                  // in steps
+        if (p.swing > 0.001f)                                                      // every second step starts late
+        {
+            const double pair = std::floor (pos * 0.5), in = pos - 2.0 * pair, sw = 1.0 + 0.6 * (double) p.swing;
+            pos = 2.0 * pair + (in < sw ? in / sw : 1.0 + (in - sw) / (2.0 - sw));
+        }
+        const double fl = std::floor (pos);
+        const int step = (int) (fl - (double) n * std::floor (fl / (double) n));
+        const float frac = (float) (pos - fl);
+        const int pat = std::max (0, std::min (perfPatterns - 1, remotePattern >= 0 ? remotePattern : p.pattern));
+        const auto& val = p.value[(size_t) pat];  const auto& slope = p.slope[(size_t) pat];
+        const float v0 = val[(size_t) step], v1 = val[(size_t) ((step + 1) % n)];
+        float v = v0 + (v1 - v0) * slope[(size_t) step] * frac;
+        if (p.bipolar) v = 2.0f * v - 1.0f;
+        const float c = p.smooth > 0.001f ? 1.0f - std::exp (-dtMs / (1.0f + 120.0f * p.smooth * p.smooth)) : 1.0f;
+        st.sm += (v - st.sm) * c;
+        st.step = step;
+        return st.out = st.sm;
+    }
+
+    float tracker (int i, const float* src, float key01, float vel, float rnd01) const
+    {
+        const auto& t = params.track[(size_t) i];
+        float x = 0.0f;
+        switch (t.src)
+        {
+            case 0:  x = key01; break;
+            case 1:  x = vel; break;
+            case 2:  x = src[sModWheel]; break;
+            case 3:  x = src[sAftertouch]; break;
+            case 4:  x = src[sBreath]; break;
+            case 5:  x = 0.5f + 0.5f * src[sBend]; break;
+            case 6:  x = rnd01; break;
+            default: x = src[sMacro1 + std::min (3, t.src - 7)]; break;
+        }
+        x = detail::clamp01 (x) * (float) (trackPoints - 1);
+        const int i0 = std::min (trackPoints - 2, (int) x);
+        return t.point[(size_t) i0] + (t.point[(size_t) i0 + 1] - t.point[(size_t) i0]) * (x - (float) i0);
+    }
+
+    // ---- once per control period, per voice ------------------------------------------------------------------------------------------
+    void control (Voice& v, bool first)
+    {
+        const auto& P = params;
+        const float os = (float) osRate;
+        const float inv = first ? 1.0f : 1.0f / (float) ctl;
+
+        // the note, gliding
+        v.pitch += ((float) v.note - v.pitch) * (first ? 0.0f : glideCoef);
+
+        // the amp envelope ends the voice
+        const float ampEnv = first ? v.amp.v : v.amp.tick (0.0f, P.amp.attack, P.amp.hold, P.amp.decay, P.amp.sustain, P.amp.release, P.amp.curve, dtMs, false, false);
+        if (! first && v.amp.done()) { v.active = false; return; }
+
+        // sources
+        float* s = v.src;
+        for (int i = 0; i < numSources; ++i) s[i] = gsrc[i];
+        s[sAmpEnv] = ampEnv;
+        for (int i = 0; i < numMod; ++i)
+        {
+            const auto& mp = P.mod[(size_t) i];
+            if (mp.global && mp.type >= mtLfo) continue;
+            s[sMod1 + i] = first ? v.mod[i].out : detail::modTick (v.mod[i], mp, v.rng, dtMs, hostBpm, v.dest[dModRate0 + i], v.velocity);
+        }
+        s[sVelocity] = v.velocity;
+        s[sKey] = detail::clampf ((v.pitch - 60.0f) / 48.0f, -1.0f, 1.0f);
+        if (perNotePressure) s[sAftertouch] = chPressure[v.channel & 15];
+        s[sRandom1] = v.rnd[0];  s[sRandom2] = v.rnd[1];
+        for (int i = 0; i < numTrack; ++i) s[sTrack1 + i] = tracker (i, s, detail::clamp01 (v.pitch / 127.0f), v.velocity, 0.5f + 0.5f * v.rnd[0]);
+        matrix (s, v.dest);
+        const float* d = v.dest;
+
+        const float notePitch = v.pitch + P.pitch + bend * P.bendRange + chBend[v.channel & 15] + d[dPitch];
+        const float noteFreq = detail::noteHz (notePitch);
+
+        // the wavetable oscillators
+        const int uni = std::max (1, std::min (maxUnison, P.unison));
+        const float detune = detail::clampf (P.uniDetune + d[dUniDetune], 0.0f, 1.0f) * 0.5f;      // semitones at the outside
+        const float spread = detail::clampf (P.uniSpread + d[dUniSpread], 0.0f, 1.0f);
+        const int* chord = harmonySteps (P.harmony);
+        float norm = 0.0f, weight[maxUnison], place[maxUnison];
+        for (int u = 0; u < uni; ++u)
+        {
+            place[u] = uni > 1 ? 2.0f * (float) u / (float) (uni - 1) - 1.0f : 0.0f;
+            weight[u] = 1.0f - (1.0f - P.uniBlend) * std::abs (place[u]);
+            norm += weight[u] * weight[u];
+        }
+        norm = 1.0f / std::sqrt (std::max (0.05f, norm));
+        for (int k = 0; k < numWt; ++k)
+        {
+            const auto& op = P.osc[(size_t) k];
+            auto& o = v.osc[k];
+            o.on = op.on;
+            if (! op.on) continue;
+            o.tab = table[k];  o.mode = op.mode;  o.uni = uni;  o.auxSrc = std::max (0, std::min (7, op.auxSrc));
+            o.pk = o.tab->pick (detail::clamp01 (op.pos + d[oscDest (k, odPos)]));
+            const float a = detail::clamp01 (op.a + d[oscDest (k, odA)]), b = detail::clamp01 (op.b + d[oscDest (k, odB)]);
+            const float base = (op.keytrack ? notePitch : 60.0f + P.pitch) + (float) (12 * op.octave + op.semi) + (op.fine + d[oscDest (k, odFine)]) * 0.01f + d[oscDest (k, odPitch)];
+            const float pan = op.pan + d[oscDest (k, odPan)];
+            float maxInc = 0.0f;
+            for (int u = 0; u < uni; ++u)
+            {
+                const float pitch = base + detune * place[u] * (1.0f + 0.13f * (float) (u & 1)) + (float) chord[u];
+                const float incF = std::min (0.45f, detail::noteHz (pitch) / os);
+                o.incF[u] = incF;  o.inc[u] = detail::u32 (incF);  maxInc = std::max (maxInc, incF);
+                const float pp = detail::clampf (pan + place[u] * spread, -1.0f, 1.0f);
+                o.gl[u] = detail::sinC (0.25f + (pp + 1.0f) * 0.125f) * weight[u] * norm;
+                o.gr[u] = detail::sinC ((pp + 1.0f) * 0.125f) * weight[u] * norm;
+            }
+            float rich = 1.0f;                                                     // how much brighter the mode makes the table: a duller mip keeps it clean
+            o.mipFrac = 0.0f;
+            switch (op.mode)
+            {
+                case omBend:     o.k1 = std::exp2 (-5.0f * a);  o.k2 = b;  rich = 1.0f + 4.0f * a; break;
+                case omMirror:   o.k1 = a;  o.k2 = 0.5f + 0.45f * b;  rich = 1.0f + a * (1.0f + 4.0f * b); break;
+                case omSync:     o.k1 = 1.0f + 7.0f * a;  o.k2 = b;  rich = o.k1; break;
+                case omWrap:     o.k1 = 1.0f + 7.0f * a;  o.k2 = b;  rich = 1.0f + 2.0f * a; break;
+                case omFormant:  o.k1 = 1.0f + 7.0f * a;  o.k2 = b;  rich = o.k1; break;
+                case omFracture: o.k1 = std::exp2 (8.0f - 7.0f * a);  o.k2 = b; break;
+                case omBeast:    o.k1 = 0.6f * a;  o.k2 = b;  rich = 1.0f + 3.0f * a; break;
+                case omRandom:   o.k1 = a;  o.k2 = std::exp (-7.0f * b);  rich = 1.0f + 3.0f * a; break;
+                case omJitter:   o.k2 = std::exp (-7.0f * b);  o.k1 = a * a * 0.05f * std::min (30.0f, 1.0f / std::sqrt (o.k2)); break;
+                default:         o.k1 = a < 0.002f ? 0.5f : 0.5f - 0.45f * a;  rich = 1.0f + 2.0f * a; break;
+            }
+            o.mip = Table::mipFor (maxInc * rich);
+            o.mip2 = std::min (wt::numMips - 1, o.mip + 1);
+            if (op.mode == omStandard && b > 0.002f)                               // Soften: read from duller copies of the table
+            {
+                const float soft = b * 5.0f;
+                o.mip = std::min (wt::numMips - 1, o.mip + (int) soft);  o.mip2 = std::min (wt::numMips - 1, o.mip + 1);  o.mipFrac = soft - std::floor (soft);
+            }
+            const float level = detail::clampf (op.level + d[oscDest (k, odLevel)], 0.0f, 1.5f);
+            const float pm1 = detail::clampf (op.pm1 + d[oscDest (k, odPm1)], 0.0f, 1.0f) * 2.0f, pm2 = detail::clampf (op.pm2 + d[oscDest (k, odPm2)], 0.0f, 1.0f) * 2.0f;
+            const float aux = detail::clampf (op.aux + d[oscDest (k, odAux)], 0.0f, 1.0f) * 2.0f;
+            o.levelInc = (level - o.level) * inv;  o.pm1Inc = (pm1 - o.pm1) * inv;  o.pm2Inc = (pm2 - o.pm2) * inv;  o.auxInc = (aux - o.aux) * inv;
+            if (first) { o.level = level;  o.pm1 = pm1;  o.pm2 = pm2;  o.aux = aux;  o.levelInc = o.pm1Inc = o.pm2Inc = o.auxInc = 0.0f; }
+        }
+
+        // the phase-modulation oscillators
+        for (int k = 0; k < numPm; ++k)
+        {
+            const auto& pp = P.pm[(size_t) k];
+            const float semis = pp.fine * 0.01f + d[k == 0 ? dPm1Pitch : dPm2Pitch];
+            const float hz = (pp.fixed ? 100.0f * pp.ratio : noteFreq * pp.ratio) * std::exp2 (semis * (1.0f / 12.0f));
+            v.pmInc[k] = std::min (0.45f, hz / os);
+            v.pmLevel[k] = detail::clampf (pp.level + d[k == 0 ? dPm1Level : dPm2Level], 0.0f, 1.0f);
+        }
+
+        // noise
+        for (int k = 0; k < numNoise; ++k)
+        {
+            const auto& np = P.noise[(size_t) k];
+            v.noiseOn[k] = np.on;  v.noiseType[k] = np.type;
+            v.noiseLevel[k] = detail::clampf (np.level + d[k == 0 ? dNoise1Level : dNoise2Level], 0.0f, 1.0f);
+            v.noiseColor[k] = detail::clamp01 (np.color + d[k == 0 ? dNoise1Color : dNoise2Color]);
+        }
+
+        // inserts and the filter
+        dsp::InsCtx ctx;
+        ctx.rate = os;
+        v.parallelLive = 1;
+        for (int k = 0; k < numIns; ++k)
+        {
+            const auto& ip = P.ins[(size_t) k];
+            v.insType[k] = ip.type;
+            if (ip.type == itOff) continue;
+            ctx.noteHz = ip.keytrack ? noteFreq : 261.63f;
+            const float p1 = ip.p1 + d[insDest (k, 0)], p2 = ip.p2 + d[insDest (k, 1)];
+            v.ins[k][0].configure (ip.type, p1, p2, ctx);  v.ins[k][1].configure (ip.type, p1, p2, ctx);
+            v.insMix[k] = detail::clamp01 (ip.mix + d[insDest (k, 2)]);
+            if (k < 2) ++v.parallelLive;
+        }
+        v.filOn = P.filter.on;
+        if (v.filOn)
+        {
+            const float hz = P.filter.cutoff * std::exp2 (P.filter.keytrack * (v.pitch - 60.0f) * (1.0f / 12.0f) + d[dCutoff]);
+            const float res = P.filter.res + d[dRes], third = P.filter.third + d[dFilThird];
+            v.fil[0].configure (P.filter.type, P.filter.mode, hz, res, third);  v.fil[1].configure (P.filter.type, P.filter.mode, hz, res, third);
+            v.filMix = detail::clamp01 (P.filter.mix + d[dFilMix]);
+            v.filGain = std::pow (10.0f, P.filter.gain / 20.0f);
+        }
+        v.route = P.route;  v.fbTap = P.fbTap;
+        v.fbAmt = detail::clampf (P.feedback + d[dFeedback], 0.0f, 1.0f) * 1.1f;
+
+        // loudness and place
+        float g = ampEnv * (1.0f - P.amp.velocity + P.amp.velocity * v.velocity) * detail::clampf (1.0f + d[dAmp], 0.0f, 2.0f) * 0.4f;
+        if (windActive()) g *= 1.0f - P.breathLevel + P.breathLevel * breath * std::sqrt (std::max (0.0f, breath));
+        const float pan = detail::clampf (d[dPan], -1.0f, 1.0f);
+        const float gl = g * detail::sinC (0.25f + (pan + 1.0f) * 0.125f) * 1.4142f, gr = g * detail::sinC ((pan + 1.0f) * 0.125f) * 1.4142f;
+        v.gainLInc = (gl - v.gainL) * inv;  v.gainRInc = (gr - v.gainR) * inv;
+        if (first) { v.gainLInc = v.gainRInc = 0.0f; }
+    }
+
+    // ---- per sample -----------------------------------------------------------------------------------------------------------------------
+    static void insert (Voice& v, int k, float& l, float& r)
+    {
+        const int type = v.insType[k];
+        if (type == itOff) return;
+        const float yl = v.ins[k][0].process (type, l), yr = v.ins[k][1].process (type, r), mix = v.insMix[k];
+        if (type == itOsc) { l += yl * mix;  r += yr * mix; }
+        else               { l += (yl - l) * mix;  r += (yr - r) * mix; }
+        v.aux[3 + k] = 0.5f * (l + r);
+    }
+    static void filter (Voice& v, float& l, float& r)
+    {
+        if (! v.filOn) return;
+        const float yl = v.fil[0].process (l), yr = v.fil[1].process (r);
+        l = (l + (yl - l) * v.filMix) * v.filGain;  r = (r + (yr - r) * v.filMix) * v.filGain;
+        v.aux[6] = 0.5f * (l + r);
+    }
+
+    void renderVoice (Voice& v, float* outL, float* outR, int n)
+    {
+        const float os = (float) osRate;
+        for (int i = 0; i < n; ++i)
+        {
+            // the modulating sines
+            float pm[numPm];
+            for (int k = 0; k < numPm; ++k)
+            {
+                v.pmPh[k] += v.pmInc[k];  if (v.pmPh[k] >= 1.0f) v.pmPh[k] -= 1.0f;
+                pm[k] = detail::sinC (v.pmPh[k]) * v.pmLevel[k];
+            }
+            // the wavetable oscillators
+            float ol[numWt] = {}, orr[numWt] = {};
+            for (int k = 0; k < numWt; ++k)
+            {
+                auto& o = v.osc[k];
+                if (! o.on) { v.aux[k] = 0.0f; continue; }
+                o.level += o.levelInc;  o.pm1 += o.pm1Inc;  o.pm2 += o.pm2Inc;  o.aux += o.auxInc;
+                const float push = pm[0] * o.pm1 + pm[1] * o.pm2 + v.aux[o.auxSrc] * o.aux;
+                const uint32_t offset = std::abs (push) > 0.0f ? detail::u32 (push) : 0u;
+                float sl = 0.0f, sr2 = 0.0f;
+                for (int u = 0; u < o.uni; ++u)
+                {
+                    const uint32_t base = o.ph[u];
+                    o.ph[u] = base + o.inc[u];
+                    const float s = detail::oscRead (o, u, base, base + offset, v.rng);
+                    sl += s * o.gl[u];  sr2 += s * o.gr[u];
+                }
+                ol[k] = sl * o.level;  orr[k] = sr2 * o.level;
+                v.aux[k] = 0.5f * (ol[k] + orr[k]);
+            }
+            float nz[numNoise] = {};
+            for (int k = 0; k < numNoise; ++k)
+                if (v.noiseOn[k]) nz[k] = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os) * v.noiseLevel[k];
+            v.aux[2] = nz[0];
+
+            const float fbl = v.fbAmt > 0.0f ? detail::tanhA (v.fbL) * v.fbAmt : 0.0f, fbr = v.fbAmt > 0.0f ? detail::tanhA (v.fbR) * v.fbAmt : 0.0f;
+            float l = 0.0f, r = 0.0f;
+            switch (v.route)
+            {
+                case rInsFirst:
+                    l = ol[0] + ol[1] + nz[0] + nz[1] + fbl;  r = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    insert (v, 0, l, r);  insert (v, 1, l, r);  insert (v, 2, l, r);  filter (v, l, r);
+                    break;
+                case rFilterFirst:
+                    l = ol[0] + ol[1] + nz[0] + nz[1] + fbl;  r = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    filter (v, l, r);  insert (v, 0, l, r);  insert (v, 1, l, r);  insert (v, 2, l, r);
+                    break;
+                case rSplit:
+                {
+                    float al = ol[0] + nz[0] + fbl, ar = orr[0] + nz[0] + fbr, bl = ol[1] + nz[1], br = orr[1] + nz[1];
+                    insert (v, 0, al, ar);  insert (v, 1, bl, br);
+                    l = al + bl;  r = ar + br;
+                    filter (v, l, r);  insert (v, 2, l, r);
+                    break;
+                }
+                case rParallel:
+                {
+                    const float xl = ol[0] + ol[1] + nz[0] + nz[1] + fbl, xr = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    float fl = xl, fr = xr;
+                    filter (v, fl, fr);
+                    l = fl;  r = fr;
+                    for (int k = 0; k < 2; ++k)
+                        if (v.insType[k] != itOff) { float al = v.insType[k] == itOsc ? 0.0f : xl, ar = v.insType[k] == itOsc ? 0.0f : xr;  insert (v, k, al, ar);  l += al;  r += ar; }
+                    const float gPar = 1.0f / std::sqrt ((float) v.parallelLive);
+                    l *= gPar;  r *= gPar;
+                    insert (v, 2, l, r);
+                    break;
+                }
+                case rDual:
+                {
+                    float al = ol[0] + nz[0] + fbl, ar = orr[0] + nz[0] + fbr, bl = ol[1] + nz[1], br = orr[1] + nz[1];
+                    insert (v, 0, al, ar);  filter (v, al, ar);  insert (v, 1, bl, br);
+                    l = al + bl;  r = ar + br;
+                    insert (v, 2, l, r);
+                    break;
+                }
+                default:
+                    l = ol[0] + ol[1] + nz[0] + nz[1] + fbl;  r = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    insert (v, 0, l, r);  insert (v, 1, l, r);  filter (v, l, r);  insert (v, 2, l, r);
+                    break;
+            }
+            v.gainL += v.gainLInc;  v.gainR += v.gainRInc;
+            const float yl = l * v.gainL, yr = r * v.gainR;
+            v.aux[7] = 0.5f * (yl + yr) * 2.5f;
+            if (v.fbTap == 0)      { v.fbL = v.aux[6];  v.fbR = v.aux[6]; if (! v.filOn) { v.fbL = l; v.fbR = r; } }
+            else if (v.fbTap == 1) { v.fbL = l;  v.fbR = r; }
+            else                   { v.fbL = yl * 2.5f;  v.fbR = yr * 2.5f; }
+            outL[i] += yl;  outR[i] += yr;
+        }
+    }
+
+    double sr = 44100.0, osRate = 88200.0, hostBpm = 120.0, hostPpq = -1.0, songBeats = 0.0, beatsInBlock = 0.0;
+    float dtMs = 0.18f, glideCoef = 1.0f, breathCoef = 1.0f;
+    Voice voices[maxVoices];
+    std::vector<Held> held;
+    bool sustain = false, anyGate = false, perNotePressure = false, breathFound = false;
+    uint64_t ageCounter = 0;
+    float bend = 0.0f, bendTarget = 0.0f, wheel = 0.0f, wheelTarget = 0.0f, at = 0.0f, atTarget = 0.0f, breath = 0.0f, breathTarget = 0.0f, lastNote = -1.0f;
+    float chBend[16] = {}, chPressure[16] = {}, chSlide[16] = {};
+    detail::ModState gmod[numMod];
+    PerfState perf[numPerf];
+    dsp::Rng grng;
+    float gsrc[numSources] = {}, gdest[numDests] = {};
+    int live[numSlots] = {}, numLive = 0, toTick = 0, remotePattern = -1;
+    const Table* table[numWt] = {};
+    std::atomic<const Table*> userTable[numWt];
+    Decimator2x decL, decR;
+    FxRack fx;
+    float levelMeter = 0.0f;
+};
+
+} // namespace skweepy::star

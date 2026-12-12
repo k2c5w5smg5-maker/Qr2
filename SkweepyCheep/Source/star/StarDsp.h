@@ -80,7 +80,29 @@ struct Noise
     int count = 0;
     void seed (uint32_t s)                        { rng.s = s ? s : 1u; }
     void reset()                                  { for (auto& v : st) v = 0.0f; for (auto& v : ph) v = 0.0f; hold = env = lp = 0.0f; count = 0; }
+    // every type at about the same loudness at every Colour (measured: 0.3 RMS; Crackle held to clean peaks; Geiger is single clicks, so its peaks are set)
     float tick (int type, float color, float rate)
+    {
+        static const float g[numNoiseTypes][5] = {
+            { 2.069f, 1.189f, 0.760f, 0.598f, 0.519f },    // White
+            { 0.358f, 0.357f, 0.389f, 0.458f, 0.584f },    // Pink
+            { 0.842f, 0.780f, 0.880f, 1.097f, 1.493f },    // Brown
+            { 14.77f, 4.209f, 1.490f, 0.798f, 0.525f },    // Violet
+            { 0.521f, 0.515f, 0.518f, 0.521f, 0.519f },    // Digital
+            { 1.500f, 1.500f, 1.126f, 0.784f, 0.625f },    // Crackle
+            { 0.525f, 0.525f, 0.525f, 0.525f, 0.525f },    // Metal
+            { 2.937f, 2.127f, 1.570f, 1.165f, 0.860f },    // Wind
+            { 10.27f, 3.083f, 1.242f, 0.782f, 0.605f },    // Hiss
+            { 0.113f, 0.131f, 0.159f, 0.202f, 0.278f },    // Rumble
+            { 0.776f, 0.765f, 0.787f, 0.797f, 1.037f },    // Static
+            { 0.517f, 0.457f, 0.451f, 0.451f, 0.451f } };  // Geiger
+        const int t = type < 0 || type >= numNoiseTypes ? 0 : type;
+        const float x = (color < 0.0f ? 0.0f : color > 1.0f ? 1.0f : color) * 4.0f;
+        const int k = x >= 4.0f ? 3 : (int) x;
+        const float gain = g[t][k] + (g[t][k + 1] - g[t][k]) * (x - (float) k);
+        return raw (t, color, rate) * gain;
+    }
+    float raw (int type, float color, float rate)
     {
         const float w = rng.next();
         float y = w;
@@ -297,7 +319,7 @@ private:
 class Filter
 {
 public:
-    void prepare (double rate)                    { line.assign (8192, 0.0f); used = 0; setRate (rate); reset(); }
+    void prepare (double sampleRate)              { line.assign (8192, 0.0f); used = 0; setRate (sampleRate); reset(); }
     void setRate (double r)                       { rate = (float) r; vow.setSampleRate (r); }
     void reset()
     {

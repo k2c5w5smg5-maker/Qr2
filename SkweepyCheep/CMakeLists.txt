@@ -298,3 +298,45 @@ juce_add_console_app(skweepy_stut_check PRODUCT_NAME "skweepy_stut_check")
 target_sources(skweepy_stut_check PRIVATE Tools/StutCheck.cpp)
 target_link_libraries(skweepy_stut_check PRIVATE skweepy_stut_core)
 add_test(NAME StutCheck COMMAND skweepy_stut_check)
+
+# --- Starling: the sixth plug-in (a wavetable synth with Massive X's kind of layout: 2 wavetable oscillators with ten modes, 2 phase-mod
+#     oscillators, 2 noises, 3 inserts, 9 filters, feedback, 8 modulators, 3 performers, 4 trackers, 16 macros, a 32-slot matrix, 3 effects,
+#     breath for wind controllers) ---------------------------------------------------------------------------------------------------
+add_library(skweepy_star_core INTERFACE)
+target_sources(skweepy_star_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/star/StarParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/star/StarProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/star/ui/StarEditor.cpp)
+target_include_directories(skweepy_star_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_star_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_star_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_audio_formats
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_star_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+juce_add_plugin(Starling
+    PRODUCT_NAME "Starling"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.starling"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkSt
+    FORMATS ${SKWEEPY_FORMATS}
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Synth
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(Starling PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(Starling PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_link_libraries(Starling PRIVATE skweepy_star_core)
+
+juce_add_console_app(skweepy_star_check PRODUCT_NAME "skweepy_star_check")
+target_sources(skweepy_star_check PRIVATE Tools/StarCheck.cpp)
+target_link_libraries(skweepy_star_check PRIVATE skweepy_star_core)
+add_test(NAME StarCheck COMMAND skweepy_star_check)

@@ -60,19 +60,19 @@ namespace recipes
             r.push_back (RB ("Sub Sine", A).m ("shape", 0.0f).m ("mix2", 0.0f).m ("sub", 0.5f).m ("level", 0.7f).filt (2, 900.0f, 0.1f, 0.0f).m ("drive", 0.15f).done());
             r.push_back (RB ("Round Saw", A).m ("shape", 0.55f).m ("mix2", 0.0f).m ("sub", 0.55f).m ("level", 0.95f).filt (0, 900.0f, 0.2f, 0.12f).m ("drive", 0.3f).done());
             r.push_back (RB ("Square Hollow", A).m ("shape", 1.0f).m ("pw", 0.5f).m ("mix2", 0.0f).m ("sub", 0.45f).m ("subwave", 1).m ("level", 0.6f).filt (0, 800.0f, 0.25f).done());
-            r.push_back (RB ("Reese", A).m ("shape", 0.66f).m ("w2", 0).m ("mix2", 0.6f).m ("det2", 24.0f).m ("sub", 0.5f).filt (0, 1000.0f, 0.15f, 0.05f).done());
+            r.push_back (RB ("Reese", A).m ("shape", 0.66f).m ("w2", 0).m ("mix2", 0.6f).m ("det2", 24.0f).m ("sub", 0.5f).filt (0, 2600.0f, 0.15f, 0.05f).m ("drive", 0.5f).done());
             r.push_back (RB ("Acid", A).m ("shape", 0.8f).m ("mix2", 0.0f).m ("sub", 0.2f).filt (0, 320.0f, 0.78f, 0.55f, 180.0f, 0.1f).dist (0, 0.35f, 0.6f).done());
-            r.push_back (RB ("Growl", W).table ("Bass Growl").m ("pos", 0.25f).m ("posenv", 0.0f).m ("voices", 2).m ("detune", 0.3f).m ("sub", 0.6f).m ("level", 0.6f)
-                             .filt (0, 1700.0f, 0.3f, 0.05f).dist (0, 0.3f, 0.5f).done());
-            r.push_back (RB ("Talker", W).table ("Vowels").m ("pos", 0.3f).m ("posenv", 0.0f).m ("sub", 0.6f).m ("level", 0.95f).filt (0, 2200.0f, 0.25f, 0.0f).done());
+            r.push_back (RB ("Growl", W).table ("Bass Growl").m ("pos", 0.25f).m ("posenv", 0.0f).m ("voices", 2).m ("detune", 0.3f).m ("sub", 0.6f).m ("level", 0.22f)
+                             .filt (0, 5200.0f, 0.3f, 0.05f).m ("drive", 0.45f).dist (0, 0.55f, 0.7f, 9000.0f).done());
+            r.push_back (RB ("Talker", W).table ("Vowels").m ("pos", 0.3f).m ("posenv", 0.0f).m ("sub", 0.6f).m ("level", 0.42f).filt (0, 5000.0f, 0.25f, 0.0f).m ("drive", 0.4f).dist (0, 0.4f, 0.5f, 9000.0f).done());
             r.push_back (RB ("FM Thump", F).m ("algo", 0).m ("r1", 1.0f).m ("r2", 2.0f).m ("i1", 0.5f).m ("i2", 0.2f).m ("ienv", 0.8f).m ("id", 180.0f).m ("is", 0.15f)
                              .m ("sub", 0.5f).m ("level", 0.95f).filt (0, 3000.0f, 0.2f, 0.1f).done());
             r.push_back (RB ("FM Metal", F).m ("algo", 1).m ("r1", 3.5f).m ("r2", 7.0f).m ("i1", 0.45f).m ("i2", 0.3f).m ("fb", 0.25f).m ("ienv", 0.4f)
-                             .m ("sub", 0.5f).filt (0, 4500.0f, 0.2f, 0.05f).done());
+                             .m ("sub", 0.5f).filt (0, 9000.0f, 0.2f, 0.05f).done());
             r.push_back (RB ("Glass Table", W).table ("Glass").m ("pos", 0.2f).m ("posenv", 0.2f).m ("sub", 0.5f).filt (3, 2500.0f, 0.2f).done());
             r.push_back (RB ("Vowel", A).m ("shape", 0.66f).m ("mix2", 0.0f).m ("sub", 0.8f).m ("level", 1.0f).filt (11, 800.0f, 0.45f, 0.2f).m ("drive", 0.6f).done());
-            r.push_back (RB ("Fold", W).table ("Wavefold").m ("pos", 0.15f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 1400.0f, 0.2f).dist (2, 0.25f, 0.4f).done());
-            r.push_back (RB ("Digital Grit", W).table ("Digital FM").m ("pos", 0.2f).m ("posenv", 0.0f).m ("sub", 0.5f).filt (2, 2600.0f, 0.2f).dist (3, 0.35f, 0.5f).done());
+            r.push_back (RB ("Fold", W).table ("Wavefold").m ("pos", 0.15f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 4200.0f, 0.2f).dist (2, 0.4f, 0.6f, 9000.0f).done());
+            r.push_back (RB ("Digital Grit", W).table ("Digital FM").m ("pos", 0.2f).m ("posenv", 0.0f).m ("sub", 0.5f).filt (2, 6000.0f, 0.2f).dist (3, 0.35f, 0.5f, 10000.0f).done());
             r.push_back (RB ("Organ Sub", W).table ("Drawbar Organ").m ("pos", 0.2f).m ("posenv", 0.0f).m ("sub", 0.6f).filt (3, 3000.0f, 0.1f, 0.0f).done());
             r.push_back (RB ("Pluck", W).table ("Hard Sync").m ("pos", 0.1f).m ("sweep", 0.7f).m ("posenv", 0.0f).m ("sub", 0.5f).m ("level", 1.0f)
                              .filt (3, 1800.0f, 0.2f, 0.4f, 200.0f, 0.0f).amp (1.0f, 450.0f, 0.55f, 120.0f).done());
@@ -80,9 +80,9 @@ namespace recipes
                              .amp (1.0f, 2500.0f, 0.25f, 300.0f).dist (0, 0.25f, 0.5f).done());
             r.push_back (RB ("Donk", F).m ("algo", 0).m ("r1", 2.0f).m ("r2", 3.0f).m ("i1", 0.7f).m ("i2", 0.2f).m ("ienv", 1.0f).m ("id", 90.0f).m ("is", 0.0f)
                              .m ("sub", 0.45f).m ("level", 1.0f).filt (0, 5000.0f, 0.15f, 0.0f).amp (1.0f, 350.0f, 0.5f, 100.0f).done());
-            r.push_back (RB ("Wobble Core", A).m ("shape", 1.0f).m ("pw", 0.35f).m ("mix2", 0.4f).m ("det2", 10.0f).m ("sub", 0.6f).filt (0, 1500.0f, 0.4f, 0.05f).done());
-            r.push_back (RB ("Stack", A).s (W, "on", 1).s (F, "on", 1).m ("shape", 0.66f).m ("mix2", 0.0f).m ("sub", 0.5f).m ("level", 0.6f).filt (0, 1200.0f, 0.2f)
-                             .s (W, "table", (float) tableIndex ("Bass Growl")).s (W, "level", 0.55f).s (W, "sub", 0.0f).s (W, "pos", 0.4f).s (W, "posenv", 0.0f).s (W, "cut", 1800.0f)
+            r.push_back (RB ("Wobble Core", A).m ("shape", 1.0f).m ("pw", 0.35f).m ("mix2", 0.4f).m ("det2", 10.0f).m ("sub", 0.6f).filt (0, 3200.0f, 0.4f, 0.05f).m ("drive", 0.5f).done());
+            r.push_back (RB ("Stack", A).s (W, "on", 1).s (F, "on", 1).m ("shape", 0.66f).m ("mix2", 0.0f).m ("sub", 0.5f).m ("level", 0.6f).filt (0, 2600.0f, 0.2f)
+                             .s (W, "table", (float) tableIndex ("Bass Growl")).s (W, "level", 0.55f).s (W, "sub", 0.0f).s (W, "pos", 0.4f).s (W, "posenv", 0.0f).s (W, "cut", 4200.0f)
                              .s (F, "algo", 3).s (F, "level", 0.45f).s (F, "sub", 0.0f).s (F, "i1", 0.4f).s (F, "fb", 0.2f).s (F, "ienv", 0.0f).done());
             r.push_back (RB ("Noise Bass", A).m ("shape", 0.2f).m ("mix2", 0.0f).m ("noise", 0.8f).m ("sub", 0.7f).m ("level", 1.0f).filt (0, 700.0f, 0.55f, 0.2f).m ("key", 0.6f).done());
             return r;

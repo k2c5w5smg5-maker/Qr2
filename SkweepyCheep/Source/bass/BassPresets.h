@@ -160,9 +160,9 @@ namespace presets
         v.push_back (PB ("Low Rider", "Round Saw", "Bass").env (PI, 12.0f, 18, 70.0f).env (FI, 0.45f, 2, 4.0f).env (FB, 0.35f, 1, 1.0f).env (LI, 0.5f, 19, 4.0f)
                          .env (CO, 0.25f, 1, 2.0f).g ("master", 0.62f).done());
         v.push_back (PB ("Wub Machine", "Wobble Core", "Wobble").env (FB, 0.7f, 12, 2.0f, true).env (CO, 0.35f, 12, 2.0f, true).env (LI, 0.3f, 19, 4.0f).g ("master", 0.7f).done());
-        v.push_back (PB ("Yoi Talker", "Talker", "Growl").env (CO, 0.85f, 7, 4.0f, true).env (FB, 0.4f, 7, 4.0f, true).env (MU, 0.2f, 6, 1.0f).done());
-        v.push_back (PB ("Machine Gun", "Growl", "Growl").env (GN, 1.0f, 14, 4.0f, true).fade (GN, 1.0f, 30.0f).env (CO, 0.4f, 15, 1.0f, true).env (HI, 0.5f, 2, 16.0f, true).g ("master", 0.68f).done());
-        v.push_back (PB ("Chewer", "Growl", "Growl").env (FB, 0.6f, 22, 2.0f, true).env (CO, 0.6f, 22, 2.0f, true).env (MU, 0.3f, 21, 1.0f, true).g ("master", 0.62f).done());
+        v.push_back (PB ("Yoi Talker", "Talker", "Growl").env (CO, 0.85f, 7, 4.0f, true).env (FB, 0.4f, 7, 4.0f, true).env (MU, 0.2f, 6, 1.0f).g ("master", 0.6f).done());
+        v.push_back (PB ("Machine Gun", "Growl", "Growl").env (GN, 1.0f, 14, 4.0f, true).fade (GN, 1.0f, 30.0f).env (CO, 0.4f, 15, 1.0f, true).env (HI, 0.5f, 2, 16.0f, true).g ("master", 0.56f).done());
+        v.push_back (PB ("Chewer", "Growl", "Growl").env (FB, 0.6f, 22, 2.0f, true).env (CO, 0.6f, 22, 2.0f, true).env (MU, 0.3f, 21, 1.0f, true).g ("master", 0.56f).done());
         v.push_back (PB ("Laser Sub", "Sub Sine", "808 + Sub").env (PI, 36.0f, 18, 110.0f).env (LI, 0.5f, 19, 4.0f).env (CO, 0.3f, 2, 4.0f).done());
         v.push_back (PB ("808 Slide", "808", "808 + Sub").env (PI, 14.0f, 18, 45.0f).env (LI, 0.4f, 19, 4.0f).env (HI, 0.5f, 2, 8.0f)
                          .g ("glide", 140.0f).g ("glide_fall", 140.0f).g ("gmode", 1.0f).done());

@@ -1,7 +1,8 @@
 // Runs Bittern (the mono bass synth) headlessly: every factory preset, the twelve filters on each synth, Wave Sweep, breath and
 // legato from a wind controller, state, user presets and the editor.
 //   skweepy_bass_check            the checks
-//   skweepy_bass_check --png out.png [preset index] [scale] [page]   render the editor to an image (page 0 Analog, 1 Wavetable, 2 FM)
+//   skweepy_bass_check --png out.png [preset index] [scale] [page] [dark]   render the editor to an image
+//                                         (page 0 Oscillator, 1 Filters, 2 Analog, 3 Wavetable, 4 FM, 5 Play; dark 1: the dark look)
 //   skweepy_bass_check --render score.txt out.wav     play a score through the plug-in (the same score format as Kiwibird's)
 #include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -841,6 +842,149 @@ namespace
     }
 }
 
+// ---- the editor: pages, the hood, the two looks, and what the mouse does on the envelopes ------------------------------------------
+template <class T>
+static void collect (Component& c, std::vector<T*>& out)
+{
+    for (auto* child : c.getChildren())
+    {
+        if (auto* t = dynamic_cast<T*> (child)) out.push_back (t);
+        collect (*child, out);
+    }
+}
+
+static void editorChecks()
+{
+    {   // opens, and draws every page in both looks
+        BassProcessor p;  p.initPatch();
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto* be = dynamic_cast<BassEditor*> (ed.get());
+        check (be != nullptr && ed->getWidth() > 400 && ed->getHeight() > 300 && be->getPage() == BassEditor::pageOscillator && ! be->isAdvanced() && ! be->isDark(),
+               "the editor opens at a sensible size on the Oscillator page, hood closed, in the light look");
+        if (be == nullptr) return;
+        bool pages = true;
+        String counts;
+        for (int dark = 0; dark < 2; ++dark)
+            for (int k = 0; k < BassEditor::numPages; ++k)
+            {
+                be->setDark (dark != 0);
+                be->showPage (k);
+                const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
+                pages = pages && be->getPage() == k && be->countShowing (k) > 30 && image.getWidth() > 300;
+                if (dark == 0) counts << be->countShowing (k) << " ";
+            }
+        check (pages, "all six pages draw in both looks (parts on each page: " + counts.trim() + ")");
+
+        be->setDark (false);
+        be->setAdvanced (false);
+        const auto light = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.25f).getPixelAt (2, 60);
+        be->setDark (true);
+        const auto dark = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.25f).getPixelAt (2, 60);
+        check (light.getBlue() > 200 && light.getRed() > 130 && light.getGreen() < 110, "the light look is neon purple (" + light.toDisplayString (false) + ")");
+        check (dark.getBrightness() < 0.15f, "the dark look is black (" + dark.toDisplayString (false) + ")");
+        be->setDark (false);
+
+        be->showPage (BassEditor::pageFm);
+        const bool opened = be->isAdvanced() && be->getPage() == BassEditor::pageFm;
+        be->setAdvanced (false);
+        check (opened && ! be->isAdvanced() && be->getPage() == BassEditor::pageOscillator, "a page under the hood opens Advanced; closing Advanced goes back to the Oscillator page");
+    }
+    {   // what the editor remembers: the page, the hood and the look, in the same session and in a saved project
+        BassProcessor p;  p.initPatch();
+        {
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            auto* be = dynamic_cast<BassEditor*> (ed.get());
+            be->setDark (true);
+            be->showPage (BassEditor::pageWavetable);
+        }
+        std::unique_ptr<AudioProcessorEditor> again (p.createEditor());
+        auto* be = dynamic_cast<BassEditor*> (again.get());
+        check (be->isDark() && be->isAdvanced() && be->getPage() == BassEditor::pageWavetable, "closing and opening the editor keeps the look, the hood and the page");
+        MemoryBlock saved;
+        p.getStateInformation (saved);
+        BassProcessor q;
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        std::unique_ptr<AudioProcessorEditor> other (q.createEditor());
+        auto* oe = dynamic_cast<BassEditor*> (other.get());
+        check (oe->isDark() && oe->isAdvanced() && oe->getPage() == BassEditor::pageWavetable, "a saved project opens with the same look, hood and page");
+    }
+    {   // drawing, the library, warping and the loop markers
+        BassProcessor p;  p.initPatch();
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto* be = dynamic_cast<BassEditor*> (ed.get());
+        const int e = envGain;
+        be->drawOnEnvelope (e, { { 0.0f, 0.2f }, { 0.5f, 0.9f }, { 1.0f, 0.4f } });
+        const auto drawn = p.getShape (e);
+        check (std::abs (drawn[0] - 0.2f) < 0.01f && std::abs (drawn[shapePoints / 2] - 0.9f) < 0.02f && std::abs (drawn[shapePoints - 1] - 0.4f) < 0.01f
+                   && std::abs (drawn[shapePoints / 4] - 0.55f) < 0.02f && p.getShapeLibraryIndex (e) == -1 && be->shownShapeName (e) == "DRAWN",
+               "drawing on an envelope: the shape follows the line (0.20, " + String (drawn[shapePoints / 4], 2) + ", " + String (drawn[shapePoints / 2], 2) + ", "
+                   + String (drawn[shapePoints - 1], 2) + ") and the library reads " + be->shownShapeName (e));
+        be->drawOnEnvelope (e, { { 0.75f, 0.0f } });
+        check (p.getShape (e)[(size_t) roundToInt (0.75f * (shapePoints - 1))] < 0.001f && std::abs (p.getShape (e)[shapePoints / 2] - 0.9f) < 0.02f, "a single click moves just the point under it");
+
+        be->stepShape (e, 1);
+        const bool first = p.getShapeLibraryIndex (e) == 0 && be->shownShapeName (e) == String (libraryShapeName (0)).toUpperCase();
+        be->stepShape (e, -1);
+        const bool wrapped = p.getShapeLibraryIndex (e) == numLibraryShapes - 1;
+        be->stepShape (e, 1);  be->stepShape (e, 1);
+        check (first && wrapped && p.getShapeLibraryIndex (e) == 1 && p.getShape (e) == libraryShape (1),
+               "the library arrows step through the shapes and wrap round (now: " + be->shownShapeName (e) + ")");
+
+        p.setLibraryShape (e, 3);                                          // Line Down: 1 at the start, 0 at the end
+        const auto before = p.getShape (e);
+        be->warpEnvelope (e, { 0.5f, 0.5f }, { 0.25f, 0.5f });
+        const auto warped = p.getShape (e);
+        check (std::abs (readShape (warped, 0.25) - readShape (before, 0.5)) < 0.03f && std::abs (warped[0] - before[0]) < 0.02f && std::abs (warped[shapePoints - 1] - before[shapePoints - 1]) < 0.02f
+                   && p.getShapeLibraryIndex (e) == -1,
+               "warping drags the middle of the shape to a quarter of the way along (" + String (readShape (warped, 0.25), 2) + " there now), the ends stay ("
+                   + String (warped[0], 2) + " and " + String (warped[shapePoints - 1], 2) + ")");
+        be->warpEnvelope (e, { 0.25f, 0.5f }, { 0.25f, 0.8f });
+        check (std::abs (readShape (p.getShape (e), 0.25) - 0.8f) < 0.04f, "warping up lifts the shape under the mouse (" + String (readShape (p.getShape (e), 0.25), 2) + ")");
+
+        be->moveLoopMarker (e, false, 0.3f);
+        be->moveLoopMarker (e, true, 0.7f);
+        const float ls = *p.apvts.getRawParameterValue (envId (e, "ls")), le = *p.apvts.getRawParameterValue (envId (e, "le"));
+        be->moveLoopMarker (e, true, 0.1f);                                // the end cannot pass the start
+        const float le2 = *p.apvts.getRawParameterValue (envId (e, "le"));
+        check (std::abs (ls - 0.3f) < 0.001f && std::abs (le - 0.7f) < 0.001f && le2 > ls + 0.015f && le2 < 0.35f,
+               "the loop markers move (" + String (ls, 2) + " to " + String (le, 2) + ") and cannot cross (end stops at " + String (le2, 2) + ")");
+        bool all = true;
+        for (int k = 0; k < numEnvs; ++k) { be->stepShape (k, 1);  all = all && be->shownShapeName (k).isNotEmpty(); }
+        check (all, "all twelve envelopes have a module in the editor");
+    }
+    {   // the core: engines and seeds; touching a control under the hood makes the engine Custom
+        BassProcessor p;  p.initPatch();
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto* be = dynamic_cast<BassEditor*> (ed.get());
+        const auto engine = [&p] { return roundToInt (p.apvts.getRawParameterValue ("core_engine")->load()); };
+        const String atInit = be->shownEngineName();
+        be->stepEngine (1);
+        const bool first = engine() == 1 && be->shownEngineName() == String (engineRecipeNames()[1]).toUpperCase();
+        be->stepEngine (-1);
+        const bool wrapped = engine() == numEngineRecipes();
+        be->stepEngine (1);  be->stepEngine (1);
+        check (atInit == "CUSTOM" && first && wrapped && engine() == 2, "the engine arrows step through the engines and wrap round (now: " + be->shownEngineName() + ")");
+        be->stepSeed (1);
+        const bool one = roundToInt (p.apvts.getRawParameterValue ("seed")->load()) == 1 && be->shownSeed() == "SEED 001";
+        be->stepSeed (-2);
+        check (one && roundToInt (p.apvts.getRawParameterValue ("seed")->load()) == 999 && be->shownSeed() == "SEED 999", "the seed arrows count up and down and wrap round (" + be->shownSeed() + ")");
+
+        be->showPage (BassEditor::pageAnalog);
+        std::vector<skweepy::bass::ui::Knob*> knobs;
+        collect (*ed, knobs);
+        skweepy::bass::ui::Knob* drive = nullptr;
+        skweepy::bass::ui::Knob* depth = nullptr;
+        for (auto* k : knobs) { if (k->paramId() == "an_drive") drive = k;  if (k->paramId() == "mod_depth") depth = k; }
+        check (drive != nullptr && depth != nullptr && knobs.size() > 150, "the editor holds a knob for the parameters (" + String ((int) knobs.size()) + " knobs)");
+        if (depth != nullptr && depth->slider.onDragStart) depth->slider.onDragStart();
+        if (depth != nullptr) depth->slider.setValue (4.0, sendNotificationSync);
+        const bool kept = engine() == 2 && std::abs (p.apvts.getRawParameterValue ("mod_depth")->load() - 4.0f) < 0.01f;
+        if (drive != nullptr && drive->slider.onDragStart) drive->slider.onDragStart();
+        if (drive != nullptr) drive->slider.setValue (0.9, sendNotificationSync);
+        check (kept && engine() == 0 && be->shownEngineName().isNotEmpty(), "turning a knob under the hood makes the engine read Custom; a performance knob does not");
+    }
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
@@ -853,8 +997,12 @@ int main (int argc, char** argv)
         BassProcessor p;                                           // as it opens; a preset index of -1 keeps that
         if (argc >= 4 && String (argv[3]).getIntValue() >= 0) p.loadFactoryPreset (String (argv[3]).getIntValue());
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
-        if (argc >= 6)
-            if (auto* be = dynamic_cast<BassEditor*> (ed.get())) be->showPage (String (argv[5]).getIntValue());
+        if (auto* be = dynamic_cast<BassEditor*> (ed.get()))
+        {
+            be->setAdvanced (false);
+            be->showPage (argc >= 6 ? String (argv[5]).getIntValue() : 0);
+            be->setDark (argc >= 7 && String (argv[6]).getIntValue() != 0);
+        }
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
@@ -1078,22 +1226,7 @@ int main (int argc, char** argv)
         check (p.getCurrentPresetName() != before, "next preset moves on");
     }
 
-    {   // the editor: opens, and shows each synth's page
-        BassProcessor p;  p.initPatch();
-        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
-        auto* be = dynamic_cast<BassEditor*> (ed.get());
-        bool pages = be != nullptr;
-        for (int k = 0; pages && k < numEngines; ++k)
-        {
-            be->showPage (k);
-            (void) ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
-            pages = be->getPage() == k;
-        }
-        check (ed != nullptr && ed->getWidth() > 400 && ed->getHeight() > 300 && pages, "the editor opens at a sensible size and draws all three synth pages");
-        p.loadFactoryPreset (24);                                  // an FM preset: the editor turns to the FM page
-        p.getPresetBroadcaster().dispatchPendingMessages();
-        check (be != nullptr && be->getPage() == fm, "loading a preset that only plays the FM synth shows the FM page");
-    }
+    editorChecks();
 
     {   // out of the box: a big, moving bass. 120 BPM (no host), so the eighth-note wobble goes round 4 times a second
         BassProcessor p;  p.initPatch();

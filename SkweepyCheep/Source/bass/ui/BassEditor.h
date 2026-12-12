@@ -1,17 +1,16 @@
-// Bittern: the editor. A header (presets, master, meters), three synth pages (Analog, Wavetable, FM) with their power switches and the
-// playing controls beside the tabs, and a keyboard. Each page: oscillators and amp envelope on the left, a large square filter editor
-// in the middle, the effects (LFO, ring mod, distortion, flanger) on the right. Laid out at one size and scaled as a whole.
+// Bittern: the editor. Two pages to play with - OSCILLATOR (the core, the pitch envelopes, glide, and the four core envelopes) and
+// FILTERS (the crossover and the six band envelopes) - under one strip of modifiers that reshape every envelope at once. ADVANCED
+// opens the three synths under the hood (Analog, Wavetable, FM) and the playing controls. Neon purple, white controls, black trim;
+// the sun / moon button switches to the dark look. Laid out at one size and scaled as a whole.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
-#include <array>
 #include <memory>
 #include <vector>
 
-#include "../../wt/ui/KiwiLook.h"
-#include "../../wt/ui/KiwiWidgets.h"
+#include "BitternLook.h"
 
 namespace skweepy::bass
 {
@@ -26,10 +25,28 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    void showPage (int index);                     // 0 Analog, 1 Wavetable, 2 FM
+    enum Page { pageOscillator = 0, pageFilters, pageAnalog, pageWavetable, pageFm, pagePlay, numPages };
+    void showPage (int index);                     // a page under the hood switches Advanced on
     int getPage() const                            { return page; }
+    void setAdvanced (bool);
+    bool isAdvanced() const                        { return advanced; }
+    void setDark (bool);
+    bool isDark() const                            { return look.pal.dark; }
 
-    static constexpr int baseWidth = 1240, baseHeight = 964;
+    // what the mouse does, without a mouse (for the check tool). Positions are 0..1 across and 0..1 up the envelope's display.
+    void drawOnEnvelope (int env, const std::vector<juce::Point<float>>& points);
+    void warpEnvelope (int env, juce::Point<float> from, juce::Point<float> to);
+    void moveLoopMarker (int env, bool end, float x);
+    void stepShape (int env, int delta);
+    void stepEngine (int delta);
+    void stepSeed (int delta);
+    juce::String shownShapeName (int env) const;
+    juce::String shownEngineName() const;
+    juce::String shownPresetName() const;
+    juce::String shownSeed() const;
+    int countShowing (int pageIndex) const;        // how many controls that page holds
+
+    static constexpr int baseWidth = 1280, baseHeight = 860;
 
 private:
     class Content;
@@ -37,10 +54,11 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
     BassProcessor& proc;
-    wt::KiwiLookAndFeel look;
+    ui::BitternLook look;
     std::unique_ptr<Content> content;
     std::unique_ptr<juce::TooltipWindow> tips;
     int page = 0;
+    bool advanced = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BassEditor)
 };

@@ -1,25 +1,22 @@
 # Bittern
 
-Bittern is Skweepy's **monophonic bass synth for wind controllers** like the NuRAD and the EWI. It comes as a VST3 and a standalone app, for
-macOS, Windows and Linux. It has three bass synths, each on its own screen:
-
-| Screen | Synth | What it is |
-|---|---|---|
-| **Analog** | a virtual-analog bass | One oscillator morphs sine > triangle > saw > square. There is a second oscillator, a sub (sine or square, one or two octaves down) and noise. |
-| **Wavetable** | a wavetable bass | Kiwibird's 16 wavetables, up to 4 detuned voices, a position envelope and a sine sub. |
-| **FM** | an FM bass | Three sine operators in four algorithms, a depth envelope, feedback and a sine sub. |
-
-All three are monophonic. Each synth has its own copy of everything below: Wave Sweep, a filter with 12 types and a large filter editor,
-filter and amp envelopes, an LFO, a ring modulator, distortion and a flanger. The power switch beside each tab turns that synth on. More
-than one can play at once, for a layered bass.
+Bittern is Skweepy's **monophonic bass synth**. It is built for drops: one note at a time, with twelve envelopes you draw by hand that
+move its pitch, level, tone and three frequency bands in time with the song. It plays from a keyboard, a piano roll or a wind controller
+(NuRAD, EWI). It comes as a VST3 and a standalone app, for macOS, Windows and Linux.
 
 - [Installing](#installing)
+- [The window](#the-window)
+- [Envelopes](#envelopes)
+- [Modifiers](#modifiers)
+- [The Oscillator page](#the-oscillator-page)
+- [The Filters page](#the-filters-page)
+- [Advanced: under the hood](#advanced-under-the-hood)
 - [Playing it from a wind controller](#playing-it-from-a-wind-controller)
-- [The screens](#the-screens)
-- [The filter and its editor](#the-filter-and-its-editor)
-- [Wave Sweep: the filter envelope sweeps the wave](#wave-sweep-the-filter-envelope-sweeps-the-wave)
-- [Effects](#effects)
 - [Presets](#presets)
+- [Dragging a note out](#dragging-a-note-out)
+- [Older projects](#older-projects)
+- [What it does not do](#what-it-does-not-do)
+- [Checks](#checks)
 
 ## Installing
 
@@ -29,49 +26,134 @@ Download `Bittern-macOS.zip` (or the Windows or Linux one) from the latest build
 
 Bittern is under *Plug-Ins > VST3 > Skweepy > Bittern*.
 
-## Playing it from a wind controller
+## The window
 
-No setup is needed. Bittern reads your controller the same way Skweepy Cheep does (see [the NuRAD guide](NURAD.md)):
+Bittern is neon purple with white controls and black trim. The **sun / moon** button at the top left switches to the dark look (black,
+with the purple as the trim). The window resizes by its corner.
 
-- **Breath.** Breath is found automatically on CC2, CC11, CC7, aftertouch, and the others in the *Breath In* menu. Then it sets the level and
-  opens the filter (each synth's *Breath* knob on the filter sets how far). The header shows **BREATH FOUND** once it arrives. Pick a source
-  in *Breath In* only to force one. That setting stays when you change presets.
-- **Dynamics.**
-  - *Auto* uses breath when there is breath and key velocity when there isn't, so a keyboard plays it too.
-  - *Breath* or *Velocity* forces one of them.
-- **Curve** shapes the breath response. Below 1 is easier to open up; above 1 needs more air.
-- **Glide.**
-  - *Legato* (the default) glides only between slurred notes; *Always* glides on every note.
-  - The *Glide* knob sets the time.
-  - A wind controller's glide or portamento controller overrides the time.
-- **Mono, last-note priority.** A new key takes over without retriggering the envelopes while you are still blowing. Releasing it goes back to
-  a key still held.
-- **Bend** sets the pitch-bend range. **Vibrato** sets how deep the mod wheel (CC1) vibrato goes.
-- **Octave** (in the header) shifts the whole instrument, for a controller that sits high.
+Along the top:
+- **Presets:** the arrows step through them, the name opens the list, **SAVE** stores your own.
+- **bend**, **velocity** and **gain:** the pitch-bend range, how much key velocity changes the level, and the output level.
+- Two meters: the output level and the breath.
+- **DRAG NOTE** (see [Dragging a note out](#dragging-a-note-out)).
 
-With an MPE controller such as a LinnStrument, Bittern plays the newest note, with that note's own bend, pressure and slide.
+Under that:
+- The page buttons: **OSCILLATOR** and **FILTERS**. **ADVANCED** opens four more: **ANALOG**, **WAVETABLE**, **FM** and **PLAY**.
+- The **MODIFIERS** strip.
 
-## The screens
+A keyboard runs along the bottom. Hold the mouse over any control for a line about what it does; a knob shows its value while the
+mouse is on it. Bittern remembers the page, the look and whether Advanced is open, in the project too.
 
-Each screen has three columns.
+## Envelopes
 
-**Left: the oscillators.**
-- A picture of one cycle of the wave. It is dim as set, and bright where Wave Sweep takes it.
-- The synth's own controls:
-  - *Analog:* Shape, Width (pulse width), Noise, Osc 2 (wave, level, semitones, detune), Sub (level, wave, octave).
-  - *Wavetable:* Table, Position, Pos Env with its attack and decay, Voices and Detune, Sub.
-  - *FM:*
-    - Algorithm: *Stack 2>1>C*, *Pair 1+2>C*, *Twin 1>C + 2* or *Growl 1>C fb*.
-    - Carrier ratio; both operators' ratio and depth; Feedback; Sub.
-    - The depth envelope (amount, attack, decay, sustain, release).
-- *Level & Tuning:* level, octave, semitones, fine.
-- *Amp Envelope:* attack, decay, sustain, release.
+There are twelve envelopes. Every one has the same parts:
 
-**Middle: the filter.** The large square filter editor sits above the filter type menu and the filter's knobs (see below).
+- **The display.** Drag the mouse across it to draw the shape. The filled shape is what plays. A white line runs across it while a
+  note sounds.
+- **The shape library** (the arrows and the name beside them). There are 24 shapes: Full, Decay, Fast Decay, Line Down, Pluck, Swell,
+  Line Up, Hump, Dip, Saw x2, Saw x4, Saw x8, Wave x2, Wave x4, Gate x4, Steps Down, Steps Up, Bounce, Zap, Thump, Hold and Fall,
+  Random Steps, Triplet Pump and Off. Click the name for the whole list. Once you draw on a shape the name reads **DRAWN**.
+- **WARP.** With Warp on, a drag bends the whole shape: the point under the mouse goes where you drag it and the rest stretches with it.
+  The two ends stay put.
+- **LOOP.** With Loop on, the part between the two markers repeats for as long as the note is held. Drag the markers at the bottom of
+  the display.
+- **attack** and **release:** how long the envelope takes to come in when a note starts and to let go when it ends.
+- **rate** (or **time** on the two pitch envelopes): how fast the shape plays. With **SYNC** on (in the Modifiers strip) the rate is a
+  note length, from 8 bars to 1/32 with triplets, at the song's tempo. With it off (the button reads **FREE**) it is in times a second.
+  The pitch envelopes are always in milliseconds.
+- **drift:** each note plays the envelope a little differently.
+- **amount** (or **pitch**): how much the envelope does. At zero the envelope is off and drawn dim.
 
-**Right: the effects.** LFO, ring mod, distortion and flanger.
+## Modifiers
 
-## The filter and its editor
+Four knobs reshape all twelve envelopes at once. The display shows the result filled in and what you drew as a thin line.
+
+- **depth:** cuts each envelope into pieces and moves them up and down. The further it is turned, the more pieces.
+- **offset:** slides that pattern along the envelopes.
+- **smooth:** rounds the corners.
+- **contrast:** pushes the low parts lower and the high parts higher.
+
+## The Oscillator page
+
+**CORE**
+- **The engine.** There are 20: Sub Sine, Round Saw, Square Hollow, Reese, Acid, Growl, Talker, FM Thump, FM Metal, Glass Table, Vowel,
+  Fold, Digital Grit, Organ Sub, Pluck, 808, Donk, Wobble Core, Stack and Noise Bass. Each one sets up the three synths under the hood.
+  If you change something under the hood yourself, the engine reads **Custom**.
+- **The seed.** Seed 000 is the engine as it is. Every other number (up to 999) is one fixed variation of it. The die picks one at
+  random; a click on the number goes back to 000.
+- **width:** spreads the highs to the sides. The lows stay in the middle.
+- **The picture** shows the seed. Every seed has its own figure.
+
+**PITCH IMPACT:** the pitch jump at the start of a note. **RELATIVE**: the note starts that many semitones off and lands on its pitch.
+**ABSOLUTE**: every note starts from the same pitch, whichever key is played.
+
+**PITCH:** **GATE** lets the two pitch envelopes go when the key does. **HOLD** keeps them for the set time, however short the note.
+
+**PITCH DROP:** the pitch falling away over the note.
+
+**PITCH GLIDE**
+- **octave:** jumps the whole sound an octave down or up, over its own **rise** and **fall** times.
+- **glide:** off, on every note (*ALWAYS*) or only when notes overlap (*LEGATO*), with one time for going up (**rise**) and one for
+  going down (**fall**).
+- **mix:** how much of the pitch glides. At 0 the note jumps; at 100 % it slides all the way.
+
+**The four core envelopes**
+- **CORE GAIN:** the level of the sound.
+- **CORE MUTATE:** moves the seed over the note, so the tone changes smoothly from one variation to the next.
+- **COLOUR:** the engine's own tone control (the analog shape, the wavetable position or the FM depth).
+- **BOTTOM:** the level of the sub.
+
+## The Filters page
+
+**CROSSOVER** cuts the sound into three bands: lows, the middle and highs.
+- **low ratio** and **high ratio:** the two crossover points as multiples of the note being played.
+- **low freq** and **high freq:** the same two points as fixed frequencies.
+- **ratio / fixed:** which of the two is used. At 0 the bands follow the note; at 100 % they stay at the fixed frequencies.
+- **resonance:** the resonance of the band filter.
+- **The picture** shows the three bands and where the two crossover points are now. Drag a line to move its fixed frequency.
+
+**IMPACT**
+- **colour:** how much the three impact envelopes also brighten the tone at the start of the note.
+- **output:** the level of the high and low impact bursts.
+
+**The six band envelopes**
+
+| | Impact (at the start of the note) | Body (over the note) |
+|---|---|---|
+| **FILTER** | opens the band filter | the band filter over the note |
+| **HIGH** | a burst of highs | the level of the highs |
+| **LOW** | a thump of lows | the level of the lows |
+
+The band filter is a low-pass on everything above the lows. The lows always pass, so the bottom stays solid however far it closes.
+
+## Advanced: under the hood
+
+**ADVANCED** opens the three synths every engine is made of. Each has its own page:
+
+| Page | Synth | What it is |
+|---|---|---|
+| **ANALOG** | a virtual-analog bass | One oscillator morphs sine > triangle > saw > square. There is a second oscillator, a sub (sine or square, one or two octaves down) and noise. |
+| **WAVETABLE** | a wavetable bass | Kiwibird's 16 wavetables, up to 4 detuned voices, a position envelope and a sine sub. |
+| **FM** | an FM bass | Three sine operators in four algorithms, a depth envelope, feedback and a sine sub. |
+
+Each page has three columns:
+- **Left:** a picture of one cycle of the wave, the synth's own controls, *Level and Tuning* (with the synth's **ON** switch) and the
+  *Amp Envelope*.
+- **Middle:** the filter, with its large square editor.
+- **Right:** the LFO, the ring modulator, the distortion and the flanger.
+
+More than one synth can be on at once, for a layered bass.
+
+The **PLAY** page holds:
+- **The three synths:** each one's ON switch and level.
+- **Dynamics:** what the level follows (*Auto*, *Breath* or *Velocity*), where breath comes from, the breath curve and the velocity
+  sensitivity.
+- **Pitch:** the octave of the whole instrument, the bend range, the mod-wheel vibrato and the glide.
+- **Wobble:** four knobs (rate, filter, morph, grit) that move all three synths in time with the song. The engines leave them at
+  zero, because the envelopes do the moving; the Classic presets use them.
+- **Envelopes and output:** SYNC, the band resonance, the impact colour and output, the width and the gain.
+
+### The filter and its editor
 
 There are **12 filter types**:
 
@@ -100,7 +182,7 @@ The knobs under the square:
 - The filter envelope: **Attack**, **Decay**, **Sustain**, **Release**.
 - **Wave Sweep** (below).
 
-## Wave Sweep: the filter envelope sweeps the wave
+### Wave Sweep: the filter envelope sweeps the wave
 
 Each synth's **Wave Sweep** knob routes the filter envelope into the wave itself, so the wave changes along with the filter.
 
@@ -116,7 +198,7 @@ How it behaves:
 - The wave picture shows where it lands at the envelope's peak.
 - With a slow attack and the breath on the filter, it becomes a breath-shaped wave morph.
 
-## Effects
+### Effects
 
 Every synth has its own effects. They run in this order after the oscillators:
 
@@ -139,47 +221,64 @@ ring mod > filter > amp > distortion > flanger
 
 A soft limiter on the output keeps three synths at full tilt under 0 dBFS.
 
-## The wobble
+## Playing it from a wind controller
 
-Four green knobs under the tabs move all three synths together, in time with the song (120 BPM when there is no host tempo).
-The wobble starts at its top on the first note of a phrase.
+No setup is needed. Bittern reads your controller the same way Skweepy Cheep does (see [the NuRAD guide](NURAD.md)):
 
-- **Rate:** how fast it goes round, in note lengths from a whole bar to 1/32, with triplets.
-- **Filter:** how far it closes the filter each time round, up to five and a half octaves.
-- **Morph:** how far it swings the wave: the analog shape, the wavetable position, the FM depth.
-- **Grit:** how hard the wave is folded over at the top of each wobble. The lows go round the fold, so the bottom stays solid.
+- **Breath.** Breath is found automatically on CC2, CC11, CC7, aftertouch, and the others in the *breath from* menu (on the PLAY page).
+  Then it sets the level and opens each synth's filter. The breath meter at the top moves once it arrives. Pick a source in
+  *breath from* only to force one. That setting stays when you change presets.
+- **Dynamics** (*follows*, on the PLAY page). *Auto* uses breath when there is breath and key velocity when there isn't, so a keyboard
+  plays it too. *Breath* or *Velocity* forces one of them.
+- **breath curve** shapes the breath response. Below 1 is easier to open up; above 1 needs more air.
+- **Mono, last-note priority.** A new key takes over; releasing it goes back to a key still held.
+- A wind controller's glide or portamento controller overrides the glide time.
 
-With Filter, Morph and Grit all down the sound holds still. Out of the box Bittern opens as **Big Wobble**: two detuned saws, a
-strong sub, filter drive and an eighth-note wobble. Projects and presets saved before the wobble existed load with it off.
+With an MPE controller such as a LinnStrument, Bittern plays the newest note, with that note's own bend, pressure and slide.
 
 ## Presets
 
-There are 32 factory presets:
+Bittern opens on **Low Rider**. The preset list is in groups:
 
-- **Wobble:** Big Wobble, Talking Wobble, Growl Chew, FM Yoi, Reese Tide, Grit Pump, Triplet Womp, Stack Wobble.
-- **Analog:** Moog Low, Wind Bass, Acid Squelch, Morph Sweep, Ring Thump, Flanged Pulse, Comb Pluck Bass, Fuzz Saw.
-- **Wavetable:** Growl Sweep, Vowel Wah, Fold Wobble, Sync Pluck, Reese Table, Stair Crush, Organ Bass, Glass Ring.
-- **FM:** DX Bass, Slap FM, FM Growl, Tine Sub, Metal Wobble, Breath FM.
-- **Layered** (more than one synth at once): Triple Stack, Analog + Growl.
+- **Bass:** Low Rider, Reese Tear, Acid Line, Organ Pump, Stack Attack.
+- **Wobble:** Wub Machine, Digital Stutter.
+- **Growl:** Yoi Talker, Machine Gun, Chewer, Screech, Vowel Roll, Fractal Fold.
+- **808 + Sub:** Laser Sub, 808 Slide, Dive Bomb, Sub Pressure.
+- **Pluck:** Donk Stab, Glass Pluck, Metal Zap.
+- **Classic:** the 32 presets from before the envelopes (Big Wobble, Moog Low, DX Bass and the rest). They sound as they did.
 
-Loading a preset turns to the screen of the synth it plays.
+**Init** is at the top of the list: every envelope off, the synths as they start.
 
-**Save** stores your own presets as `.bittern` files:
+**SAVE** stores your own presets as `.bittern` files, with the drawn shapes in them:
 - macOS: `~/Library/Audio/Presets/Skweepy/Bittern`
 - Windows: `Documents/VST3 Presets/Skweepy/Bittern`
 - Linux: `~/.config/Skweepy/Bittern/Presets`
 
-The preset menu loads them and can delete them.
+The preset list loads them and can delete them.
+
+## Dragging a note out
+
+Drag the **DRAG NOTE** tile at the top right into a track or a sampler. It is the last note you played, one bar long at the song's
+tempo, as a 48 kHz, 24-bit WAV file.
+
+## Older projects
+
+A project or preset saved before the envelopes existed loads with every envelope off and sounds as it did.
+
+## What it does not do
+
+- It plays one note at a time. There are no chords.
+- The filter's key tracking is one knob per synth (on the Advanced pages), not a curve you draw.
 
 ## Checks
 
 `skweepy_bass_check` runs with the tests (`ctest`). It checks that:
-- every factory preset plays at a sensible level without clipping;
-- all 12 filter types play on all three synths;
-- Wave Sweep brightens the wave on each synth;
+- every factory preset plays at a sensible level without clipping, and five of the Classic presets are compared sample for sample
+  with how they played before;
+- each of the twelve envelopes does its job, with attack, release, loop, sync, drift and the modifiers;
+- the seed repeats, the 20 engines play at a similar level, and the three bands add back to the whole;
 - breath, legato and last-note priority work;
-- the effects work on each synth;
-- project state and user presets save and load;
-- the editor draws all three screens.
+- project state, drawn shapes and user presets save and load;
+- the editor draws all six pages in both looks, and drawing, warping, the library and the loop markers work.
 
 `skweepy_bass_check --render score.txt out.wav` plays a score. It uses the same format as Kiwibird's.

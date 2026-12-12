@@ -1,659 +1,575 @@
 #include "BassEditor.h"
-
-#include <complex>
-
-#include "../BassProcessor.h"
+#include "BassViews.h"
 
 using namespace juce;
 
 namespace skweepy::bass
 {
-using wt::APVTS;
-using wt::Knob;
-using wt::Toggle;
-using wt::Choice;
-using wt::Panel;
-using wt::layoutRow;
-using wt::paramValue;
-namespace kiwi = wt::kiwi;
+using namespace skweepy::bass::ui;
 
 namespace
 {
-    // each synth's colour: analog amber, wavetable green, FM sky blue
-    Colour synthColour (int k)       { return k == analog ? kiwi::amber : k == wavetable ? kiwi::green : kiwi::sky; }
-
-    struct Ticking
-    {
-        virtual ~Ticking() = default;
-        virtual void tick() = 0;
-    };
-
-    // a Panel that owns its children: add() makes one, keeps it and shows it
-    class Box : public Panel
+    // a small word written on a page, beside a control
+    class Word final : public Component
     {
     public:
-        using Panel::Panel;
-        template <typename T, typename... Args>
-        T& add (Args&&... args)
+        explicit Word (const String& t) : text (t)             { setInterceptsMouseClicks (false, false); }
+        void paint (Graphics& g) override
         {
-            auto p = std::make_unique<T> (std::forward<Args> (args)...);
-            T& r = *p;
-            addAndMakeVisible (r);
-            owned.push_back (std::move (p));
-            return r;
+            g.setColour (palOf (*this).label);
+            g.setFont (thin (12.0f));
+            g.drawFittedText (text, getLocalBounds(), Justification::centredLeft, 1, 0.75f);
         }
-        Toggle& power (APVTS& s, const String& id, Colour c)
+    private:
+        String text;
+    };
+
+    // ---- the core: which engine, which seed, how wide ----------------------------------------------------------------------------
+    class CorePanel final : public Panel
+    {
+    public:
+        explicit CorePanel (BassProcessor& p)
+            : Panel ("CORE"), proc (p), engine (make<Stepper>()), seed (make<Stepper>()), dice (make<SignButton> (SignButton::die)),
+              width (make<LineSlider> (p.apvts, "width", "width")), view (make<CoreView> (p))
         {
-            auto& t = add<Toggle> (s, id, String(), "power", c);
-            powerSwitch = &t;
-            titleIndent = 24;
-            return t;
+            engine.setTooltip ("The engine: the kind of bass this is. Each one sets up the three synths under the hood (ADVANCED shows them).");
+            engine.onStep = [this] (int d) { stepEngine (d); };
+            engine.onOpen = [this]
+            {
+                PopupMenu m;
+                const auto names = engineRecipeNames();
+                const int now = current();
+                for (int i = 1; i < (int) names.size(); ++i) m.addItem (i, String (names[(size_t) i]), true, i == now);
+                m.showMenuAsync (PopupMenu::Options().withTargetComponent (engine), [this] (int r) { if (r > 0) { proc.applyEngine (r);  refresh(); } });
+            };
+            seed.setTooltip ("The seed: 0 is the engine as it is. Every other number is one fixed variation of it. Click: back to 0.");
+            seed.onStep = [this] (int d) { stepSeed (d); };
+            seed.onOpen = [this] { setParamValue (proc.apvts, "seed", 0.0f);  refresh(); };
+            dice.setTooltip ("A random seed");
+            dice.onClick = [this] { setParamValue (proc.apvts, "seed", (float) (1 + Random::getSystemRandom().nextInt (999)));  refresh(); };
+            width.setTooltip ("Stereo width: spreads the highs to the sides. The lows stay in the middle.");
+            width.labelWidth = 44;
+            refresh();
+        }
+        void stepEngine (int delta)
+        {
+            const int n = numEngineRecipes(), now = current();
+            proc.applyEngine (now == 0 ? (delta > 0 ? 1 : n) : (now - 1 + delta + n) % n + 1);
+            refresh();
+        }
+        void stepSeed (int delta)
+        {
+            setParamValue (proc.apvts, "seed", (float) ((roundToInt (paramValue (proc.apvts, "seed")) + delta + 1000) % 1000));
+            refresh();
+        }
+        String engineText() const                           { return engine.getText(); }
+        String seedText() const                             { return seed.getText(); }
+        void tick() override                                { Panel::tick();  refresh(); }
+        void resized() override
+        {
+            auto r = body();
+            view.setBounds (r.removeFromRight (jmin (r.getHeight(), 124)));
+            r.removeFromRight (10);
+            r = r.withSizeKeepingCentre (r.getWidth(), jmin (r.getHeight(), 118));
+            engine.setBounds (r.removeFromTop (30));
+            r.removeFromTop (10);
+            auto row = r.removeFromTop (30);
+            dice.setBounds (row.removeFromRight (34));
+            row.removeFromRight (4);
+            seed.setBounds (row);
+            r.removeFromTop (12);
+            width.setBounds (r.removeFromTop (24));
+        }
+    private:
+        int current() const                                 { return roundToInt (paramValue (proc.apvts, "core_engine")); }
+        void refresh()
+        {
+            engine.setText (paramText (proc.apvts, "core_engine").toUpperCase());
+            seed.setText ("SEED " + String (roundToInt (paramValue (proc.apvts, "seed"))).paddedLeft ('0', 3));
+        }
+        BassProcessor& proc;
+        Stepper& engine;
+        Stepper& seed;
+        SignButton& dice;
+        LineSlider& width;
+        CoreView& view;
+    };
+
+    // ---- how long the two pitch envelopes last: as long as the key is held, or a set time --------------------------------------
+    class HoldPanel final : public Panel
+    {
+    public:
+        explicit HoldPanel (BassProcessor& p) : Panel ("PITCH"), mode (make<ParamButton> (p.apvts, "pitch_hold", "GATE", "HOLD")), time (make<Knob> (p.apvts, "pitch_hold_ms", "hold"))
+        {
+            mode.setTooltip ("GATE: the two pitch envelopes let go when the key does. HOLD: they stay for the set time, however short the note.");
+            time.setTooltip ("How long the pitch envelopes stay when HOLD is on");
         }
         void resized() override
         {
-            if (powerSwitch != nullptr) powerSwitch->setBounds (headerArea().removeFromLeft (22).withSizeKeepingCentre (20, 20));
-            if (layout) layout (bodyArea());
+            auto r = body();
+            r = r.withSizeKeepingCentre (r.getWidth(), jmin (r.getHeight(), 128));
+            mode.setBounds (r.removeFromTop (30));
+            r.removeFromTop (14);
+            time.setBounds (r.withSizeKeepingCentre (jmin (72, r.getWidth()), jmin (84, r.getHeight())));
         }
-        std::function<void (Rectangle<int>)> layout;
-
     private:
-        std::vector<std::unique_ptr<Component>> owned;
-        Toggle* powerSwitch = nullptr;
+        ParamButton& mode;
+        Knob& time;
     };
 
-    class Holder : public Component
+    // ---- the octave jump and the glide -----------------------------------------------------------------------------------------------
+    class GlidePanel final : public Panel
     {
     public:
-        template <typename T, typename... Args>
-        T& add (Args&&... args)
+        explicit GlidePanel (BassProcessor& p)
+            : Panel ("PITCH GLIDE"),
+              octWord (make<Word> ("octave")), oct (make<Segmented> (p.apvts, "oct_shift", StringArray { "-1", "0", "+1" })),
+              octRise (make<LineSlider> (p.apvts, "oct_rise", "rise")), octFall (make<LineSlider> (p.apvts, "oct_fall", "fall")),
+              glideWord (make<Word> ("glide")), mode (make<Segmented> (p.apvts, "gmode", StringArray { "OFF", "ALWAYS", "LEGATO" })),
+              rise (make<LineSlider> (p.apvts, "glide", "rise")), fall (make<LineSlider> (p.apvts, "glide_fall", "fall")),
+              mix (make<LineSlider> (p.apvts, "glide_mix", "mix"))
         {
-            auto p = std::make_unique<T> (std::forward<Args> (args)...);
-            T& r = *p;
-            addAndMakeVisible (r);
-            owned.push_back (std::move (p));
-            return r;
+            oct.setTooltip ("Octave jump: moves the whole sound an octave down or up, over the two times beside it");
+            mode.setTooltip ("Glide: off, on every note, or only when notes overlap (legato)");
+            for (auto* s : { &octRise, &octFall, &rise, &fall }) s->labelWidth = 34;
+            mix.labelWidth = 34;
+            octRise.setTooltip ("How long the octave jump takes going up");
+            octFall.setTooltip ("How long the octave jump takes going down");
+            rise.setTooltip ("Glide time when the next note is higher");
+            fall.setTooltip ("Glide time when the next note is lower");
+            mix.setTooltip ("How much of the pitch glides: at 0 the note jumps, at 100 % it slides all the way");
         }
-        void resized() override  { if (layout) layout (getLocalBounds()); }
-        std::function<void (Rectangle<int>)> layout;
+        void resized() override
+        {
+            auto r = body();
+            r = r.withSizeKeepingCentre (r.getWidth(), jmin (r.getHeight(), 152));
+            auto pair = [] (Rectangle<int> row, Component& a, Component& b)
+            {
+                a.setBounds (row.removeFromLeft (row.getWidth() / 2 - 4));
+                row.removeFromLeft (8);
+                b.setBounds (row);
+            };
+            auto row = r.removeFromTop (28);
+            octWord.setBounds (row.removeFromLeft (50));
+            oct.setBounds (row);
+            r.removeFromTop (5);
+            pair (r.removeFromTop (22), octRise, octFall);
+            r.removeFromTop (12);
+            row = r.removeFromTop (28);
+            glideWord.setBounds (row.removeFromLeft (50));
+            mode.setBounds (row);
+            r.removeFromTop (5);
+            pair (r.removeFromTop (22), rise, fall);
+            r.removeFromTop (5);
+            mix.setBounds (r.removeFromTop (22));
+        }
     private:
-        std::vector<std::unique_ptr<Component>> owned;
+        Word& octWord;  Segmented& oct;  LineSlider& octRise;  LineSlider& octFall;
+        Word& glideWord;  Segmented& mode;  LineSlider& rise;  LineSlider& fall;  LineSlider& mix;
     };
 
-    Rectangle<int> knobGrid (Rectangle<int> area, const std::vector<Component*>& knobs, int perRow, int h, int gap = 4)
-    {
-        for (size_t i = 0; i < knobs.size(); i += (size_t) perRow)
-        {
-            std::vector<Component*> row;
-            for (size_t j = i; j < std::min (knobs.size(), i + (size_t) perRow); ++j) row.push_back (knobs[j]);
-            while ((int) row.size() < perRow) row.push_back (nullptr);
-            layoutRow (area.removeFromTop (h), row, gap);
-            area.removeFromTop (gap);
-        }
-        return area;
-    }
-
-    // =============================================================================================================================
-    // The filter's response, worked out from the same structures the engine runs (s normalised to the cutoff).
-    double filterMagnitude (int type, double f, double fc, double res)
-    {
-        using C = std::complex<double>;
-        const C s (0.0, f / fc), one (1.0, 0.0);
-        const double k = 2.0 - 1.94 * res;                       // the state-variable filters' damping
-        const double lk = 3.9 * res;                             // the ladder's feedback
-        auto svfDen = [&] (double kk) { return s * s + kk * s + one; };
-        C h;
-        switch (type)
-        {
-            case 0:  h = (1.0 + 0.35 * lk) / (std::pow (one + s, 4) + lk); break;
-            case 1:  h = (1.0 + 0.35 * lk) * (one + s) * (one + s) / (std::pow (one + s, 4) + lk); break;
-            case 2:  h = one / svfDen (k) / svfDen (1.41); break;
-            case 3:  h = one / svfDen (k); break;
-            case 4:  h = s * s / svfDen (k) * s * s / svfDen (1.41); break;
-            case 5:  h = s * s / svfDen (k); break;
-            case 6:  h = k * s / svfDen (k); break;
-            case 7:  h = k * s / svfDen (k) * s / svfDen (1.0); break;
-            case 8:  h = (s * s + one) / svfDen (k); break;
-            case 9:
-            case 10:
-            {
-                const double g = (type == 9 ? 1.0 : -1.0) * (0.2 + 0.78 * res);
-                const C z = std::exp (C (0.0, -MathConstants<double>::twoPi * f / fc));
-                h = (1.0 - 0.5 * res) / (one - g * z);
-                break;
-            }
-            default:                                             // vowel: three formants that move together with the cutoff
-            {
-                const double kv = 0.35 - 0.25 * res;
-                static const double at[] { 1.0, 2.2, 3.5 }, gain[] { 1.0, 0.55, 0.3 };
-                for (int i = 0; i < 3; ++i)
-                {
-                    const C si (0.0, f / (fc * at[i]));
-                    h += gain[i] * kv * si / (si * si + kv * si + one);
-                }
-                break;
-            }
-        }
-        return std::abs (h);
-    }
-
-    // =============================================================================================================================
-    // The big square filter editor. Across: the cutoff (20 Hz - 20 kHz). Up: the resonance. The curve is the filter's response;
-    // the bright line is where the cutoff is right now (envelope, breath, LFO and key tracking included) while a note plays.
-    class FilterEditor final : public Component, public Ticking, public SettableTooltipClient
+    // ---- the OSCILLATOR page ---------------------------------------------------------------------------------------------------------
+    class OscPage final : public Sheet
     {
     public:
-        FilterEditor (APVTS& s, BassProcessor& p, int synth) : state (s), proc (p), k (synth), accent (synthColour (synth))
+        OscPage (BassProcessor& p, std::array<EnvModule*, numEnvs>& modules)
+            : core (make<CorePanel> (p)), impact (make<EnvModule> (p, (int) envPitchImpact, EnvModule::compact)), hold (make<HoldPanel> (p)),
+              drop (make<EnvModule> (p, (int) envPitchDrop, EnvModule::compact)), glide (make<GlidePanel> (p))
         {
-            cut = state.getParameter (bid (k, "cut"));
-            res = state.getParameter (bid (k, "res"));
-            drive = state.getParameter (bid (k, "drive"));
-            type = state.getParameter (bid (k, "ftype"));
-            setTooltip ("Drag: cutoff (across) and resonance (up). Mouse wheel: filter drive. Double-click: reset.");
-            setRepaintsOnMouseActivity (true);
-        }
-
-        void tick() override
-        {
-            const auto st = proc.getStatus();
-            const float live = st.cutoff[(size_t) k];
-            const std::array<float, 5> now { cut->getValue(), res->getValue(), drive->getValue(), type->getValue(), live };
-            if (now != last) { last = now;  repaint(); }
-        }
-
-        void paint (Graphics& g) override
-        {
-            const auto b = plotArea();
-            g.setColour (kiwi::bgDeep);
-            g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
-            g.setColour (kiwi::outline);
-            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 8.0f, 1.0f);
-
-            // the grid: frequencies across, decibels up
-            g.setFont (kiwi::font (10.5f));
-            for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
+            auto& absolute = impact.make<ParamButton> (p.apvts, "pi_abs", "RELATIVE", "ABSOLUTE");
+            absolute.setTooltip ("RELATIVE: the note starts this many semitones off and falls onto its pitch. ABSOLUTE: every note starts from the same pitch, whatever key is played.");
+            impact.setExtra (absolute, 86);
+            modules[(size_t) envPitchImpact] = &impact;
+            modules[(size_t) envPitchDrop] = &drop;
+            for (int e : { (int) envGain, (int) envMutate, (int) envColour, (int) envBottom })
             {
-                const float x = xFor (f);
-                g.setColour (kiwi::outline.withAlpha (0.6f));
-                g.drawVerticalLine ((int) x, b.getY(), b.getBottom());
-                g.setColour (kiwi::textFaint);
-                g.drawText (f >= 1000.0 ? String ((int) (f / 1000.0)) + "k" : String ((int) f), Rectangle<float> (x - 20, b.getBottom() + 2, 40, 14), Justification::centred);
-            }
-            for (double db = -36.0; db <= 24.0; db += 12.0)
-            {
-                const float y = yForDb (db);
-                g.setColour (std::abs (db) < 0.1 ? kiwi::outline.brighter (0.25f) : kiwi::outline.withAlpha (0.45f));
-                g.drawHorizontalLine ((int) y, b.getX(), b.getRight());
-                g.setColour (kiwi::textFaint);
-                if (db < 20.0) g.drawText ((db > 0 ? "+" : "") + String ((int) db), Rectangle<float> (b.getX() + 3, y - 13, 30, 12), Justification::centredLeft);
-            }
-
-            const int t = currentType();
-            const double fc = cutHz(), r = resValue();
-            Path curve, fill;
-            const int n = 240;
-            for (int i = 0; i <= n; ++i)
-            {
-                const float x = b.getX() + b.getWidth() * (float) i / (float) n;
-                const double f = 20.0 * std::pow (1000.0, (double) i / (double) n);
-                const double db = 20.0 * std::log10 (std::max (1.0e-6, filterMagnitude (t, f, fc, r)));
-                const float y = jlimit (b.getY(), b.getBottom(), yForDb (db));
-                if (i == 0) { curve.startNewSubPath (x, y);  fill.startNewSubPath (x, b.getBottom());  }
-                fill.lineTo (x, y);
-                curve.lineTo (x, y);
-            }
-            fill.lineTo (b.getRight(), b.getBottom());
-            fill.closeSubPath();
-            g.setGradientFill (ColourGradient (accent.withAlpha (0.35f), 0, b.getY(), accent.withAlpha (0.03f), 0, b.getBottom(), false));
-            g.fillPath (fill);
-            g.setColour (accent);
-            g.strokePath (curve, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
-
-            // where the cutoff is now, while a note plays
-            const float live = proc.getStatus().cutoff[(size_t) k];
-            if (live > 0.0f)
-            {
-                const float x = xFor (live);
-                g.setColour (Colours::white.withAlpha (0.75f));
-                g.drawLine (x, b.getY(), x, b.getBottom(), 1.6f);
-                g.setFont (kiwi::caps (9.0f));
-                g.drawText ("NOW", Rectangle<float> (x + 3, b.getY() + 2, 40, 12), Justification::centredLeft);
-            }
-
-            // the handle: cutoff across, resonance up
-            const auto h = handlePos();
-            g.setColour (accent.withAlpha (isMouseOverOrDragging() ? 0.35f : 0.2f));
-            g.fillEllipse (Rectangle<float> (30, 30).withCentre (h));
-            g.setColour (accent);
-            g.fillEllipse (Rectangle<float> (14, 14).withCentre (h));
-            g.setColour (kiwi::bgDeep);
-            g.fillEllipse (Rectangle<float> (5, 5).withCentre (h));
-
-            // the read-outs
-            g.setColour (kiwi::text);
-            g.setFont (kiwi::caps (13.0f));
-            g.drawText (String (filterTypeNames()[(size_t) t]).toUpperCase(), Rectangle<float> (b.getX() + 8, b.getY() + 6, 260, 16), Justification::centredLeft);
-            g.setColour (kiwi::textDim);
-            g.setFont (kiwi::font (12.0f));
-            const String info = "Cutoff " + wt::paramText (state, bid (k, "cut")) + "   Res " + wt::paramText (state, bid (k, "res"))
-                              + "   Drive " + wt::paramText (state, bid (k, "drive"));
-            g.drawText (info, Rectangle<float> (b.getX() + 8, b.getY() + 22, b.getWidth() - 16, 14), Justification::centredLeft);
-        }
-
-        void mouseDown (const MouseEvent& e) override
-        {
-            cut->beginChangeGesture();  res->beginChangeGesture();
-            dragging = true;
-            setFrom (e.position);
-        }
-        void mouseDrag (const MouseEvent& e) override   { if (dragging) setFrom (e.position); }
-        void mouseUp (const MouseEvent&) override
-        {
-            if (! dragging) return;
-            dragging = false;
-            cut->endChangeGesture();  res->endChangeGesture();
-        }
-        void mouseDoubleClick (const MouseEvent&) override
-        {
-            for (auto* p : { cut, res, drive })
-            {
-                p->beginChangeGesture();  p->setValueNotifyingHost (p->getDefaultValue());  p->endChangeGesture();
+                auto& m = make<EnvModule> (p, e, EnvModule::wide);
+                modules[(size_t) e] = &m;
+                grid.push_back (&m);
             }
         }
-        void mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w) override
+        CorePanel& core;
+        void resized() override
         {
-            drive->beginChangeGesture();
-            drive->setValueNotifyingHost (jlimit (0.0f, 1.0f, drive->getValue() + (w.deltaY + w.deltaX) * 0.25f));
-            drive->endChangeGesture();
+            auto r = getLocalBounds();
+            auto top = r.removeFromTop (200);
+            const int gap = 8;
+            core.setBounds (top.removeFromLeft (330));     top.removeFromLeft (gap);
+            impact.setBounds (top.removeFromLeft (252));   top.removeFromLeft (gap);
+            hold.setBounds (top.removeFromLeft (96));      top.removeFromLeft (gap);
+            drop.setBounds (top.removeFromLeft (252));     top.removeFromLeft (gap);
+            glide.setBounds (top);
+            for (int row = 0; row < 2; ++row)
+            {
+                r.removeFromTop (gap);
+                auto line = r.removeFromTop ((r.getHeight() - (row == 0 ? gap : 0)) / (2 - row));
+                grid[(size_t) (row * 2)]->setBounds (line.removeFromLeft ((line.getWidth() - gap) / 2));
+                line.removeFromLeft (gap);
+                grid[(size_t) (row * 2 + 1)]->setBounds (line);
+            }
         }
-
     private:
-        Rectangle<float> plotArea() const          { return getLocalBounds().toFloat().reduced (10.0f, 10.0f).withTrimmedBottom (14.0f); }
-        float xFor (double f) const
-        {
-            const auto b = plotArea();
-            return b.getX() + b.getWidth() * (float) (std::log (jlimit (20.0, 20000.0, f) / 20.0) / std::log (1000.0));
-        }
-        float yForDb (double db) const
-        {
-            const auto b = plotArea();
-            return b.getY() + b.getHeight() * (float) ((24.0 - db) / 60.0);
-        }
-        int currentType() const                    { return jlimit (0, 11, (int) std::lround (paramValue (state, bid (k, "ftype")))); }
-        double cutHz() const                       { return paramValue (state, bid (k, "cut")); }
-        double resValue() const                    { return paramValue (state, bid (k, "res")); }
-        Point<float> handlePos() const
-        {
-            const auto b = plotArea().reduced (6.0f);
-            return { xFor (cutHz()), b.getBottom() - b.getHeight() * (float) resValue() };
-        }
-        void setFrom (Point<float> p)
-        {
-            const auto b = plotArea();
-            const auto inner = b.reduced (6.0f);
-            const double f = 20.0 * std::pow (1000.0, (double) jlimit (0.0f, 1.0f, (p.x - b.getX()) / b.getWidth()));
-            const float r = jlimit (0.0f, 1.0f, (inner.getBottom() - p.y) / inner.getHeight());
-            cut->setValueNotifyingHost (cut->convertTo0to1 ((float) f));
-            res->setValueNotifyingHost (res->convertTo0to1 (r));
-        }
-
-        APVTS& state;
-        BassProcessor& proc;
-        const int k;
-        const Colour accent;
-        RangedAudioParameter* cut = nullptr;
-        RangedAudioParameter* res = nullptr;
-        RangedAudioParameter* drive = nullptr;
-        RangedAudioParameter* type = nullptr;
-        std::array<float, 5> last {};
-        bool dragging = false;
+        EnvModule& impact;  HoldPanel& hold;  EnvModule& drop;  GlidePanel& glide;
+        std::vector<EnvModule*> grid;
     };
 
-    // =============================================================================================================================
-    // One cycle of the synth's wave as it is set (dim), and where the filter envelope's Wave Sweep takes it at the envelope's top
-    // (bright). For FM the depth envelope is taken as fully open.
-    class WaveView final : public Component, public Ticking, public SettableTooltipClient
+    // ---- the FILTERS page ----------------------------------------------------------------------------------------------------------
+    class CrossoverPanel final : public Panel
     {
     public:
-        WaveView (APVTS& s, int synth) : state (s), k (synth), accent (synthColour (synth))
+        explicit CrossoverPanel (BassProcessor& p) : Panel ("CROSSOVER"), view (make<CrossoverView> (p))
         {
-            setTooltip ("The wave (dim) and where the filter envelope's Wave Sweep takes it (bright)");
-            for (const char* id : { "shape", "pw", "sweep", "table", "pos", "algo", "cratio", "r1", "r2", "i1", "i2", "fb" })
-                if (auto* p = state.getParameter (bid (k, id))) watched.push_back (p);
+            auto add = [&] (const char* id, const char* name, const char* tip) { auto& k = make<Knob> (p.apvts, id, name);  k.setTooltip (tip);  knobs.push_back (&k); };
+            add ("x_lratio", "low ratio", "Where the lows end, as a multiple of the note that is played");
+            add ("x_lfreq", "low freq", "Where the lows end, as a fixed frequency");
+            add ("x_mix", "ratio / fixed", "Which of the two is used: 0 follows the note (the ratios), 100 % stays at the fixed frequencies");
+            add ("x_hfreq", "high freq", "Where the highs begin, as a fixed frequency");
+            add ("x_hratio", "high ratio", "Where the highs begin, as a multiple of the note that is played");
+            add ("band_res", "resonance", "The resonance of the band filter (FILTER IMPACT and FILTER BODY)");
         }
-
-        void tick() override
+        void resized() override
         {
-            std::vector<float> now;
-            for (auto* p : watched) now.push_back (p->getValue());
-            if (now != last) { last = now;  repaint(); }
+            auto r = body();
+            auto ks = r.removeFromLeft (6 * 70);
+            r.removeFromLeft (10);
+            view.setBounds (r);
+            ks = ks.withSizeKeepingCentre (ks.getWidth(), jmin (88, ks.getHeight()));
+            for (auto* k : knobs) k->setBounds (ks.removeFromLeft (70).reduced (3, 0));
         }
-
-        void paint (Graphics& g) override
-        {
-            const auto b = getLocalBounds().toFloat();
-            g.setColour (kiwi::bgDeep);
-            g.fillRoundedRectangle (b, 6.0f);
-            g.setColour (kiwi::outline.withAlpha (0.6f));
-            g.drawHorizontalLine ((int) b.getCentreY(), b.getX() + 4, b.getRight() - 4);
-            const float sweep = v ("sweep");
-            drawCycle (g, 0.0f, accent.withAlpha (0.35f), 1.4f);
-            if (std::abs (sweep) > 0.001f) drawCycle (g, sweep, accent, 2.0f);
-            g.setColour (kiwi::textDim);
-            g.setFont (kiwi::caps (9.0f));
-            g.drawText (std::abs (sweep) > 0.001f ? "WAVE SWEEP " + wt::paramText (state, bid (k, "sweep")) : String ("WAVE SWEEP OFF"),
-                        b.reduced (6, 3), Justification::topRight);
-        }
-
     private:
-        float v (const char* id) const   { return state.getParameter (bid (k, id)) != nullptr ? paramValue (state, bid (k, id)) : 0.0f; }
+        CrossoverView& view;
+        std::vector<Knob*> knobs;
+    };
 
-        float sample (float t, float timbre) const
+    class ImpactPanel final : public Panel
+    {
+    public:
+        explicit ImpactPanel (BassProcessor& p) : Panel ("IMPACT"), colour (make<Knob> (p.apvts, "imp_colour", "colour")), output (make<Knob> (p.apvts, "imp_out", "output"))
         {
-            const float pi2 = MathConstants<float>::twoPi;
+            colour.setTooltip ("How much the three impact envelopes also brighten the tone at the start of the note");
+            output.setTooltip ("The level of the high and low impact bursts");
+        }
+        void resized() override
+        {
+            auto r = body();
+            r = r.withSizeKeepingCentre (jmin (r.getWidth(), 200), jmin (96, r.getHeight()));
+            colour.setBounds (r.removeFromLeft (r.getWidth() / 2).reduced (6, 0));
+            output.setBounds (r.reduced (6, 0));
+        }
+    private:
+        Knob& colour;  Knob& output;
+    };
+
+    class FiltersPage final : public Sheet
+    {
+    public:
+        FiltersPage (BassProcessor& p, std::array<EnvModule*, numEnvs>& modules) : crossover (make<CrossoverPanel> (p)), impact (make<ImpactPanel> (p))
+        {
+            for (int e : { (int) envFilterImpact, (int) envFilterBody, (int) envHighImpact, (int) envHighBody, (int) envLowImpact, (int) envLowBody })
+            {
+                auto& m = make<EnvModule> (p, e, EnvModule::side);
+                modules[(size_t) e] = &m;
+                grid.push_back (&m);
+            }
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            const int gap = 8;
+            auto top = r.removeFromTop (150);
+            impact.setBounds (top.removeFromRight (240));
+            top.removeFromRight (gap);
+            crossover.setBounds (top);
+            for (int row = 0; row < 3; ++row)
+            {
+                r.removeFromTop (gap);
+                auto line = r.removeFromTop ((r.getHeight() - gap * (2 - row)) / (3 - row));
+                grid[(size_t) (row * 2)]->setBounds (line.removeFromLeft ((line.getWidth() - gap) / 2));
+                line.removeFromLeft (gap);
+                grid[(size_t) (row * 2 + 1)]->setBounds (line);
+            }
+        }
+    private:
+        CrossoverPanel& crossover;  ImpactPanel& impact;
+        std::vector<EnvModule*> grid;
+    };
+
+    // ---- under the hood: one of the three synths -----------------------------------------------------------------------------------
+    class SynthPage final : public Sheet
+    {
+    public:
+        SynthPage (BassProcessor& p, int k)
+        {
+            auto id = [k] (const char* w) { return bid (k, w); };
+            auto edited = [&p] { p.markCustom(); };
+            auto section = [&] (const String& name, int cols) -> Section& { auto& s = make<Section> (p, name, cols);  s.onEdit = edited;  return s; };
+
+            auto& osc = section (k == analog ? "OSCILLATORS" : k == wavetable ? "WAVETABLE" : "OPERATORS", 6);
+            osc.setTop (osc.make<WaveView> (p.apvts, k), 84);
             if (k == analog)
-            {
-                const float pw = jlimit (0.05f, 0.95f, v ("pw") + 0.3f * timbre);
-                const float sp = jlimit (0.0f, 1.0f, v ("shape") + timbre) * 3.0f;
-                const int seg = std::min (2, (int) sp);  const float fr = sp - (float) seg;
-                auto w = [&] (int i)
-                {
-                    if (i == 0) return std::sin (pi2 * t);
-                    if (i == 1) return t < 0.25f ? 4.0f * t : t < 0.75f ? 2.0f - 4.0f * t : 4.0f * t - 4.0f;
-                    if (i == 2) return 2.0f * t - 1.0f;
-                    return (t < pw ? 1.0f : -1.0f) + 2.0f * pw - 1.0f;
-                };
-                return w (seg) * (1.0f - fr) + (seg < 3 ? w (seg + 1) : 0.0f) * fr;
-            }
-            if (k == wavetable)
-            {
-                const auto& table = wt::Library::get().table ((int) std::lround (v ("table")));
-                const auto pick = table.pick (jlimit (0.0f, 1.0f, v ("pos") + timbre));
-                return table.read (pick, wt::toPhase ((double) t), 0);
-            }
-            // FM, with the depth envelope fully open
-            const float shape = std::max (0.0f, 1.0f + timbre);
-            const float i1 = v ("i1") * 8.0f * shape, i2 = v ("i2") * 8.0f * shape;
-            const float r1 = v ("r1"), r2 = v ("r2"), rc = carrierRatio ((int) std::lround (v ("cratio")));
-            const float fb = v ("fb") * 1.5f;
-            const float m2 = std::sin (pi2 * t * r2 + fb * std::sin (pi2 * t * r2));
-            switch ((int) std::lround (v ("algo")))
-            {
-                case 0:  return std::sin (pi2 * t * rc + i1 * std::sin (pi2 * t * r1 + i2 * m2));
-                case 1:  return std::sin (pi2 * t * rc + i1 * std::sin (pi2 * t * r1) + i2 * m2);
-                case 2:  return 0.7f * (std::sin (pi2 * t * rc + i1 * std::sin (pi2 * t * r1)) + m2 * v ("i2"));
-                default:
-                {
-                    const float m1 = std::sin (pi2 * t * r1 + fb * std::sin (pi2 * t * r1));
-                    const float c0 = std::sin (pi2 * t * rc + i1 * m1);
-                    return std::sin (pi2 * t * rc + i1 * m1 + i2 * 0.5f * c0);
-                }
-            }
-        }
+                osc.add (id ("shape"), "shape").add (id ("pw"), "pulse width").add (id ("w2"), "osc 2 wave").add (id ("mix2"), "osc 2 level").add (id ("semi2"), "osc 2 semi")
+                   .add (id ("det2"), "osc 2 detune").add (id ("sub"), "sub").add (id ("subwave"), "sub wave").add (id ("suboct"), "sub octave").add (id ("noise"), "noise").add (id ("sweep"), "wave sweep");
+            else if (k == wavetable)
+                osc.add (id ("table"), "table", 3).add (id ("pos"), "position").add (id ("voices"), "voices").add (id ("detune"), "detune")
+                   .add (id ("posenv"), "pos envelope").add (id ("posatt"), "pos attack").add (id ("posdec"), "pos decay").add (id ("sub"), "sub").add (id ("sweep"), "wave sweep");
+            else
+                osc.add (id ("algo"), "algorithm", 3).add (id ("cratio"), "carrier", 2).add (id ("fb"), "feedback").add (id ("r1"), "op 1 ratio").add (id ("i1"), "op 1 depth")
+                   .add (id ("r2"), "op 2 ratio").add (id ("i2"), "op 2 depth").add (id ("sub"), "sub").add (id ("sweep"), "wave sweep")
+                   .add (id ("ienv"), "depth env").add (id ("ia"), "attack").add (id ("id"), "decay").add (id ("is"), "sustain").add (id ("ir"), "release");
+            auto& level = section ("LEVEL AND TUNING", 6);
+            level.add (id ("on"), "ON").add (id ("level"), "level").add (id ("oct"), "octave").add (id ("semi"), "semitones").add (id ("fine"), "fine");
+            auto& amp = section ("AMP ENVELOPE", 6);
+            amp.add (id ("aa"), "attack").add (id ("ad"), "decay").add (id ("as"), "sustain").add (id ("ar"), "release");
+            left = { &osc, &level, &amp };
 
-        void drawCycle (Graphics& g, float timbre, Colour c, float thickness)
+            auto& filter = section ("FILTER", 6);
+            auto& square = filter.make<FilterEditor> (p, k);
+            square.onUser = edited;
+            filter.setTop (square, 318);
+            filter.add (id ("ftype"), "type", 2).add (id ("drive"), "drive").add (id ("fenv"), "envelope").add (id ("key"), "key track").add (id ("fbreath"), "breath")
+                  .add (id ("fa"), "attack").add (id ("fd"), "decay").add (id ("fs"), "sustain").add (id ("fr"), "release");
+            middle = { &filter };
+
+            auto& lfo = section ("LFO", 6);
+            lfo.add (id ("lshape"), "shape").add (id ("lsync"), "sync").add (id ("lrate"), "rate").add (id ("lretrig"), "RETRIG")
+               .add (id ("lpitch"), "to pitch").add (id ("lcut"), "to cutoff").add (id ("ltimb"), "to wave").add (id ("lamp"), "to volume");
+            auto& ring = section ("RING MODULATOR", 6);
+            ring.add (id ("ron"), "ON").add (id ("rmode"), "mode").add (id ("rratio"), "ratio").add (id ("rhz"), "frequency").add (id ("rmix"), "mix");
+            auto& dist = section ("DISTORTION", 6);
+            dist.add (id ("don"), "ON").add (id ("dtype"), "type").add (id ("ddrive"), "drive").add (id ("dtone"), "tone").add (id ("dmix"), "mix");
+            auto& flanger = section ("FLANGER", 6);
+            flanger.add (id ("flon"), "ON").add (id ("flrate"), "rate").add (id ("fldepth"), "depth").add (id ("flfb"), "feedback").add (id ("flmix"), "mix");
+            right = { &lfo, &ring, &dist, &flanger };
+        }
+        void resized() override
         {
-            const auto b = getLocalBounds().toFloat().reduced (6.0f, 8.0f);
-            Path p;
-            const int n = 160;
-            std::vector<float> ys ((size_t) n + 1);
-            float peak = 1.0e-3f;
-            for (int i = 0; i <= n; ++i) { ys[(size_t) i] = sample ((float) i / (float) n, timbre);  peak = std::max (peak, std::abs (ys[(size_t) i])); }
-            for (int i = 0; i <= n; ++i)
+            auto r = getLocalBounds();
+            auto stack = [] (Rectangle<int> column, const std::vector<Section*>& sections)
             {
-                const float x = b.getX() + b.getWidth() * (float) i / (float) n;
-                const float y = b.getCentreY() - b.getHeight() * 0.5f * ys[(size_t) i] / peak;
-                if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-            }
-            g.setColour (c);
-            g.strokePath (p, PathStrokeType (thickness, PathStrokeType::curved, PathStrokeType::rounded));
-        }
-
-        APVTS& state;
-        const int k;
-        const Colour accent;
-        std::vector<RangedAudioParameter*> watched;
-        std::vector<float> last;
-    };
-
-    // a live bar: the output level or the breath
-    class Meter final : public Component, public Ticking, public SettableTooltipClient
-    {
-    public:
-        Meter (BassProcessor& p, bool breathMeter) : proc (p), breath (breathMeter) {}
-        void tick() override
-        {
-            const auto st = proc.getStatus();
-            const float v = breath ? st.breath : jlimit (0.0f, 1.0f, std::sqrt (st.level) * 1.2f);
-            shown = std::max (v, shown * 0.85f);
-            if (std::abs (shown - drawn) > 0.004f) { drawn = shown;  repaint(); }
-        }
-        void paint (Graphics& g) override
-        {
-            const auto b = getLocalBounds().toFloat();
-            g.setColour (kiwi::bgDeep);
-            g.fillRoundedRectangle (b, 3.0f);
-            const auto bar = b.reduced (2.0f);
-            g.setColour (breath ? kiwi::sky : kiwi::green);
-            g.fillRoundedRectangle (bar.withTrimmedTop (bar.getHeight() * (1.0f - drawn)), 2.0f);
+                int needed = 0;
+                for (auto* s : sections) needed += s->heightNeeded();
+                const int gap = sections.size() > 1 ? jlimit (6, 14, (column.getHeight() - needed) / ((int) sections.size() - 1)) : 0;
+                for (auto* s : sections) { s->setBounds (column.removeFromTop (s->heightNeeded()));  column.removeFromTop (gap); }
+            };
+            stack (r.removeFromLeft (408), left);
+            r.removeFromLeft (8);
+            stack (r.removeFromRight (408), right);
+            r.removeFromRight (8);
+            stack (r, middle);
         }
     private:
-        BassProcessor& proc;
-        const bool breath;
-        float shown = 0.0f, drawn = 0.0f;
+        std::vector<Section*> left, middle, right;
     };
+
+    // ---- under the hood: how it is played ------------------------------------------------------------------------------------------
+    class PlayPage final : public Sheet
+    {
+    public:
+        explicit PlayPage (BassProcessor& p)
+        {
+            auto section = [&] (const String& name, int cols) -> Section& { auto& s = make<Section> (p, name, cols, 86);  sections.push_back (&s);  return s; };
+            section ("THE THREE SYNTHS", 6).add ("an_on", "ANALOG").add ("an_level", "analog level").add ("wt_on", "WAVETABLE").add ("wt_level", "wavetable level")
+                                           .add ("fm_on", "FM").add ("fm_level", "fm level");
+            section ("DYNAMICS", 6).add ("dyn", "follows").add ("breath_src", "breath from").add ("curve", "breath curve").add ("vel_sens", "velocity");
+            section ("PITCH", 6).add ("octave", "octave").add ("bend", "bend range").add ("modvib", "mod vibrato").add ("gmode", "glide").add ("glide_mix", "glide mix");
+            section ("WOBBLE", 6).add ("wob_rate", "rate").add ("wob_filter", "filter").add ("wob_morph", "morph").add ("wob_grit", "grit");
+            section ("ENVELOPES AND OUTPUT", 6).add ("ev_sync", "SYNC").add ("band_res", "band resonance").add ("imp_colour", "impact colour").add ("imp_out", "impact output")
+                                               .add ("width", "width").add ("master", "gain");
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            const int gap = 8, w = (r.getWidth() - gap) / 2;
+            auto leftColumn = r.removeFromLeft (w);
+            r.removeFromLeft (gap);
+            for (size_t i = 0; i < sections.size(); ++i)
+            {
+                auto& column = i % 2 == 0 ? leftColumn : r;
+                sections[i]->setBounds (column.removeFromTop (sections[i]->heightNeeded()));
+                column.removeFromTop (gap);
+            }
+        }
+    private:
+        std::vector<Section*> sections;
+    };
+
+    int countIn (const Component& c)
+    {
+        int n = 0;
+        for (auto* child : c.getChildren()) n += 1 + countIn (*child);
+        return n;
+    }
 }
 
 // =================================================================================================================================
-class BassEditor::Content : public Component
+class BassEditor::Content final : public Component
 {
 public:
-    Content (BassEditor& e, BassProcessor& p) : editor (e), proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard)
+    Content (BassEditor& ed, BassProcessor& p)
+        : editor (ed), proc (p), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), levelMeter (p, false), breathMeter (p, true), exportTile (p),
+          modDepth (p.apvts, "mod_depth", "depth"), modOffset (p.apvts, "mod_offset", "offset"), modSmooth (p.apvts, "mod_smooth", "smooth"), modContrast (p.apvts, "mod_contrast", "contrast"),
+          sync (p.apvts, "ev_sync", "FREE", "SYNC"), bend (p.apvts, "bend", "bend"), velocity (p.apvts, "vel_sens", "velocity"), gain (p.apvts, "master", "gain")
     {
-        buildHeader();
-        buildPlayStrip();
-        for (int k = 0; k < numEngines; ++k)
+        modules.fill (nullptr);
+        pages[pageOscillator] = std::make_unique<OscPage> (p, modules);
+        pages[pageFilters] = std::make_unique<FiltersPage> (p, modules);
+        for (int k = 0; k < numEngines; ++k) pages[(size_t) (pageAnalog + k)] = std::make_unique<SynthPage> (p, k);
+        pages[pagePlay] = std::make_unique<PlayPage> (p);
+        for (auto& pg : pages) addChildComponent (*pg);
+
+        static const char* tabNames[numPages] { "OSCILLATOR", "FILTERS", "ANALOG", "WAVETABLE", "FM", "PLAY" };
+        for (int i = 0; i < numPages; ++i)
         {
-            pages[(size_t) k] = buildPage (k);
-            addChildComponent (*pages[(size_t) k]);
+            tabs[(size_t) i].setButtonText (tabNames[i]);
+            tabs[(size_t) i].onClick = [this, i] { editor.showPage (i); };
+            addChildComponent (tabs[(size_t) i]);
         }
+        tabs[pageOscillator].setTooltip ("The core, the two pitch envelopes, the glide and the four core envelopes");
+        tabs[pageFilters].setTooltip ("The crossover and the six envelopes that work on the three bands");
+        advancedButton.setButtonText ("ADVANCED");
+        advancedButton.setTooltip ("Under the hood: the three synths every engine is made of (Analog, Wavetable, FM) and the playing controls");
+        advancedButton.onClick = [this] { editor.setAdvanced (! editor.isAdvanced()); };
+        modeButton.setTooltip ("Light or dark");
+        modeButton.onClick = [this] { editor.setDark (! editor.isDark()); };
+        preset.arrowWidth = 30;
+        preset.setTooltip ("Choose a preset");
+        preset.prev.setTooltip ("Previous preset");
+        preset.next.setTooltip ("Next preset");
+        preset.onStep = [this] (int d) { proc.loadAdjacentPreset (d); };
+        preset.onOpen = [this] { presetMenu(); };
+        saveButton.setButtonText ("SAVE");
+        saveButton.setTooltip ("Save the sound as one of your presets");
+        saveButton.onClick = [this] { askToSave(); };
+        modDepth.setTooltip ("Depth: cuts every envelope into pieces and moves them up and down - more pieces the further it is turned");
+        modOffset.setTooltip ("Offset: slides that pattern along the envelopes");
+        modSmooth.setTooltip ("Smooth: rounds the corners of every envelope");
+        modContrast.setTooltip ("Contrast: pushes the low parts lower and the high parts higher");
+        sync.setTooltip ("SYNC: the envelopes last a note length at the song's tempo. FREE: their rate is in times a second.");
+        bend.setTooltip ("Pitch bend range");
+        velocity.setTooltip ("How much the key velocity changes the level");
+        gain.setTooltip ("Output level");
         keyboard.setAvailableRange (24, 96);
-        keyboard.setKeyWidth (28.0f);
+        keyboard.setKeyWidth ((float) (baseWidth - 24) / 43.0f);
         keyboard.setScrollButtonsVisible (false);
-        keyboard.setWantsKeyboardFocus (false);
-        addAndMakeVisible (keyboard);
-        setSize (baseWidth, baseHeight);
+
+        for (Component* c : { (Component*) &modeButton, (Component*) &preset, (Component*) &saveButton, (Component*) &advancedButton, (Component*) &modDepth, (Component*) &modOffset,
+                              (Component*) &modSmooth, (Component*) &modContrast, (Component*) &sync, (Component*) &bend, (Component*) &velocity, (Component*) &gain,
+                              (Component*) &levelMeter, (Component*) &breathMeter, (Component*) &exportTile, (Component*) &keyboard })
+            addAndMakeVisible (c);
+        refreshPresetName();
     }
 
-    void show (int index)
+    void refreshPresetName()                               { preset.setText (proc.getCurrentPresetName() + (proc.isModified() ? " *" : "")); }
+    String presetText() const                              { return preset.getText(); }
+
+    void show (int page, bool advanced, bool dark)
     {
-        for (int i = 0; i < numEngines; ++i) pages[(size_t) i]->setVisible (i == index);
-        tabs[(size_t) index].setToggleState (true, dontSendNotification);
+        for (int i = 0; i < numPages; ++i)
+        {
+            pages[(size_t) i]->setVisible (i == page);
+            tabs[(size_t) i].setVisible (i < pageAnalog || advanced);
+            tabs[(size_t) i].setToggleState (i == page, dontSendNotification);
+        }
+        advancedButton.setToggleState (advanced, dontSendNotification);
+        modeButton.sign = dark ? SignButton::moon : SignButton::sun;
+        resized();
+        repaint();
     }
 
     void tick()
     {
-        for (auto* t : ticking)
-            if (auto* c = dynamic_cast<Component*> (t); c == nullptr || c->isShowing()) t->tick();
-        const auto st = proc.getStatus();
-        const String b = st.breathFound ? String ("BREATH FOUND") : String ("NO BREATH YET");
-        if (breathLabel.getText() != b) breathLabel.setText (b, dontSendNotification);
         refreshPresetName();
-    }
-
-    void refreshPresetName()
-    {
-        const String n = proc.getCurrentPresetName() + (proc.isModified() ? " *" : "");
-        if (presetButton.getButtonText() != n) presetButton.setButtonText (n);
+        levelMeter.tick();
+        breathMeter.tick();
+        for (auto& pg : pages) if (pg->isVisible()) pg->tick();
     }
 
     void paint (Graphics& g) override
     {
-        g.fillAll (kiwi::bg);
-        auto head = getLocalBounds().removeFromTop (headerH).toFloat();
-        g.setGradientFill (ColourGradient (kiwi::panelHi, 0, 0, kiwi::bg, 0, head.getBottom(), false));
-        g.fillRect (head);
-        g.setColour (kiwi::outline);
-        g.fillRect (head.getX(), head.getBottom() - 1, head.getWidth(), 1.0f);
-
-        // the logo: a bittern's head and long bill on a reed-brown disc, and the name
-        const auto c = Point<float> (34.0f, head.getCentreY());
-        g.setColour (Colour (0xff7a5a32));  g.fillEllipse (Rectangle<float> (36, 36).withCentre (c));
-        g.setColour (kiwi::amber);          g.fillEllipse (Rectangle<float> (18, 18).withCentre (c.translated (-3, 0)));
-        Path bill;
-        bill.addTriangle (c.x + 4, c.y - 3, c.x + 4, c.y + 3, c.x + 17, c.y + 1);
-        g.fillPath (bill);
-        g.setColour (kiwi::seed);           g.fillEllipse (Rectangle<float> (4, 4).withCentre (c.translated (0, -2)));
-        g.setColour (kiwi::text);
-        g.setFont (kiwi::font (25.0f, true).withExtraKerningFactor (0.12f));
-        g.drawText ("BITTERN", Rectangle<float> (60, head.getY(), 170, head.getHeight()), Justification::centredLeft);
-        g.setColour (kiwi::textFaint);
-        g.setFont (kiwi::caps (9.5f));
-        g.drawText ("MONO BASS FOR WIND CONTROLLERS", Rectangle<float> (62, head.getCentreY() + 11, 220, 12), Justification::centredLeft);
-
-        // the strip under the tabs
-        g.setColour (kiwi::panel);
-        g.fillRect (getLocalBounds().withTrimmedTop (headerH).removeFromTop (stripH).toFloat());
-
-        // the wobble: four big knobs for all three synths, and the swing itself drawn beside them
-        auto wobArea = getLocalBounds().withTrimmedTop (headerH + stripH).removeFromTop (wobbleH).reduced (10, 4).toFloat();
-        g.setColour (kiwi::panel);
-        g.fillRoundedRectangle (wobArea, 5.0f);
-        g.setColour (kiwi::green);
-        g.setFont (kiwi::caps (12.0f));
-        g.drawText ("WOBBLE", wobArea.withWidth (90.0f).translated (14.0f, 0.0f), Justification::centredLeft);
-        g.setColour (kiwi::textFaint);
-        g.setFont (kiwi::caps (9.5f));
-        g.drawText ("IN TIME WITH THE SONG, ON ALL THREE SYNTHS", wobArea.withTrimmedLeft (wobArea.getWidth() - 330.0f).withTrimmedRight (14.0f), Justification::centredRight);
+        const auto& pal = palOf (*this);
+        g.setGradientFill (ColourGradient (pal.bgTop, 0.0f, 0.0f, pal.bgBottom, 0.0f, (float) getHeight(), false));
+        g.fillAll();
+        g.setColour (pal.title);
+        g.setFont (spaced (27.0f, 0.24f));
+        g.drawText ("BITTERN", 58, 10, 180, 48, Justification::centredLeft);
+        g.setColour (pal.panel);                                              // the modifiers' strip
+        g.fillRoundedRectangle (modArea.toFloat(), 10.0f);
+        g.setColour (pal.title);
+        g.setFont (spaced (15.0f));
+        g.drawText ("MODIFIERS", modArea.reduced (14, 0).removeFromLeft (120), Justification::centredLeft);
+        g.setColour (pal.dark ? pal.accent : Colours::black);                 // the trim under the top
+        g.fillRect (12.0f, 142.5f, (float) getWidth() - 24.0f, 1.5f);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds();
-        auto head = r.removeFromTop (headerH).reduced (10, 8);
-        head.removeFromLeft (250);
-        auto right = head.removeFromRight (330);
-        levelMeter.setBounds (right.removeFromRight (12).reduced (0, 2));
-        right.removeFromRight (4);
-        breathMeter.setBounds (right.removeFromRight (12).reduced (0, 2));
-        right.removeFromRight (8);
-        breathLabel.setBounds (right.removeFromRight (110));
-        right.removeFromRight (8);
-        master.setBounds (right.removeFromRight (64).withY (2).withHeight (headerH - 4));
-        right.removeFromRight (4);
-        octave.setBounds (right.removeFromRight (64).withY (2).withHeight (headerH - 4));
-        auto pre = head.withSizeKeepingCentre (jmin (head.getWidth(), 400), 32);
-        prevButton.setBounds (pre.removeFromLeft (32));
-        nextButton.setBounds (pre.removeFromRight (32));
-        pre.reduce (4, 0);
-        saveButton.setBounds (pre.removeFromRight (58));
-        pre.removeFromRight (4);
-        presetButton.setBounds (pre);
+        const int w = getWidth();
+        modeButton.setBounds (12, 17, 36, 34);
+        preset.setBounds (246, 17, 340, 34);
+        saveButton.setBounds (594, 17, 70, 34);
+        exportTile.setBounds (w - 12 - 84, 12, 84, 46);
+        breathMeter.setBounds (exportTile.getX() - 20, 12, 10, 46);
+        levelMeter.setBounds (breathMeter.getX() - 14, 12, 10, 46);
+        int x = levelMeter.getX() - 12;
+        for (auto* k : { &gain, &velocity, &bend }) { x -= 62;  k->setBounds (x, 6, 60, 58); }
 
-        auto strip = r.removeFromTop (stripH).reduced (10, 4);
-        auto tabArea = strip.removeFromLeft (480);
-        for (int k = 0; k < numEngines; ++k)
-        {
-            auto t = tabArea.removeFromLeft (156).withSizeKeepingCentre (156, 34);
-            powers[(size_t) k]->setBounds (t.removeFromLeft (26).withSizeKeepingCentre (22, 22));
-            tabs[(size_t) k].setBounds (t.withTrimmedRight (6));
-        }
-        strip.removeFromLeft (10);
-        std::vector<Component*> play;
-        for (auto& c : playControls) play.push_back (c.get());
-        layoutRow (strip, play, 6);
+        x = 12;
+        auto place = [&x] (Button& b, int width) { b.setBounds (x, 88, width, 34);  x += width + 5; };
+        place (tabs[pageOscillator], 128);
+        place (tabs[pageFilters], 96);
+        x += 10;
+        place (advancedButton, 108);
+        x += 10;
+        place (tabs[pageAnalog], 88);
+        place (tabs[pageWavetable], 108);
+        place (tabs[pageFm], 54);
+        place (tabs[pagePlay], 64);
 
-        auto wobRow = r.removeFromTop (wobbleH).reduced (10, 4);
-        wobRow.removeFromLeft (110);
-        for (auto* k : { &wobRate, &wobFilter, &wobMorph, &wobGrit })
-        {
-            k->setBounds (wobRow.removeFromLeft (120).reduced (4, 2));
-            wobRow.removeFromLeft (30);
-        }
+        modArea = { w - 12 - 506, 66, 506, 72 };
+        auto m = modArea.reduced (10, 2);
+        m.removeFromLeft (128);
+        sync.setBounds (m.removeFromRight (72).withSizeKeepingCentre (72, 32));
+        m.removeFromRight (8);
+        const int kw = m.getWidth() / 4;
+        for (auto* k : { &modDepth, &modOffset, &modSmooth, &modContrast }) k->setBounds (m.removeFromLeft (kw).reduced (4, 0));
 
-        keyboard.setBounds (r.removeFromBottom (keyboardH).reduced (10, 4));
-        for (auto& pg : pages) pg->setBounds (r.reduced (10, 6));
+        const Rectangle<int> pageArea (12, 152, w - 24, 608);
+        for (auto& pg : pages) pg->setBounds (pageArea);
+        keyboard.setBounds (12, 770, w - 24, 80);
     }
+
+    EnvModule* module (int env)                            { return env >= 0 && env < numEnvs ? modules[(size_t) env] : nullptr; }
+    OscPage& osc()                                         { return static_cast<OscPage&> (*pages[pageOscillator]); }
+    int countOn (int page) const                           { return page >= 0 && page < numPages ? countIn (*pages[(size_t) page]) : 0; }
 
 private:
-    static constexpr int headerH = 60, stripH = 56, wobbleH = 84, keyboardH = 76;
-
-    // ---- header ----------------------------------------------------------------------------------------------------------
-    void buildHeader()
-    {
-        prevButton.setButtonText ("<");  nextButton.setButtonText (">");
-        prevButton.onClick = [this] { proc.loadAdjacentPreset (-1); };
-        nextButton.onClick = [this] { proc.loadAdjacentPreset (1); };
-        prevButton.setTooltip ("Previous preset");  nextButton.setTooltip ("Next preset");
-        presetButton.setTooltip ("Choose a preset");
-        presetButton.onClick = [this] { presetMenu(); };
-        saveButton.setButtonText ("Save");
-        saveButton.setTooltip ("Save the sound as one of your presets");
-        saveButton.onClick = [this] { askToSave(); };
-        breathLabel.setText ("NO BREATH YET", dontSendNotification);
-        breathLabel.setFont (kiwi::caps (10.0f));
-        breathLabel.setColour (Label::textColourId, kiwi::textDim);
-        breathLabel.setJustificationType (Justification::centredRight);
-        breathLabel.setTooltip ("Whether breath (or expression) has come in from your wind controller");
-        breathMeter.setTooltip ("Breath");  levelMeter.setTooltip ("Output level");
-        for (Component* c : { (Component*) &prevButton, (Component*) &nextButton, (Component*) &presetButton, (Component*) &saveButton,
-                              (Component*) &master, (Component*) &octave, (Component*) &breathLabel, (Component*) &breathMeter, (Component*) &levelMeter })
-            addAndMakeVisible (c);
-        ticking.push_back (&breathMeter);
-        ticking.push_back (&levelMeter);
-        refreshPresetName();
-    }
-
-    void buildPlayStrip()
-    {
-        for (int k = 0; k < numEngines; ++k)
-        {
-            auto& b = tabs[(size_t) k];
-            b.setButtonText (String (engineName (k)).toUpperCase());
-            b.setClickingTogglesState (true);
-            b.setRadioGroupId (2001);
-            b.setColour (TextButton::buttonOnColourId, synthColour (k).withAlpha (0.9f));
-            b.setColour (TextButton::textColourOnId, kiwi::bgDeep);
-            b.setTooltip (String ("The ") + engineName (k) + " bass synth");
-            b.onClick = [this, k] { if (tabs[(size_t) k].getToggleState()) editor.showPage (k); };
-            addAndMakeVisible (b);
-            powers[(size_t) k] = std::make_unique<Toggle> (state, bid (k, "on"), String(), "power", synthColour (k));
-            powers[(size_t) k]->setTooltip (String ("Play the ") + engineName (k) + " synth (more than one can play at once)");
-            addAndMakeVisible (*powers[(size_t) k]);
-        }
-        auto knob = [this] (const char* id, const char* label) { playControls.push_back (std::make_unique<Knob> (state, id, label, kiwi::coral)); };
-        auto menu = [this] (const char* id, const char* caption) { playControls.push_back (std::make_unique<Choice> (state, id, caption, kiwi::coral)); };
-        knob ("glide", "Glide");
-        menu ("gmode", "Glide");
-        menu ("dyn", "Dynamics");
-        menu ("breath_src", "Breath In");
-        knob ("curve", "Curve");
-        knob ("bend", "Bend");
-        knob ("modvib", "Vibrato");
-        for (auto& c : playControls) addAndMakeVisible (*c);
-        for (auto* k : { &wobRate, &wobFilter, &wobMorph, &wobGrit }) addAndMakeVisible (*k);
-    }
-
     void presetMenu()
     {
-        PopupMenu m, factory, user;
-        m.addItem (1, "Init");
+        PopupMenu m, user;
+        m.addItem (1, "Init", true, proc.getCurrentPresetName() == "Init");
         const auto& fp = proc.getFactoryPresets();
-        for (int i = 0; i < (int) fp.size(); ++i)
-            factory.addItem (100 + i, String (fp[(size_t) i].name), true, proc.getCurrentPresetName() == String (fp[(size_t) i].name));
-        m.addSubMenu ("Factory", factory);
+        StringArray tags;
+        for (int i : proc.getPresetOrder()) tags.addIfNotAlreadyThere (String (fp[(size_t) i].tag));
+        for (const auto& tag : tags)
+        {
+            PopupMenu group;
+            for (int i : proc.getPresetOrder())
+                if (String (fp[(size_t) i].tag) == tag) group.addItem (100 + i, String (fp[(size_t) i].name), true, proc.getCurrentPresetName() == String (fp[(size_t) i].name));
+            m.addSubMenu (tag, group);
+        }
         const auto names = proc.getUserPresetNames();
-        for (int i = 0; i < names.size(); ++i) user.addItem (1000 + i, names[i], true, proc.getCurrentPresetName() == names[i]);
+        for (int i = 0; i < names.size(); ++i) user.addItem (10000 + i, names[i], true, proc.getCurrentPresetName() == names[i]);
         if (names.isEmpty()) user.addItem (-1, "(none saved yet)", false);
-        m.addSubMenu ("Your presets", user);
         m.addSeparator();
+        m.addSubMenu ("Your presets", user);
         m.addItem (2, "Save as...");
         m.addItem (3, "Delete \"" + proc.getCurrentPresetName() + "\"", names.contains (proc.getCurrentPresetName()));
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (presetButton), [this, names] (int r)
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (preset), [this, names] (int r)
         {
             if (r == 1) proc.initPatch();
             else if (r == 2) askToSave();
             else if (r == 3) proc.deleteUserPreset (proc.getCurrentPresetName());
-            else if (r >= 1000) proc.loadUserPreset (names[r - 1000]);
+            else if (r >= 10000) proc.loadUserPreset (names[r - 10000]);
             else if (r >= 100) proc.loadFactoryPreset (r - 100);
         });
     }
@@ -674,188 +590,27 @@ private:
         }), true);
     }
 
-    // ---- a synth page ------------------------------------------------------------------------------------------------------
-    std::unique_ptr<Component> buildPage (int k)
-    {
-        auto page = std::make_unique<Holder>();
-        const Colour c = synthColour (k);
-        auto id = [k] (const char* w) { return bid (k, w); };
-
-        // the oscillators
-        static const char* oscTitles[] = { "ANALOG OSCILLATORS", "WAVETABLE OSCILLATOR", "FM OPERATORS" };
-        auto& osc = page->add<Box> (oscTitles[k], c);
-        auto& wave = osc.add<WaveView> (state, k);
-        ticking.push_back (&wave);
-        auto K = [&] (Box& b, const char* w, const char* label) -> Component* { return &b.add<Knob> (state, id (w), label, c); };
-        auto M = [&] (Box& b, const char* w, const char* caption) -> Component* { return &b.add<Choice> (state, id (w), caption, c); };
-        if (k == analog)
-        {
-            auto row1 = std::vector<Component*> { K (osc, "shape", "Shape"), K (osc, "sweep", "Wave Sweep"), K (osc, "pw", "Width"), K (osc, "noise", "Noise") };
-            auto row2 = std::vector<Component*> { M (osc, "w2", "Osc 2"), K (osc, "mix2", "Osc 2 Lvl"), K (osc, "semi2", "Semis"), K (osc, "det2", "Detune") };
-            auto row3 = std::vector<Component*> { K (osc, "sub", "Sub"), M (osc, "subwave", "Sub Wave"), M (osc, "suboct", "Sub Oct"), nullptr };
-            osc.layout = [&wave, row1, row2, row3, k] (Rectangle<int> r)
-            {
-                wave.setBounds (r.removeFromTop (r.getHeight() - (k == analog ? 8 + 3 * 68 : 8 + 44 + 8 + 2 * 68)));
-                r.removeFromTop (8);
-                r = knobGrid (r, row1, 4, 62, 6);
-                r = knobGrid (r, row2, 4, 62, 6);
-                knobGrid (r, row3, 4, 62, 6);
-            };
-        }
-        else if (k == wavetable)
-        {
-            auto* table = M (osc, "table", "Table");
-            auto row1 = std::vector<Component*> { K (osc, "pos", "Position"), K (osc, "sweep", "Wave Sweep"), K (osc, "posenv", "Pos Env"), K (osc, "sub", "Sub") };
-            auto row2 = std::vector<Component*> { K (osc, "posatt", "Pos Att"), K (osc, "posdec", "Pos Dec"), K (osc, "voices", "Voices"), K (osc, "detune", "Detune") };
-            osc.layout = [&wave, table, row1, row2, k] (Rectangle<int> r)
-            {
-                wave.setBounds (r.removeFromTop (r.getHeight() - (k == analog ? 8 + 3 * 68 : 8 + 44 + 8 + 2 * 68)));
-                r.removeFromTop (8);
-                table->setBounds (r.removeFromTop (44));
-                r.removeFromTop (8);
-                r = knobGrid (r, row1, 4, 62, 6);
-                knobGrid (r, row2, 4, 62, 6);
-            };
-        }
-        else
-        {
-            auto menus = std::vector<Component*> { M (osc, "algo", "Algorithm"), M (osc, "cratio", "Carrier") };
-            auto row1 = std::vector<Component*> { K (osc, "r1", "Op 1 Ratio"), K (osc, "i1", "Op 1 Depth"), K (osc, "r2", "Op 2 Ratio"), K (osc, "i2", "Op 2 Depth") };
-            auto row2 = std::vector<Component*> { K (osc, "fb", "Feedback"), K (osc, "sweep", "Wave Sweep"), K (osc, "sub", "Sub"), K (osc, "ienv", "Depth Env") };
-            auto row3 = std::vector<Component*> { K (osc, "ia", "Attack"), K (osc, "id", "Decay"), K (osc, "is", "Sustain"), K (osc, "ir", "Release") };
-            osc.layout = [&wave, menus, row1, row2, row3] (Rectangle<int> r)
-            {
-                wave.setBounds (r.removeFromTop (r.getHeight() - (42 + 6 + 3 * 62)));
-                r.removeFromTop (6);
-                layoutRow (r.removeFromTop (42), menus, 8);
-                r.removeFromTop (6);
-                r = knobGrid (r, row1, 4, 58, 4);
-                r = knobGrid (r, row2, 4, 58, 4);
-                knobGrid (r, row3, 4, 58, 4);
-            };
-        }
-
-        auto& tune = page->add<Box> ("LEVEL & TUNING", c);
-        auto tuneKnobs = std::vector<Component*> { K (tune, "level", "Level"), K (tune, "oct", "Octave"), K (tune, "semi", "Semis"), K (tune, "fine", "Fine") };
-        tune.layout = [tuneKnobs] (Rectangle<int> r) { knobGrid (r.withSizeKeepingCentre (r.getWidth(), 62), tuneKnobs, 4, 62, 6); };
-
-        auto& amp = page->add<Box> ("AMP ENVELOPE", c);
-        auto ampKnobs = std::vector<Component*> { K (amp, "aa", "Attack"), K (amp, "ad", "Decay"), K (amp, "as", "Sustain"), K (amp, "ar", "Release") };
-        amp.layout = [ampKnobs] (Rectangle<int> r) { knobGrid (r.withSizeKeepingCentre (r.getWidth(), 62), ampKnobs, 4, 62, 6); };
-
-        // the filter, with its big square editor
-        auto& filter = page->add<Box> ("FILTER", c);
-        auto& editorSquare = filter.add<FilterEditor> (state, proc, k);
-        ticking.push_back (&editorSquare);
-        auto* ftype = M (filter, "ftype", "Filter Type");
-        auto row1 = std::vector<Component*> { K (filter, "drive", "Drive"), K (filter, "fenv", "Env Amount"), K (filter, "key", "Key Track"), K (filter, "fbreath", "Breath") };
-        auto row2 = std::vector<Component*> { K (filter, "fa", "Attack"), K (filter, "fd", "Decay"), K (filter, "fs", "Sustain"), K (filter, "fr", "Release"),
-                                              K (filter, "sweep", "Wave Sweep") };
-        filter.layout = [&editorSquare, ftype, row1, row2] (Rectangle<int> r)
-        {
-            const int controlsH = 58 + 6 + 58 + 8;
-            const int side = std::min (r.getWidth(), r.getHeight() - controlsH - 6);
-            editorSquare.setBounds (r.removeFromTop (side).withSizeKeepingCentre (side, side));
-            r.removeFromTop (6);
-            auto top = r.removeFromTop (58);
-            ftype->setBounds (top.removeFromLeft (150).withSizeKeepingCentre (150, 44));
-            top.removeFromLeft (8);
-            layoutRow (top, row1, 4);
-            r.removeFromTop (6);
-            layoutRow (r.removeFromTop (58), row2, 4);
-        };
-
-        // the effects
-        auto& lfo = page->add<Box> ("LFO", c);
-        auto lfoMenus = std::vector<Component*> { M (lfo, "lshape", "Shape"), M (lfo, "lsync", "Sync") };
-        auto& retrig = lfo.add<Toggle> (state, id ("lretrig"), "Retrigger", "pill", c);
-        auto lfoKnobs = std::vector<Component*> { K (lfo, "lrate", "Rate"), K (lfo, "lpitch", "Pitch"), K (lfo, "lcut", "Cutoff"), K (lfo, "ltimb", "Wave"), K (lfo, "lamp", "Volume") };
-        lfo.layout = [lfoMenus, &retrig, lfoKnobs] (Rectangle<int> r)
-        {
-            auto top = r.removeFromTop (44);
-            retrig.setBounds (top.removeFromRight (88).withSizeKeepingCentre (88, 24).translated (0, 6));
-            top.removeFromRight (8);
-            layoutRow (top, lfoMenus, 8);
-            r.removeFromTop (6);
-            layoutRow (r.removeFromTop (60), lfoKnobs, 4);
-        };
-
-        auto& ring = page->add<Box> ("RING MOD", c);
-        ring.power (state, id ("ron"), c);
-        auto* rmode = M (ring, "rmode", "Mode");
-        auto ringKnobs = std::vector<Component*> { K (ring, "rratio", "Ratio"), K (ring, "rhz", "Freq"), K (ring, "rmix", "Mix") };
-        ring.layout = [rmode, ringKnobs] (Rectangle<int> r)
-        {
-            r = r.withSizeKeepingCentre (r.getWidth(), 60);
-            rmode->setBounds (r.removeFromLeft (120).withSizeKeepingCentre (120, 44));
-            r.removeFromLeft (8);
-            layoutRow (r, ringKnobs, 4);
-        };
-
-        auto& dist = page->add<Box> ("DISTORTION", c);
-        dist.power (state, id ("don"), c);
-        auto* dtype = M (dist, "dtype", "Type");
-        auto distKnobs = std::vector<Component*> { K (dist, "ddrive", "Drive"), K (dist, "dtone", "Tone"), K (dist, "dmix", "Mix") };
-        dist.layout = [dtype, distKnobs] (Rectangle<int> r)
-        {
-            r = r.withSizeKeepingCentre (r.getWidth(), 60);
-            dtype->setBounds (r.removeFromLeft (120).withSizeKeepingCentre (120, 44));
-            r.removeFromLeft (8);
-            layoutRow (r, distKnobs, 4);
-        };
-
-        auto& flanger = page->add<Box> ("FLANGER", c);
-        flanger.power (state, id ("flon"), c);
-        auto flKnobs = std::vector<Component*> { K (flanger, "flrate", "Rate"), K (flanger, "fldepth", "Depth"), K (flanger, "flfb", "Feedback"), K (flanger, "flmix", "Mix") };
-        flanger.layout = [flKnobs] (Rectangle<int> r) { layoutRow (r.withSizeKeepingCentre (r.getWidth(), 60), flKnobs, 4); };
-
-        page->layout = [&osc, &tune, &amp, &filter, &lfo, &ring, &dist, &flanger] (Rectangle<int> r)
-        {
-            constexpr int gap = 8;
-            auto left = r.removeFromLeft (330);
-            r.removeFromLeft (gap);
-            auto right = r.removeFromRight (390);
-            r.removeFromRight (gap);
-            filter.setBounds (r);
-
-            amp.setBounds (left.removeFromBottom (108));
-            left.removeFromBottom (gap);
-            tune.setBounds (left.removeFromBottom (108));
-            left.removeFromBottom (gap);
-            osc.setBounds (left);
-
-            const int h = (right.getHeight() - 3 * gap - 150) / 3;
-            lfo.setBounds (right.removeFromTop (150));
-            for (Box* b : { &ring, &dist, &flanger })
-            {
-                right.removeFromTop (gap);
-                b->setBounds (right.removeFromTop (h));
-            }
-        };
-        return page;
-    }
-
     BassEditor& editor;
     BassProcessor& proc;
-    APVTS& state;
-    TextButton prevButton, nextButton, presetButton, saveButton;
-    Knob master { state, "master", "Master" };
-    Knob octave { state, "octave", "Octave" };
-    Knob wobRate { state, "wob_rate", "Rate", kiwi::green }, wobFilter { state, "wob_filter", "Filter", kiwi::green },
-         wobMorph { state, "wob_morph", "Morph", kiwi::green }, wobGrit { state, "wob_grit", "Grit", kiwi::green };
-    Label breathLabel;
-    Meter breathMeter { proc, true }, levelMeter { proc, false };
-    std::array<TextButton, numEngines> tabs;
-    std::array<std::unique_ptr<Toggle>, numEngines> powers;
-    std::vector<std::unique_ptr<Component>> playControls;
-    std::array<std::unique_ptr<Component>, numEngines> pages;
+    std::array<EnvModule*, numEnvs> modules {};
+    std::array<std::unique_ptr<Sheet>, numPages> pages;
+    std::array<TextButton, numPages> tabs;
+    TextButton advancedButton, saveButton;
+    SignButton modeButton { SignButton::sun };
+    Stepper preset;
     MidiKeyboardComponent keyboard;
-    std::vector<Ticking*> ticking;
+    Meter levelMeter, breathMeter;
+    ExportTile exportTile;
+    Knob modDepth, modOffset, modSmooth, modContrast;
+    ParamButton sync;
+    Knob bend, velocity, gain;
+    Rectangle<int> modArea;
 };
 
 // =================================================================================================================================
 BassEditor::BassEditor (BassProcessor& p) : AudioProcessorEditor (p), proc (p)
 {
+    look.setMode (proc.getUiValue ("dark", 0) != 0);
     setLookAndFeel (&look);
     content = std::make_unique<Content> (*this, p);
     addAndMakeVisible (*content);
@@ -864,11 +619,8 @@ BassEditor::BassEditor (BassProcessor& p) : AudioProcessorEditor (p), proc (p)
     setResizeLimits (baseWidth * 6 / 10, baseHeight * 6 / 10, baseWidth * 2, baseHeight * 2);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseWidth / baseHeight);
     setSize (baseWidth, baseHeight);
-    // open on the first synth that plays
-    int first = 0;
-    for (int k = numEngines - 1; k >= 0; --k)
-        if (paramValue (p.apvts, bid (k, "on")) > 0.5f) first = k;
-    showPage (first);
+    advanced = proc.getUiValue ("advanced", 0) != 0;
+    showPage (proc.getUiValue ("page", 0));
     proc.getPresetBroadcaster().addChangeListener (this);
     startTimerHz (30);
 }
@@ -882,7 +634,7 @@ BassEditor::~BassEditor()
     setLookAndFeel (nullptr);
 }
 
-void BassEditor::paint (Graphics& g)        { g.fillAll (kiwi::bg); }
+void BassEditor::paint (Graphics& g)        { g.fillAll (look.pal.bgBottom); }
 
 void BassEditor::resized()
 {
@@ -893,9 +645,58 @@ void BassEditor::resized()
 
 void BassEditor::showPage (int index)
 {
-    page = jlimit (0, numEngines - 1, index);
-    content->show (page);
+    page = jlimit (0, (int) numPages - 1, index);
+    if (page >= pageAnalog) advanced = true;
+    proc.setUiValue ("page", page);
+    proc.setUiValue ("advanced", advanced ? 1 : 0);
+    content->show (page, advanced, look.pal.dark);
 }
+
+void BassEditor::setAdvanced (bool on)
+{
+    advanced = on;
+    showPage (! on && page >= pageAnalog ? (int) pageOscillator : page);     // closing the hood: back to the first page
+}
+
+void BassEditor::setDark (bool dark)
+{
+    look.setMode (dark);
+    proc.setUiValue ("dark", dark ? 1 : 0);
+    sendLookAndFeelChange();
+    content->show (page, advanced, dark);
+}
+
+void BassEditor::drawOnEnvelope (int env, const std::vector<Point<float>>& points)
+{
+    auto* m = content->module (env);
+    if (m == nullptr || points.empty()) return;
+    const bool wasWarp = m->display.warpMode;
+    m->display.warpMode = false;
+    m->display.beginStroke (points.front());
+    for (size_t i = 1; i < points.size(); ++i) m->display.strokeTo (points[i]);
+    m->display.warpMode = wasWarp;
+}
+
+void BassEditor::warpEnvelope (int env, Point<float> from, Point<float> to)
+{
+    auto* m = content->module (env);
+    if (m == nullptr) return;
+    const bool wasWarp = m->display.warpMode;
+    m->display.warpMode = true;
+    m->display.beginStroke (from);
+    m->display.strokeTo (to);
+    m->display.warpMode = wasWarp;
+}
+
+void BassEditor::moveLoopMarker (int env, bool end, float x)    { if (auto* m = content->module (env)) m->display.moveMarker (end, x); }
+void BassEditor::stepShape (int env, int delta)                 { if (auto* m = content->module (env)) m->step (delta); }
+void BassEditor::stepEngine (int delta)                         { content->osc().core.stepEngine (delta); }
+void BassEditor::stepSeed (int delta)                           { content->osc().core.stepSeed (delta); }
+String BassEditor::shownShapeName (int env) const               { auto* m = content->module (env);  return m != nullptr ? m->library.getText() : String(); }
+String BassEditor::shownEngineName() const                      { return content->osc().core.engineText(); }
+String BassEditor::shownSeed() const                            { return content->osc().core.seedText(); }
+String BassEditor::shownPresetName() const                      { return content->presetText(); }
+int BassEditor::countShowing (int pageIndex) const              { return content->countOn (pageIndex); }
 
 void BassEditor::timerCallback()                                { content->tick(); }
 
@@ -903,10 +704,6 @@ void BassEditor::changeListenerCallback (ChangeBroadcaster*)
 {
     content->refreshPresetName();
     content->repaint();
-    // a preset that switches the shown synth off: show one that plays
-    if (paramValue (proc.apvts, bid (page, "on")) < 0.5f)
-        for (int k = 0; k < numEngines; ++k)
-            if (paramValue (proc.apvts, bid (k, "on")) > 0.5f) { showPage (k);  break; }
 }
 
 } // namespace skweepy::bass

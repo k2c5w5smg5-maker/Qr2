@@ -182,9 +182,7 @@ add_library(skweepy_bass_core INTERFACE)
 target_sources(skweepy_bass_core INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/BassParameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/BassProcessor.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/ui/BassEditor.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiLook.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/wt/ui/KiwiWidgets.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/bass/ui/BassEditor.cpp)
 target_include_directories(skweepy_bass_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_compile_definitions(skweepy_bass_core INTERFACE ${SKWEEPY_DEFINITIONS})
 target_link_libraries(skweepy_bass_core INTERFACE

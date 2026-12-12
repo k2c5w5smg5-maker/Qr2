@@ -9,6 +9,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <complex>
 #include <iostream>
 
 #include "bass/BassProcessor.h"
@@ -337,6 +338,118 @@ namespace
         return i1 > i0 ? (float) std::sqrt (sq / (double) (i1 - i0)) : 0.0f;
     }
     // the pitch of a plain tone over a stretch, from its upward zero crossings
+    // a picture of a sound, for telling presets apart: its spectrum (sixteen bands from 30 Hz to 12 kHz) over twelve moments, its
+    // width, and how fast its level moves in four ranges of the spectrum (wobbles, gates and rolls), all in decibels, with the
+    // overall level taken out; two presets that sound alike have pictures close together
+    void fft (std::vector<std::complex<double>>& a)
+    {
+        const size_t n = a.size();
+        for (size_t i = 1, j = 0; i < n; ++i)
+        {
+            size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) std::swap (a[i], a[j]);
+        }
+        for (size_t len = 2; len <= n; len <<= 1)
+        {
+            const std::complex<double> w (std::cos (-MathConstants<double>::twoPi / (double) len), std::sin (-MathConstants<double>::twoPi / (double) len));
+            for (size_t i = 0; i < n; i += len)
+            {
+                std::complex<double> wk (1.0, 0.0);
+                for (size_t k = 0; k < len / 2; ++k, wk *= w)
+                {
+                    const auto u = a[i + k], v = a[i + k + len / 2] * wk;
+                    a[i + k] = u + v;  a[i + k + len / 2] = u - v;
+                }
+            }
+        }
+    }
+    std::vector<float> fingerprint (const AudioBuffer<float>& b)
+    {
+        constexpr int size = 2048, hop = 512, bands = 16, moments = 12, groups = 4;
+        const int frames = jmax (1, (b.getNumSamples() - size) / hop);
+        std::vector<std::array<double, bands>> spec ((size_t) frames);
+        std::vector<double> side ((size_t) frames, 0.0), mid ((size_t) frames, 0.0);
+        std::vector<std::complex<double>> a (size);
+        for (int fr = 0; fr < frames; ++fr)
+        {
+            for (int i = 0; i < size; ++i)
+            {
+                const int at = fr * hop + i;
+                const double w = 0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / size);
+                const double m = 0.5 * (b.getSample (0, at) + b.getSample (1, at)), sd = 0.5 * (b.getSample (0, at) - b.getSample (1, at));
+                a[(size_t) i] = { m * w, 0.0 };
+                side[(size_t) fr] += sd * sd;  mid[(size_t) fr] += m * m;
+            }
+            fft (a);
+            auto& out = spec[(size_t) fr];  out.fill (0.0);
+            for (int k = 1; k < size / 2; ++k)
+            {
+                const double hz = k * sr / size;
+                if (hz < 30.0 || hz >= 12000.0) continue;
+                const int band = jlimit (0, bands - 1, (int) (bands * std::log (hz / 30.0) / std::log (12000.0 / 30.0)));
+                out[(size_t) band] += std::norm (a[(size_t) k]);
+            }
+        }
+        auto db = [] (double e) { return 10.0 * std::log10 (e + 1.0e-6); };
+        std::vector<float> v;
+        // the spectrum over twelve moments
+        for (int mo = 0; mo < moments; ++mo)
+        {
+            const int f0 = mo * frames / moments, f1 = jmax (f0 + 1, (mo + 1) * frames / moments);
+            for (int band = 0; band < bands; ++band)
+            {
+                double e = 0.0;
+                for (int fr = f0; fr < f1; ++fr) e += spec[(size_t) fr][(size_t) band];
+                v.push_back ((float) db (e / (f1 - f0)));
+            }
+            double s = 0.0, m = 0.0;
+            for (int fr = f0; fr < f1; ++fr) { s += side[(size_t) fr];  m += mid[(size_t) fr]; }
+            v.push_back ((float) (db (s) - db (m)) * 0.5f);                 // the width, against the middle
+        }
+        double mean = 0.0;
+        for (auto x : v) mean += x;
+        mean /= (double) v.size();
+        for (auto& x : v) x -= (float) mean;
+        // how fast the level moves while each of the two notes is held: the envelope of four ranges of bands, 1 to 40 Hz
+        const double frameRate = sr / hop;
+        for (int note = 0; note < 2; ++note)
+        {
+            const int f0 = (int) (note * 1.0 * frameRate) + 2, f1 = jmin (frames, (int) ((note + 1) * 1.0 * frameRate) - 2);
+            for (int g = 0; g < groups; ++g)
+            {
+                std::vector<double> env;
+                for (int fr = f0; fr < f1; ++fr)
+                {
+                    double e = 0.0;
+                    for (int band = g * bands / groups; band < (g + 1) * bands / groups; ++band) e += spec[(size_t) fr][(size_t) band];
+                    env.push_back (db (e));
+                }
+                double avg = 0.0;  for (auto x : env) avg += x;  avg /= (double) jmax ((size_t) 1, env.size());
+                const double rates[] { 1.0, 3.0, 6.0, 12.0, 24.0, 40.0 };
+                for (int r = 0; r < 5; ++r)
+                {
+                    double peak = 0.0;
+                    for (double hz = rates[r]; hz < rates[r + 1]; hz += 0.5)
+                    {
+                        std::complex<double> acc (0.0, 0.0);
+                        for (size_t i = 0; i < env.size(); ++i) acc += (env[i] - avg) * std::polar (1.0, -MathConstants<double>::twoPi * hz * (double) i / frameRate);
+                        peak = jmax (peak, std::abs (acc) * 2.0 / (double) jmax ((size_t) 1, env.size()));
+                    }
+                    v.push_back ((float) peak);                             // decibels of movement at that rate
+                }
+            }
+        }
+        return v;
+    }
+    float fingerprintDistance (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        double d = 0.0;
+        for (size_t i = 0; i < a.size(); ++i) d += (a[i] - b[i]) * (a[i] - b[i]);
+        return (float) std::sqrt (d / (double) a.size());                // decibels, on average
+    }
+
     float pitchOf (const AudioBuffer<float>& b, double from, double to)
     {
         const int i0 = jlimit (1, b.getNumSamples(), roundToInt (from * sr)), i1 = jlimit (i0, b.getNumSamples(), roundToInt (to * sr));
@@ -399,7 +512,7 @@ namespace
                     else lastOld = i;
                 }
             check (firstNew > lastOld, "the new parameters come after every older one (automation in old projects still points at the right knob)");
-            check (numEngineRecipes() == 20 && engineRecipeNames().size() == 21, "twenty engines, and Custom for a sound set by hand");
+            check (numEngineRecipes() == 32 && engineRecipeNames().size() == 33, "32 engines, and Custom for a sound set by hand");
             check (p.getCurrentPresetName() == "Low Rider" && ! p.isModified(), "the plug-in opens on the first performance preset");
         }
 
@@ -740,7 +853,7 @@ namespace
                 if (r < 0.06f || r > 0.5f || pk > 0.99f) { allSound = false;  std::cout << "      " << recipes::all()[(size_t) (i - 1)].name << ": rms " << r << " peak " << pk << std::endl; }
             }
             std::cout << "      " << report << std::endl;
-            check (allSound && allNamed, "all twenty engines sound at a sensible level without clipping, and the Engine menu shows which one is in");
+            check (allSound && allNamed, "all 32 engines sound at a sensible level without clipping, and the Engine menu shows which one is in");
             setParam (p, "core_engine", 6.0f);  p.syncEngine();                                   // as the host or the editor would: change the parameter
             const auto* growl = p.apvts.getParameter ("wt_on");
             check (growl->getValue() > 0.5f && p.apvts.getParameter ("an_on")->getValue() < 0.5f && getParam (p, "wob_filter") < 1.0e-6f,
@@ -784,6 +897,7 @@ namespace
             BassProcessor p;  Player t (p);
             const auto order = p.getPresetOrder();
             int quiet = 0, loud = 0, performance = 0;  bool finite = true, first = true;  StringArray tags;
+            std::vector<std::vector<float>> prints;  StringArray printNames;
             for (size_t n = 0; n < order.size(); ++n)
             {
                 const auto& pr = p.getFactoryPresets()[(size_t) order[n]];
@@ -792,6 +906,7 @@ namespace
                 ++performance;  tags.addIfNotAlreadyThere (pr.tag);
                 p.loadFactoryPreset (order[n]);  p.reset();  t.clear();
                 t.on (36);  t.run (1.0);  t.off (36);  t.on (43);  t.run (1.0);  t.off (43);  t.run (0.4);
+                prints.push_back (fingerprint (t.out));  printNames.add (pr.name);
                 const float pk = t.peak(), r = rmsOf (t.out, 0.0, 2.0);
                 finite = finite && t.finite();
                 if (r < 0.03f) { ++quiet;  std::cout << "      quiet: " << pr.name << " " << r << std::endl; }
@@ -800,6 +915,17 @@ namespace
             std::cout << "      " << performance << " performance presets in " << tags.size() << " groups: " << tags.joinIntoString (", ") << std::endl;
             check (performance >= 20 && first && tags.size() >= 4, "at least twenty performance presets, listed first and in groups");
             check (finite && quiet == 0 && loud == 0, "every performance preset sounds at a sensible level without clipping");
+            float closest = 1.0e9f;  int ca = 0, cb = 0;  int near = 0;
+            for (size_t a = 0; a < prints.size(); ++a)
+                for (size_t b = a + 1; b < prints.size(); ++b)
+                {
+                    const float d = fingerprintDistance (prints[a], prints[b]);
+                    if (d < 1.5f && ++near <= 40) std::cout << "      alike: " << printNames[(int) a] << " / " << printNames[(int) b] << " " << String (d, 2) << std::endl;
+                    if (d < closest) { closest = d;  ca = (int) a;  cb = (int) b; }
+                }
+            std::cout << "      the two performance presets that sound most alike: " << printNames[ca] << " and " << printNames[cb]
+                      << " (" << String (closest, 2) << " dB apart on average: spectrum over time, width and movement)" << std::endl;
+            check (near == 0, "no two performance presets sound alike (every pair at least 1.5 dB apart on average)");
         }
 
         {   // the last note as a file
@@ -983,6 +1109,35 @@ int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
 
+    if (argc >= 2 && String (argv[1]) == "--levels")
+    {   // for tuning: each factory preset's level as the checks measure it, and each engine's
+        BassProcessor p;  Player t (p);
+        const int from = argc >= 3 ? String (argv[2]).getIntValue() : 0;
+        for (int i = from; i < (int) p.getFactoryPresets().size(); ++i)
+        {
+            p.loadFactoryPreset (i);  p.reset();  t.clear();
+            t.on (36);  t.run (1.0);  t.off (36);  t.on (43);  t.run (1.0);  t.off (43);  t.run (0.4);
+            const float pk1 = t.peak(), r1 = rmsOf (t.out, 0.0, 2.0);
+            p.reset();  t.clear();
+            float pk2 = 0.0f, r2 = 0.0f;
+            for (int n : { 33, 40, 45 })
+            {
+                const double at = t.out.getNumSamples() / sr;
+                t.on (n, 100);  t.run (0.6);
+                pk2 = jmax (pk2, t.peak());  r2 = jmax (r2, t.rms (0.3), rmsOf (t.out, at, at + 0.3));
+                t.off (n);  t.run (0.15);
+            }
+            std::cout << "P\t" << i << "\t" << p.getFactoryPresets()[(size_t) i].name << "\t" << r1 << "\t" << pk1 << "\t" << r2 << "\t" << pk2 << (t.finite() ? "" : "\tNAN") << std::endl;
+        }
+        p.initPatch();
+        for (int i = 1; i <= numEngineRecipes(); ++i)
+        {
+            p.applyEngine (i);
+            const auto b = playNote (p, 36, 0.8, 0.3);
+            std::cout << "E\t" << i << "\t" << recipes::all()[(size_t) (i - 1)].name << "\t" << rmsOf (b, 0.2, 0.7) << "\t" << b.getMagnitude (0, b.getNumSamples()) << std::endl;
+        }
+        return 0;
+    }
     if (argc == 4 && String (argv[1]) == "--render")
         return renderScore (File::getCurrentWorkingDirectory().getChildFile (argv[2]), File::getCurrentWorkingDirectory().getChildFile (argv[3]));
 
@@ -1031,7 +1186,17 @@ int main (int argc, char** argv)
         for (int k = 0; k < numEngines; ++k)
             for (const char* w : { "lshape", "ron", "don", "flon", "sweep" }) fx = fx && p.apvts.getParameter (bid (k, w)) != nullptr;
         check (fx, "each synth has its own LFO, ring mod, distortion, flanger and Wave Sweep");
-        check (p.getFactoryPresets().size() >= 32, "at least 32 factory presets");
+        check (p.getFactoryPresets().size() == 300, "300 factory presets");
+        {
+            StringArray names;  bool sameSettings = false;
+            const auto& fp = p.getFactoryPresets();
+            for (size_t i = 0; i < fp.size(); ++i)
+            {
+                names.addIfNotAlreadyThere (fp[i].name);
+                for (size_t j = i + 1; j < fp.size(); ++j) sameSettings = sameSettings || (fp[i].values == fp[j].values && fp[i].shapes == fp[j].shapes);
+            }
+            check (names.size() == (int) fp.size() && ! sameSettings, "every factory preset has its own name and its own settings");
+        }
         check (p.getName() == "Bittern" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Bittern");
     }
 

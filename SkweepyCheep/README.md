@@ -68,11 +68,12 @@ wind controller.
 - **Twelve envelopes you draw by hand** move the pitch, the level, the tone and three frequency bands in time with the song. Each has
   a shape library, Warp, Loop, attack, release, rate, drift and amount.
 - **Four modifiers** (depth, offset, smooth, contrast) reshape all twelve at once.
-- **20 engines and 999 seeds:** an engine is a kind of bass; a seed is a variation of it.
+- **32 engines and 999 seeds:** an engine is a kind of bass; a seed is a variation of it.
 - **Pitch impact, pitch drop, octave jump and glide** with separate rise and fall times.
 - **Advanced** opens the three synths under the hood (analog, wavetable and FM), each with a 12-type filter, LFO, ring mod, distortion
   and flanger.
-- **52 factory presets:** 20 new ones in five groups, and the 32 from before, which sound as they did.
+- **300 factory presets** in thirteen groups: Bass, 808 + Sub, Reese, Wobble, Growl, Riddim, Neuro, Talk, Pluck, Stab, Sequence, FX
+  and the 32 Classic ones from before, which sound as they did. The checks make sure no two sound alike.
 
 Read [the Bittern guide](docs/BITTERN.md). The downloads are `Bittern-macOS.zip`, `Bittern-Windows.zip` and `Bittern-Linux.tar.gz`.
 

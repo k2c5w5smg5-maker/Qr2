@@ -44,12 +44,15 @@ namespace presets
         {
             p.name = n;  p.tag = tag;
             const auto& all = recipes::all();
+            bool found = false;
             for (size_t i = 0; i < all.size(); ++i)
                 if (all[i].name == engineName)
                 {
                     g ("wob_filter", 0.0f).g ("wob_morph", 0.0f).g ("wob_grit", 0.0f).g ("core_engine", (float) (i + 1));
                     for (const auto& v : all[i].values) p.values.push_back (v);
+                    found = true;
                 }
+            jassert (found);  juce::ignoreUnused (found);
         }
         // one envelope: how much, which library shape, how fast (times per bar; the pitch envelopes: milliseconds), and whether it loops
         PB& env (int e, float amount, int shape = -1, float speed = -1.0f, bool loop = false, float loopStart = 0.0f, float loopEnd = 1.0f)
@@ -82,6 +85,8 @@ namespace presets
     private:
         BassPreset p;
     };
+
+    inline void bank (std::vector<BassPreset>& v);              // the other 248 (BassPresetBank.h)
 
     // filter types: 0 Ladder LP 24, 1 Ladder LP 12, 2 LP 24, 3 LP 12, 4 HP 24, 5 HP 12, 6 BP 12, 7 BP 24, 8 Notch, 9 Comb +, 10 Comb -, 11 Vowel
     // LFO sync: 0 free, 1 2 bars, 2 1 bar, 3 1/2, 4 1/4, 5 1/4 T, 6 1/8 ., 7 1/8, 8 1/8 T, 9 1/16 ., 10 1/16, 11 1/16 T, 12 1/32
@@ -180,8 +185,11 @@ namespace presets
         v.push_back (PB ("Stack Attack", "Stack", "Bass").env (FB, 0.5f, 17, 1.0f, true).env (LI, 0.4f, 19, 4.0f).g ("width", 0.6f).done());
         v.push_back (PB ("Digital Stutter", "Digital Grit", "Wobble").env (GN, 1.0f, 11, 1.0f, true).fade (GN, 1.0f, 30.0f).env (CO, 0.5f, 16, 1.0f, true).done());
         v.push_back (PB ("Sub Pressure", "Sub Sine", "808 + Sub").env (CO, 0.4f, 5, 1.0f).env (LI, 0.5f, 19, 4.0f).g ("seed", 12.0f).done());
+        bank (v);
         return v;
     }
 }
 
 } // namespace skweepy::bass
+
+#include "BassPresetBank.h"

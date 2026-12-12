@@ -85,6 +85,23 @@ namespace recipes
                              .s (W, "table", (float) tableIndex ("Bass Growl")).s (W, "level", 0.55f).s (W, "sub", 0.0f).s (W, "pos", 0.4f).s (W, "posenv", 0.0f).s (W, "cut", 4200.0f)
                              .s (F, "algo", 3).s (F, "level", 0.45f).s (F, "sub", 0.0f).s (F, "i1", 0.4f).s (F, "fb", 0.2f).s (F, "ienv", 0.0f).done());
             r.push_back (RB ("Noise Bass", A).m ("shape", 0.2f).m ("mix2", 0.0f).m ("noise", 0.8f).m ("sub", 0.7f).m ("level", 1.0f).filt (0, 700.0f, 0.55f, 0.2f).m ("key", 0.6f).done());
+            // ---- added with the 300 presets (new engines are only ever appended) ----
+            r.push_back (RB ("Pulse Table", W).table ("Pulse Width").m ("pos", 0.35f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 3800.0f, 0.2f).m ("drive", 0.35f).done());
+            r.push_back (RB ("Harmonic", W).table ("Harmonic Sweep").m ("pos", 0.45f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 4500.0f, 0.2f).done());
+            r.push_back (RB ("Tilt", W).table ("Spectral Tilt").m ("pos", 0.5f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (2, 3500.0f, 0.15f).m ("drive", 0.3f).done());
+            r.push_back (RB ("Choir", W).table ("Choir").m ("pos", 0.4f).m ("posenv", 0.0f).m ("voices", 3).m ("detune", 0.25f).m ("sub", 0.6f).m ("level", 0.7f).filt (3, 4000.0f, 0.15f).done());
+            r.push_back (RB ("Odd Even", W).table ("Odd to Even").m ("pos", 0.3f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 3600.0f, 0.25f).done());
+            r.push_back (RB ("Phase Grit", W).table ("Random Phase").m ("pos", 0.5f).m ("posenv", 0.0f).m ("voices", 2).m ("detune", 0.35f).m ("sub", 0.55f).m ("level", 0.5f)
+                             .filt (0, 5000.0f, 0.25f).dist (0, 0.5f, 0.6f, 9000.0f).done());
+            r.push_back (RB ("Resonant", W).table ("Resonant Sweep").m ("pos", 0.4f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 6000.0f, 0.2f).done());
+            r.push_back (RB ("Stairs", W).table ("Stairs").m ("pos", 0.3f).m ("posenv", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (2, 6000.0f, 0.2f).dist (3, 0.3f, 0.5f, 10000.0f).done());
+            r.push_back (RB ("FM Growl", F).m ("algo", 3).m ("r1", 1.0f).m ("i1", 0.55f).m ("i2", 0.0f).m ("fb", 0.45f).m ("ienv", 0.0f).m ("sub", 0.55f).m ("level", 0.6f)
+                             .filt (0, 4800.0f, 0.25f).dist (0, 0.45f, 0.6f, 9000.0f).done());
+            r.push_back (RB ("FM Bell", F).m ("algo", 2).m ("r1", 3.5f).m ("r2", 7.0f).m ("i1", 0.35f).m ("i2", 0.2f).m ("ienv", 0.7f).m ("id", 400.0f).m ("is", 0.15f)
+                             .m ("sub", 0.6f).m ("level", 0.8f).filt (3, 6000.0f, 0.1f).done());
+            r.push_back (RB ("Pulse Wide", A).m ("shape", 1.0f).m ("pw", 0.18f).m ("mix2", 0.0f).m ("sub", 0.55f).m ("level", 0.7f).filt (0, 1600.0f, 0.25f).m ("drive", 0.35f).done());
+            r.push_back (RB ("Saw Stack", A).m ("shape", 0.66f).m ("w2", 0).m ("mix2", 0.7f).m ("semi2", 12).m ("det2", 8.0f).m ("sub", 0.5f).m ("level", 0.7f)
+                             .filt (0, 2400.0f, 0.2f).m ("drive", 0.45f).done());
             return r;
         }();
         return v;

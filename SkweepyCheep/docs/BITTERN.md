@@ -76,8 +76,9 @@ Four knobs reshape all twelve envelopes at once. The display shows the result fi
 ## The Oscillator page
 
 **CORE**
-- **The engine.** There are 20: Sub Sine, Round Saw, Square Hollow, Reese, Acid, Growl, Talker, FM Thump, FM Metal, Glass Table, Vowel,
-  Fold, Digital Grit, Organ Sub, Pluck, 808, Donk, Wobble Core, Stack and Noise Bass. Each one sets up the three synths under the hood.
+- **The engine.** There are 32: Sub Sine, Round Saw, Square Hollow, Reese, Acid, Growl, Talker, FM Thump, FM Metal, Glass Table, Vowel,
+  Fold, Digital Grit, Organ Sub, Pluck, 808, Donk, Wobble Core, Stack, Noise Bass, Pulse Table, Harmonic, Tilt, Choir, Odd Even,
+  Phase Grit, Resonant, Stairs, FM Growl, FM Bell, Pulse Wide and Saw Stack. Each one sets up the three synths under the hood.
   If you change something under the hood yourself, the engine reads **Custom**.
 - **The seed.** Seed 000 is the engine as it is. Every other number (up to 999) is one fixed variation of it. The die picks one at
   random; a click on the number goes back to 000.
@@ -238,14 +239,27 @@ With an MPE controller such as a LinnStrument, Bittern plays the newest note, wi
 
 ## Presets
 
-Bittern opens on **Low Rider**. The preset list is in groups:
+Bittern opens on **Low Rider**. There are 300 factory presets in thirteen groups. The name opens the list, and each group is its own
+submenu:
 
-- **Bass:** Low Rider, Reese Tear, Acid Line, Organ Pump, Stack Attack.
-- **Wobble:** Wub Machine, Digital Stutter.
-- **Growl:** Yoi Talker, Machine Gun, Chewer, Screech, Vowel Roll, Fractal Fold.
-- **808 + Sub:** Laser Sub, 808 Slide, Dive Bomb, Sub Pressure.
-- **Pluck:** Donk Stab, Glass Pluck, Metal Zap.
-- **Classic:** the 32 presets from before the envelopes (Big Wobble, Moog Low, DX Bass and the rest). They sound as they did.
+| Group | Presets | What they are |
+|---|---|---|
+| **Bass** | 27 | round, plain basses for most songs: Low Rider, Warm Saw, Velvet Low, Rubber Band, Night Drive |
+| **808 + Sub** | 26 | 808s with glide, clean subs, kick-subs and drops: Boom Sub, Trap Glide, Drill Slide, Fat 808, Kick Sub |
+| **Reese** | 22 | detuned, slowly tearing basses: Classic Reese, Wide Reese, Torn Reese, Rolling Reese, Reese Pump |
+| **Wobble** | 26 | wobbles from 1/2 notes to 1/32 notes, straight, triplet and dotted: Quarter Wob, Triplet Wob, Dotted Wob |
+| **Growl** | 30 | chewing and talking growls: Bear Growl, Chain Saw, Iron Jaw, Monster, Howler |
+| **Riddim** | 22 | gated, hollow, half-time basses: Riddim One, Hollow Riddim, Triplet Riddim, Dub Riddim |
+| **Neuro** | 22 | moving, mutating basses with the modifiers up: Neuro Spine, Synapse, Cortex, Overclock, Neon Grid |
+| **Talk** | 20 | vowels and formants: Yoi Yoi, Wah Wah, Ooh Aah, Chatter, Talk Box, Formant Rise |
+| **Pluck** | 23 | short notes for basslines: Funk Pluck, Glass Pick, Bell Bass, Thumb Bass, Sync Pick |
+| **Stab** | 18 | single hits: Donk Hit, Hoover Stab, Rave Stab, Brass Hit, Choir Stab |
+| **Sequence** | 18 | gates, pumps and stutters in time with the song: Trance Gate, Pump Bass, Ratchet, Morse, Sidechain Reese |
+| **FX** | 14 | dives, risers and zaps: Laser Drop, Air Raid, Siren, Power Down, Tape Stop Bass |
+| **Classic** | 32 | the presets from before the envelopes (Big Wobble, Moog Low, DX Bass and the rest). They sound as they did. |
+
+Each preset is an engine, a set of envelope moves at a rate, a seed and a level. Change the engine and the movement stays; change a
+rate and the engine stays. The checks make sure no two presets sound alike.
 
 **Init** is at the top of the list: every envelope off, the synths as they start.
 
@@ -276,9 +290,11 @@ A project or preset saved before the envelopes existed loads with every envelope
 - every factory preset plays at a sensible level without clipping, and five of the Classic presets are compared sample for sample
   with how they played before;
 - each of the twelve envelopes does its job, with attack, release, loop, sync, drift and the modifiers;
-- the seed repeats, the 20 engines play at a similar level, and the three bands add back to the whole;
+- the seed repeats, the 32 engines play at a similar level, and the three bands add back to the whole;
+- all 300 presets have their own names and settings, and no two sound alike: each preset's spectrum over time, width and
+  movement (wobbles, gates, rolls) is compared with every other preset's;
 - breath, legato and last-note priority work;
 - project state, drawn shapes and user presets save and load;
-- the editor draws all six pages in both looks, and drawing, warping, the library and the loop markers work.
+- the editor draws all six pages in the night look, and drawing, warping, the library and the loop markers work.
 
 `skweepy_bass_check --render score.txt out.wav` plays a score. It uses the same format as Kiwibird's.

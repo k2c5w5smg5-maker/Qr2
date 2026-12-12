@@ -429,8 +429,6 @@ public:
         advancedButton.setButtonText ("ADVANCED");
         advancedButton.setTooltip ("Under the hood: the three synths every engine is made of (Analog, Wavetable, FM) and the playing controls");
         advancedButton.onClick = [this] { editor.setAdvanced (! editor.isAdvanced()); };
-        modeButton.setTooltip ("Light or dark");
-        modeButton.onClick = [this] { editor.setDark (! editor.isDark()); };
         preset.arrowWidth = 30;
         preset.setTooltip ("Choose a preset");
         preset.prev.setTooltip ("Previous preset");
@@ -452,7 +450,8 @@ public:
         keyboard.setKeyWidth ((float) (baseWidth - 24) / 43.0f);
         keyboard.setScrollButtonsVisible (false);
 
-        for (Component* c : { (Component*) &modeButton, (Component*) &preset, (Component*) &saveButton, (Component*) &advancedButton, (Component*) &modDepth, (Component*) &modOffset,
+        keyboard.accent = palOf (editor).accent;
+        for (Component* c : { (Component*) &preset, (Component*) &saveButton, (Component*) &advancedButton, (Component*) &modDepth, (Component*) &modOffset,
                               (Component*) &modSmooth, (Component*) &modContrast, (Component*) &sync, (Component*) &bend, (Component*) &velocity, (Component*) &gain,
                               (Component*) &levelMeter, (Component*) &breathMeter, (Component*) &exportTile, (Component*) &keyboard })
             addAndMakeVisible (c);
@@ -462,7 +461,7 @@ public:
     void refreshPresetName()                               { preset.setText (proc.getCurrentPresetName() + (proc.isModified() ? " *" : "")); }
     String presetText() const                              { return preset.getText(); }
 
-    void show (int page, bool advanced, bool dark)
+    void show (int page, bool advanced)
     {
         for (int i = 0; i < numPages; ++i)
         {
@@ -471,7 +470,6 @@ public:
             tabs[(size_t) i].setToggleState (i == page, dontSendNotification);
         }
         advancedButton.setToggleState (advanced, dontSendNotification);
-        modeButton.sign = dark ? SignButton::moon : SignButton::sun;
         resized();
         repaint();
     }
@@ -487,24 +485,29 @@ public:
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
-        g.setGradientFill (ColourGradient (pal.bgTop, 0.0f, 0.0f, pal.bgBottom, 0.0f, (float) getHeight(), false));
-        g.fillAll();
-        g.setColour (pal.title);
+        sleek::window (g, getLocalBounds().toFloat(), pal.accent, pal.bgTop, pal.bgBottom);
+        g.setColour (Colours::white);
         g.setFont (spaced (27.0f, 0.24f));
-        g.drawText ("BITTERN", 58, 10, 180, 48, Justification::centredLeft);
-        g.setColour (pal.panel);                                              // the modifiers' strip
-        g.fillRoundedRectangle (modArea.toFloat(), 10.0f);
+        g.drawText ("BITTERN", 18, 10, 220, 48, Justification::centredLeft);
+        sleek::card (g, modArea.toFloat());                                   // the modifiers' strip
         g.setColour (pal.title);
         g.setFont (spaced (15.0f));
         g.drawText ("MODIFIERS", modArea.reduced (14, 0).removeFromLeft (120), Justification::centredLeft);
-        g.setColour (pal.dark ? pal.accent : Colours::black);                 // the trim under the top
-        g.fillRect (12.0f, 142.5f, (float) getWidth() - 24.0f, 1.5f);
+        // a line of light under the top, fading out at both ends
+        const float lx = 12.0f, lw = (float) getWidth() - 24.0f;
+        ColourGradient light (pal.accent.withAlpha (0.0f), lx, 0.0f, pal.accent.withAlpha (0.0f), lx + lw, 0.0f, false);
+        light.addColour (0.15, pal.accent);  light.addColour (0.85, pal.accent);
+        g.setGradientFill (light);
+        g.fillRect (lx, 142.5f, lw, 1.5f);
+        ColourGradient halo (pal.accent.withAlpha (0.0f), lx, 0.0f, pal.accent.withAlpha (0.0f), lx + lw, 0.0f, false);
+        halo.addColour (0.2, pal.accent.withAlpha (0.16f));  halo.addColour (0.8, pal.accent.withAlpha (0.16f));
+        g.setGradientFill (halo);
+        g.fillRect (lx, 140.0f, lw, 6.5f);
     }
 
     void resized() override
     {
         const int w = getWidth();
-        modeButton.setBounds (12, 17, 36, 34);
         preset.setBounds (246, 17, 340, 34);
         saveButton.setBounds (594, 17, 70, 34);
         exportTile.setBounds (w - 12 - 84, 12, 84, 46);
@@ -596,9 +599,8 @@ private:
     std::array<std::unique_ptr<Sheet>, numPages> pages;
     std::array<TextButton, numPages> tabs;
     TextButton advancedButton, saveButton;
-    SignButton modeButton { SignButton::sun };
     Stepper preset;
-    MidiKeyboardComponent keyboard;
+    sleek::Keyboard keyboard;
     Meter levelMeter, breathMeter;
     ExportTile exportTile;
     Knob modDepth, modOffset, modSmooth, modContrast;
@@ -610,7 +612,6 @@ private:
 // =================================================================================================================================
 BassEditor::BassEditor (BassProcessor& p) : AudioProcessorEditor (p), proc (p)
 {
-    look.setMode (proc.getUiValue ("dark", 0) != 0);
     setLookAndFeel (&look);
     content = std::make_unique<Content> (*this, p);
     addAndMakeVisible (*content);
@@ -649,21 +650,13 @@ void BassEditor::showPage (int index)
     if (page >= pageAnalog) advanced = true;
     proc.setUiValue ("page", page);
     proc.setUiValue ("advanced", advanced ? 1 : 0);
-    content->show (page, advanced, look.pal.dark);
+    content->show (page, advanced);
 }
 
 void BassEditor::setAdvanced (bool on)
 {
     advanced = on;
     showPage (! on && page >= pageAnalog ? (int) pageOscillator : page);     // closing the hood: back to the first page
-}
-
-void BassEditor::setDark (bool dark)
-{
-    look.setMode (dark);
-    proc.setUiValue ("dark", dark ? 1 : 0);
-    sendLookAndFeelChange();
-    content->show (page, advanced, dark);
 }
 
 void BassEditor::drawOnEnvelope (int env, const std::vector<Point<float>>& points)

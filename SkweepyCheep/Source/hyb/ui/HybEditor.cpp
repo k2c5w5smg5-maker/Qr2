@@ -357,6 +357,7 @@ public:
         keyboard.setAvailableRange (24, 96);
         keyboard.setKeyWidth (25.0f);
         keyboard.setScrollButtonsVisible (false);
+        keyboard.accent = kiwi::amber;
         keyboard.setWantsKeyboardFocus (false);
         addAndMakeVisible (keyboard);
         setSize (baseWidth, baseHeight);
@@ -404,12 +405,15 @@ public:
 
     void paint (Graphics& g) override
     {
-        g.fillAll (kiwi::bg);
+        sleek::window (g, getLocalBounds().toFloat(), kiwi::amber, Colour (0xff0d0f13), Colour (0xff040506));
         auto head = getLocalBounds().removeFromTop (headerH).toFloat();
-        g.setGradientFill (ColourGradient (kiwi::panelHi, 0, 0, kiwi::bg, 0, head.getBottom(), false));
-        g.fillRect (head);
-        g.setColour (kiwi::outline);
-        g.fillRect (head.getX(), head.getBottom() - 1, head.getWidth(), 1.0f);
+        {   // a line of light under the top, fading out at both ends
+            const auto light = kiwi::amber;
+            ColourGradient line (light.withAlpha (0.0f), head.getX(), 0.0f, light.withAlpha (0.0f), head.getRight(), 0.0f, false);
+            line.addColour (0.2, light.withAlpha (0.8f));  line.addColour (0.8, light.withAlpha (0.8f));
+            g.setGradientFill (line);
+            g.fillRect (head.getX(), head.getBottom() - 1.0f, head.getWidth(), 1.2f);
+        }
 
         // the logo: two overlapping discs (the two sounds) with a small bird's bill, and the name
         const auto c = Point<float> (34.0f, head.getCentreY());
@@ -594,7 +598,7 @@ private:
     Choice loopMode { state, "loop_mode", "Loop", kiwi::coral }, breath { state, "breath", "Breath", kiwi::coral };
     Toggle mono { state, "mono", "Mono", "pill", kiwi::coral };
 
-    MidiKeyboardComponent keyboard;
+    sleek::Keyboard keyboard;
     std::unique_ptr<FileChooser> chooser;
 };
 

@@ -30,8 +30,6 @@ public:
     int getPage() const                            { return page; }
     void setAdvanced (bool);
     bool isAdvanced() const                        { return advanced; }
-    void setDark (bool);
-    bool isDark() const                            { return look.pal.dark; }
 
     // what the mouse does, without a mouse (for the check tool). Positions are 0..1 across and 0..1 up the envelope's display.
     void drawOnEnvelope (int env, const std::vector<juce::Point<float>>& points);

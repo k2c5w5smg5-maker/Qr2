@@ -131,18 +131,14 @@ void FilmKnob::resized()
 
 void FilmKnob::paint (Graphics& g)
 {
+    // a cap of satin gold in a black bezel; round it, an arc of gold light as far as the value
+    // (a control that goes both ways lights from its middle)
     const float proportion = (float) dial.valueToProportionOfLength (dial.getValue());
-    const int frame = jlimit (0, ArtLoader::knobFrames - 1, roundToInt (proportion * 100.0f));
-
-    if (art.knobSheet().isValid())
-    {
-        sprite.draw (g, art.knobSheet(), ArtLoader::knobColumns, frame, knobArea);
-    }
-    else
-    {
-        g.setColour (colour::gold);
-        g.drawEllipse (knobArea.reduced (knobArea.getWidth() * 0.12f), 2.0f);
-    }
+    const float origin = dial.getMinimum() < 0.0 && dial.getMaximum() > 0.0 ? (float) dial.valueToProportionOfLength (0.0) : 0.0f;
+    ignoreUnused (art);
+    static const sleek::Tone goldTone { Colour (0xffffd37a), Colour (0xfff8ebc8), Colour (0xffb1904f), Colour (0xff2a1d07), Colour (0xff070503) };
+    sleek::dial (g, knobArea.reduced (knobArea.getWidth() * 0.06f), proportion, MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, goldTone,
+                 dial.isEnabled(), dial.isMouseOverOrDragging() && dial.isEnabled(), false, origin);
 
     drawShadowedText (g, upperName, nameArea, Justification::centred, caps (11.0f, 0.1f), nameColour, 0.9f);
 

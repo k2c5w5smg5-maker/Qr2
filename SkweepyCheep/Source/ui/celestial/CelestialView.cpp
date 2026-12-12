@@ -886,7 +886,7 @@ void CelestialView::paint (Graphics& g)
     }
     else
     {
-        g.setGradientFill (ColourGradient (Colour (0xff141a3c), 0.0f, 0.0f, Colour (0xff5b4a6e), 0.0f, (float) getHeight(), false));
+        g.setGradientFill (ColourGradient (Colour (0xff0a0d22), 0.0f, 0.0f, Colour (0xff04040a), 0.0f, (float) getHeight(), false));
         g.fillAll();
     }
 

@@ -1,8 +1,8 @@
 // Runs Bittern (the mono bass synth) headlessly: every factory preset, the twelve filters on each synth, Wave Sweep, breath and
 // legato from a wind controller, state, user presets and the editor.
 //   skweepy_bass_check            the checks
-//   skweepy_bass_check --png out.png [preset index] [scale] [page] [dark]   render the editor to an image
-//                                         (page 0 Oscillator, 1 Filters, 2 Analog, 3 Wavetable, 4 FM, 5 Play; dark 1: the dark look)
+//   skweepy_bass_check --png out.png [preset index] [scale] [page]          render the editor to an image
+//                                         (page 0 Oscillator, 1 Filters, 2 Analog, 3 Wavetable, 4 FM, 5 Play)
 //   skweepy_bass_check --render score.txt out.wav     play a score through the plug-in (the same score format as Kiwibird's)
 #include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -859,54 +859,48 @@ static void editorChecks()
         BassProcessor p;  p.initPatch();
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         auto* be = dynamic_cast<BassEditor*> (ed.get());
-        check (be != nullptr && ed->getWidth() > 400 && ed->getHeight() > 300 && be->getPage() == BassEditor::pageOscillator && ! be->isAdvanced() && ! be->isDark(),
-               "the editor opens at a sensible size on the Oscillator page, hood closed, in the light look");
+        check (be != nullptr && ed->getWidth() > 400 && ed->getHeight() > 300 && be->getPage() == BassEditor::pageOscillator && ! be->isAdvanced(),
+               "the editor opens at a sensible size on the Oscillator page, hood closed");
         if (be == nullptr) return;
         bool pages = true;
         String counts;
-        for (int dark = 0; dark < 2; ++dark)
-            for (int k = 0; k < BassEditor::numPages; ++k)
-            {
-                be->setDark (dark != 0);
-                be->showPage (k);
-                const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
-                pages = pages && be->getPage() == k && be->countShowing (k) > 30 && image.getWidth() > 300;
-                if (dark == 0) counts << be->countShowing (k) << " ";
-            }
-        check (pages, "all six pages draw in both looks (parts on each page: " + counts.trim() + ")");
+        for (int k = 0; k < BassEditor::numPages; ++k)
+        {
+            be->showPage (k);
+            const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
+            pages = pages && be->getPage() == k && be->countShowing (k) > 30 && image.getWidth() > 300;
+            counts << be->countShowing (k) << " ";
+        }
+        check (pages, "all six pages draw (parts on each page: " + counts.trim() + ")");
 
-        be->setDark (false);
         be->setAdvanced (false);
-        const auto light = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.25f).getPixelAt (2, 60);
-        be->setDark (true);
-        const auto dark = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.25f).getPixelAt (2, 60);
-        check (light.getBlue() > 200 && light.getRed() > 130 && light.getGreen() < 110, "the light look is neon purple (" + light.toDisplayString (false) + ")");
-        check (dark.getBrightness() < 0.15f, "the dark look is black (" + dark.toDisplayString (false) + ")");
-        be->setDark (false);
+        const auto shot = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.25f);
+        const auto edge = shot.getPixelAt (2, shot.getHeight() / 2), glow = shot.getPixelAt (shot.getWidth() / 2, 1);
+        check (edge.getBrightness() < 0.15f, "the one look is for the night: the window is black (" + edge.toDisplayString (false) + ")");
+        check (glow.getBlue() > glow.getGreen() + 12 && glow.getRed() > glow.getGreen() + 6, "with purple light coming over the top edge (" + glow.toDisplayString (false) + ")");
 
         be->showPage (BassEditor::pageFm);
         const bool opened = be->isAdvanced() && be->getPage() == BassEditor::pageFm;
         be->setAdvanced (false);
         check (opened && ! be->isAdvanced() && be->getPage() == BassEditor::pageOscillator, "a page under the hood opens Advanced; closing Advanced goes back to the Oscillator page");
     }
-    {   // what the editor remembers: the page, the hood and the look, in the same session and in a saved project
+    {   // what the editor remembers: the page and the hood, in the same session and in a saved project
         BassProcessor p;  p.initPatch();
         {
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
             auto* be = dynamic_cast<BassEditor*> (ed.get());
-            be->setDark (true);
             be->showPage (BassEditor::pageWavetable);
         }
         std::unique_ptr<AudioProcessorEditor> again (p.createEditor());
         auto* be = dynamic_cast<BassEditor*> (again.get());
-        check (be->isDark() && be->isAdvanced() && be->getPage() == BassEditor::pageWavetable, "closing and opening the editor keeps the look, the hood and the page");
+        check (be->isAdvanced() && be->getPage() == BassEditor::pageWavetable, "closing and opening the editor keeps the hood and the page");
         MemoryBlock saved;
         p.getStateInformation (saved);
         BassProcessor q;
         q.setStateInformation (saved.getData(), (int) saved.getSize());
         std::unique_ptr<AudioProcessorEditor> other (q.createEditor());
         auto* oe = dynamic_cast<BassEditor*> (other.get());
-        check (oe->isDark() && oe->isAdvanced() && oe->getPage() == BassEditor::pageWavetable, "a saved project opens with the same look, hood and page");
+        check (oe->isAdvanced() && oe->getPage() == BassEditor::pageWavetable, "a saved project opens with the same hood and page");
     }
     {   // drawing, the library, warping and the loop markers
         BassProcessor p;  p.initPatch();
@@ -1001,7 +995,6 @@ int main (int argc, char** argv)
         {
             be->setAdvanced (false);
             be->showPage (argc >= 6 ? String (argv[5]).getIntValue() : 0);
-            be->setDark (argc >= 7 && String (argv[6]).getIntValue() != 0);
         }
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;

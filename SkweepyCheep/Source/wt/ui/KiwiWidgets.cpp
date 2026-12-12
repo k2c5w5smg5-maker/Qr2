@@ -100,9 +100,9 @@ void BarSlider::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour (kiwi::bgDeep);
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (kiwi::outline);
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+    g.fillRoundedRectangle (r, 7.0f);
+    g.setColour (Colours::white.withAlpha (0.10f));
+    g.drawRoundedRectangle (r, 7.0f, 1.0f);
 
     const auto bar = r.reduced (3.0f);
     const float zero = bar.getX() + (float) valueToProportionOfLength (0.0) * bar.getWidth();
@@ -167,24 +167,20 @@ Panel::Panel (const String& t, Colour a) : title (t), accent (a) {}
 
 void Panel::paint (Graphics& g)
 {
+    // a card of dark glass; under its title a line of light in the panel's own colour, fading away to the right
     auto r = getLocalBounds().toFloat();
-    g.setColour (kiwi::panel);
-    g.fillRoundedRectangle (r, 6.0f);
+    sleek::card (g, r.withTrimmedBottom (2.0f), 12.0f);
 
-    auto head = r.removeFromTop ((float) headerHeight);
-    Path hp;
-    hp.addRoundedRectangle (head.getX(), head.getY(), head.getWidth(), head.getHeight(), 6.0f, 6.0f, true, true, false, false);
-    g.setColour (kiwi::panelHi);
-    g.fillPath (hp);
-    g.setColour (accent);
-    g.fillRect (head.getX(), head.getBottom() - 1.0f, head.getWidth(), 1.0f);
+    const auto head = r.removeFromTop ((float) headerHeight);
+    const float lx = head.getX() + 10.0f, lw = head.getWidth() - 20.0f, ly = head.getBottom() - 1.5f;
+    g.setGradientFill (ColourGradient (accent.withAlpha (0.30f), lx, ly, accent.withAlpha (0.0f), lx + lw * 0.8f, ly, false));
+    g.fillRect (lx, ly - 2.0f, lw, 5.0f);
+    g.setGradientFill (ColourGradient (accent, lx, ly, accent.withAlpha (0.0f), lx + lw, ly, false));
+    g.fillRect (lx, ly, lw, 1.2f);
 
     g.setColour (kiwi::text);
     g.setFont (kiwi::caps (12.5f));
     g.drawText (title, headerArea().withTrimmedLeft (titleIndent), Justification::centredLeft);
-
-    g.setColour (Colours::black.withAlpha (0.35f));
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, 1.0f);
 }
 
 // ---- layout -----------------------------------------------------------------------------------------------------------------

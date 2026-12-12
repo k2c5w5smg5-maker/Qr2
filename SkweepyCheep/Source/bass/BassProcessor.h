@@ -86,7 +86,7 @@ public:
     juce::File exportLastNote (double seconds = 0.0);
     int getLastNote() const                                    { return lastNote.load(); }
 
-    // what the editor remembers between openings: "advanced", "dark", "page"
+    // what the editor remembers between openings: "advanced", "page"
     int getUiValue (const juce::Identifier& key, int fallback) const   { return (int) apvts.state.getProperty (key, fallback); }
     void setUiValue (const juce::Identifier& key, int v)               { apvts.state.setProperty (key, v, nullptr); }
 

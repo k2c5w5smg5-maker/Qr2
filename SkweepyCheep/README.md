@@ -88,6 +88,24 @@ This project also builds **Mockingbird**, a fourth plug-in: it makes one sound o
 Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbird-macOS.zip`, `Mockingbird-Windows.zip` and
 `Mockingbird-Linux.tar.gz`.
 
+## Woodpecker, the stutter effect
+
+This project also builds **Woodpecker**, a fifth plug-in and the only effect: a beat repeater.
+- **Two large knobs:** STUTTER is how long the repeated piece is (1/64 to 1 bar), REFRESH is how often a new piece is grabbed.
+- **Four moves** over each refresh: roll (faster or slower), pitch (climbing or falling), reverse and tape stop.
+- **24 small effects** in eight rows of three, from Gate and Sidechain to Reverb and Limiter.
+- **Three ways to trigger it:** always, while a key is held, or with each key as a stutter length.
+- **A words box** that sets the controls from plain words, a die, MIDI learn and 54 factory presets.
+
+Read [the Woodpecker guide](docs/WOODPECKER.md). The downloads are `Woodpecker-macOS.zip`, `Woodpecker-Windows.zip` and
+`Woodpecker-Linux.tar.gz`.
+
+## The look
+
+All five plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
+keeps its own colour: gold for Skweepy Cheep (under a night sky), kiwi green for Kiwibird, neon purple with white controls for
+Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker.
+
 ## Guides
 
 - [Using it in Ableton Live](docs/ABLETON.md): install, set up, troubleshoot.
@@ -95,6 +113,7 @@ Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbir
 - [Kiwibird](docs/WAVETABLE.md): the wavetable synth.
 - [Bittern](docs/BITTERN.md): the mono bass synth.
 - [Mockingbird](docs/MOCKINGBIRD.md): the two-sound hybrid synth.
+- [Woodpecker](docs/WOODPECKER.md): the stutter effect.
 
 ## Getting the plug-in
 

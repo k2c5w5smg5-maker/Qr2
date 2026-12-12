@@ -134,6 +134,7 @@ public:
         keyboard.setAvailableRange (36, 127);                    // C1 up: with no scroll buttons JUCE always starts at the range's bottom
         keyboard.setKeyWidth (22.0f);
         keyboard.setScrollButtonsVisible (false);
+        keyboard.accent = kiwi::green;
         keyboard.setWantsKeyboardFocus (false);
         addAndMakeVisible (keyboard);
         setSize (baseWidth, baseHeight);
@@ -170,12 +171,15 @@ public:
 
     void paint (Graphics& g) override
     {
-        g.fillAll (kiwi::bg);
+        sleek::window (g, getLocalBounds().toFloat(), kiwi::green, Colour (0xff0d0f13), Colour (0xff040506));
         auto head = getLocalBounds().removeFromTop (headerH).toFloat();
-        g.setGradientFill (ColourGradient (kiwi::panelHi, 0, 0, kiwi::bg, 0, head.getBottom(), false));
-        g.fillRect (head);
-        g.setColour (kiwi::outline);
-        g.fillRect (head.getX(), head.getBottom() - 1, head.getWidth(), 1.0f);
+        {   // a line of light under the top, fading out at both ends
+            const auto light = kiwi::green;
+            ColourGradient line (light.withAlpha (0.0f), head.getX(), 0.0f, light.withAlpha (0.0f), head.getRight(), 0.0f, false);
+            line.addColour (0.2, light.withAlpha (0.8f));  line.addColour (0.8, light.withAlpha (0.8f));
+            g.setGradientFill (line);
+            g.fillRect (head.getX(), head.getBottom() - 1.0f, head.getWidth(), 1.2f);
+        }
 
         // the logo: a kiwi fruit slice and the name
         const auto c = Point<float> (34.0f, head.getCentreY());
@@ -712,7 +716,7 @@ private:
     std::array<TextButton, 4> tabs;
     std::array<std::unique_ptr<Component>, 4> pages;
     std::array<Panel*, numOsc> oscPanels {};
-    MidiKeyboardComponent keyboard;
+    sleek::Keyboard keyboard;
     std::vector<Animated*> animated;
     std::unique_ptr<FileChooser> chooser;
     File lastFolder;

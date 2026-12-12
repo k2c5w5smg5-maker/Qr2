@@ -66,8 +66,10 @@ bool ParamWatch::changed()
 void Display::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (kiwi::bgDeep);
-    g.fillRoundedRectangle (r, 5.0f);
+    g.setGradientFill (ColourGradient (Colour (0xff030406), r.getX(), r.getY(), Colour (0xff0a0c11), r.getX(), r.getBottom(), false));
+    g.fillRoundedRectangle (r, 9.0f);
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.16f), r.getX(), r.getY(), Colours::white.withAlpha (0.04f), r.getX(), r.getBottom(), false));
+    g.drawRoundedRectangle (r.reduced (0.5f), 9.0f, 1.0f);
     if (drawGrid)
     {
         g.setColour (Colours::white.withAlpha (0.035f));

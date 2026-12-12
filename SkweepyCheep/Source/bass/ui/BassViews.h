@@ -115,8 +115,7 @@ public:
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
         const auto b = plotArea();
-        g.setColour (pal.display);
-        g.fillRoundedRectangle (full, 7.0f);
+        sleek::screen (g, full, 9.0f, pal.accent);
         g.setColour (pal.displayGrid);
         for (int i = 1; i < 8; ++i)
             if (i % 2 == 0 || b.getWidth() > 300.0f) g.fillRect (b.getX() + b.getWidth() * (float) i / 8.0f, b.getY(), i % 2 == 0 ? 1.0f : 0.5f, b.getHeight());
@@ -161,8 +160,7 @@ public:
             g.setColour (pal.line.withMultipliedAlpha (0.38f * alpha));
             g.strokePath (raw, PathStrokeType (1.0f));
         }
-        g.setColour (pal.line.withMultipliedAlpha (alpha));
-        g.strokePath (line, PathStrokeType (1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+        sleek::glowStroke (g, line, pal.line, 1.8f, alpha);
 
         if (drawnLoop)
             for (float m : { drawnLs, drawnLe })
@@ -191,8 +189,7 @@ public:
             g.setFont (spaced (9.5f));
             g.drawText ("WARP", full.reduced (7.0f, 4.0f), Justification::topRight);
         }
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (full.reduced (0.75f), 7.0f, 1.5f);
+        sleek::screenEdge (g, full, 9.0f, pal.accent);
     }
 
     void mouseDown (const MouseEvent& e) override
@@ -402,8 +399,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
-        g.setColour (pal.display);
-        g.fillRoundedRectangle (full, 7.0f);
+        sleek::screen (g, full, 9.0f, pal.accent);
         float m[numMutations];
         mutationVector (seed, 0, m);
         const auto c = full.getCentre();
@@ -424,8 +420,7 @@ public:
                 g.fillEllipse (c.x + rr * std::cos (a) - size * 0.5f, c.y + rr * std::sin (a) - size * 0.5f, size, size);
             }
         }
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (full.reduced (0.75f), 7.0f, 1.5f);
+        sleek::screenEdge (g, full, 9.0f, pal.accent);
     }
 private:
     BassProcessor& proc;
@@ -454,8 +449,7 @@ public:
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
         const auto b = area();
-        g.setColour (pal.display);
-        g.fillRoundedRectangle (full, 7.0f);
+        sleek::screen (g, full, 9.0f, pal.accent);
         g.setFont (thin (10.0f));
         for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
         {
@@ -501,8 +495,7 @@ public:
             const String t = f >= 1000.0 ? String (f / 1000.0, 2) + " kHz" : String (roundToInt (f)) + " Hz";
             g.drawText (t, Rectangle<float> (x + 4.0f, b.getBottom() - 14.0f, 70.0f, 12.0f), Justification::centredLeft);
         }
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (full.reduced (0.75f), 7.0f, 1.5f);
+        sleek::screenEdge (g, full, 9.0f, pal.accent);
     }
     void mouseDown (const MouseEvent& e) override
     {
@@ -603,8 +596,7 @@ public:
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
         const auto b = plotArea();
-        g.setColour (pal.display);
-        g.fillRoundedRectangle (full, 8.0f);
+        sleek::screen (g, full, 10.0f, pal.accent);
         g.setFont (thin (10.5f));
         for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
         {
@@ -641,8 +633,7 @@ public:
         fill.closeSubPath();
         g.setColour (pal.fill);
         g.fillPath (fill);
-        g.setColour (pal.line);
-        g.strokePath (curve, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
+        sleek::glowStroke (g, curve, pal.line, 2.0f);
 
         const float live = proc.getStatus().cutoff[(size_t) k];             // where the cutoff is now, while a note plays
         if (live > 0.0f)
@@ -670,8 +661,7 @@ public:
         g.setFont (thin (12.0f));
         g.drawText ("Cutoff " + paramText (state, bid (k, "cut")) + "   Res " + paramText (state, bid (k, "res")) + "   Drive " + paramText (state, bid (k, "drive")),
                     Rectangle<float> (b.getX() + 8, b.getY() + 22, b.getWidth() - 16, 14), Justification::centredLeft);
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (full.reduced (0.75f), 8.0f, 1.5f);
+        sleek::screenEdge (g, full, 10.0f, pal.accent);
     }
 
     void mouseDown (const MouseEvent& e) override
@@ -763,8 +753,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto b = getLocalBounds().toFloat();
-        g.setColour (pal.display);
-        g.fillRoundedRectangle (b, 7.0f);
+        sleek::screen (g, b, 9.0f, pal.accent);
         g.setColour (pal.displayGrid);
         g.fillRect (b.getX() + 4, b.getCentreY(), b.getWidth() - 8, 0.5f);
         const float sweep = v ("sweep");
@@ -774,8 +763,7 @@ public:
         g.setColour (pal.line.withAlpha (0.7f));
         g.setFont (spaced (9.0f));
         g.drawText (swept ? "WAVE SWEEP " + paramText (state, bid (k, "sweep")) : String ("WAVE SWEEP OFF"), b.reduced (7, 4), Justification::topRight);
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (b.reduced (0.75f), 7.0f, 1.5f);
+        sleek::screenEdge (g, b, 9.0f, pal.accent);
     }
 
 private:
@@ -862,13 +850,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto b = getLocalBounds().toFloat();
-        g.setColour (pal.display);
-        g.fillRoundedRectangle (b, 3.0f);
-        const auto bar = b.reduced (2.0f);
-        g.setColour (breath ? pal.line.withAlpha (0.65f) : pal.line);
-        g.fillRoundedRectangle (bar.withTrimmedTop (bar.getHeight() * (1.0f - drawn)), 2.0f);
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (b.reduced (0.5f), 3.0f, 1.0f);
+        sleek::meter (g, b, drawn, breath ? pal.line.withAlpha (0.65f) : pal.accent);
     }
 private:
     BassProcessor& proc;
@@ -889,13 +871,8 @@ public:
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
-        const auto r = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (pal.shadow);
-        g.fillRoundedRectangle (r.translated (0.0f, 1.5f), 8.0f);
-        g.setColour (pal.control);
-        g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (pal.trim);
-        g.drawRoundedRectangle (r, 8.0f, isMouseOver() ? 2.0f : 1.5f);
+        const auto r = getLocalBounds().toFloat().reduced (2.0f);
+        sleek::pill (g, getLocalBounds().toFloat(), pal.tone, false, isMouseOver(), false, 1.0f, 0, 11.0f);
         Path wave;                                                          // a little wave, so it reads as sound
         const auto w = r.reduced (9.0f, 6.0f).removeFromTop (r.getHeight() * 0.42f);
         for (int i = 0; i <= 40; ++i)

@@ -1,7 +1,7 @@
 name: Skweepy Cheep
 
-# Builds Skweepy Cheep, Kiwibird, Bittern and Mockingbird: the VST3 (and a standalone app) for macOS (universal: Apple silicon + Intel), Windows
-# and Linux, runs the tests, and attaches ready-to-install downloads to the run.
+# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird and Woodpecker: the VST3 (and a standalone app; Woodpecker is an effect and has
+# none) for macOS (universal: Apple silicon + Intel), Windows and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
     paths:
@@ -117,6 +117,22 @@ jobs:
           done
           (cd dist && ditto -c -k --keepParent "Mockingbird" "../Mockingbird-macOS.zip")
 
+          # the stutter effect: a VST3 only (an effect has no standalone app)
+          P="build/Woodpecker_artefacts/Release"
+          OUTP="dist/Woodpecker"
+          mkdir -p "$OUTP"
+          cp -R "$P/VST3/Woodpecker.vst3" "$OUTP/"
+          cp SkweepyCheep/packaging/install-mac-woodpecker.command "$OUTP/Install Woodpecker.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-woodpecker.txt "$OUTP/READ-ME-FIRST.txt"
+          chmod +x "$OUTP/Install Woodpecker.command"
+          for bundle in "$OUTP"/*.vst3; do
+            codesign --force --deep --sign - "$bundle"
+            binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            lipo "$binary" -verify_arch arm64 x86_64
+            echo "$bundle: $(lipo -archs "$binary")"
+          done
+          (cd dist && ditto -c -k --keepParent "Woodpecker" "../Woodpecker-macOS.zip")
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -141,6 +157,10 @@ jobs:
           Copy-Item -Recurse "$m/VST3/Mockingbird.vst3" "dist/Mockingbird/"
           Copy-Item "$m/Standalone/Mockingbird.exe" "dist/Mockingbird/"
           Compress-Archive -Path "dist/Mockingbird" -DestinationPath "Mockingbird-Windows.zip"
+          $p = "build/Woodpecker_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Woodpecker" | Out-Null
+          Copy-Item -Recurse "$p/VST3/Woodpecker.vst3" "dist/Woodpecker/"
+          Compress-Archive -Path "dist/Woodpecker" -DestinationPath "Woodpecker-Windows.zip"
 
       - name: Package (Linux) and render checks
         if: runner.os == 'Linux'
@@ -162,6 +182,10 @@ jobs:
           mkdir -p "dist/Mockingbird"
           cp -R "$M/VST3/Mockingbird.vst3" "$M/Standalone/Mockingbird" "dist/Mockingbird/"
           tar -C dist -czf Mockingbird-Linux.tar.gz "Mockingbird"
+          P="build/Woodpecker_artefacts/Release"
+          mkdir -p "dist/Woodpecker"
+          cp -R "$P/VST3/Woodpecker.vst3" "dist/Woodpecker/"
+          tar -C dist -czf Woodpecker-Linux.tar.gz "Woodpecker"
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor.png 2
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
@@ -170,6 +194,7 @@ jobs:
             build/skweepy_bass_check_artefacts/Release/skweepy_bass_check --png checks/bittern-page-$page.png 0 2 $page
           done
           build/skweepy_hyb_check_artefacts/Release/skweepy_hyb_check --png checks/mockingbird-editor.png 2 2
+          build/skweepy_stut_check_artefacts/Release/skweepy_stut_check --png checks/woodpecker-editor.png 1 2
 
       # one plain file per platform (no zip inside a zip)
       - uses: actions/upload-artifact@v7
@@ -197,6 +222,13 @@ jobs:
         if: runner.os == 'macOS'
         with:
           path: Mockingbird-macOS.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: Woodpecker-macOS.zip
           archive: false
           if-no-files-found: error
 
@@ -229,6 +261,13 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          path: Woodpecker-Windows.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
           path: SkweepyCheep-Linux.tar.gz
@@ -253,6 +292,13 @@ jobs:
         if: runner.os == 'Linux'
         with:
           path: Mockingbird-Linux.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          path: Woodpecker-Linux.tar.gz
           archive: false
           if-no-files-found: error
 

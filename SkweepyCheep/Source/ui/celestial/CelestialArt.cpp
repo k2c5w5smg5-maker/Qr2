@@ -840,6 +840,24 @@ void ArtLoader::requestBeing (int being, int cellPixels)
     });
 }
 
+// The sky at night: the same clouds in moonlight. What was bright stays the brightest thing, but all of it is pulled far down
+// and turned from sunset gold to indigo, darker still towards the bottom where the controls are.
+static void gradeForNight (Image& image)
+{
+    Image::BitmapData data (image, Image::BitmapData::readWrite);
+    for (int y = 0; y < data.height; ++y)
+    {
+        const float depth = 1.0f - 0.45f * (float) y / (float) jmax (1, data.height - 1);
+        for (int x = 0; x < data.width; ++x)
+        {
+            const auto c = data.getPixelColour (x, y);
+            const float lum = 0.299f * c.getFloatRed() + 0.587f * c.getFloatGreen() + 0.114f * c.getFloatBlue();
+            const float k = 0.42f * std::pow (lum, 1.5f) * depth;
+            data.setPixelColour (x, y, Colour::fromFloatRGBA (jmin (1.0f, k * 0.58f + 0.012f), jmin (1.0f, k * 0.62f + 0.014f), jmin (1.0f, k * 1.0f + 0.034f), 1.0f));
+        }
+    }
+}
+
 void ArtLoader::requestSky (float scale, Decorator decorate)
 {
     if (std::abs (scale - requestedSkyScale) < 0.001f)
@@ -860,7 +878,10 @@ void ArtLoader::requestSky (float scale, Decorator decorate)
             {
                 const auto sky = load ({ SkweepyAssets::sky_jpg, SkweepyAssets::sky_jpgSize });
                 if (sky.isValid())
+                {
                     soft = resample (sky, sky.getBounds().toFloat(), sky.getBounds(), w, h, SoftwareImageType(), true);
+                    gradeForNight (soft);
+                }
             }
            #endif
 
@@ -868,7 +889,7 @@ void ArtLoader::requestSky (float scale, Decorator decorate)
             {
                 soft = Image (Image::RGB, w, h, false, SoftwareImageType());
                 Graphics g (soft);
-                g.setGradientFill (ColourGradient (Colour (0xff141a3c), 0.0f, 0.0f, Colour (0xff5b4a6e), 0.0f, (float) h, false));
+                g.setGradientFill (ColourGradient (Colour (0xff0a0d22), 0.0f, 0.0f, Colour (0xff04040a), 0.0f, (float) h, false));
                 g.fillAll();
             }
 

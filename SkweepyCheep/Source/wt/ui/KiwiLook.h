@@ -1,7 +1,10 @@
-// Kiwibird: the editor's colours, fonts and LookAndFeel (dark slate, kiwi green, a warm amber second accent).
+// Kiwibird: the editor's colours, fonts and LookAndFeel (Mockingbird wears it too). One look, for the night: black glass,
+// graphite controls, kiwi green light and a warm amber second light. The shapes are drawn by the shared ui/Sleek.h.
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
+
+#include "../../ui/Sleek.h"
 
 namespace skweepy::wt
 {
@@ -9,15 +12,15 @@ namespace skweepy::wt
 namespace kiwi
 {
     // the palette
-    inline const juce::Colour bg        { 0xff1b2128 };   // the window
-    inline const juce::Colour bgDeep    { 0xff12171c };   // displays, fields
-    inline const juce::Colour panel     { 0xff242c35 };   // panels
-    inline const juce::Colour panelHi   { 0xff2c3640 };   // panel headers
-    inline const juce::Colour outline   { 0xff35414d };
-    inline const juce::Colour text      { 0xffdfe6ec };
-    inline const juce::Colour textDim   { 0xff8794a1 };
-    inline const juce::Colour textFaint { 0xff5a6672 };
-    inline const juce::Colour green     { 0xff8bc34a };   // kiwi green (the main accent)
+    inline const juce::Colour bg        { 0xff07080b };   // the window
+    inline const juce::Colour bgDeep    { 0xff030406 };   // displays, fields
+    inline const juce::Colour panel     { 0xff15171c };   // panels
+    inline const juce::Colour panelHi   { 0xff22252d };   // raised things
+    inline const juce::Colour outline   { 0xff2c3039 };
+    inline const juce::Colour text      { 0xffeaeef4 };
+    inline const juce::Colour textDim   { 0xff939bab };
+    inline const juce::Colour textFaint { 0xff5c6472 };
+    inline const juce::Colour green     { 0xff9bd84f };   // kiwi green (the main accent)
     inline const juce::Colour greenDark { 0xff4e7a26 };
     inline const juce::Colour amber     { 0xffffb74d };   // the warm accent (filters, envelopes, effects)
     inline const juce::Colour coral     { 0xffff8a65 };

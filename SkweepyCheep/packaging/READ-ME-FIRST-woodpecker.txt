@@ -1,0 +1,22 @@
+WOODPECKER  -  VST3 stutter effect: grabs a piece of the sound and repeats it in time
+
+Install on a Mac
+----------------
+1. Double-click "Install Woodpecker.command" and type your Mac password when asked.
+
+   If macOS says it can't open the installer (it isn't from the App Store), either:
+   - open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to
+     the message about "Install Woodpecker.command", then double-click it again; or
+   - skip the installer: open Terminal and paste these two lines (this folder must be
+     in your Downloads folder; adjust the path if it isn't):
+
+     sudo cp -R ~/Downloads/"Woodpecker"/"Woodpecker.vst3" /Library/Audio/Plug-Ins/VST3/
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"Woodpecker.vst3"
+
+2. Start Ableton Live. Settings (Live 11: Preferences) > Plug-Ins:
+   "Use VST3 Plug-In System Folders" On, then hold Option and click Rescan.
+
+3. Browser > Plug-Ins > VST3 > Skweepy > Woodpecker: drag it onto an audio or instrument
+   track, after the sound you want to stutter. It is an effect, so there is no standalone app.
+
+The full guide is docs/WOODPECKER.md in the project.

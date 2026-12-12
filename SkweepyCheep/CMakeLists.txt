@@ -18,7 +18,7 @@ endif()
 
 # --- sound-engine and MIDI tests (plain C++, no JUCE needed) ------------------
 enable_testing()
-foreach(test_name EngineTest MidiRouterTest WtTest HybTest)
+foreach(test_name EngineTest MidiRouterTest WtTest HybTest StutTest)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test_name}.cpp)
         add_executable(skweepy_${test_name} Tests/${test_name}.cpp)
         target_include_directories(skweepy_${test_name} PRIVATE Source)
@@ -258,3 +258,43 @@ target_sources(skweepy_hyb_check PRIVATE Tools/HybCheck.cpp)
 target_link_libraries(skweepy_hyb_check PRIVATE skweepy_hyb_core)
 add_test(NAME HybCheck COMMAND skweepy_hyb_check)
 
+# --- Woodpecker: the fifth plug-in, an effect (a beat repeater: stutter, refresh, the moves, and 24 small effects) ---
+add_library(skweepy_stut_core INTERFACE)
+target_sources(skweepy_stut_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/stut/StutParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/stut/StutProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/stut/ui/StutEditor.cpp)
+target_include_directories(skweepy_stut_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_stut_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_stut_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_audio_formats
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_stut_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+# an effect: no standalone app (it needs a sound going in)
+set(SKWEEPY_FX_FORMATS ${SKWEEPY_FORMATS})
+list(REMOVE_ITEM SKWEEPY_FX_FORMATS Standalone)
+juce_add_plugin(Woodpecker
+    PRODUCT_NAME "Woodpecker"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.woodpecker"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkWp
+    FORMATS ${SKWEEPY_FX_FORMATS}
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Fx
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_link_libraries(Woodpecker PRIVATE skweepy_stut_core)
+
+juce_add_console_app(skweepy_stut_check PRODUCT_NAME "skweepy_stut_check")
+target_sources(skweepy_stut_check PRIVATE Tools/StutCheck.cpp)
+target_link_libraries(skweepy_stut_check PRIVATE skweepy_stut_core)
+add_test(NAME StutCheck COMMAND skweepy_stut_check)

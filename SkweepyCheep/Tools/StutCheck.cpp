@@ -1,0 +1,462 @@
+// Runs Woodpecker (the stutter effect) headlessly: every factory preset, the keys, MIDI learn, the words box, state, user presets
+// and the editor.
+//   skweepy_stut_check                                   the checks
+//   skweepy_stut_check --png out.png [preset index] [scale]            render the editor to an image (-1: as it opens)
+//   skweepy_stut_check --process in.wav score.txt out.wav              play a sound file through the plug-in
+// A score is lines of:  bpm 140 | start <beat> | preset "Roll Up" | describe <words> | param <id> <value> | set <beat> <id> <value> |
+//                       ramp <beat0> <beat1> <id> <v0> <v1> | note <beat> <length> <midi note> | tail <seconds>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <iostream>
+
+#include "stut/StutProcessor.h"
+#include "stut/ui/StutEditor.h"
+
+using namespace juce;
+using namespace skweepy::stut;
+
+namespace
+{
+    int failures = 0;
+    void check (bool ok, const String& what) { std::cout << (ok ? "ok:   " : "FAIL: ") << what << std::endl; if (! ok) ++failures; }
+    constexpr double sr = 48000.0, bpm = 120.0;
+    constexpr int block = 64, beat = 24000, bar = 96000, s16 = 6000;
+
+    // a test sound: a kick on every beat, a noise hat between, a held bass note - and nothing repeats in it by itself
+    AudioBuffer<float> testSound (int samples, bool stereoNoise = true)
+    {
+        AudioBuffer<float> b (2, samples);
+        Random r (4711);
+        for (int i = 0; i < samples; ++i)
+        {
+            const int inBeat = i % beat;
+            const float t = (float) inBeat / (float) sr;
+            const float kick = 0.6f * std::exp (-t * 14.0f) * std::sin (MathConstants<float>::twoPi * (45.0f * t + 14.0f * (1.0f - std::exp (-t * 30.0f))));
+            const float tHat = (float) ((i + beat / 2) % beat) / (float) sr;
+            const float hatEnv = 0.25f * std::exp (-tHat * 60.0f);
+            const float bass = 0.2f * std::sin (MathConstants<float>::twoPi * 110.0f * (float) i / (float) sr + 0.3f * std::sin ((float) i * 0.0007f));
+            const float drift = 0.08f * std::sin ((float) i * 0.00011f) * (r.nextFloat() - 0.5f);
+            b.setSample (0, i, kick + bass + hatEnv * (r.nextFloat() * 2.0f - 1.0f) + drift);
+            b.setSample (1, i, kick + bass + hatEnv * ((stereoNoise ? r.nextFloat() : 0.5f) * 2.0f - 1.0f) + drift);
+        }
+        return b;
+    }
+    float rmsOf (const AudioBuffer<float>& b, int from, int to)    { return b.getRMSLevel (0, from, to - from); }
+    float peakOf (const AudioBuffer<float>& b)                     { return b.getMagnitude (0, b.getNumSamples()); }
+    bool finite (const AudioBuffer<float>& b)
+    {
+        for (int ch = 0; ch < b.getNumChannels(); ++ch)
+            for (int i = 0; i < b.getNumSamples(); ++i) if (! std::isfinite (b.getSample (ch, i))) return false;
+        return true;
+    }
+    float maxDiff (const AudioBuffer<float>& a, int aFrom, const AudioBuffer<float>& b, int bFrom, int count, int ch = 0)
+    {
+        float d = 0.0f;
+        for (int i = 0; i < count; ++i) d = jmax (d, std::abs (a.getSample (ch, aFrom + i) - b.getSample (ch, bFrom + i)));
+        return d;
+    }
+    float meanDiff (const AudioBuffer<float>& a, const AudioBuffer<float>& b, int from, int to)
+    {
+        double d = 0.0;
+        for (int i = from; i < to; ++i) d += std::abs (a.getSample (0, i) - b.getSample (0, i)) + std::abs (a.getSample (1, i) - b.getSample (1, i));
+        return (float) (d / (2.0 * (to - from)));
+    }
+
+    // plays a sound through the plug-in, the host running from `startBeat`; `at` is called before every block
+    AudioBuffer<float> play (StutProcessor& p, const AudioBuffer<float>& in, double startBeat = 0.0, bool hostPlaying = true,
+                             const std::function<void (int, MidiBuffer&)>& at = {}, int channels = 2)
+    {
+        p.setPlayConfigDetails (channels, channels, sr, block);
+        p.prepareToPlay (sr, block);
+        p.setTransportForTests (bpm, hostPlaying, startBeat);
+        AudioBuffer<float> out (channels, in.getNumSamples());
+        for (int ch = 0; ch < channels; ++ch) out.copyFrom (ch, 0, in, ch, 0, in.getNumSamples());
+        for (int pos = 0; pos < in.getNumSamples(); pos += block)
+        {
+            const int n = jmin (block, in.getNumSamples() - pos);
+            MidiBuffer midi;
+            if (at) at (pos, midi);
+            AudioBuffer<float> view (out.getArrayOfWritePointers(), channels, pos, n);
+            p.processBlock (view, midi);
+        }
+        return out;
+    }
+    void setParam (StutProcessor& p, const String& id, float real)
+    {
+        if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->convertTo0to1 (real));
+        else { std::cout << "FAIL: no parameter " << id << std::endl;  ++failures; }
+    }
+    float getParam (StutProcessor& p, const String& id)             { return p.apvts.getRawParameterValue (id)->load(); }
+
+    int processFile (const File& inFile, const File& scoreFile, const File& outFile)
+    {
+        AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (inFile));
+        if (reader == nullptr) { std::cerr << "cannot read " << inFile.getFullPathName() << std::endl;  return 1; }
+        const double rate = reader->sampleRate;
+        StutProcessor p;
+        p.initPatch();
+        struct Change { double beat; RangedAudioParameter* param; float value; };
+        struct Ramp { double b0, b1; RangedAudioParameter* param; float v0, v1; };
+        struct Note { double beat; bool on; int note; };
+        std::vector<Change> changes;  std::vector<Ramp> ramps;  std::vector<Note> notes;
+        double tempo = 120.0, startBeat = 0.0, tail = 0.0;
+        StringArray lines;
+        scoreFile.readLines (lines);
+        for (auto line : lines)
+        {
+            line = line.upToFirstOccurrenceOf ("#", false, false).trim();
+            StringArray t;
+            t.addTokens (line, " \t", "\"");
+            t.removeEmptyStrings();
+            if (t.isEmpty()) continue;
+            const auto& cmd = t[0];
+            auto param = [&p] (const String& id) -> RangedAudioParameter*
+            {
+                auto* prm = p.apvts.getParameter (id);
+                if (prm == nullptr) std::cerr << "unknown parameter " << id << std::endl;
+                return prm;
+            };
+            if (cmd == "bpm") tempo = t[1].getDoubleValue();
+            else if (cmd == "start") startBeat = t[1].getDoubleValue();
+            else if (cmd == "tail") tail = t[1].getDoubleValue();
+            else if (cmd == "preset")
+            {
+                const auto name = line.fromFirstOccurrenceOf (" ", false, false).trim().unquoted();
+                int found = -1;
+                for (size_t i = 0; i < p.getFactoryPresets().size(); ++i) if (p.getFactoryPresets()[i].name == name) found = (int) i;
+                if (found < 0) { std::cerr << "no factory preset called " << name << std::endl;  return 1; }
+                p.loadFactoryPreset (found);
+            }
+            else if (cmd == "describe") std::cout << "described: " << p.describe (line.fromFirstOccurrenceOf (" ", false, false)).joinIntoString (", ") << std::endl;
+            else if (cmd == "param") { if (auto* prm = param (t[1])) prm->setValueNotifyingHost (prm->convertTo0to1 (t[2].getFloatValue())); else return 1; }
+            else if (cmd == "set")   { if (auto* prm = param (t[2])) changes.push_back ({ t[1].getDoubleValue(), prm, t[3].getFloatValue() }); else return 1; }
+            else if (cmd == "ramp")  { if (auto* prm = param (t[3])) ramps.push_back ({ t[1].getDoubleValue(), t[2].getDoubleValue(), prm, t[4].getFloatValue(), t[5].getFloatValue() }); else return 1; }
+            else if (cmd == "note")
+            {
+                notes.push_back ({ t[1].getDoubleValue(), true, t[3].getIntValue() });
+                notes.push_back ({ t[1].getDoubleValue() + t[2].getDoubleValue(), false, t[3].getIntValue() });
+            }
+            else { std::cerr << "unknown score line: " << line << std::endl;  return 1; }
+        }
+        std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.beat < b.beat; });
+        std::stable_sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b) { return a.beat < b.beat; });
+
+        const int inSamples = (int) reader->lengthInSamples, total = inSamples + (int) (tail * rate), small = 32;
+        AudioBuffer<float> buf (2, total);
+        buf.clear();
+        reader->read (&buf, 0, inSamples, 0, true, true);
+        if (reader->numChannels == 1) buf.copyFrom (1, 0, buf, 0, 0, inSamples);
+        p.setPlayConfigDetails (2, 2, rate, small);
+        p.prepareToPlay (rate, small);
+        p.setTransportForTests (tempo, true, startBeat);
+        const double beatsPerSample = tempo / (60.0 * rate);
+        size_t nextChange = 0, nextNote = 0;
+        for (int pos = 0; pos < total; pos += small)
+        {
+            const int n = jmin (small, total - pos);
+            const double b0 = startBeat + pos * beatsPerSample, b1 = b0 + n * beatsPerSample;
+            while (nextChange < changes.size() && changes[nextChange].beat < b1)
+            {
+                auto& c = changes[nextChange++];
+                c.param->setValueNotifyingHost (c.param->convertTo0to1 (c.value));
+            }
+            for (const auto& r : ramps)
+                if (b0 >= r.b0 && b0 <= r.b1)
+                    r.param->setValueNotifyingHost (r.param->convertTo0to1 (r.v0 + (r.v1 - r.v0) * (float) ((b0 - r.b0) / jmax (1.0e-9, r.b1 - r.b0))));
+            MidiBuffer midi;
+            while (nextNote < notes.size() && notes[nextNote].beat < b1)
+            {
+                const auto& nt = notes[nextNote++];
+                const int at = jlimit (0, n - 1, (int) ((nt.beat - b0) / beatsPerSample));
+                midi.addEvent (nt.on ? MidiMessage::noteOn (1, nt.note, (uint8) 100) : MidiMessage::noteOff (1, nt.note), at);
+            }
+            AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, pos, n);
+            p.processBlock (view, midi);
+        }
+        outFile.deleteFile();
+        WavAudioFormat wav;
+        std::unique_ptr<AudioFormatWriter> writer (wav.createWriterFor (new FileOutputStream (outFile), rate, 2, 24, {}, 0));
+        if (writer == nullptr) { std::cerr << "cannot write " << outFile.getFullPathName() << std::endl;  return 1; }
+        writer->writeFromAudioSampleBuffer (buf, 0, total);
+        std::cout << "wrote " << outFile.getFullPathName() << " (" << String (total / rate, 2) << " s, peak " << String (buf.getMagnitude (0, total), 3) << ")" << std::endl;
+        return 0;
+    }
+}
+
+int main (int argc, char** argv)
+{
+    ScopedJuceInitialiser_GUI gui;
+    const auto cwd = File::getCurrentWorkingDirectory();
+
+    if (argc == 5 && String (argv[1]) == "--process")
+        return processFile (cwd.getChildFile (argv[2]), cwd.getChildFile (argv[3]), cwd.getChildFile (argv[4]));
+
+    if (argc >= 3 && String (argv[1]) == "--png")
+    {
+        StutProcessor p;
+        if (argc >= 4 && String (argv[3]).getIntValue() >= 0) p.loadFactoryPreset (String (argv[3]).getIntValue());
+        // let it run a moment, so the picture shows a grabbed piece
+        const auto in = testSound (bar);
+        play (p, in);
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (ed->getWidth(), ed->getHeight());
+        if (auto* se = dynamic_cast<StutEditor*> (ed.get())) se->refreshForTests();
+        const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
+        auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
+        const auto file = cwd.getChildFile (argv[2]);
+        file.deleteFile();
+        FileOutputStream out (file);
+        PNGImageFormat png;
+        png.writeImageToStream (image, out);
+        std::cout << "wrote " << file.getFullPathName() << " (" << image.getWidth() << "x" << image.getHeight() << ")" << std::endl;
+        return 0;
+    }
+
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_stut_check_" + String (Time::getMillisecondCounter()));
+    temp.createDirectory();
+    const auto in = testSound (bar * 4);
+
+    {   // parameters, and how it opens
+        StutProcessor p;
+        int count = 0;  StringArray ids;  bool unique = true;
+        for (auto* prm : p.getParameters())
+            if (auto* r = dynamic_cast<RangedAudioParameter*> (prm)) { ++count;  unique = unique && ! ids.contains (r->getParameterID());  ids.add (r->getParameterID()); }
+        std::cout << "      " << count << " parameters, " << p.getFactoryPresets().size() << " factory presets, " << StutProcessor::knownWords().size() << " words" << std::endl;
+        check (count == 17 + 3 * numModules && unique, "17 main parameters and three for each of the 24 effects, no id twice");
+        check (p.getCurrentPresetName() == "Init" && getParam (p, "on") > 0.5f && roundToInt (getParam (p, "stutter")) == 4 && roundToInt (getParam (p, "refresh")) == 3,
+               "opens on Init: on, 1/16 repeats, a new piece every 1/2 bar");
+        check (p.getBusCount (true) == 1 && p.getBusCount (false) == 1 && p.acceptsMidi() && ! p.producesMidi(), "an effect: one input, one output, MIDI in");
+        const auto out = play (p, in);
+        bool repeats = true;
+        for (int c = 0; c < 4; ++c)
+            for (int k = 1; k < 8; ++k) repeats = repeats && maxDiff (out, c * 2 * beat + k * s16 + 300, in, c * 2 * beat + 300, s16 - 600) < 1.0e-5f;
+        check (repeats, "Init, through the plug-in: the first 1/16 of every half bar, eight times over");
+    }
+
+    {   // every factory preset
+        StutProcessor p;
+        StringArray names, tags;  bool unique = true;
+        bool allFinite = true, bounded = true, audible = true, changes = true;
+        String bad;
+        const float inRms = rmsOf (in, bar, 4 * bar);
+        for (size_t i = 0; i < p.getFactoryPresets().size(); ++i)
+        {
+            const auto& f = p.getFactoryPresets()[i];
+            unique = unique && ! names.contains (f.name);  names.add (f.name);  tags.addIfNotAlreadyThere (f.tag);
+            p.loadFactoryPreset ((int) i);
+            const bool keys = roundToInt (getParam (p, "trigger")) != 0;
+            const auto out = play (p, in, 0.0, true, [keys] (int pos, MidiBuffer& m) { if (keys && pos == 0) m.addEvent (MidiMessage::noteOn (1, 67, (uint8) 100), 0); });
+            const bool fin = finite (out), limited = getParam (p, "limit_on") > 0.5f,
+                       bnd = limited ? peakOf (out) < 0.97f : (peakOf (out) < 2.5f && rmsOf (out, bar, 4 * bar) < 3.0f * inRms), aud = rmsOf (out, bar, 4 * bar) > 0.05f * inRms, chg = meanDiff (out, in, bar, 4 * bar) > 0.003f;
+            if (! (fin && bnd && aud && chg)) bad << "  " << f.name << (fin ? "" : ":nan") << (bnd ? "" : ":loud") << (aud ? "" : ":silent") << (chg ? "" : ":same");
+            allFinite = allFinite && fin;  bounded = bounded && bnd;  audible = audible && aud;  changes = changes && chg;
+            if (p.getCurrentPresetName() != f.name || p.isModified()) { bad << "  " << f.name << ":name";  unique = false; }
+        }
+        check (unique && names.size() >= 50, String (names.size()) + " presets in " + String (tags.size()) + " groups (" + tags.joinIntoString (", ") + "), no name twice");
+        check (allFinite && bounded, "every preset: finite, and not wildly louder than what goes in" + bad);
+        check (audible && changes, "every preset is heard, and changes the sound");
+        p.loadFactoryPreset (0);  p.loadAdjacentPreset (-1);
+        const bool init = p.getCurrentPresetName() == "Init";
+        p.loadAdjacentPreset (-1);
+        check (init && p.getCurrentPresetName() == p.getFactoryPresets().back().name, "the arrows step through Init and the presets, and wrap around");
+    }
+
+    {   // the keys, through the plug-in's MIDI input
+        StutProcessor p;
+        for (size_t i = 0; i < p.getFactoryPresets().size(); ++i) if (p.getFactoryPresets()[i].name == "Hold to Stutter") p.loadFactoryPreset ((int) i);
+        const auto quiet = play (p, in);
+        check (maxDiff (quiet, 0, in, 0, in.getNumSamples()) < 1.0e-6f, "Hold to Stutter with no key: the sound passes untouched");
+        const auto held = play (p, in, 0.0, true, [] (int pos, MidiBuffer& m)
+        {
+            if (pos == 30016) m.addEvent (MidiMessage::noteOn (1, 60, (uint8) 100), 20);
+            if (pos == 120000) m.addEvent (MidiMessage::noteOff (1, 60), 0);
+        });
+        check (maxDiff (held, 30036 + 2 * s16 + 300, in, 30036 + 300, s16 - 600) < 1.0e-5f, "a key pressed in the middle of a block: the stutter starts on that very sample");
+        check (maxDiff (held, 121000, in, 121000, 60000) < 1.0e-6f, "key up: untouched again");
+        p.keyboardState.noteOn (1, 62, 1.0f);
+        const auto screen = play (p, in);
+        p.keyboardState.noteOff (1, 62, 0.0f);
+        check (meanDiff (screen, in, beat, bar) > 0.003f, "the keys on the screen work too");
+    }
+
+    {   // the host's position
+        StutProcessor p;
+        const auto out = play (p, in, 6.25);                           // started a quarter of a beat into a half-bar refresh
+        const int toNext = (int) (1.75 * beat);
+        check (maxDiff (out, toNext + 3 * s16 + 300, in, toNext + 300, s16 - 600) < 1.0e-5f, "started in the middle of a bar: the refreshes fall on the host's half bars");
+        const auto stopped = play (p, in, 0.0, false);
+        check (maxDiff (stopped, 3 * s16 + 300, in, 300, s16 - 600) < 1.0e-5f, "host stopped: it runs by itself");
+        const auto mono = play (p, in, 0.0, true, {}, 1);
+        check (finite (mono) && maxDiff (mono, 2 * s16 + 300, in, 300, s16 - 600) < 1.0e-5f, "on a mono track");
+    }
+
+    {   // the words box
+        StutProcessor p;
+        const auto got = p.describe ("Fast, dark roll with tape stop and echo please");
+        check (got.contains ("fast") && got.contains ("dark") && got.contains ("roll") && got.contains ("tapestop") && got.contains ("echo") && got.size() == 5, "words: " + got.joinIntoString (", ") + " understood, the rest ignored");
+        check (getParam (p, "lp_on") > 0.5f && getParam (p, "delay_on") > 0.5f && getParam (p, "roll") > 0.99f && getParam (p, "stop") > 0.4f && getParam (p, "reverb_on") < 0.5f,
+               "and set: lo pass and delay on, roll up, a tape stop; nothing else switched on");
+        const auto out = play (p, in);
+        check (finite (out) && meanDiff (out, in, bar, 3 * bar) > 0.01f, "that setting plays");
+        setParam (p, "depth", 0.37f);
+        const auto none = p.describe ("xyzzy plugh 42");
+        check (none.isEmpty() && std::abs (getParam (p, "depth") - 0.37f) < 1.0e-4f, "no word it knows: nothing is changed");
+        const auto words = StutProcessor::knownWords();
+        StringArray once;  bool dup = false;
+        for (const auto& w : words) { dup = dup || once.contains (w);  once.add (w); }
+        bool allWork = true;
+        for (const auto& w : words) { p.initPatch();  allWork = allWork && p.describe (w).size() == 1 && p.isModified(); }
+        check (words.size() >= 150 && ! dup && allWork, String (words.size()) + " words, none twice, every one does something");
+    }
+
+    {   // by chance
+        StutProcessor p;
+        bool sane = true, differ = false;  int last = -1;  String why;
+        for (int seed = 1; seed <= 60; ++seed)
+        {
+            p.randomise (seed);
+            const int len = roundToInt (getParam (p, "stutter")), ref = roundToInt (getParam (p, "refresh"));
+            int on = 0;
+            for (int m = 0; m < numModules; ++m) if (getParam (p, moduleParam (m, "on")) > 0.5f) ++on;
+            const bool good = stutterBars (len) < refreshBars (ref) && on >= 1 && on <= 4 && p.getCurrentPresetName().startsWith ("Random");
+            if (! good && why.isEmpty()) why << "  [" << seed << ": " << stutterName (len) << " in " << refreshName (ref) << ", " << on << " on, \"" << p.getCurrentPresetName() << "\"]";
+            sane = sane && good;
+            differ = differ || (last >= 0 && last != len);  last = len;
+        }
+        p.randomise (5);  const float a = getParam (p, "stutter");  p.randomise (6);  p.randomise (5);
+        check (sane && differ && std::abs (getParam (p, "stutter") - a) < 0.001f, "random: 60 settings, each repeats, each has 1 to 4 effects on; the same number makes the same setting" + why + (differ ? "" : " [all the same length]"));
+        const auto out = play (p, in);
+        check (finite (out) && peakOf (out) < 2.5f, "and plays");
+    }
+
+    {   // MIDI learn
+        StutProcessor p;
+        p.setLearning (true);
+        check (p.isLearning() && p.learnTarget().isEmpty(), "learn: waits for a control to be moved");
+        setParam (p, "depth", 0.5f);
+        check (p.learnTarget() == "Depth", "the control that was moved is the one it will learn");
+        p.handleController (21, 64);
+        check (! p.isLearning() && p.controllerFor ("depth") == 21, "the next controller that moves is tied to it");
+        p.handleController (21, 127);  const float hi = getParam (p, "depth");
+        p.handleController (21, 0);    const float lo = getParam (p, "depth");
+        check (hi > 0.99f && lo < 0.01f, "that controller now moves the control, end to end");
+        // through the audio thread: a controller message in the MIDI going in
+        play (p, testSound (beat), 0.0, true, [] (int pos, MidiBuffer& m) { if (pos == 0) m.addEvent (MidiMessage::controllerEvent (1, 21, 96), 0); });
+        p.runTimerForTests();
+        check (std::abs (getParam (p, "depth") - 96.0f / 127.0f) < 0.01f, "a controller message arriving with the audio does the same");
+        p.setLearning (true);  setParam (p, "mix", 0.4f);  p.handleController (21, 10);
+        check (p.controllerFor ("mix") == 21 && p.controllerFor ("depth") == -1, "a controller holds one control: learning it again moves it over");
+        p.setLearning (true);  setParam (p, "pitch", 3.0f);  p.handleController (22, 10);
+        MemoryBlock state;
+        p.getStateInformation (state);
+        StutProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        check (q.controllerFor ("mix") == 21 && q.controllerFor ("pitch") == 22, "the learned controllers are saved with the project");
+        q.loadFactoryPreset (3);
+        check (q.controllerFor ("mix") == 21, "and a preset does not wipe them");
+        q.forgetControllers();
+        check (q.controllerFor ("mix") == -1 && q.controllerFor ("pitch") == -1, "forget: all gone");
+    }
+
+    {   // state and user presets
+        StutProcessor p;
+        p.setUserPresetFolder (temp);
+        p.loadFactoryPreset (10);
+        setParam (p, "stutter_ms", 77.0f);  setParam (p, "reverb_on", 1.0f);  setParam (p, "reverb_x", 0.81f);
+        check (p.isModified(), "a changed control marks the preset as modified");
+        MemoryBlock state;
+        p.getStateInformation (state);
+        StutProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        bool same = true;
+        for (auto* prm : p.getParameters())
+            if (auto* r = dynamic_cast<RangedAudioParameter*> (prm)) same = same && std::abs (r->getValue() - q.apvts.getParameter (r->getParameterID())->getValue()) < 1.0e-6f;
+        check (same && q.getCurrentPresetName() == p.getCurrentPresetName(), "a saved project comes back the same");
+        const auto a = play (p, in), b = play (q, in);
+        check (maxDiff (a, 0, b, 0, in.getNumSamples()) < 1.0e-6f && maxDiff (a, 0, b, 0, in.getNumSamples(), 1) < 1.0e-6f, "and sounds the same, sample for sample");
+        check (p.saveUserPreset ("Mine").wasOk() && p.getUserPresetNames().contains ("Mine") && ! p.isModified() && p.getCurrentPresetName() == "Mine", "a user preset is saved");
+        p.initPatch();
+        check (p.loadUserPreset ("Mine") && std::abs (getParam (p, "stutter_ms") - 77.0f) < 0.01f && std::abs (getParam (p, "reverb_x") - 0.81f) < 1.0e-4f, "and loads back");
+        check (p.deleteUserPreset ("Mine") && ! p.getUserPresetNames().contains ("Mine"), "and can be deleted");
+        check (p.saveUserPreset ("  ").failed(), "a preset needs a name");
+    }
+
+    {   // the editor
+        StutProcessor p;
+        p.setUserPresetFolder (temp);
+        play (p, testSound (bar));
+        std::unique_ptr<AudioProcessorEditor> owner (p.createEditor());
+        auto* ed = dynamic_cast<StutEditor*> (owner.get());
+        check (ed != nullptr && ed->getWidth() == StutEditor::baseWidth && ed->getHeight() == StutEditor::baseHeight, "the editor opens at 1240 x 780");
+        if (ed != nullptr)
+        {
+            const auto shot = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
+            const auto edge = shot.getPixelAt (3, shot.getHeight() / 2), glow = shot.getPixelAt (shot.getWidth() / 2, 1);
+            std::cout << "      " << ed->countControls() << " controls; the window's edge " << edge.toDisplayString (false) << ", the light at the top " << glow.toDisplayString (false) << std::endl;
+            check (edge.getBrightness() < 0.12f && glow.getGreen() > glow.getRed() + 10 && glow.getGreen() > glow.getBlue() + 10, "it draws: black, with forest green light coming over the top");
+            check (ed->countControls() >= 24 * 3 + 20, "all 24 effects with their switch and two knobs, and the main controls");
+
+            check (ed->shownStutter() == "1/16" && ed->shownRefresh() == "1/2" && ed->countRepeatsDrawn() == 8, "the picture: 1/16 against 1/2 draws eight passes");
+            setParam (p, "stutter", 7.0f);  setParam (p, "refresh", 4.0f);  setParam (p, "roll", 1.0f);
+            check (ed->shownStutter() == "1/8" && ed->countRepeatsDrawn() == 30, "roll up over a bar: 2 + 4 + 8 + 16 passes drawn");
+            setParam (p, "stutter_sync", 0.0f);
+            check (ed->shownStutter() == "120 ms", "SYNC off: the large knob is in milliseconds");
+            setParam (p, "stutter_sync", 1.0f);  setParam (p, "roll", 0.0f);
+
+            check (ed->shownStatus() == "LISTENING" || ed->shownStatus().startsWith ("REPEAT"), "the picture says what it is doing (" + ed->shownStatus() + ")");
+            setParam (p, "freeze", 1.0f);   const auto frozen = ed->shownStatus();
+            setParam (p, "freeze", 0.0f);   setParam (p, "depth", 0.0f);  const auto fx = ed->shownStatus();
+            setParam (p, "depth", 1.0f);    setParam (p, "trigger", 1.0f);  play (p, testSound (beat));  const auto waiting = ed->shownStatus();
+            setParam (p, "trigger", 0.0f);  setParam (p, "on", 0.0f);  const auto off = ed->shownStatus();
+            setParam (p, "on", 1.0f);
+            check (frozen == "FROZEN" && fx == "EFFECTS ONLY" && waiting == "WAITING FOR A KEY" && off == "OFF", "frozen, effects only, waiting for a key, off");
+
+            ed->clickModule (modReverb);
+            const bool onNow = getParam (p, "reverb_on") > 0.5f;
+            ed->clickModule (modReverb);
+            check (onNow && getParam (p, "reverb_on") < 0.5f, "an effect's button switches it on and off");
+
+            const auto reply = ed->describe ("slow gritty reverse with vinyl");
+            check (reply.startsWith ("Set from:") && getParam (p, "reverse") > 0.99f && getParam (p, "vinyl_on") > 0.5f && getParam (p, "dist_on") > 0.5f && roundToInt (getParam (p, "stutter")) == 7,
+                   "the words box: \"" + reply + "\"");
+            check (ed->describe ("qwertyuiop").startsWith ("No words I know"), "and says so when it knows none of them");
+
+            ed->clickRandom();
+            ed->refreshForTests();
+            check (ed->shownPresetName().startsWith ("Random"), "the die makes a new setting (" + ed->shownPresetName() + ")");
+            p.loadFactoryPreset (1);
+            ed->refreshForTests();
+            check (ed->shownPresetName() == "Roll Up", "the preset's name is shown");
+            setParam (p, "mix", 0.9f);
+            ed->refreshForTests();
+            check (ed->shownPresetName() == "Roll Up *", "with a star once it has been changed");
+
+            ed->clickLearn();
+            const auto t1 = ed->shownLearn();
+            setParam (p, "swing", 0.3f);
+            const auto t2 = ed->shownLearn();
+            p.handleController (30, 50);
+            check (t1 == "MOVE A CONTROL" && t2 == "NOW A MIDI KNOB" && ed->shownLearn() == "LEARN" && p.controllerFor ("swing") == 30, "the LEARN button talks the player through it");
+        }
+    }
+
+    {   // how much it costs
+        StutProcessor p;
+        setParam (p, "roll", 1.0f);  setParam (p, "pitch", 7.0f);  setParam (p, "reverse", 0.5f);  setParam (p, "stop", 0.25f);  setParam (p, "refresh", 4.0f);
+        for (int m = 0; m < numModules; ++m) setParam (p, moduleParam (m, "on"), 1.0f);
+        const auto longIn = testSound (bar * 10);
+        const auto t0 = Time::getMillisecondCounterHiRes();
+        const auto out = play (p, longIn);
+        const double seconds = (Time::getMillisecondCounterHiRes() - t0) / 1000.0, audio = longIn.getNumSamples() / sr;
+        std::cout << "      everything on: " << String (audio / seconds, 1) << " x real time" << std::endl;
+        check (finite (out) && peakOf (out) <= 0.9661f && audio / seconds > 4.0, "everything on at once: finite, under the limiter's ceiling, and fast enough");
+    }
+
+    temp.deleteRecursively();
+    std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
+    return failures == 0 ? 0 : 1;
+}

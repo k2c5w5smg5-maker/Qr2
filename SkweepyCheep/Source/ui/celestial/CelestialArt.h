@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../Controls.h"
+#include "../Sleek.h"
 
 namespace skweepy::ui::celestial
 {

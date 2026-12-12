@@ -1,4 +1,4 @@
-// Magpie: the editor, dressed as a flying saucer from an old science-fiction film. Up top the saucer: a chrome hull with a ring of
+// Magpipes: the editor, dressed as a flying saucer from an old science-fiction film. Up top the saucer: a chrome hull with a ring of
 // running lights that glow with what is playing, a glass dome where the oscillators' waves are drawn in phosphor green, the preset
 // browser on the left of the hull and the output on the right. Under it, six pages chosen with porthole buttons (oscillators,
 // shape, motion, perform, matrix, FX and voice), then the sixteen macros on the control deck and a keyboard.

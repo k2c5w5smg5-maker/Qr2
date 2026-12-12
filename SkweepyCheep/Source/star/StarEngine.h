@@ -1,4 +1,4 @@
-// Magpie: the sound engine. Up to sixteen voices; each is two wavetable oscillators (ten ways of reading a table, unison of up to
+// Magpipes: the sound engine. Up to sixteen voices; each is two wavetable oscillators (ten ways of reading a table, unison of up to
 // eight with chords), two phase-modulation oscillators, two noises, three insert effects, a filter and feedback, in one of six
 // orders. Eight modulators, three performers, four trackers and sixteen macros go to anything through a 32-row matrix.
 // Everything runs at twice the sample rate and comes down through a half-band filter. Plain C++; nothing is allocated while playing.

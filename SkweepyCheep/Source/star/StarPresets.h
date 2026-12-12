@@ -1,4 +1,4 @@
-// Magpie: the factory presets. The bank itself (StarPresetBank.h) is written by Tools/magpie_presets.py.
+// Magpipes: the factory presets. The bank itself (StarPresetBank.h) is written by Tools/magpipes_presets.py.
 #pragma once
 
 #include <juce_core/juce_core.h>

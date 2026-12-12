@@ -1,9 +1,9 @@
-// Runs Magpie headlessly: parameters, every oscillator mode, insert, filter, route and effect, breath, the performers,
+// Runs Magpipes headlessly: parameters, every oscillator mode, insert, filter, route and effect, breath, the performers,
 // state, user presets and every factory preset.
-//   skweepy_magpie_check                        the checks
-//   skweepy_magpie_check --png out.png [preset index] [scale] [page]   render the editor to an image
-//   skweepy_magpie_check --render score.txt out.wav                       play a score through the plug-in
-//   skweepy_magpie_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
+//   skweepy_magpipes_check                        the checks
+//   skweepy_magpipes_check --png out.png [preset index] [scale] [page]   render the editor to an image
+//   skweepy_magpipes_check --render score.txt out.wav                       play a score through the plug-in
+//   skweepy_magpipes_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -291,7 +291,7 @@ int main (int argc, char** argv)
         return 0;
     }
 
-    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpie_check_" + String (Time::getMillisecondCounter()));
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_check_" + String (Time::getMillisecondCounter()));
     temp.createDirectory();
 
     {   // parameters
@@ -305,7 +305,7 @@ int main (int argc, char** argv)
             }
         std::cout << "      " << count << " parameters, " << p.getFactoryPresets().size() << " factory presets" << std::endl;
         check (count > 400 && unique && defaultsOk, "the parameter layout is complete, with unique ids and valid defaults");
-        check (p.getName() == "Magpie" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Magpie");
+        check (p.getName() == "Magpipes" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Magpipes");
     }
 
     {   // out of the box

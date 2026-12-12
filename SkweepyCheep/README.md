@@ -101,9 +101,9 @@ This project also builds **Woodpecker**, a fifth plug-in and the only effect: a 
 Read [the Woodpecker guide](docs/WOODPECKER.md). The downloads are `Woodpecker-macOS.zip`, `Woodpecker-Windows.zip` and
 `Woodpecker-Linux.tar.gz`.
 
-## Magpie, the bass house wavetable synth
+## Magpipes, the bass house wavetable synth
 
-This project also builds **Magpie**, a sixth plug-in: a polyphonic wavetable synth for bass house, with its feature set modelled on
+This project also builds **Magpipes**, a sixth plug-in: a polyphonic wavetable synth for bass house, with its feature set modelled on
 Massive X's.
 - **Two wavetable oscillators** with ten ways to read a table, **two phase modulators**, **two noise sources** (twelve types), **three
   inserts** (eleven types), a **filter** with nine types and **feedback**, in one of six routings.
@@ -114,13 +114,13 @@ Massive X's.
   pads and more.
 - **The window is a flying saucer** from an old science-fiction film, with the waves drawn in its glass dome.
 
-Read [the Magpie guide](docs/MAGPIE.md). The downloads are `Magpie-macOS.zip`, `Magpie-Windows.zip` and `Magpie-Linux.tar.gz`.
+Read [the Magpipes guide](docs/MAGPIPES.md). The downloads are `Magpipes-macOS.zip`, `Magpipes-Windows.zip` and `Magpipes-Linux.tar.gz`.
 
 ## The look
 
 All six plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
 keeps its own colour: gold for Skweepy Cheep (under a night sky), kiwi green for Kiwibird, neon purple with white controls for
-Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker, and a chrome flying saucer in deep space for Magpie.
+Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker, and a chrome flying saucer in deep space for Magpipes.
 
 ## Guides
 
@@ -130,7 +130,7 @@ Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker,
 - [Bittern](docs/BITTERN.md): the mono bass synth.
 - [Mockingbird](docs/MOCKINGBIRD.md): the two-sound hybrid synth.
 - [Woodpecker](docs/WOODPECKER.md): the stutter effect.
-- [Magpie](docs/MAGPIE.md): the bass house wavetable synth.
+- [Magpipes](docs/MAGPIPES.md): the bass house wavetable synth.
 
 ## Getting the plug-in
 

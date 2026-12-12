@@ -1,13 +1,13 @@
 #!/bin/bash
-# Installs the Magpie VST3 for Ableton Live (and any other VST3 host) and the standalone app.
+# Installs the Magpipes VST3 for Ableton Live (and any other VST3 host) and the standalone app.
 #   VST3 -> /Library/Audio/Plug-Ins/VST3       (the folder Live scans for VST3s; needs your Mac password)
 #   app  -> /Applications
 # It also clears macOS's "downloaded from the internet" flag, without which Live silently skips
 # a plug-in that is not notarised by Apple.
 cd "$(dirname "$0")" || exit 1
 
-PLUGIN="Magpie.vst3"
-APP="Magpie.app"
+PLUGIN="Magpipes.vst3"
+APP="Magpipes.app"
 SYSTEM_VST3="/Library/Audio/Plug-Ins/VST3"
 USER_VST3="$HOME/Library/Audio/Plug-Ins/VST3"
 
@@ -23,7 +23,7 @@ if [ ! -d "$PLUGIN" ]; then
   finish 1
 fi
 
-echo "Installing Magpie."
+echo "Installing Magpipes."
 echo "macOS will ask for your Mac login password (nothing is shown while you type)."
 echo
 
@@ -35,7 +35,7 @@ if sudo mkdir -p "$SYSTEM_VST3" \
    && sudo mv "$SYSTEM_VST3/$PLUGIN.new" "$SYSTEM_VST3/$PLUGIN"; then
   sudo xattr -dr com.apple.quarantine "$SYSTEM_VST3/$PLUGIN" 2>/dev/null
   echo "Installed  $SYSTEM_VST3/$PLUGIN"
-  # an older copy in your user folder would show up in Live as a second Magpie
+  # an older copy in your user folder would show up in Live as a second Magpipes
   rm -rf "$USER_VST3/$PLUGIN" 2>/dev/null
 else
   echo "Could not install for all users (no administrator rights?). Installing for you only instead."

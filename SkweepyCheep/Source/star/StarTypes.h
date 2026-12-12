@@ -1,4 +1,4 @@
-// Magpie: the names and numbers every part of the synth shares.
+// Magpipes: the names and numbers every part of the synth shares.
 #pragma once
 
 #include <string>

@@ -1,4 +1,4 @@
-// Written by Tools/magpie_presets.py: do not edit by hand.
+// Written by Tools/magpipes_presets.py: do not edit by hand.
 #pragma once
 #include <vector>
 namespace skweepy::star::presets

@@ -1,4 +1,4 @@
-// Magpie: the small DSP parts the voices are built from: a sine lookup, noise colours, the insert effects and the filter.
+// Magpipes: the small DSP parts the voices are built from: a sine lookup, noise colours, the insert effects and the filter.
 // Plain C++, nothing allocated while playing.
 #pragma once
 

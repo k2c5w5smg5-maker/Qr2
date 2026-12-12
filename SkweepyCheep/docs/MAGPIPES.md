@@ -1,17 +1,17 @@
-# Magpie
+# Magpipes
 
-Magpie is a polyphonic wavetable synth for bass house: organ basses, Reeses, donks, wobbles, talking basses, growls, stabs, garage keys,
+Magpipes is a polyphonic wavetable synth for bass house: organ basses, Reeses, donks, wobbles, talking basses, growls, stabs, garage keys,
 leads and pads. It plays from a keyboard, a piano roll, MPE controllers or a wind controller such as the NuRAD.
 
 Its feature set is modelled on Native Instruments' Massive X: two wavetable oscillators with ten ways to read a table, two phase
-modulators, noise, three insert slots, a filter with nine types, feedback, performers, trackers and sixteen macros. Magpie is not a copy
+modulators, noise, three insert slots, a filter with nine types, feedback, performers, trackers and sixteen macros. Magpipes is not a copy
 of it. It has its own wavetables, presets and screen. The signal routing is chosen from six preset layouts, not patched freely.
 
 The window is a flying saucer from an old science-fiction film. A chrome hull carries a ring of running lights, which chase while notes
 play and glow with the level. The oscillators' waves are drawn in phosphor green inside the glass dome. Below the saucer are six pages,
 the sixteen macros and a keyboard. There is only a night look.
 
-![The Magpie window](screens/magpie.png)
+![The Magpipes window](screens/magpipes.png)
 
 ## On the hull
 
@@ -75,7 +75,7 @@ each note its own). Modulators do nothing until they are routed on the matrix pa
   - **Pattern keys**: choose an octave (C-1 to C2) whose twelve keys switch every performer's pattern while you play. Those keys do not
     sound.
 
-  ![The Perform page](screens/magpie-perform.png)
+  ![The Perform page](screens/magpipes-perform.png)
 
 - **Trackers 1 to 4**: turn an input (key, velocity, mod wheel, aftertouch, breath, pitch bend, random or macros 1 to 4) into a
   five-point curve, for example "the higher the note, the darker" or "breath opens the filter only near the top".
@@ -112,7 +112,7 @@ In every factory preset:
 
 ## Wind controllers, the NuRAD and MPE
 
-Magpie reads a wind controller the way the other Skweepy synths do, so a NuRAD needs no setup:
+Magpipes reads a wind controller the way the other Skweepy synths do, so a NuRAD needs no setup:
 
 - **Breath** (CC 2, or CC 11) sets the loudness of every note while it is held. **Breath > level** sets how much; **smoothing** takes
   the steps out of the controller's stream. Breath is also a matrix source and a tracker input.
@@ -140,5 +140,5 @@ build: each must sound, stay clean and not clip.
 
 ## Install
 
-The downloads are `Magpie-macOS.zip`, `Magpie-Windows.zip` and `Magpie-Linux.tar.gz`. On a Mac run `Install Magpie.command`; in
-Ableton Live it appears under Plug-Ins > VST3 > Skweepy > Magpie. See [Using it in Ableton Live](ABLETON.md).
+The downloads are `Magpipes-macOS.zip`, `Magpipes-Windows.zip` and `Magpipes-Linux.tar.gz`. On a Mac run `Install Magpipes.command`; in
+Ableton Live it appears under Plug-Ins > VST3 > Skweepy > Magpipes. See [Using it in Ableton Live](ABLETON.md).

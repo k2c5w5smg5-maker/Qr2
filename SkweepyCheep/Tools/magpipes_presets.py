@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Writes Source/star/StarPresetBank.h: Magpie's 300 factory presets for bass house.
+"""Writes Source/star/StarPresetBank.h: Magpipes' 300 factory presets for bass house.
 
 Twenty families (organ bass, Reese, donk, wobble, talk bass, acid, FM bass, sub, square stack, rubber, metal, growl, formant,
 jackin' stabs, garage keys, plucks, sync leads, pipe leads, pads, effects), fifteen variations of each, made with a fixed seed so
-the bank is the same every time. Then:  skweepy_magpie_check --levels  measures each one through the plug-in, and
-  magpie_presets.py --levels levels.txt  writes the bank again with every preset's Master set so it plays at its family's level.
+the bank is the same every time. Then:  skweepy_magpipes_check --levels  measures each one through the plug-in, and
+  magpipes_presets.py --levels levels.txt  writes the bank again with every preset's Master set so it plays at its family's level.
 
-    python3 Tools/magpie_presets.py [--levels levels.txt]
+    python3 Tools/magpipes_presets.py [--levels levels.txt]
 """
 import os, random, sys
 
@@ -234,7 +234,7 @@ def build():
     return out
 
 def write(bank, gains=None):
-    lines = ['// Written by Tools/magpie_presets.py: do not edit by hand.', '#pragma once', '#include <vector>', 'namespace skweepy::star::presets', '{',
+    lines = ['// Written by Tools/magpipes_presets.py: do not edit by hand.', '#pragma once', '#include <vector>', 'namespace skweepy::star::presets', '{',
              'inline const std::vector<BankEntry>& bank()', '{', '    static const std::vector<BankEntry> b {']
     for i, (name, cat, vals) in enumerate(bank):
         v = dict(vals)

@@ -1,4 +1,4 @@
-// Magpie: everything the engine is told, as plain numbers. The processor fills one of these from its parameters each block.
+// Magpipes: everything the engine is told, as plain numbers. The processor fills one of these from its parameters each block.
 #pragma once
 
 #include "StarTypes.h"

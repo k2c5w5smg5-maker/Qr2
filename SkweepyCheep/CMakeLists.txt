@@ -299,29 +299,29 @@ target_sources(skweepy_stut_check PRIVATE Tools/StutCheck.cpp)
 target_link_libraries(skweepy_stut_check PRIVATE skweepy_stut_core)
 add_test(NAME StutCheck COMMAND skweepy_stut_check)
 
-# --- Magpie: the sixth plug-in (a wavetable synth with Massive X's kind of layout: 2 wavetable oscillators with ten modes, 2 phase-mod
+# --- Magpipes: the sixth plug-in (a wavetable synth with Massive X's kind of layout: 2 wavetable oscillators with ten modes, 2 phase-mod
 #     oscillators, 2 noises, 3 inserts, 9 filters, feedback, 8 modulators, 3 performers, 4 trackers, 16 macros, a 32-slot matrix, 3 effects,
 #     breath for wind controllers) ---------------------------------------------------------------------------------------------------
-add_library(skweepy_magpie_core INTERFACE)
-target_sources(skweepy_magpie_core INTERFACE
+add_library(skweepy_magpipes_core INTERFACE)
+target_sources(skweepy_magpipes_core INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/star/StarParameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/star/StarProcessor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/star/ui/StarEditor.cpp)
-target_include_directories(skweepy_magpie_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
-target_compile_definitions(skweepy_magpie_core INTERFACE ${SKWEEPY_DEFINITIONS})
-target_link_libraries(skweepy_magpie_core INTERFACE
+target_include_directories(skweepy_magpipes_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_magpipes_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_magpipes_core INTERFACE
     juce::juce_audio_utils
     juce::juce_audio_formats
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 if(SKWEEPY_LTO)
-    target_link_libraries(skweepy_magpie_core INTERFACE juce::juce_recommended_lto_flags)
+    target_link_libraries(skweepy_magpipes_core INTERFACE juce::juce_recommended_lto_flags)
 endif()
 
-juce_add_plugin(Magpie
-    PRODUCT_NAME "Magpie"
+juce_add_plugin(Magpipes
+    PRODUCT_NAME "Magpipes"
     COMPANY_NAME "Skweepy"
-    BUNDLE_ID "audio.skweepy.magpie"
+    BUNDLE_ID "audio.skweepy.magpipes"
     PLUGIN_MANUFACTURER_CODE Skwp
     PLUGIN_CODE SkMg
     FORMATS ${SKWEEPY_FORMATS}
@@ -332,11 +332,11 @@ juce_add_plugin(Magpie
     VST3_CATEGORIES Instrument Synth
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     COPY_PLUGIN_AFTER_BUILD FALSE)
-target_sources(Magpie PRIVATE Source/StandaloneApp.cpp)
-target_compile_definitions(Magpie PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
-target_link_libraries(Magpie PRIVATE skweepy_magpie_core)
+target_sources(Magpipes PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(Magpipes PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_link_libraries(Magpipes PRIVATE skweepy_magpipes_core)
 
-juce_add_console_app(skweepy_magpie_check PRODUCT_NAME "skweepy_magpie_check")
-target_sources(skweepy_magpie_check PRIVATE Tools/MagpieCheck.cpp)
-target_link_libraries(skweepy_magpie_check PRIVATE skweepy_magpie_core)
-add_test(NAME MagpieCheck COMMAND skweepy_magpie_check)
+juce_add_console_app(skweepy_magpipes_check PRODUCT_NAME "skweepy_magpipes_check")
+target_sources(skweepy_magpipes_check PRIVATE Tools/MagpipesCheck.cpp)
+target_link_libraries(skweepy_magpipes_check PRIVATE skweepy_magpipes_core)
+add_test(NAME MagpipesCheck COMMAND skweepy_magpipes_check)

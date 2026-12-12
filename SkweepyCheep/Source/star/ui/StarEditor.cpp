@@ -518,7 +518,7 @@ private:
             const auto f = fc.getResult();
             if (! f.existsAsFile()) return;
             const auto r = proc.loadUserWavetable (k, f);
-            if (r.failed()) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpie", r.getErrorMessage());  return; }
+            if (r.failed()) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpipes", r.getErrorMessage());  return; }
             setParamValue (state, pid::osc (k, "table"), (float) Tables::userIndex());
             osc[(size_t) k].pic->repaint();
         });
@@ -1198,7 +1198,7 @@ public:
             if (r == 1)
             {
                 const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
-                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpie", res.getErrorMessage());
+                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpipes", res.getErrorMessage());
             }
         }), true);
     }
@@ -1324,9 +1324,9 @@ private:
         // the name on the hull's front, and small labels by the controls
         g.setColour (Colours::black.withAlpha (0.55f));
         g.setFont (spaced (27.0f, 0.55f).boldened());
-        g.drawText ("MAGPIE", Rectangle<float> (cx - 200.0f, h.getBottom() - 46.0f, 400.0f, 30.0f).translated (0.0f, 1.5f), Justification::centred);
+        g.drawText ("MAGPIPES", Rectangle<float> (cx - 200.0f, h.getBottom() - 46.0f, 400.0f, 30.0f).translated (0.0f, 1.5f), Justification::centred);
         g.setColour (Colour (0xfff3f7fb));
-        g.drawText ("MAGPIE", Rectangle<float> (cx - 200.0f, h.getBottom() - 46.0f, 400.0f, 30.0f), Justification::centred);
+        g.drawText ("MAGPIPES", Rectangle<float> (cx - 200.0f, h.getBottom() - 46.0f, 400.0f, 30.0f), Justification::centred);
         g.setFont (spaced (9.5f, 0.3f));
         g.setColour (Colour (0xffc9d4de).withAlpha (0.85f));
         g.drawText (String::fromUTF8 ("SKWEEPY  \xc2\xb7  WAVETABLE SYNTH FOR BASS HOUSE  \xc2\xb7  NURAD READY"), Rectangle<float> (cx - 260.0f, h.getBottom() - 20.0f, 520.0f, 12.0f), Justification::centred);

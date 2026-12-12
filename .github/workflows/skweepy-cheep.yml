@@ -1,6 +1,6 @@
 name: Skweepy Cheep
 
-# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker and Magpipes: the VST3 (and a standalone app; Woodpecker is an effect and has
+# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker, Magpipes and Songbird: the VST3 (and a standalone app; Woodpecker is an effect and has
 # none) for macOS (universal: Apple silicon + Intel), Windows and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
@@ -149,6 +149,22 @@ jobs:
           done
           (cd dist && ditto -c -k --keepParent "Magpipes" "../Magpipes-macOS.zip")
 
+          # the voice-to-MIDI plug-in and its standalone app (which gives other apps a "Songbird" MIDI port)
+          V="build/Songbird_artefacts/Release"
+          OUTV="dist/Songbird"
+          mkdir -p "$OUTV"
+          cp -R "$V/VST3/Songbird.vst3" "$V/Standalone/Songbird.app" "$OUTV/"
+          cp SkweepyCheep/packaging/install-mac-songbird.command "$OUTV/Install Songbird.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-songbird.txt "$OUTV/READ-ME-FIRST.txt"
+          chmod +x "$OUTV/Install Songbird.command"
+          for bundle in "$OUTV"/*.vst3 "$OUTV"/*.app; do
+            codesign --force --deep --sign - "$bundle"
+            binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            lipo "$binary" -verify_arch arm64 x86_64
+            echo "$bundle: $(lipo -archs "$binary")"
+          done
+          (cd dist && ditto -c -k --keepParent "Songbird" "../Songbird-macOS.zip")
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -182,6 +198,12 @@ jobs:
           Copy-Item -Recurse "$g/VST3/Magpipes.vst3" "dist/Magpipes/"
           Copy-Item "$g/Standalone/Magpipes.exe" "dist/Magpipes/"
           Compress-Archive -Path "dist/Magpipes" -DestinationPath "Magpipes-Windows.zip"
+          $v = "build/Songbird_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Songbird" | Out-Null
+          Copy-Item -Recurse "$v/VST3/Songbird.vst3" "dist/Songbird/"
+          Copy-Item "$v/Standalone/Songbird.exe" "dist/Songbird/"
+          Copy-Item "SkweepyCheep/packaging/READ-ME-FIRST-songbird.txt" "dist/Songbird/READ-ME-FIRST.txt"
+          Compress-Archive -Path "dist/Songbird" -DestinationPath "Songbird-Windows.zip"
 
       - name: Package (Linux) and render checks
         if: runner.os == 'Linux'
@@ -211,6 +233,11 @@ jobs:
           mkdir -p "dist/Magpipes"
           cp -R "$G/VST3/Magpipes.vst3" "$G/Standalone/Magpipes" "dist/Magpipes/"
           tar -C dist -czf Magpipes-Linux.tar.gz "Magpipes"
+          V="build/Songbird_artefacts/Release"
+          mkdir -p "dist/Songbird"
+          cp -R "$V/VST3/Songbird.vst3" "$V/Standalone/Songbird" "dist/Songbird/"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-songbird.txt "dist/Songbird/READ-ME-FIRST.txt"
+          tar -C dist -czf Songbird-Linux.tar.gz "Songbird"
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor.png 2
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
@@ -222,6 +249,9 @@ jobs:
           build/skweepy_stut_check_artefacts/Release/skweepy_stut_check --png checks/woodpecker-editor.png 1 2
           for page in 0 1 2 3 4 5; do
             build/skweepy_magpipes_check_artefacts/Release/skweepy_magpipes_check --png checks/magpipes-page-$page.png 7 2 $page
+          done
+          for page in 0 1 2 3 4; do
+            build/skweepy_songbird_check_artefacts/Release/skweepy_songbird_check --png checks/songbird-page-$page.png 19 2 $page
           done
 
       # one plain file per platform (no zip inside a zip)
@@ -268,6 +298,13 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: Songbird-macOS.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:
           path: SkweepyCheep-Windows.zip
@@ -310,6 +347,13 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          path: Songbird-Windows.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
           path: SkweepyCheep-Linux.tar.gz
@@ -348,6 +392,13 @@ jobs:
         if: runner.os == 'Linux'
         with:
           path: Magpipes-Linux.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          path: Songbird-Linux.tar.gz
           archive: false
           if-no-files-found: error
 

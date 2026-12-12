@@ -1,0 +1,36 @@
+SONGBIRD  -  sing, hum or beatbox into a microphone and get MIDI out (VST3 + standalone app)
+
+Install on a Mac
+----------------
+1. Double-click "Install Songbird.command" and type your Mac password when asked.
+
+   If macOS says it can't open the installer (it isn't from the App Store), either:
+   - open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to
+     the message about "Install Songbird.command", then double-click it again; or
+   - skip the installer: open Terminal and paste these two lines (this folder must be
+     in your Downloads folder; adjust the path if it isn't):
+
+     sudo cp -R ~/Downloads/"Songbird"/"Songbird.vst3" /Library/Audio/Plug-Ins/VST3/
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"Songbird.vst3"
+
+2. Start Ableton Live. Settings (Live 11: Preferences) > Plug-Ins:
+   "Use VST3 Plug-In System Folders" On, then hold Option and click Rescan.
+
+Use it in Ableton Live (the easy way: the standalone app)
+--------------------------------------------------------
+1. Open Songbird.app. Pick your microphone in its Settings. It creates a MIDI port
+   called "Songbird".
+2. In Live: Settings > Link, Tempo & MIDI: turn "Track" On for the "Songbird" input.
+3. On any instrument track, set "MIDI From" to Songbird and arm the track (or set
+   Monitor to In). Sing: the instrument plays.
+
+Inside Live (the VST3)
+----------------------
+Put Songbird on an audio track that has your microphone as its input (Monitor: In).
+On an instrument track set "MIDI From" to that audio track, and pick "Songbird" in the
+second box. Songbird also has its own simple sound, so you hear something straight away.
+
+Windows: the standalone app can't make its own MIDI port. Install the free loopMIDI,
+make a port, and choose it as Songbird's MIDI output in the app's Settings.
+
+The full guide is docs/SONGBIRD.md in the project.

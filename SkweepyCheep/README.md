@@ -116,11 +116,27 @@ Massive X's.
 
 Read [the Magpipes guide](docs/MAGPIPES.md). The downloads are `Magpipes-macOS.zip`, `Magpipes-Windows.zip` and `Magpipes-Linux.tar.gz`.
 
+## Songbird, voice to MIDI
+
+This project also builds **Songbird**, a seventh plug-in: sing, hum or beatbox into a microphone and it plays your instruments, in the
+spirit of Dubler 2.
+- **Pitch to notes** in about 20-30 ms, locked to a key and scale (fifteen scales, or let it find the key from your singing), with
+  stickiness so a wobbly voice holds its note, octave and transpose, legato or retrigger, and accents from how hard you sing.
+- **Chords from one voice** (fourteen chord types and four voicings), and **pitch bend** that follows your voice between notes.
+- **Eight trigger pads** for beatboxing: kick, snare and hat work straight away; teach any pad your own sound with five examples.
+  Hum the bass and beatbox the drums at once.
+- **Four controllers** from your voice: loudness, brightness, vowel, pitch or noise, to any CC.
+- A simple **built-in sound** and drum kit, so you hear something with nothing else set up, and 21 ready-made setups.
+- The standalone app makes a **"Songbird" MIDI port** on Mac and Linux, so any track in Ableton can play from your voice.
+
+Read [the Songbird guide](docs/SONGBIRD.md). The downloads are `Songbird-macOS.zip`, `Songbird-Windows.zip` and `Songbird-Linux.tar.gz`.
+
 ## The look
 
-All six plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
+All seven plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
 keeps its own colour: gold for Skweepy Cheep (under a night sky), kiwi green for Kiwibird, neon purple with white controls for
-Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker, and a chrome flying saucer in deep space for Magpipes.
+Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker, a chrome flying saucer in deep space for Magpipes,
+and canary yellow on deep blue for Songbird.
 
 ## Guides
 
@@ -131,6 +147,7 @@ Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker,
 - [Mockingbird](docs/MOCKINGBIRD.md): the two-sound hybrid synth.
 - [Woodpecker](docs/WOODPECKER.md): the stutter effect.
 - [Magpipes](docs/MAGPIPES.md): the bass house wavetable synth.
+- [Songbird](docs/SONGBIRD.md): voice to MIDI.
 
 ## Getting the plug-in
 

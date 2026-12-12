@@ -53,6 +53,11 @@ public:
     void initialise (const juce::String&) override
     {
         auto holder = makeHolder();
+       #if SKWEEPY_STANDALONE_LISTENS
+        // a plug-in that listens (Songbird): the input is not muted on first launch (later, the user's own choice is kept)
+        if (! appProperties.getUserSettings()->containsKey ("shouldMuteInput"))
+            holder->getMuteInputValue().setValue (false);
+       #endif
 
         if (juce::Desktop::getInstance().getDisplays().displays.isEmpty())
         {

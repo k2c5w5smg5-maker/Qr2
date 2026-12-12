@@ -340,3 +340,48 @@ juce_add_console_app(skweepy_magpipes_check PRODUCT_NAME "skweepy_magpipes_check
 target_sources(skweepy_magpipes_check PRIVATE Tools/MagpipesCheck.cpp)
 target_link_libraries(skweepy_magpipes_check PRIVATE skweepy_magpipes_core)
 add_test(NAME MagpipesCheck COMMAND skweepy_magpipes_check)
+
+# --- Songbird: the seventh plug-in (voice to MIDI, like Dubler 2: pitch to notes in a key and scale, chords, pitch bend,
+#     loudness / brightness / vowel to controllers, beatbox sounds to 8 trainable trigger pads, a small built-in sound) --------------
+add_library(skweepy_songbird_core INTERFACE)
+target_sources(skweepy_songbird_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/song/SongParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/song/SongProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/song/ui/SongEditor.cpp)
+target_include_directories(skweepy_songbird_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_songbird_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_songbird_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_audio_formats
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_songbird_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+juce_add_plugin(Songbird
+    PRODUCT_NAME "Songbird"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.songbird"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkSb
+    FORMATS ${SKWEEPY_FORMATS}
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE
+    IS_MIDI_EFFECT FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Songbird listens to your voice (or your horn) to turn it into MIDI notes."
+    VST3_CATEGORIES Fx Tools
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(Songbird PRIVATE Source/StandaloneApp.cpp)
+# the app listens to the microphone from the start (JUCE's stock app mutes the input to avoid feedback; Songbird's output is
+# its own small synth, not the voice, unless Dry Voice is turned up)
+target_compile_definitions(Songbird PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1 SKWEEPY_STANDALONE_LISTENS=1)
+target_link_libraries(Songbird PRIVATE skweepy_songbird_core)
+
+juce_add_console_app(skweepy_songbird_check PRODUCT_NAME "skweepy_songbird_check")
+target_sources(skweepy_songbird_check PRIVATE Tools/SongbirdCheck.cpp)
+target_link_libraries(skweepy_songbird_check PRIVATE skweepy_songbird_core)
+add_test(NAME SongbirdCheck COMMAND skweepy_songbird_check)

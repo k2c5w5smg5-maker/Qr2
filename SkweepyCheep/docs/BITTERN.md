@@ -28,8 +28,9 @@ Bittern is under *Plug-Ins > VST3 > Skweepy > Bittern*.
 
 ## The window
 
-Bittern has one look, for the night: black glass with neon purple light, and white controls in a black trim. Round every dial is an
-arc that lights up as far as its value. The window resizes by its corner.
+Bittern has one look, for the night, and it is flat and technical: one matte near-black ground, sections ruled off with neon purple
+hairlines, small monospaced capitals, and white controls in a black trim. A dial is a plain white disc with its name above it and its
+value in a box below; round it is an arc that lights up as far as its value. Sliders are a hairline with a small upright handle. The window resizes by its corner.
 
 Along the top:
 - **Presets:** the arrows step through them, the name opens the list, **SAVE** stores your own.

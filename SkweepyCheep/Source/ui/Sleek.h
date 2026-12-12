@@ -252,10 +252,26 @@ class Keyboard final : public juce::MidiKeyboardComponent
 public:
     Keyboard (juce::MidiKeyboardState& s, Orientation o) : juce::MidiKeyboardComponent (s, o)  {}
     juce::Colour accent { 0xffb026ff };
+    bool flat = false;                   // plain keys: white in a black hairline, black keys of one colour
 
     void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour, juce::Colour text) override
     {
         const auto key = area.reduced (0.6f, 0.0f).withTrimmedBottom (1.0f);
+        if (flat)
+        {
+            g.setColour (isDown ? accent : (isOver ? juce::Colour (0xffe9dcf7) : juce::Colours::white));
+            g.fillRect (area);
+            g.setColour (juce::Colours::black);
+            g.fillRect (area.getX(), area.getY(), 1.0f, area.getHeight());
+            const auto name = getWhiteNoteText (note);
+            if (name.isNotEmpty())
+            {
+                g.setColour (isDown ? juce::Colours::white : juce::Colours::black);
+                g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), juce::jmin (9.5f, area.getWidth() * 0.5f), juce::Font::plain)));
+                g.drawText (name, area.withTrimmedBottom (3.0f).withTrimmedLeft (3.0f), juce::Justification::bottomLeft, false);
+            }
+            return;
+        }
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4757), area.getX(), area.getY(), juce::Colour (0xffd2cfde), area.getX(), area.getY() + area.getHeight() * 0.85f, false));
         g.fillRoundedRectangle (key, 3.0f);
         g.fillRect (key.withHeight (4.0f));
@@ -276,6 +292,14 @@ public:
     void drawBlackNote (int, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour) override
     {
         const auto key = area.reduced (0.5f, 0.0f);
+        if (flat)
+        {
+            g.setColour (juce::Colours::black);
+            g.fillRect (key);
+            g.setColour (isDown ? accent : (isOver ? accent.withAlpha (0.5f) : juce::Colour (0xff1c1524)));
+            g.fillRect (key.reduced (1.5f, 0.0f).withTrimmedBottom (1.5f));
+            return;
+        }
         g.setColour (juce::Colour (0xff030304));
         g.fillRoundedRectangle (key, 2.5f);
         g.fillRect (key.withHeight (3.0f));

@@ -1003,7 +1003,29 @@ static void editorChecks()
         const auto shot = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.25f);
         const auto edge = shot.getPixelAt (2, shot.getHeight() / 2), glow = shot.getPixelAt (shot.getWidth() / 2, 1);
         check (edge.getBrightness() < 0.15f, "the one look is for the night: the window is black (" + edge.toDisplayString (false) + ")");
-        check (glow.getBlue() > glow.getGreen() + 12 && glow.getRed() > glow.getGreen() + 6, "with purple light coming over the top edge (" + glow.toDisplayString (false) + ")");
+        const auto apart = [] (Colour x, Colour y) { return std::abs (x.getRed() - y.getRed()) + std::abs (x.getGreen() - y.getGreen()) + std::abs (x.getBlue() - y.getBlue()); };
+        check (apart (edge, glow) <= 6, "and flat: one matte ground from the edge to the top, no glow (" + edge.toDisplayString (false) + " / " + glow.toDisplayString (false) + ")");
+        const auto full = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        const auto rule = full.getPixelAt (full.getWidth() / 2, 143);
+        check (rule.getBlue() > rule.getGreen() + 60 && rule.getRed() > rule.getGreen() + 40, "a neon purple hairline rules off the top (" + rule.toDisplayString (false) + ")");
+        int white = 0, runs = 0, trimmed = 0;                      // the controls: white plates and discs, each edged in black
+        const auto isWhite = [&full] (int x, int y) { const auto c = full.getPixelAt (x, y); return c.getBrightness() > 0.93f && c.getSaturation() < 0.06f; };
+        const auto isBlack = [&full] (int x, int y) { return full.getPixelAt (x, y).getBrightness() < 0.05f; };   // darker than the ground (0B0711)
+        for (int y = 150; y < 760; y += 3)
+            for (int x = 12; x < full.getWidth() - 12; ++x)
+            {
+                if (! isWhite (x, y)) continue;
+                const int x0 = x;
+                while (x < full.getWidth() - 12 && isWhite (x, y)) ++x;
+                white += x - x0;
+                if (x - x0 < 6) continue;                          // a run of white wide enough to be a control, not a letter
+                ++runs;
+                bool inTrim = false;
+                for (int d = 1; d <= 3; ++d) inTrim = inTrim || isBlack (x0 - d, y) || isBlack (x - 1 + d, y);
+                if (inTrim) ++trimmed;
+            }
+        check (white > 5000 && runs > 100 && trimmed * 10 >= runs * 7,
+               "white controls in a black trim (" + String (white) + " white points; " + String (trimmed) + " of " + String (runs) + " white spans are edged in black)");
 
         be->showPage (BassEditor::pageFm);
         const bool opened = be->isAdvanced() && be->getPage() == BassEditor::pageFm;

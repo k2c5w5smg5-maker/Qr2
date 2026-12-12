@@ -1,0 +1,159 @@
+// Starling: everything the engine is told, as plain numbers. The processor fills one of these from its parameters each block.
+#pragma once
+
+#include "StarTypes.h"
+
+#include <array>
+
+namespace skweepy::star
+{
+
+struct OscParams                     // a wavetable oscillator
+{
+    bool on = true;
+    int table = 0;                   // which wavetable
+    int mode = omStandard;
+    float pos = 0.0f;                // 0..1 through the table
+    float a = 0.0f, b = 0.0f;        // the mode's two controls, 0..1
+    int octave = 0, semi = 0;
+    float fine = 0.0f;               // cents
+    float level = 0.8f, pan = 0.0f;
+    float pm1 = 0.0f, pm2 = 0.0f;    // how far each phase-mod oscillator pushes this one's phase, 0..1
+    float aux = 0.0f;                // the same, from the aux bus
+    int auxSrc = 0;                  // auxNames()
+    bool keytrack = true;
+    float phase = 0.0f;              // where a note starts in the cycle, 0..1
+    bool freeRun = false;            // the phase is not reset by a note
+    bool intoA = true, intoB = false;   // where it goes when the routing lets it choose (to insert A's chain, to insert B's)
+};
+
+struct PmParams                      // a phase-modulation oscillator: a sine at a ratio of the note
+{
+    float ratio = 1.0f;              // 0.25..16
+    float fine = 0.0f;               // cents
+    float level = 1.0f;
+    bool fixed = false;              // a fixed frequency (ratio x 100 Hz) in place of a ratio of the note
+};
+
+struct NoiseParams
+{
+    bool on = false;
+    int type = ntWhite;
+    float color = 0.5f, level = 0.3f, rate = 0.5f;
+    bool intoA = true, intoB = false;
+};
+
+struct InsParams
+{
+    int type = itOff;
+    float p1 = 0.5f, p2 = 0.5f, mix = 1.0f;
+    bool keytrack = true;            // an oscillator / comb insert follows the note
+};
+
+struct FilParams
+{
+    bool on = true;
+    int type = ftSvf, mode = 0;
+    float cutoff = 2000.0f;          // Hz
+    float res = 0.2f, third = 0.0f, mix = 1.0f;
+    float keytrack = 0.5f;
+    float gain = 0.0f;               // dB after the filter
+};
+
+struct EnvParams                     // the amp envelope
+{
+    float attack = 2.0f, hold = 0.0f, decay = 400.0f, sustain = 0.8f, release = 200.0f;   // ms
+    float curve = 0.5f;              // 0 linear .. 1 very curved
+    float velocity = 0.6f;           // how much the level follows how hard a note is played
+};
+
+struct ModParams                     // one of the eight modulators: an envelope, an exciter, an LFO or a random LFO
+{
+    int type = mtEnv;
+    // envelope / exciter
+    float delay = 0.0f, attack = 2.0f, hold = 0.0f, decay = 300.0f, sustain = 0.0f, release = 200.0f;   // ms
+    float curve = 0.5f, velocity = 0.0f;
+    bool loop = false;
+    // LFO / random
+    int shape = 0;                   // wt::lfoShapeNames()
+    float rate = 2.0f;               // Hz, when free
+    int sync = 0;                    // 0 = free, else a beat division (wt::syncDivNames())
+    float phase = 0.0f, fadeIn = 0.0f;   // 0..1, ms
+    bool retrig = true, bipolar = true, global = false;
+    float jitter = 0.0f, smooth = 0.0f;   // random: how uneven its timing is, how rounded its steps
+};
+
+struct PerfParams                    // a performer: a drawn pattern of sixteen steps, twelve of them to choose from
+{
+    bool on = false;
+    int rate = 2;                    // perfRateNames()
+    int trig = 0;                    // perfTrigNames()
+    float smooth = 0.1f, swing = 0.0f;
+    int steps = perfSteps;           // how many of the sixteen are played
+    int pattern = 0;                 // which of the twelve
+    bool bipolar = false;
+    std::array<std::array<float, perfSteps>, perfPatterns> value {};   // 0..1 per step
+    std::array<std::array<float, perfSteps>, perfPatterns> slope {};   // 0 a step, 1 a ramp to the next
+};
+
+struct TrackParams                   // a tracker: a curve from one performance source to a modulation value
+{
+    int src = 0;                     // trackSrcNames()
+    std::array<float, trackPoints> point { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+};
+
+struct SlotParams                    // one row of the modulation matrix
+{
+    int src = sNone, dst = dNone;
+    float amount = 0.0f;             // -1..1
+    int via = sNone;                 // a second source that scales this one
+};
+
+struct FxParams
+{
+    int type = fxOff;
+    float p1 = 0.5f, p2 = 0.5f, p3 = 0.5f, mix = 0.3f;
+};
+
+struct Params
+{
+    std::array<OscParams, numWt> osc;
+    std::array<PmParams, numPm> pm;
+    std::array<NoiseParams, numNoise> noise;
+    std::array<InsParams, numIns> ins;
+    FilParams filter;
+    int route = rSerial;
+    float feedback = 0.0f;           // 0..1 of the tapped signal back to the start of the chain
+    int fbTap = 0;                   // fbTapNames()
+    EnvParams amp;
+    std::array<ModParams, numMod> mod;
+    std::array<PerfParams, numPerf> perf;
+    int remote = 0;                  // remoteNames(): the octave of keys that picks the performers' pattern
+    std::array<TrackParams, numTrack> track;
+    std::array<float, numMacro> macro {};
+    std::array<SlotParams, numSlots> slot;
+
+    // voices
+    int voiceMode = 0;               // 0 poly, 1 mono, 2 legato
+    int voices = 8;
+    float glide = 0.0f;              // ms
+    bool glideAlways = false;
+    int unison = 1;
+    float uniDetune = 0.2f, uniSpread = 0.6f, uniBlend = 0.7f;   // 0..1: up to 50 cents; how far apart left to right; the outer voices' level
+    int harmony = 0;                 // harmonyNames()
+    float bendRange = 2.0f;          // semitones
+    float pitch = 0.0f;              // semitones, the whole synth
+
+    // a wind controller
+    int wind = 0;                    // windNames(): auto notices breath arriving
+    float breathLevel = 1.0f;        // how much the breath is the loudness (0 none, 1 all of it)
+    float breathSmooth = 12.0f;      // ms
+    int breathCc = 2;                // 2 breath, 11 expression, 7 volume, 1 mod wheel; 0 = aftertouch
+
+    std::array<FxParams, numFx> fx;
+    int fxRoute = 0;                 // fxRouteNames()
+    float master = 0.0f;             // dB
+    double bpm = 120.0;
+};
+
+} // namespace skweepy::star

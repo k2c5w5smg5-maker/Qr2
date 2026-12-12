@@ -115,7 +115,7 @@ public:
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
         const auto b = plotArea();
-        sleek::screen (g, full, 9.0f, pal.accent);
+        drawScreen (g, pal, full, 9.0f);
         g.setColour (pal.displayGrid);
         for (int i = 1; i < 8; ++i)
             if (i % 2 == 0 || b.getWidth() > 300.0f) g.fillRect (b.getX() + b.getWidth() * (float) i / 8.0f, b.getY(), i % 2 == 0 ? 1.0f : 0.5f, b.getHeight());
@@ -160,7 +160,7 @@ public:
             g.setColour (pal.line.withMultipliedAlpha (0.38f * alpha));
             g.strokePath (raw, PathStrokeType (1.0f));
         }
-        sleek::glowStroke (g, line, pal.line, 1.8f, alpha);
+        drawStroke (g, pal, line, pal.line, 1.8f, alpha);
 
         if (drawnLoop)
             for (float m : { drawnLs, drawnLe })
@@ -186,10 +186,10 @@ public:
         if (warpMode)
         {
             g.setColour (pal.line.withAlpha (0.8f));
-            g.setFont (spaced (9.5f));
+            g.setFont (titleFont (pal, 9.5f * (pal.flat ? 1.2f : 1.0f)));
             g.drawText ("WARP", full.reduced (7.0f, 4.0f), Justification::topRight);
         }
-        sleek::screenEdge (g, full, 9.0f, pal.accent);
+        drawScreenEdge (g, pal, full, 9.0f);
     }
 
     void mouseDown (const MouseEvent& e) override
@@ -399,7 +399,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
-        sleek::screen (g, full, 9.0f, pal.accent);
+        drawScreen (g, pal, full, 9.0f);
         float m[numMutations];
         mutationVector (seed, 0, m);
         const auto c = full.getCentre();
@@ -420,7 +420,7 @@ public:
                 g.fillEllipse (c.x + rr * std::cos (a) - size * 0.5f, c.y + rr * std::sin (a) - size * 0.5f, size, size);
             }
         }
-        sleek::screenEdge (g, full, 9.0f, pal.accent);
+        drawScreenEdge (g, pal, full, 9.0f);
     }
 private:
     BassProcessor& proc;
@@ -449,8 +449,8 @@ public:
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
         const auto b = area();
-        sleek::screen (g, full, 9.0f, pal.accent);
-        g.setFont (thin (10.0f));
+        drawScreen (g, pal, full, 9.0f);
+        g.setFont (labelFont (pal, 10.0f));
         for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
         {
             const float x = xFor (f);
@@ -483,7 +483,7 @@ public:
             g.strokePath (p, PathStrokeType (1.2f));
             const float x0 = which == 0 ? b.getX() : xFor (which == 1 ? fl : fh), x1 = which == 0 ? xFor (fl) : which == 1 ? xFor (fh) : b.getRight();
             g.setColour (pal.line);
-            g.setFont (spaced (10.5f));
+            g.setFont (titleFont (pal, 10.5f * (pal.flat ? 1.2f : 1.0f)));
             g.drawText (names[which], Rectangle<float> (x0, b.getY() + 2.0f, jmax (10.0f, x1 - x0), 12.0f), Justification::centred);
         }
         for (double f : { fl, fh })
@@ -491,11 +491,11 @@ public:
             const float x = xFor (f);
             g.setColour (Colours::white);
             g.fillRect (x - 1.0f, b.getY(), 2.0f, b.getHeight());
-            g.setFont (thin (10.5f));
+            g.setFont (labelFont (pal, 10.5f));
             const String t = f >= 1000.0 ? String (f / 1000.0, 2) + " kHz" : String (roundToInt (f)) + " Hz";
             g.drawText (t, Rectangle<float> (x + 4.0f, b.getBottom() - 14.0f, 70.0f, 12.0f), Justification::centredLeft);
         }
-        sleek::screenEdge (g, full, 9.0f, pal.accent);
+        drawScreenEdge (g, pal, full, 9.0f);
     }
     void mouseDown (const MouseEvent& e) override
     {
@@ -596,8 +596,8 @@ public:
         const auto& pal = palOf (*this);
         const auto full = getLocalBounds().toFloat();
         const auto b = plotArea();
-        sleek::screen (g, full, 10.0f, pal.accent);
-        g.setFont (thin (10.5f));
+        drawScreen (g, pal, full, 10.0f);
+        g.setFont (labelFont (pal, 10.5f));
         for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
         {
             const float x = xFor (f);
@@ -633,7 +633,7 @@ public:
         fill.closeSubPath();
         g.setColour (pal.fill);
         g.fillPath (fill);
-        sleek::glowStroke (g, curve, pal.line, 2.0f);
+        drawStroke (g, pal, curve, pal.line, 2.0f);
 
         const float live = proc.getStatus().cutoff[(size_t) k];             // where the cutoff is now, while a note plays
         if (live > 0.0f)
@@ -641,7 +641,7 @@ public:
             const float x = xFor (live);
             g.setColour (Colours::white.withAlpha (0.8f));
             g.fillRect (x - 0.8f, b.getY(), 1.6f, b.getHeight());
-            g.setFont (spaced (9.0f));
+            g.setFont (titleFont (pal, 9.0f * (pal.flat ? 1.2f : 1.0f)));
             g.drawText ("NOW", Rectangle<float> (x + 3, b.getY() + 2, 40, 12), Justification::centredLeft);
         }
 
@@ -655,13 +655,13 @@ public:
         g.fillEllipse (Rectangle<float> (5, 5).withCentre (h));
 
         g.setColour (pal.line);
-        g.setFont (spaced (12.5f));
+        g.setFont (titleFont (pal, 12.5f * (pal.flat ? 1.2f : 1.0f)));
         g.drawText (String (filterTypeNames()[(size_t) t]).toUpperCase(), Rectangle<float> (b.getX() + 8, b.getY() + 6, 260, 16), Justification::centredLeft);
         g.setColour (pal.line.withAlpha (0.75f));
-        g.setFont (thin (12.0f));
+        g.setFont (labelFont (pal, 12.0f));
         g.drawText ("Cutoff " + paramText (state, bid (k, "cut")) + "   Res " + paramText (state, bid (k, "res")) + "   Drive " + paramText (state, bid (k, "drive")),
                     Rectangle<float> (b.getX() + 8, b.getY() + 22, b.getWidth() - 16, 14), Justification::centredLeft);
-        sleek::screenEdge (g, full, 10.0f, pal.accent);
+        drawScreenEdge (g, pal, full, 10.0f);
     }
 
     void mouseDown (const MouseEvent& e) override
@@ -753,7 +753,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto b = getLocalBounds().toFloat();
-        sleek::screen (g, b, 9.0f, pal.accent);
+        drawScreen (g, pal, b, 9.0f);
         g.setColour (pal.displayGrid);
         g.fillRect (b.getX() + 4, b.getCentreY(), b.getWidth() - 8, 0.5f);
         const float sweep = v ("sweep");
@@ -761,9 +761,9 @@ public:
         drawCycle (g, 0.0f, pal.line.withMultipliedAlpha (swept ? 0.4f : 1.0f), swept ? 1.3f : 1.9f);
         if (swept) drawCycle (g, sweep, pal.line, 1.9f);
         g.setColour (pal.line.withAlpha (0.7f));
-        g.setFont (spaced (9.0f));
+        g.setFont (titleFont (pal, 9.0f * (pal.flat ? 1.2f : 1.0f)));
         g.drawText (swept ? "WAVE SWEEP " + paramText (state, bid (k, "sweep")) : String ("WAVE SWEEP OFF"), b.reduced (7, 4), Justification::topRight);
-        sleek::screenEdge (g, b, 9.0f, pal.accent);
+        drawScreenEdge (g, pal, b, 9.0f);
     }
 
 private:
@@ -850,7 +850,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto b = getLocalBounds().toFloat();
-        sleek::meter (g, b, drawn, breath ? pal.line.withAlpha (0.65f) : pal.accent);
+        drawMeter (g, pal, b, drawn, breath ? pal.line.withAlpha (0.65f) : pal.accent);
     }
 private:
     BassProcessor& proc;
@@ -872,7 +872,7 @@ public:
     {
         const auto& pal = palOf (*this);
         const auto r = getLocalBounds().toFloat().reduced (2.0f);
-        sleek::pill (g, getLocalBounds().toFloat(), pal.tone, false, isMouseOver(), false, 1.0f, 0, 11.0f);
+        drawPill (g, pal, getLocalBounds().toFloat(), false, isMouseOver(), false, 1.0f, 0, 11.0f);
         Path wave;                                                          // a little wave, so it reads as sound
         const auto w = r.reduced (9.0f, 6.0f).removeFromTop (r.getHeight() * 0.42f);
         for (int i = 0; i <= 40; ++i)
@@ -884,7 +884,7 @@ public:
         g.setColour (pal.accent);
         g.strokePath (wave, PathStrokeType (1.6f));
         g.setColour (pal.ink);
-        g.setFont (spaced (9.5f, 0.1f));
+        g.setFont (titleFont (pal, 9.5f * (pal.flat ? 1.2f : 1.0f)));
         g.drawText ("DRAG NOTE", r.withTrimmedTop (r.getHeight() * 0.52f), Justification::centred);
     }
     void mouseDrag (const MouseEvent& e) override

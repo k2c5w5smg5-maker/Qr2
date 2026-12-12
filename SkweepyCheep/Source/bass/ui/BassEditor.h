@@ -1,7 +1,7 @@
 // Bittern: the editor. Two pages to play with - OSCILLATOR (the core, the pitch envelopes, glide, and the four core envelopes) and
 // FILTERS (the crossover and the six band envelopes) - under one strip of modifiers that reshape every envelope at once. ADVANCED
 // opens the three synths under the hood (Analog, Wavetable, FM) and the playing controls. Neon purple, white controls, black trim;
-// the sun / moon button switches to the dark look. Laid out at one size and scaled as a whole.
+// One look: flat and technical, in the night colours. Laid out at one size and scaled as a whole.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -52,7 +52,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
     BassProcessor& proc;
-    ui::BitternLook look;
+    ui::BitternLook look { ui::flatPalette() };
     std::unique_ptr<Content> content;
     std::unique_ptr<juce::TooltipWindow> tips;
     int page = 0;

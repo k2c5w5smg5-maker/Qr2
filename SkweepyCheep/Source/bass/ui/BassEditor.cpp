@@ -17,8 +17,8 @@ namespace
         void paint (Graphics& g) override
         {
             g.setColour (palOf (*this).label);
-            g.setFont (thin (12.0f));
-            g.drawFittedText (text, getLocalBounds(), Justification::centredLeft, 1, 0.75f);
+            g.setFont (labelFont (palOf (*this), 12.0f));
+            g.drawFittedText (labelText (palOf (*this), text), getLocalBounds(), Justification::centredLeft, 1, 0.75f);
         }
     private:
         String text;
@@ -451,6 +451,7 @@ public:
         keyboard.setScrollButtonsVisible (false);
 
         keyboard.accent = palOf (editor).accent;
+        keyboard.flat = palOf (editor).flat;
         for (Component* c : { (Component*) &preset, (Component*) &saveButton, (Component*) &advancedButton, (Component*) &modDepth, (Component*) &modOffset,
                               (Component*) &modSmooth, (Component*) &modContrast, (Component*) &sync, (Component*) &bend, (Component*) &velocity, (Component*) &gain,
                               (Component*) &levelMeter, (Component*) &breathMeter, (Component*) &exportTile, (Component*) &keyboard })
@@ -485,14 +486,20 @@ public:
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
-        sleek::window (g, getLocalBounds().toFloat(), pal.accent, pal.bgTop, pal.bgBottom);
+        drawWindow (g, pal, getLocalBounds().toFloat());
         g.setColour (Colours::white);
-        g.setFont (spaced (27.0f, 0.24f));
-        g.drawText ("BITTERN", 18, 10, 220, 48, Justification::centredLeft);
-        sleek::card (g, modArea.toFloat());                                   // the modifiers' strip
+        g.setFont (pal.flat ? flat::mono (25.0f, true).withExtraKerningFactor (0.22f) : spaced (27.0f, 0.24f));
+        g.drawText ("BITTERN", 18, 10, 226, 48, Justification::centredLeft);
+        drawCard (g, pal, modArea.toFloat());                                   // the modifiers' strip
         g.setColour (pal.title);
-        g.setFont (spaced (15.0f));
+        g.setFont (titleFont (pal, 15.0f));
         g.drawText ("MODIFIERS", modArea.reduced (14, 0).removeFromLeft (120), Justification::centredLeft);
+        if (pal.flat)                                                           // rules: one under the name, one under the top
+        {
+            flat::rule (g, 12.0f, 60.0f, (float) modArea.getX() - 24.0f, pal.accent.withAlpha (0.45f));
+            flat::rule (g, 12.0f, 143.0f, (float) getWidth() - 24.0f, pal.accent);
+            return;
+        }
         // a line of light under the top, fading out at both ends
         const float lx = 12.0f, lw = (float) getWidth() - 24.0f;
         ColourGradient light (pal.accent.withAlpha (0.0f), lx, 0.0f, pal.accent.withAlpha (0.0f), lx + lw, 0.0f, false);

@@ -6,6 +6,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "../../ui/Sleek.h"
+#include "../../ui/Flat.h"
 
 #include <functional>
 #include <memory>
@@ -25,6 +26,7 @@ struct Palette
     juce::Colour accent, shadow;
     sleek::Tone tone;                    // the same colours, as the shared drawing wants them
     bool grains = false;                 // a dial's arc is a ring of grains (Woodpecker)
+    bool flat = false;                   // the flat, technical look (ui/Flat.h): hairlines, plain discs, typewriter capitals (Bittern)
 };
 
 // One look, for the night: black glass, neon purple light, controls of white pearl in a black trim.
@@ -42,9 +44,56 @@ inline Palette nightPalette()
     return p;
 }
 
+// Bittern's look: the same colours (black ground, neon purple, white controls in a black trim), drawn flat and technical.
+inline Palette flatPalette()
+{
+    Palette p = nightPalette();
+    p.flat = true;
+    p.bgTop = p.bgBottom = juce::Colour (0xff0b0711);
+    p.display = juce::Colour (0xff050308);  p.displayGrid = juce::Colour (0x26d9a3ff);  p.line = juce::Colour (0xffd9a3ff);  p.fill = juce::Colour (0x2cb026ff);
+    p.title = juce::Colours::white;  p.label = juce::Colour (0xd8ffffff);
+    p.tone = { p.accent, juce::Colours::white, juce::Colour (0xffe9e4f2), juce::Colours::black, juce::Colours::black };
+    return p;
+}
+
 inline juce::Font thin (float h)                           { return juce::Font (juce::FontOptions (h)); }
 inline juce::Font spaced (float h, float kerning = 0.16f)  { return thin (h).withExtraKerningFactor (kerning); }
 inline juce::Font strong (float h)                         { return juce::Font (juce::FontOptions (h, juce::Font::bold)); }
+
+// what is written on the window, in the palette's own hand: thin letters, or (flat) small typewriter capitals
+inline juce::Font labelFont (const Palette& p, float h)                       { return p.flat ? flat::caps (h * 0.84f, 0.04f) : thin (h); }
+inline juce::Font titleFont (const Palette& p, float h, float kerning = 0.16f) { return p.flat ? flat::caps (h * 0.78f, 0.14f) : spaced (h, kerning); }
+inline juce::String labelText (const Palette& p, const juce::String& t)       { return p.flat ? t.toUpperCase() : t; }
+
+// the shapes, drawn the way the palette asks for
+inline void drawWindow (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r)
+{
+    if (p.flat) flat::window (g, r, p.bgBottom, p.accent); else sleek::window (g, r, p.accent, p.bgTop, p.bgBottom);
+}
+inline void drawCard (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r)
+{
+    if (p.flat) flat::card (g, r, p.accent); else sleek::card (g, r);
+}
+inline void drawScreen (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r, float corner)
+{
+    if (p.flat) flat::screen (g, r, corner, p.display); else sleek::screen (g, r, corner, p.accent);
+}
+inline void drawScreenEdge (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r, float corner)
+{
+    if (p.flat) flat::screenEdge (g, r, corner, p.accent); else sleek::screenEdge (g, r, corner, p.accent);
+}
+inline void drawStroke (juce::Graphics& g, const Palette& p, const juce::Path& path, juce::Colour c, float thickness, float alpha = 1.0f)
+{
+    if (p.flat) flat::stroke (g, path, c, thickness, alpha); else sleek::glowStroke (g, path, c, thickness, alpha);
+}
+inline void drawMeter (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r, float fraction, juce::Colour c)
+{
+    if (p.flat) flat::meter (g, r, fraction, c); else sleek::meter (g, r, fraction, c);
+}
+inline void drawPill (juce::Graphics& g, const Palette& p, juce::Rectangle<float> r, bool on, bool hot, bool down, float alpha = 1.0f, int edges = 0, float maxCorner = 13.0f)
+{
+    if (p.flat) flat::plate (g, r, p.tone, on, hot, down, alpha, edges); else sleek::pill (g, r, p.tone, on, hot, down, alpha, edges, maxCorner);
+}
 
 class BitternLook final : public juce::LookAndFeel_V4
 {
@@ -91,15 +140,19 @@ public:
     // a cap of white pearl in a black bezel; round it, an arc that lights up as far as the value
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float startAngle, float endAngle, juce::Slider& s) override
     {
-        sleek::dial (g, juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h), pos, startAngle, endAngle, pal.tone,
-                     s.isEnabled(), s.isMouseOverOrDragging() && s.isEnabled(), pal.grains);
+        const auto area = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+        const bool hot = s.isMouseOverOrDragging() && s.isEnabled();
+        if (pal.flat) flat::dial (g, area, pos, startAngle, endAngle, pal.tone, s.isEnabled(), hot);
+        else          sleek::dial (g, area, pos, startAngle, endAngle, pal.tone, s.isEnabled(), hot, pal.grains);
     }
 
     // a groove that lights up as far as a small round cap
     void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle style, juce::Slider& s) override
     {
-        sleek::lineSlider (g, juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h), pos, style == juce::Slider::LinearVertical, pal.tone,
-                           s.isEnabled(), s.isMouseOverOrDragging() && s.isEnabled());
+        const auto area = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+        const bool hot = s.isMouseOverOrDragging() && s.isEnabled(), upright = style == juce::Slider::LinearVertical;
+        if (pal.flat) flat::lineSlider (g, area, pos, upright, pal.tone, s.isEnabled(), hot);
+        else          sleek::lineSlider (g, area, pos, upright, pal.tone, s.isEnabled(), hot);
     }
     int getSliderThumbRadius (juce::Slider&) override       { return 8; }
 
@@ -109,39 +162,45 @@ public:
         const auto r = b.getLocalBounds().toFloat();
         const bool on = b.getToggleState();
         const float alpha = b.isEnabled() ? 1.0f : 0.4f;
-        sleek::pill (g, r, pal.tone, on, highlighted && b.isEnabled(), down, alpha, b.getConnectedEdgeFlags());
-        if (! on && r.getWidth() > 34.0f)                                   // the small lamp a button carries: dim until it is on
+        drawPill (g, pal, r, on, highlighted && b.isEnabled(), down, alpha, b.getConnectedEdgeFlags());
+        if (! on && r.getWidth() > 34.0f && ! pal.flat)                                   // the small lamp a button carries: dim until it is on
         {
             g.setColour (pal.accent.withAlpha (0.85f * alpha));
             g.fillRoundedRectangle (r.getCentreX() - juce::jmin (8.0f, r.getWidth() * 0.18f), r.getBottom() - 6.5f, juce::jmin (16.0f, r.getWidth() * 0.36f), 1.6f, 0.8f);
         }
     }
-    juce::Font getTextButtonFont (juce::TextButton&, int h) override    { return spaced (juce::jmin (12.5f, (float) h * 0.5f), 0.1f); }
+    juce::Font getTextButtonFont (juce::TextButton&, int h) override
+    {
+        return pal.flat ? flat::caps (juce::jmin (10.5f, (float) h * 0.46f), 0.04f) : spaced (juce::jmin (12.5f, (float) h * 0.5f), 0.1f);
+    }
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
     {
         g.setFont (getTextButtonFont (b, b.getHeight()));
         g.setColour ((b.getToggleState() ? pal.onInk : pal.ink).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
-        g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (6, 1).translated (0, -1), juce::Justification::centred, 1, 0.8f);
+        g.drawFittedText (labelText (pal, b.getButtonText()), b.getLocalBounds().reduced (pal.flat ? 4 : 6, 1).translated (0, pal.flat ? 0 : -1), juce::Justification::centred, 1, 0.7f);
     }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box) override
     {
         const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h);
-        sleek::pill (g, r, pal.tone, false, box.isMouseOver (true) && box.isEnabled(), down, box.isEnabled() ? 1.0f : 0.4f);
+        drawPill (g, pal, r, false, box.isMouseOver (true) && box.isEnabled(), down, box.isEnabled() ? 1.0f : 0.4f);
         juce::Path arrow;                                                   // a chevron
         const float cx = r.getRight() - 14.0f, cy = r.getCentreY();
         arrow.startNewSubPath (cx - 4.0f, cy - 2.0f);  arrow.lineTo (cx, cy + 2.2f);  arrow.lineTo (cx + 4.0f, cy - 2.0f);
         g.setColour (pal.ink);
         g.strokePath (arrow, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-    juce::Font getComboBoxFont (juce::ComboBox& box) override          { return thin (juce::jmin (13.0f, (float) box.getHeight() * 0.58f)); }
+    juce::Font getComboBoxFont (juce::ComboBox& box) override
+    {
+        return pal.flat ? flat::caps (juce::jmin (11.0f, (float) box.getHeight() * 0.5f), 0.02f) : thin (juce::jmin (13.0f, (float) box.getHeight() * 0.58f));
+    }
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
     {
         label.setBounds (10, 1, box.getWidth() - 30, box.getHeight() - 2);
         label.setFont (getComboBoxFont (box));
         label.setColour (juce::Label::textColourId, pal.ink);
     }
-    juce::Font getPopupMenuFont() override                             { return thin (14.0f); }
+    juce::Font getPopupMenuFont() override                             { return pal.flat ? flat::caps (12.0f, 0.02f) : thin (14.0f); }
     void drawPopupMenuBackground (juce::Graphics& g, int w, int h) override
     {
         g.fillAll (findColour (juce::PopupMenu::backgroundColourId));
@@ -226,13 +285,35 @@ public:
     std::function<void()> onGesture;
     juce::Slider slider;
 
-    void resized() override                                 { slider.setBounds (getLocalBounds().withTrimmedBottom (labelHeight())); }
+    void resized() override
+    {
+        if (palOf (*this).flat && roomy()) slider.setBounds (getLocalBounds().withTrimmedTop (capHeight()).withTrimmedBottom (boxHeight() + 2));
+        else                               slider.setBounds (getLocalBounds().withTrimmedBottom (labelHeight()));
+    }
+    void lookAndFeelChanged() override                      { resized();  repaint(); }
+    void parentHierarchyChanged() override                  { resized(); }
     void paint (juce::Graphics& g) override
     {
         const auto& pal = palOf (*this);
         const bool live = slider.isMouseOverOrDragging() && slider.isEnabled();
+        if (pal.flat)
+        {
+            const float a = slider.isEnabled() ? 1.0f : 0.45f;
+            const auto value = valueText ? valueText() : paramText (state, id);
+            g.setColour (pal.label.withMultipliedAlpha (a));
+            g.setFont (flat::caps (9.5f, 0.04f));
+            if (roomy())
+            {
+                g.drawFittedText (label.toUpperCase(), getLocalBounds().removeFromTop (capHeight()), juce::Justification::centred, 1, 0.5f);
+                const int bw = juce::jmin (getWidth(), juce::jmax (38, getWidth() * 3 / 4));
+                flat::valueBox (g, getLocalBounds().removeFromBottom (boxHeight()).withSizeKeepingCentre (bw, boxHeight()).toFloat(), value,
+                                (live ? pal.line : juce::Colours::white).withMultipliedAlpha (a), (live ? pal.accent : juce::Colours::white.withAlpha (0.3f)).withMultipliedAlpha (a));
+            }
+            else g.drawFittedText (live ? value : label.toUpperCase(), getLocalBounds().removeFromBottom (labelHeight()).expanded (6, 0), juce::Justification::centred, 1, 0.7f);
+            return;
+        }
         g.setColour (pal.label.withMultipliedAlpha (slider.isEnabled() ? 1.0f : 0.45f));
-        g.setFont (thin ((float) juce::jmin (12, labelHeight() - 1)));
+        g.setFont (thin ((float) juce::jmin (12, labelHeight() - 1)));     // (the flat look has drawn its own above)
         g.drawFittedText (live ? (valueText ? valueText() : paramText (state, id)) : label, getLocalBounds().removeFromBottom (labelHeight()).expanded (6, 0), juce::Justification::centred, 1, 0.75f);
     }
 
@@ -241,6 +322,9 @@ public:
 
 private:
     int labelHeight() const                                 { return juce::jlimit (11, 15, getHeight() / 5); }
+    bool roomy() const                                      { return getHeight() >= 62; }      // room for the name over the disc and the value under it
+    static int capHeight()                                  { return 12; }
+    static int boxHeight()                                  { return 13; }
     APVTS& state;
     juce::String id, label;
     std::unique_ptr<APVTS::SliderAttachment> attachment;
@@ -274,8 +358,8 @@ public:
         const auto& pal = palOf (*this);
         const bool live = slider.isMouseOverOrDragging();
         g.setColour (pal.label.withMultipliedAlpha (slider.isEnabled() ? 1.0f : 0.45f));
-        g.setFont (thin (12.0f));
-        const auto text = live ? paramText (state, id) : label;
+        g.setFont (labelFont (pal, 12.0f));
+        const auto text = live ? paramText (state, id) : labelText (pal, label);
         if (upright) g.drawFittedText (text, getLocalBounds().removeFromBottom (14).expanded (10, 0), juce::Justification::centred, 1, 0.75f);
         else         g.drawFittedText (text, getLocalBounds().removeFromLeft (labelWidth - 4), juce::Justification::centredLeft, 1, 0.75f);
     }
@@ -346,8 +430,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.setColour (palOf (*this).label);
-        g.setFont (thin (12.0f));
-        g.drawFittedText (label, getLocalBounds().removeFromBottom (juce::jlimit (11, 15, getHeight() / 5)), juce::Justification::centred, 1, 0.75f);
+        g.setFont (labelFont (palOf (*this), 12.0f));
+        g.drawFittedText (labelText (palOf (*this), label), getLocalBounds().removeFromBottom (juce::jlimit (11, 15, getHeight() / 5)), juce::Justification::centred, 1, 0.75f);
     }
 private:
     juce::String label;
@@ -454,8 +538,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.setColour (palOf (*this).title.withMultipliedAlpha (dim ? 0.7f : 1.0f));
-        g.setFont (spaced (height));
-        g.drawFittedText (text, getLocalBounds(), just, 1, 0.7f);
+        g.setFont (titleFont (palOf (*this), height));
+        g.drawFittedText (labelText (palOf (*this), text), getLocalBounds(), just, 1, 0.7f);
     }
     bool dim = false;
 private:
@@ -470,12 +554,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& pal = palOf (*this);
-        sleek::card (g, getLocalBounds().toFloat());
+        drawCard (g, pal, getLocalBounds().toFloat());
         if (title.isNotEmpty())
         {
             g.setColour (pal.title);
-            g.setFont (spaced (titleSize));
-            g.drawFittedText (title, getLocalBounds().reduced (12, 0).removeFromTop (titleHeight), juce::Justification::centredLeft, 1, 0.7f);
+            g.setFont (titleFont (pal, titleSize));
+            g.drawFittedText (labelText (pal, title), getLocalBounds().reduced (12, 0).removeFromTop (titleHeight), juce::Justification::centredLeft, 1, 0.7f);
         }
     }
     juce::Rectangle<int> body() const                       { return getLocalBounds().reduced (10, 0).withTrimmedTop (title.isNotEmpty() ? titleHeight : 8).withTrimmedBottom (8); }

@@ -13,6 +13,7 @@
 
 #include "hyb/HybProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/LoudnessPanel.h"
 #include "hyb/ui/HybEditor.h"
 
 using namespace juce;

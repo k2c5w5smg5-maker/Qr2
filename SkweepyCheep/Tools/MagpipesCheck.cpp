@@ -13,6 +13,7 @@
 
 #include "star/StarProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/LoudnessPanel.h"
 #include "star/ui/StarEditor.h"
 
 using namespace juce;

@@ -11,6 +11,7 @@
 
 #include "wt/WtProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/LoudnessPanel.h"
 #include "wt/ui/WtEditor.h"
 
 using namespace juce;

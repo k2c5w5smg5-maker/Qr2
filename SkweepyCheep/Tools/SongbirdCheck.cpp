@@ -14,6 +14,7 @@
 
 #include "song/SongProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/LoudnessPanel.h"
 #include "song/ui/SongEditor.h"
 
 using namespace juce;

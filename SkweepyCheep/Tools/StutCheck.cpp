@@ -13,6 +13,7 @@
 
 #include "stut/StutProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/LoudnessPanel.h"
 #include "stut/ui/StutEditor.h"
 
 using namespace juce;

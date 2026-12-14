@@ -5,6 +5,8 @@ loudness controls at the very end of its sound. The pill in the top bar shows th
 (for example `LUFS -14.2`) with a small bar that moves with the sound. A dot on the pill means AUTO LEVEL or the
 LIMITER is on. Click the pill to open the loudness panel; click it again, or the ×, to close it.
 
+![The LUFS panel open in all seven plug-ins](screens/lufs-panels.png)
+
 ## What the panel shows
 
 - **The big number:** short-term loudness (the last 3 seconds), the reading streaming services and mastering use.

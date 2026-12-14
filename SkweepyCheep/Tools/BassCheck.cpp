@@ -14,6 +14,7 @@
 
 #include "bass/BassProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/LoudnessPanel.h"
 #include "bass/ui/BassEditor.h"
 
 using namespace juce;

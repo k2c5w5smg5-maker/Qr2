@@ -280,7 +280,8 @@ public:
     {
         if (panel != nullptr || control.getState() == nullptr) return;
         panel = std::make_unique<LoudnessPanel> (control, accent);
-        panel->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<LoudnessButton> (this)] { if (safe != nullptr) safe->close(); }); };
+        const juce::Component::SafePointer<LoudnessButton> safe (this);
+        panel->onClose = [safe] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->close(); }); };
         editor.addAndMakeVisible (*panel);
         placePanel();
         repaint();

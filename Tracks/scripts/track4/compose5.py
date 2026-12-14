@@ -1,0 +1,333 @@
+# "Skweepy Drop" v4: big dubstep-house at 140 BPM, F minor. Growls from bar 1, high energy throughout, a big break and a bigger drop.
+# Every melodic/bass sound is Skweepy Cheep (growls = its sampler playing baked-wobble growl recordings). Drums/FX are CC0 samples.
+import json, os, math
+BPM = 140
+D = os.path.dirname(os.path.abspath(__file__)); SC = os.path.join(D, 'scores'); GR = os.path.join(D, 'growls')
+CHOIR = os.path.join(D, '..', 'track', 'drums', 'ambi_choir.wav')
+DOT8 = round(60000.0 / BPM * 0.75, 1); EIGHTH = round(60000.0 / BPM * 0.5, 1)
+INTRO, VERSE, BUILD1, DROP1, BREAK, BUILD2, DROP2, OUTRO, END = 0, 8, 24, 28, 44, 52, 56, 72, 76
+GAP_BAR, GAP_BEAT = 55, 3.0                       # total silence from here to the drop
+def b(bar, beat=0.0): return bar * 4 + beat
+ROOTS = [41, 37, 44, 39]; RNAME = ['F', 'Db', 'Ab', 'Eb']
+VOICE = [(65, 68, 72), (65, 68, 73), (63, 68, 72), (63, 67, 70)]       # Fm, Db, Ab, Eb triads (mid register)
+def ch(bar): return bar % 4
+def subnote(n):
+    while n > 40: n -= 12
+    while n < 29: n += 12
+    return n
+
+BASE = {'dynamics': 2, 'breathCutoff': 0, 'gain': -6}
+P = {}
+P['robot'] = dict(osc1Wave=2, osc2On=1, osc2Wave=3, osc2Level=0.6, osc2Detune=6, osc3On=1, osc3Wave=2, osc3Semis=12, osc3Level=0.25,
+                  filterOn=1, filterType=2, cutoff=900, resonance=0.55, keyTrack=0.6, drive=0.35, fltEnvAmount=0.25, fltAttack=30,
+                  fltDecay=250, fltSustain=0.4, lfoOn=1, lfoShape=1, lfoSync=3, lfoToCutoff=0.18, ampAttack=3, ampDecay=300,
+                  ampSustain=0.8, ampRelease=90, glideMode=1, glide=35, flangerOn=1, flangerRate=0.2, flangerDepth=0.4,
+                  flangerFeedback=0.3, flangerMix=0.2, delayOn=1, delayTime=DOT8, delayFeedback=0.28, delayMix=0.16, reverb=0.18)
+P['bell'] = dict(osc1Wave=0, osc2On=1, osc2Wave=1, osc2Semis=12, osc2Level=0.5, osc3On=1, osc3Wave=0, osc3Semis=19, osc3Level=0.18,
+                 ampAttack=1, ampDecay=450, ampSustain=0.08, ampRelease=350, delayOn=1, delayTime=DOT8, delayFeedback=0.35, delayMix=0.22, reverb=0.35)
+P['housebass'] = dict(osc1Wave=2, osc3On=1, osc3Wave=3, osc3Semis=-12, osc3Level=0.5, filterOn=1, filterType=0, cutoff=330,
+                      resonance=0.35, drive=0.5, keyTrack=0.4, fltEnvAmount=0.42, fltAttack=1, fltDecay=180, fltSustain=0.22,
+                      ampAttack=1, ampDecay=300, ampSustain=0.7, ampRelease=60, glideMode=1, glide=25)
+P['sub'] = dict(osc1Wave=0, osc2On=1, osc2Wave=1, osc2Level=0.3, filterOn=1, filterType=0, cutoff=160, resonance=0.15, drive=0.05,
+                keyTrack=0.5, lfoOn=0, lfoShape=0, lfoSync=4, lfoToAmp=0.0, lfoToCutoff=0.0, ampAttack=4, ampDecay=200,
+                ampSustain=1, ampRelease=60, glideMode=1, glide=30)
+P['yoi'] = dict(osc1Wave=2, osc2On=1, osc2Wave=3, osc2Level=0.7, osc2Detune=8, filterOn=1, filterType=2, cutoff=330, resonance=0.68,
+                drive=0.55, keyTrack=0.35, fltEnvAmount=0.45, fltAttack=90, fltDecay=260, fltSustain=0.25, ampAttack=2,
+                ampDecay=250, ampSustain=0.85, ampRelease=70, glideMode=1, glide=60, flangerOn=1, flangerRate=0.3,
+                flangerDepth=0.55, flangerFeedback=0.6, flangerMix=0.25)
+P['screech'] = dict(osc1Wave=3, pulseWidth=0.2, osc2On=1, osc2Wave=2, osc2Semis=12, osc2Level=0.5, filterOn=1, filterType=2,
+                    cutoff=1700, resonance=0.78, drive=0.4, keyTrack=0.4, lfoOn=1, lfoShape=0, lfoSync=4, lfoToPw=0.6,
+                    lfoToCutoff=0.22, ampAttack=1, ampDecay=200, ampSustain=0.9, ampRelease=50, glideMode=1, glide=90, flangerOn=1,
+                    flangerRate=0.4, flangerDepth=0.8, flangerFeedback=0.88, flangerMix=0.5)
+P['laser'] = dict(osc1Wave=3, osc2On=1, osc2Wave=0, osc2Level=0.7, filterOn=1, filterType=1, cutoff=3200, resonance=0.3,
+                  keyTrack=0.3, lfoOn=1, lfoShape=2, lfoSync=0, lfoRate=7, lfoRetrigger=1, lfoToPitch=0.6, ampAttack=1,
+                  ampDecay=120, ampSustain=0.5, ampRelease=40, delayOn=1, delayTime=EIGHTH, delayFeedback=0.3, delayMix=0.2)
+P['gate'] = dict(osc1Wave=2, osc2On=1, osc2Wave=2, osc2Level=1, osc2Detune=25, osc3On=1, osc3Wave=2, osc3Level=0.8, osc3Detune=-18,
+                 filterOn=1, filterType=1, cutoff=420, resonance=0.5, drive=0.45, keyTrack=0.3, lfoOn=1, lfoShape=4, lfoSync=5,
+                 lfoToAmp=1.0, lfoToCutoff=0.3, ampAttack=6, ampDecay=300, ampSustain=1, ampRelease=90, flangerOn=1,
+                 flangerRate=0.12, flangerDepth=0.7, flangerFeedback=0.6, flangerMix=0.4)
+P['riser'] = dict(osc1On=0, noiseLevel=1, filterOn=1, filterType=3, cutoff=150, resonance=0.35, keyTrack=0, ampAttack=2500,
+                  ampDecay=100, ampSustain=1, ampRelease=200, reverb=0.3, flangerOn=1, flangerRate=0.25, flangerDepth=0.8,
+                  flangerFeedback=0.6, flangerMix=0.35)
+P['downer'] = dict(osc1On=0, noiseLevel=1, filterOn=1, filterType=1, cutoff=9000, resonance=0.3, keyTrack=0, ampAttack=2,
+                   ampDecay=1500, ampSustain=0.0, ampRelease=600, reverb=0.4)
+P['dive'] = dict(osc1Wave=0, osc2On=1, osc2Wave=3, osc2Level=0.35, glideMode=2, glide=1100, ampAttack=2, ampDecay=900,
+                 ampSustain=0.6, ampRelease=300)
+P['choir'] = dict(osc1Wave=5, sampleLoop=0, sampleStart=0.15, sampleEnd=0.85, sampleRoot=72, osc1Detune=-47, ampAttack=6,
+                  ampDecay=300, ampSustain=0.9, ampRelease=140, delayOn=1, delayTime=DOT8, delayFeedback=0.3, delayMix=0.2, reverb=0.35)
+# growls: the sampler plays a baked-wobble growl (one bar at 140 BPM, one per chord root) with a saw and a square sub underneath
+GROWL = dict(osc1Wave=5, osc1Level=1.0, sampleLoop=1, sampleStart=0, sampleEnd=1, osc2On=1, osc2Wave=2, osc2Level=0.22, osc2Detune=12,
+             osc3On=1, osc3Wave=3, osc3Level=0.4, osc3Semis=-12, pulseWidth=0.5, filterOn=1, filterType=0, cutoff=4200, resonance=0.25,
+             drive=0.55, keyTrack=0.2, fltEnvAmount=0.2, fltDecay=180, fltSustain=0.7, ampAttack=2, ampDecay=200, ampSustain=1,
+             ampRelease=50, glideMode=1, glide=20, flangerOn=1, flangerRate=0.22, flangerDepth=0.65, flangerFeedback=0.75, flangerMix=0.4,
+             lfoOn=1, lfoShape=1, lfoSync=3, lfoToCutoff=0.2, reverb=0.04)
+P['growl'] = dict(GROWL); P['growl_b'] = dict(GROWL, osc2Detune=-12, flangerRate=0.17, osc2Level=0.2)
+DEEP = dict(GROWL, cutoff=2600, osc3Level=0.25, osc2Level=0.15, flangerMix=0.3, drive=0.45)
+P['deep'] = dict(DEEP); P['deep_b'] = dict(DEEP, osc2Detune=-12, flangerRate=0.17)
+P['sinewob'] = dict(osc1Wave=0, osc2On=1, osc2Wave=0, osc2Semis=12, osc2Level=0.3, lfoOn=1, lfoShape=0, lfoSync=4, lfoToAmp=0.85,
+                    lfoToPitch=0.02, ampAttack=8, ampDecay=200, ampSustain=1, ampRelease=120, glideMode=1, glide=40)
+P['beep'] = dict(osc1Wave=0, osc2On=1, osc2Wave=3, osc2Semis=12, osc2Level=0.25, ampAttack=1, ampDecay=70, ampSustain=0.0,
+                 ampRelease=40, delayOn=1, delayTime=DOT8, delayFeedback=0.35, delayMix=0.3, reverb=0.15)
+# violins: a CC0 violin section (VSCO 2 Community Edition) in the sampler; short bows (spiccato) and sustained bows, one part per zone
+VSPIC = dict(osc1Wave=5, sampleLoop=0, sampleStart=0, sampleEnd=1, ampAttack=1, ampDecay=400, ampSustain=1, ampRelease=120, reverb=0.3)
+VSUS = dict(osc1Wave=5, sampleLoop=1, sampleStart=0.03, sampleEnd=0.97, ampAttack=35, ampDecay=300, ampSustain=1, ampRelease=220, reverb=0.35)
+ZONES = {62: 'D3', 66: 'Fs3', 69: 'A3', 72: 'C4', 76: 'E4', 79: 'G4', 83: 'B4', 86: 'D5'}
+SAMPLE_OF = {}
+for root, tag in ZONES.items():
+    P['vspic%d' % root] = dict(VSPIC, sampleRoot=root); SAMPLE_OF['vspic%d' % root] = os.path.join(D, 'violins', 'ready', 'spic_%s.wav' % tag)
+    P['vsus%d' % root] = dict(VSUS, sampleRoot=root); SAMPLE_OF['vsus%d' % root] = os.path.join(D, 'violins', 'ready', 'sus_%s.wav' % tag)
+    for k in range(3):
+        P['vch%d_%d' % (k, root)] = dict(VSUS, sampleRoot=root, ampAttack=120, ampRelease=500); SAMPLE_OF['vch%d_%d' % (k, root)] = SAMPLE_OF['vsus%d' % root]
+def zone(note): return min(ZONES, key=lambda r: abs(r - note))
+def violin(st, ln, note, vel=110, long=None):
+    if long is None: long = ln >= 0.9
+    ev(('vsus%d' if long else 'vspic%d') % zone(note), st, ln if long else max(ln, 0.3), note, vel)
+def violin_chord(bar, vel=100, ln=3.9, up=12):
+    for k, n in enumerate(VOICE[ch(bar)]): ev('vch%d_%d' % (k, zone(n + up)), b(bar) + 0.02, ln, n + up, vel)
+def violin_hook(bar0, transpose=0, ending=82, vel=112):
+    eighths = [77, 80, 84, 80, 77, 80, 84, 87, 85, 84, 80, 77, 85, 84, 80, 84]
+    for i, note in enumerate(eighths): violin(b(bar0) + i * 0.5, 0.45, note + transpose, vel, long=False)
+    violin(b(bar0) + 8.0, 0.95, 84 + transpose, vel, long=True)
+    violin(b(bar0) + 9.0, 0.22, 72 + transpose, vel, long=False); violin(b(bar0) + 9.25, 0.22, 75 + transpose, vel, long=False)
+    for st, note in [(9.5, 77), (10.0, 80), (10.5, 84), (11.0, 87), (11.5, 84)]: violin(b(bar0) + st, 0.45, note + transpose, vel, long=False)
+    violin(b(bar0) + 12.0, 2.8, ending + transpose, vel, long=True)
+# orchestra
+STR = dict(osc1Wave=2, osc2On=1, osc2Wave=2, osc2Detune=9, osc2Level=0.9, osc3On=1, osc3Wave=2, osc3Detune=-9, osc3Level=0.9,
+           filterOn=1, filterType=1, cutoff=2200, resonance=0.1, keyTrack=0.4, fltEnvAmount=0.15, fltAttack=300, fltDecay=900,
+           fltSustain=0.7, ampAttack=220, ampDecay=900, ampSustain=0.9, ampRelease=700, flangerOn=1, flangerRate=0.1,
+           flangerDepth=0.8, flangerFeedback=0.2, flangerMix=0.45, lfoOn=1, lfoShape=0, lfoRate=5.2, lfoToPitch=0.01, reverb=0.35)
+for k in range(3): P['str%d' % k] = dict(STR)
+P['stacc'] = dict(STR, ampAttack=4, ampDecay=110, ampSustain=0.0, ampRelease=50, fltAttack=1, fltDecay=100, fltSustain=0.0,
+                  fltEnvAmount=0.4, lfoOn=0, reverb=0.2, flangerMix=0.3)
+BRASS = dict(osc1Wave=2, osc2On=1, osc2Wave=2, osc2Detune=7, osc2Level=0.8, osc3On=1, osc3Wave=3, osc3Level=0.35, osc3Semis=-12,
+             pulseWidth=0.35, filterOn=1, filterType=0, cutoff=700, resonance=0.2, drive=0.3, keyTrack=0.5, fltEnvAmount=0.55,
+             fltAttack=70, fltDecay=350, fltSustain=0.45, ampAttack=22, ampDecay=300, ampSustain=0.85, ampRelease=160,
+             glideMode=1, glide=20, reverb=0.3)
+for k in range(3): P['bras%d' % k] = dict(BRASS)
+P['brasM'] = dict(BRASS, ampAttack=12, ampSustain=0.9)
+P['timp'] = dict(osc1Wave=0, osc2On=1, osc2Wave=1, osc2Semis=12, osc2Level=0.25, noiseLevel=0.06, filterOn=1, filterType=1,
+                 cutoff=900, resonance=0.1, keyTrack=0.5, ampAttack=1, ampDecay=900, ampSustain=0, ampRelease=250, glideMode=2,
+                 glide=70, reverb=0.35)
+P['harp'] = dict(osc1Wave=1, osc2On=1, osc2Wave=0, osc2Semis=12, osc2Level=0.35, ampAttack=1, ampDecay=380, ampSustain=0,
+                 ampRelease=300, delayOn=1, delayTime=DOT8, delayFeedback=0.4, delayMix=0.3, reverb=0.4, filterOn=1, filterType=1,
+                 cutoff=3500, resonance=0.1, keyTrack=0.5)
+# digital: 8-bit square arp and a 16-bit-console style saw/triangle arp (crushed / lo-fi'd in the mix)
+P['chip'] = dict(osc1Wave=3, pulseWidth=0.25, osc2On=1, osc2Wave=3, osc2Semis=12, osc2Level=0.35, lfoOn=1, lfoShape=1, lfoSync=0,
+                 lfoRate=5.0, lfoToPw=0.5, filterOn=0, ampAttack=1, ampDecay=90, ampSustain=0.4, ampRelease=30, reverb=0.05)
+P['chip16'] = dict(osc1Wave=2, osc2On=1, osc2Wave=1, osc2Semis=12, osc2Level=0.4, filterOn=1, filterType=1, cutoff=5200,
+                   resonance=0.2, ampAttack=2, ampDecay=300, ampSustain=0.4, ampRelease=120, delayOn=1, delayTime=DOT8,
+                   delayFeedback=0.35, delayMix=0.25, reverb=0.2)
+
+parts = {}; sets = {}; switches = {}
+def add(part, st, ln, note, vel=110): parts.setdefault(part, []).append((st, ln, note, vel))
+def setp(part, beat, pid, val): sets.setdefault(part, []).append((beat, pid, val))
+GAP0 = b(GAP_BAR, GAP_BEAT); GAP1 = b(DROP2)
+def clipgap(st, ln):                       # nothing sounds in the gap before the big drop
+    if st >= GAP0 and st < GAP1: return None
+    if st < GAP0 and st + ln > GAP0: ln = GAP0 - st - 0.02
+    return ln
+def ev(part, st, ln, note, vel=110):
+    ln = clipgap(st, ln)
+    if ln is not None and ln > 0.02: add(part, st, ln, note, vel)
+
+ALIAS = {'chat': 'chatter'}
+DEEPS = ('deep', 'deepyoi')
+def growl(style, bar, ln=3.8, vel=122, beat0=0.0):
+    style = ALIAS.get(style, style); part = 'deep' if style in DEEPS else 'growl'
+    c = ch(bar); root = ROOTS[c]; sample = os.path.join(GR, 'G_%s_%s.wav' % (style, RNAME[c])); t0 = b(bar, beat0)
+    if clipgap(t0, ln) is None: return
+    for suffix in ('', '_b'):
+        switches.setdefault(part + suffix, []).append((t0 - 0.12, sample))
+        setp(part + suffix, t0 - 0.12, 'sampleRoot', root); setp(part + suffix, t0 - 0.12, 'sampleLoop', 1)
+    ev(part, t0, ln, root, vel); ev(part + '_b', t0, ln, root, vel)
+    if style not in DEEPS: ev('sub', t0, ln, subnote(root), 110)
+def sinewob(bar, beat0, ln, rate=4, vel=112, up=12):
+    setp('sinewob', b(bar, beat0) - 0.02, 'lfoSync', rate); ev('sinewob', b(bar, beat0), ln, subnote(ROOTS[ch(bar)]) + up, vel)
+
+def hook(bar0, part, transpose=0, ending=82, vel=108, scale=0.9):
+    eighths = [77, 80, 84, 80, 77, 80, 84, 87, 85, 84, 80, 77, 85, 84, 80, 84]
+    for i, note in enumerate(eighths): ev(part, b(bar0) + i * 0.5, 0.5 * scale, note + transpose, vel)
+    for st, ln, note in [(8.0, 0.95, 84), (9.0, 0.22, 72), (9.25, 0.22, 75), (9.5, 0.45, 77), (10.0, 0.45, 80), (10.5, 0.45, 84),
+                         (11.0, 0.45, 87), (11.5, 0.45, 84), (12.0, 2.6, ending)]:
+        ev(part, b(bar0) + st, ln, note + transpose, vel)
+
+def strings(bar0, bars, vel=95):
+    for bar in range(bar0, bar0 + bars):
+        v = VOICE[ch(bar)]
+        for k in range(3): ev('str%d' % k, b(bar) + 0.02, 3.95, v[k] + (0 if k < 2 else 0), vel)
+def stab(bar, beat, ln=0.9, vel=120, bigger=True):             # an orchestra hit: brass power chord + timpani
+    r = ROOTS[ch(bar)] + 12
+    for k, n in enumerate((r, r + 7, r + 12)): ev('bras%d' % k, b(bar, beat), ln, n, vel)
+    timp(bar, beat, ROOTS[ch(bar)] - 12 + 12, vel)
+def timp(bar, beat, note, vel=118):
+    ev('timp', b(bar, beat), 0.06, note + 7, vel); ev('timp', b(bar, beat) + 0.03, 0.9, note, vel)
+def timp_roll(bar0, bars, vel0=70):
+    n = int(bars * 8)
+    for i in range(n):
+        st = b(bar0) + i * 0.5; ev('timp', st, 0.4, ROOTS[ch(bar0)] - 12 + 12, int(vel0 + 55 * i / n))
+def housebass(bar0, bars, vel=112):
+    for bar in range(bar0, bar0 + bars):
+        r = ROOTS[ch(bar)]
+        for st, ln, iv in [(0.0, 0.3, 0), (0.5, 0.2, 12), (0.75, 0.2, 0), (1.5, 0.3, 12), (2.0, 0.3, 0), (2.5, 0.2, 7), (2.75, 0.2, 12),
+                           (3.5, 0.3, 7 if bar % 2 == 0 else 10 if ch(bar) == 0 else 12)]:
+            ev('housebass', b(bar, st), ln, r + iv, vel); ev('sub', b(bar, st), ln, subnote(r), 90)
+def arp(part, bar0, bars, pattern, step=0.25, ln=0.2, vel=100, up=12, offset=0):
+    for bar in range(bar0, bar0 + bars):
+        v = VOICE[ch(bar)]; tones = [v[0], v[1], v[2], v[0] + 12]
+        for i in range(int(4 / step)):
+            ev(part, b(bar, i * step), ln, tones[pattern[i % len(pattern)] % 4] + up + offset, vel)
+def stabs_offbeat(bar0, bars, pattern, vel=100):
+    for bar in range(bar0, bar0 + bars):
+        v = VOICE[ch(bar)]
+        for st, ln in pattern:
+            for k in range(3): ev('bras%d' % k, b(bar, st), ln, v[k] + 12, vel)
+OFFBEATS = [(0.5, 0.3), (1.5, 0.3), (2.5, 0.3), (3.5, 0.3)]
+def fx_riser(bar0, bars):
+    ev('riser', b(bar0), bars * 4 - 0.1, 60, 120)
+    steps = bars * 16
+    for i in range(steps + 1): setp('riser', b(bar0) + i * bars * 4 / steps, 'cutoff', 150 * (60.0 ** (i / steps)))
+def fx_downer(bar):
+    add('downer', b(bar), 3.5, 60, 120)
+    for i in range(33): setp('downer', b(bar) + i * 0.1, 'cutoff', 9000 * (0.03 ** (i / 32)))
+def fx_dive(bar):
+    add('dive', b(bar), 0.3, 65, 120); add('dive', b(bar) + 0.25, 3.5, 29, 120)
+
+def yoi_hit(bar, st, ln, note, vel=118):
+    ev('yoi', b(bar, st) - 0.06, 0.09, note - 3, vel); ev('yoi', b(bar, st), ln, note, vel)
+def fills(bar0, kind, c):                # call and response answered in the second half of a growl bar
+    r = ROOTS[c]
+    if kind == 'yoi':
+        for st, ln, iv in [(2.0, 0.45, 0), (2.5, 0.2, 3), (3.0, 0.45, 7), (3.5, 0.3, 10)]: yoi_hit(bar0, st, ln, r + 12 + iv)
+    elif kind == 'laser':
+        for k, n in enumerate([84, 80, 77, 72]): ev('laser', b(bar0, 2.0 + 0.25 * k), 0.2, n)
+        for k, n in enumerate([72, 75, 77, 80]): ev('laser', b(bar0, 3.0 + 0.25 * k), 0.2, n)
+    elif kind == 'sine':
+        sinewob(bar0, 2.0, 1.9, rate=6 if bar0 % 2 else 4)
+    elif kind == 'screech':
+        ev('screech', b(bar0, 2.5), 0.22, 65); ev('screech', b(bar0, 2.75), 0.22, 68); ev('screech', b(bar0, 3.0), 0.45, 72)
+        ev('gate', b(bar0, 3.5), 0.45, r + 12)
+HOLD2 = ('wub', 'deep', 'gargle', 'robot')            # these hold two beats and something answers
+def drop_block(bar0, bars, styles, big=False):
+    for i in range(bars):
+        bar = bar0 + i; c = ch(bar); st = styles[i % len(styles)]
+        if st in ('chatter', 'machine', 'scream'):
+            growl(st, bar, 3.0); fills(bar, 'laser', c); add('choir', b(bar, 3.5), 0.4, ROOTS[c] + 36, 110)
+        elif st in HOLD2:
+            growl(st, bar, 2.0); fills(bar, ['yoi', 'sine', 'screech', 'sine'][i % 4], c)
+        else:
+            growl(st, bar, 3.8)
+        if i % 4 == 0: stab(bar, 0.0, 0.8, 120)
+        if i % 4 == 2 and big: stab(bar, 0.0, 0.8, 115)
+
+# ===================================== arrangement =========================================================
+# INTRO: the big growl from the first beat, brass hit, 8-bit hook, timpani
+for bar, st in zip(range(INTRO, VERSE), ['deep', 'wub', 'deepyoi', 'yoi', 'wub', 'gargle', 'robot', 'chatter']): growl(st, bar, 3.0 if st == 'chatter' else 3.8, 118)
+stab(INTRO, 0.0, 1.5, 120); stab(INTRO + 4, 0.0, 1.5, 118)
+strings(INTRO + 4, 4, 90)
+hook(INTRO + 4, 'chip', 0, 82, vel=100)
+arp('chip', INTRO + 2, 2, [0, 1, 2, 3], 0.25, 0.2, 80, 12)
+fx_riser(INTRO + 6, 2); timp_roll(INTRO + 7, 1, 80)
+# VERSE: house groove with the hook, growls answering; second half is a mini drop
+housebass(VERSE, 8)
+hook(VERSE, 'robot', 0, 82); hook(VERSE + 4, 'robot', 0, 79)
+hook(VERSE + 4, 'bell', 12, 79, vel=80)
+stabs_offbeat(VERSE, 8, OFFBEATS, 92)
+strings(VERSE, 16, 85)
+for bar, st in ((VERSE + 3, 'chatter'), (VERSE + 7, 'machine')): growl(st, bar, 3.0); fills(bar, 'laser', ch(bar))
+for bar in range(VERSE, VERSE + 8):
+    if bar not in (VERSE + 3, VERSE + 7): sinewob(bar, 0.0, 3.9, rate=4, vel=100)
+for i, st in enumerate(['wub', 'yoi', 'robot', 'chatter', 'deep', 'gargle', 'yoi', 'scream']):
+    bar = VERSE + 8 + i
+    growl(st, bar, 3.0 if i % 4 == 3 else 3.8)
+    if i % 4 == 3: fills(bar, 'laser', ch(bar))
+hook(VERSE + 8, 'robot', 0, 82, vel=104); hook(VERSE + 12, 'robot', 0, 79, vel=104)
+hook(VERSE + 8, 'chip', 12, 82, vel=85)
+stab(VERSE + 8, 0.0, 1.0, 120); stab(VERSE + 12, 0.0, 1.0, 120)
+# BUILD 1
+arp('stacc', BUILD1, 4, [0, 1, 2, 3, 2, 1], 0.25, 0.2, 105, 12)
+timp_roll(BUILD1 + 2, 2, 80); fx_riser(BUILD1, 4)
+for bar in range(BUILD1, DROP1): growl('rise', bar, 3.8, 112)
+add('choir', b(BUILD1 + 3, 2.0), 0.6, 77 - 12, 120); add('choir', b(BUILD1 + 3, 2.75), 1.0, 84 - 12, 120)
+for i in range(8): ev('bras0', b(BUILD1 + 3, 2 + i * 0.25), 0.2, 77 + i, 100)
+# DROP 1: the growl phrases, brass hits on the bar, orchestral weight, hook on the last phrase
+drop_block(DROP1, 12, ['deep', 'yoi', 'wub', 'chatter', 'gargle', 'robot', 'deepyoi', 'machine', 'wub', 'scream', 'yoi', 'chatter'])
+hook(DROP1 + 12, 'brasM', 0, 82, vel=118); hook(DROP1 + 12, 'robot', 12, 82, vel=100); hook(DROP1 + 12, 'chip', 12, 82, vel=90)
+for bar, st in zip(range(DROP1 + 12, BREAK), ['wub', 'deepyoi', 'gargle', 'yoi']): growl(st, bar, 3.8, 120)
+strings(DROP1, 16, 85); fx_dive(DROP1); fx_downer(DROP1)
+for bar in range(DROP1, BREAK, 2): stab(bar, 0.0, 0.8, 118)
+# BIG BREAK: the orchestra alone with choir, harp, bells and 16-bit arps; then the build to a full stop
+strings(BREAK, 8, 100)
+hook(BREAK, 'bell', 0, 82, vel=95); hook(BREAK + 4, 'bell', -12, 79, vel=95)
+arp('harp', BREAK, 8, [0, 2, 1, 3, 2, 3, 1, 2], 0.25, 0.22, 85, 12)
+arp('chip16', BREAK + 4, 4, [0, 1, 2, 3], 0.25, 0.2, 90, 12); hook(BREAK + 4, 'chip16', 12, 79, vel=80)
+for bar in range(BREAK, BUILD2): timp(bar, 0.0, ROOTS[ch(bar)], 105); timp(bar, 2.0, ROOTS[ch(bar)], 95)
+for bar in range(BREAK, BUILD2, 2): add('choir', b(bar, 2.5), 0.4, 77, 100); add('choir', b(bar + 1, 3.0), 0.5, 72, 100)
+stab(BREAK + 4, 0.0, 1.5, 120)
+# violins (the sampler playing a real violin section): the melody alone, then with violin chords and low sine wobbles
+violin_hook(BREAK, 0, 82, 116); violin_hook(BREAK + 4, 0, 79, 118)
+for bar in range(BREAK + 4, BUILD2): violin_chord(bar, 100); sinewob(bar, 0.0, 3.9, rate=4, vel=105)
+for bar in range(BREAK, BREAK + 4): violin_chord(bar, 80, up=0)
+# BUILD 2 (and the stop)
+arp('chip', BUILD2, 4, [0, 1, 2, 3, 2, 3, 1, 3], 0.25, 0.2, 100, 12)
+arp('stacc', BUILD2, 4, [0, 1, 2, 3, 2, 1], 0.25, 0.2, 110, 12)
+for bar in range(BUILD2, DROP2): growl('rise', bar, 3.8, 115)
+timp_roll(BUILD2, 4, 70); fx_riser(BUILD2, 4); strings(BUILD2, 3, 105)
+for i in range(16): ev('bras0', b(BUILD2 + 2, i * 0.5), 0.3, 77 + i, 95 + i)
+add('choir', b(BUILD2 + 3, 2.0), 0.7, 72, 120)
+# DROP 2: the biggest: everything
+drop_block(DROP2 + 4, 4, ['machine', 'deep', 'scream', 'robot'], big=True)
+drop_block(DROP2 + 12, 4, ['gargle', 'chatter', 'deepyoi', 'scream'], big=True)
+hook(DROP2, 'brasM', 0, 82, vel=122); hook(DROP2, 'robot', 12, 82, vel=108); hook(DROP2, 'chip', 12, 82, vel=95); hook(DROP2, 'bell', 12, 82, vel=85)
+hook(DROP2 + 8, 'brasM', 0, 79, vel=122); hook(DROP2 + 8, 'robot', 12, 79, vel=108); hook(DROP2 + 8, 'chip', 12, 79, vel=95)
+for bar, st in zip(list(range(DROP2, DROP2 + 4)) + list(range(DROP2 + 8, DROP2 + 12)), ['deep', 'yoi', 'wub', 'robot', 'deepyoi', 'gargle', 'wub', 'yoi']): growl(st, bar, 3.8, 124)
+strings(DROP2, 16, 90); fx_dive(DROP2); fx_downer(DROP2)
+for bar in range(DROP2, OUTRO, 2): stab(bar, 0.0, 0.8, 120)
+arp('stacc', DROP2 + 8, 4, [0, 0, 1, 1, 2, 2, 3, 3], 0.25, 0.15, 95, 12)
+violin_hook(DROP2, 0, 82, 110); violin_hook(DROP2 + 8, 0, 79, 110)
+for bar in range(DROP2, OUTRO): violin_chord(bar, 92)
+violin_hook(DROP1 + 12, 0, 82, 108)
+for bar in range(DROP1 + 12, BREAK): violin_chord(bar, 90)
+# a couple of random screeches (seeded, so the track is repeatable): a rising squeal each
+import random
+rnd = random.Random(140)
+for d0 in (DROP1, DROP2):
+    for k in range(2):
+        bar = d0 + rnd.choice([1, 2, 5, 6, 9, 10, 13]) ; beat = rnd.choice([1.5, 2.5, 3.25, 3.5]); n0 = rnd.choice([77, 80, 84])
+        ev('screech', b(bar, beat), 0.3, n0, 118); ev('screech', b(bar, beat) + 0.2, 0.55, n0 + rnd.choice([5, 7, 12]), 118)
+# background beeps: steady eighths, mostly one pitch, a few random jumps and drop-outs (scattered into grains in the mix)
+def beeps(bar0, bars, density=0.85, vel=(60, 100)):
+    for i in range(bars * 8):
+        if rnd.random() > density: continue
+        n = 89 if rnd.random() < 0.75 else rnd.choice([84, 92, 96, 87])
+        ev('beep', b(bar0) + i * 0.5, 0.2, n, rnd.randint(*vel))
+beeps(VERSE + 8, 8); beeps(DROP1, 16); beeps(BREAK, 8, 0.6, (50, 80)); beeps(DROP2, 16); beeps(INTRO + 4, 4, 0.7)
+# OUTRO: the finale hit and a long tail
+growl('deep', OUTRO, 3.8, 124); growl('deepyoi', OUTRO + 1, 3.8, 124)
+stab(OUTRO, 0.0, 3.0, 124); stab(OUTRO + 2, 0.0, 6.0, 124)
+strings(OUTRO, 4, 95); add('choir', b(OUTRO + 1), 3.0, 72, 100)
+for bar in range(OUTRO, END): violin_chord(bar, 95)
+ev('sub', b(OUTRO + 2), 6.0, 29, 110)
+
+# ---- score writing ----------------------------------------------------------------------------------------------
+for name, notes in parts.items():
+    pn = P[name]
+    patch = dict(BASE); patch.update(pn)
+    if name == 'sub':
+        for bar0, on, amp_, cut_ in [(INTRO, 1, 0.6, 0.45), (VERSE, 0, 0, 0), (VERSE + 8, 1, 0.5, 0.4), (BREAK, 0, 0, 0), (DROP2, 1, 0.65, 0.5), (OUTRO, 0, 0, 0)]:
+            setp('sub', b(bar0) - 0.02, 'lfoOn', on); setp('sub', b(bar0) - 0.02, 'lfoToAmp', amp_); setp('sub', b(bar0) - 0.02, 'lfoToCutoff', cut_)
+        setp('sub', b(DROP1) - 0.02, 'lfoOn', 1); setp('sub', b(DROP1) - 0.02, 'lfoToAmp', 0.65); setp('sub', b(DROP1) - 0.02, 'lfoToCutoff', 0.5)
+    with open(os.path.join(SC, name + '.score'), 'w') as f:
+        f.write('bpm %d\n' % BPM)
+        if name == 'choir': f.write('sample "%s"\n' % CHOIR)
+        if name in SAMPLE_OF: f.write('sample "%s"\n' % SAMPLE_OF[name])
+        for k, v in patch.items(): f.write('param %s %s\n' % (k, v))
+        for (st, file) in sorted(switches.get(name, [])): f.write('samplesw %.4f "%s"\n' % (st, file))
+        for (beat, pid, val) in sorted(sets.get(name, []), key=lambda t: t[0]): f.write('set %.4f %s %s\n' % (beat, pid, val))
+        shift = -12 if name == 'choir' else 0
+        for (st, ln, n, v) in sorted(notes): f.write('note %.4f %.4f %d %d\n' % (st, ln, n + shift, v))
+        f.write('length %d\n' % (END * 4))
+for name in list(sets):
+    if name not in parts: print('warning: settings for a part with no notes:', name)
+json.dump({'bpm': BPM, 'sections': dict(INTRO=INTRO, VERSE=VERSE, BUILD1=BUILD1, DROP1=DROP1, BREAK=BREAK, BUILD2=BUILD2, DROP2=DROP2,
+           OUTRO=OUTRO, END=END), 'gap': [GAP_BAR, GAP_BEAT], 'parts': sorted(parts)}, open(os.path.join(D, 'song.json'), 'w'), indent=1)
+print('parts:', ', '.join('%s(%d)' % (k, len(v)) for k, v in sorted(parts.items())))

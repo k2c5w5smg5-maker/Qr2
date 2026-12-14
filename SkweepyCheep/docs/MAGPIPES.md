@@ -151,3 +151,7 @@ build: each must sound, stay clean and not clip.
 
 The downloads are `Magpipes-macOS.zip`, `Magpipes-Windows.zip` and `Magpipes-Linux.tar.gz`. On a Mac run `Install Magpipes.command`; in
 Ableton Live it appears under Plug-Ins > VST3 > Skweepy > Magpipes. See [Using it in Ableton Live](ABLETON.md).
+
+## Loudness
+
+The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).

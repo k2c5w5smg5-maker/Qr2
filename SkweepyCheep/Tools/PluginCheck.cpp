@@ -9,6 +9,7 @@
 
 #include "FactoryPresets.h"
 #include "PluginProcessor.h"
+#include "LoudnessCheck.h"
 
 using namespace juce;
 using skweepy::SkweepyProcessor;
@@ -923,6 +924,11 @@ int main (int argc, char** argv)
     skweepy::checks::controllerChecks<SkweepyProcessor> ([] (SkweepyProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
 
     temp.deleteRecursively();
+    {   // the loudness controls
+        SkweepyProcessor p;
+        loudcheck::Rig rig { p, p.getParameters(), p.loudness, [&p] { p.getPresets().loadFactoryPreset (1); } };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;
 }

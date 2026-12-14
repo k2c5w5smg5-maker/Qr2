@@ -1,4 +1,5 @@
 #include "StarParameters.h"
+#include "../LoudnessControl.h"
 
 #include "StarTables.h"
 
@@ -243,6 +244,7 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
             default:                l.add (std::make_unique<AudioParameterFloat> (id, d.name, d.range, d.def, AudioParameterFloatAttributes().withStringFromValueFunction (d.text))); break;
         }
     }
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

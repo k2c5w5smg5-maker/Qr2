@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "../LoudnessControl.h"
 #include "../midi/PolyMidi.h"
 #include "HybEngine.h"
 #include "HybParameters.h"
@@ -47,6 +48,7 @@ public:
     void setStateInformation (const void*, int) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 
     // ---- the two sounds (slot 0 = A, 1 = B). All of these are for the message thread.

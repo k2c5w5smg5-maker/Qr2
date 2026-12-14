@@ -29,10 +29,11 @@ HybProcessor::HybProcessor()
       binding (apvts),
       factory (factoryPresets())
 {
+    loudness.attach (*this, apvts);
     formats.registerBasicFormats();
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
-            apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
     setBuiltIn (0, 5);                                   // Init: the organ's cycles ...
     setBuiltIn (1, 3);                                   // ... ready to borrow from the voice
     modified.store (false);
@@ -56,6 +57,7 @@ void HybProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (sampleRate);
     polyMidi.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 void HybProcessor::reset()
@@ -121,6 +123,7 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     sLevel.store (engine.level(), std::memory_order_relaxed);
     sPosA.store (engine.positionA(), std::memory_order_relaxed);
     sPosB.store (engine.positionB(), std::memory_order_relaxed);
+    loudness.process (buffer);
 }
 
 HybProcessor::Status HybProcessor::getStatus() const
@@ -208,6 +211,7 @@ int HybProcessor::getBuiltInIndex (int slot) const     { const ScopedLock sl (lo
 // ---- presets -------------------------------------------------------------------------------------------------------------------
 void HybProcessor::applyValues (const HybPreset* preset, const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters())
         if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "breath")
@@ -317,6 +321,7 @@ void HybProcessor::restore (const ValueTree& stateIn)
 
 bool HybProcessor::loadUserPreset (const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;

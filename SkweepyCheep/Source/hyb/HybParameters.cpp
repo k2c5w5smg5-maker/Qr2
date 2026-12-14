@@ -1,4 +1,5 @@
 #include "HybParameters.h"
+#include "../LoudnessControl.h"
 
 using namespace juce;
 
@@ -51,6 +52,7 @@ Layout createLayout()
     addF (l, "vibrato", "Mod Wheel Vibrato", NormalisableRange<float> (0.0f, 2.0f), 0.3f, semis);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "breath", 1 }, "Breath", StringArray { "Auto", "Off" }, 0));
     addF (l, "master", "Volume", NormalisableRange<float> (0.0f, 1.5f), 0.4f, decibels);
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

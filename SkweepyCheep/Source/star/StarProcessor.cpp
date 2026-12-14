@@ -31,10 +31,11 @@ StarProcessor::StarProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    loudness.attach (*this, apvts);
     resetPerformerPatterns();
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
-            apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
 }
 
 StarProcessor::~StarProcessor()
@@ -55,6 +56,7 @@ void StarProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     binding.read (engine->params);
     engine->prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 void StarProcessor::reset()
@@ -163,6 +165,7 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     statusWind.store (engine->windActive(), std::memory_order_relaxed);
     for (int i = 0; i < numPerf; ++i) { statusStep[(size_t) i].store (engine->performerStep (i), std::memory_order_relaxed);  statusPattern[(size_t) i].store (engine->patternNow (i), std::memory_order_relaxed); }
     for (int i = 0; i < numMod; ++i) statusMod[(size_t) i].store (engine->sourceNow (sMod1 + i), std::memory_order_relaxed);
+    loudness.process (buffer);
 }
 
 StarProcessor::Status StarProcessor::getStatus() const
@@ -181,6 +184,7 @@ AudioProcessorEditor* StarProcessor::createEditor()   { return new StarEditor (*
 // ---- presets ---------------------------------------------------------------------------------------------------------------------------
 void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
     for (const auto& [id, value] : values)
@@ -228,6 +232,7 @@ void StarProcessor::loadAdjacentPreset (int delta)
 
 bool StarProcessor::loadUserPreset (const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
     readExtras (*xml);

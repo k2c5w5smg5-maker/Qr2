@@ -1,6 +1,7 @@
 #include "SongEditor.h"
 
 #include "../SongProcessor.h"
+#include "../../ui/LoudnessPanel.h"
 
 using namespace juce;
 using namespace skweepy::bass::ui;
@@ -266,8 +267,10 @@ public:
         // sound and setup
         sound (p.apvts, "sound", "Built-in Sound"), soundDb (p.apvts, "sound_db", "Level"), follow (p.apvts, "follow", "FOLLOWS LOUDNESS"),
         drums (p.apvts, "drums", "DRUMS OFF", "DRUMS ON"), drumsDb (p.apvts, "drums_db", "Drums"), dry (p.apvts, "dry_db", "Dry Voice"),
-        noteCh (p.apvts, "note_ch", "Note Ch"), trigCh2 (p.apvts, "trig_ch", "Trigger Ch")
+        noteCh (p.apvts, "note_ch", "Note Ch"), trigCh2 (p.apvts, "trig_ch", "Trigger Ch"),
+        loudness (*this, p.loudness, canaryPalette().accent)
     {
+        addAndMakeVisible (loudness);
         for (int i = 0; i < pageNames().size(); ++i)
         {
             auto* t = tabs.add (new TextButton (pageNames()[i]));
@@ -431,6 +434,7 @@ public:
         mode.setBounds (742, 18, 330, 32);
         panic.setBounds (1088, 18, 128, 32);
         meterArea = { 300, 70, 420, 10 };
+        loudness.setBounds (742, 60, 130, 28);              // Songbird's own sound and the dry voice: how loud they come out
         // the roll and the readout
         roll.setBounds (24, 104, 960, 300);
         readout = { 996, 104, 220, 300 };
@@ -625,6 +629,8 @@ public:
             if (dynamic_cast<Knob*> (child) != nullptr || dynamic_cast<Choice*> (child) != nullptr || dynamic_cast<ParamButton*> (child) != nullptr
                 || dynamic_cast<Segmented*> (child) != nullptr)
                 out.add (child);
+            if (dynamic_cast<skweepy::ui::LoudnessButton*> (child) != nullptr)        // the LUFS pill opens the seven loudness settings
+                for (int k = 0; k < 7; ++k) out.add (child);
             collect (*child, out);
         }
     }
@@ -657,6 +663,7 @@ public:
     ParamButton follow, drums;
     Knob drumsDb, dry, noteCh, trigCh2;
     Label midiInfo;
+    skweepy::ui::LoudnessButton loudness;
     Rectangle<int> meterArea, readout;
     String noteText, playText, chordText, keyText, statusLine, presetText;
     int current = 0, lastHits = 0;

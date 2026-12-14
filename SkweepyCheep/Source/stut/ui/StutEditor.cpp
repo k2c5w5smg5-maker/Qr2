@@ -1,6 +1,7 @@
 #include "StutEditor.h"
 
 #include "../StutProcessor.h"
+#include "../../ui/LoudnessPanel.h"
 
 using namespace juce;
 
@@ -254,9 +255,11 @@ public:
           depth (p.apvts, "depth", "depth"), swing (p.apvts, "swing", "swing"), mix (p.apvts, "mix", "mix"), volume (p.apvts, "volume", "volume"),
           roll (p.apvts, "roll", "roll"), pitch (p.apvts, "pitch", "pitch"), reverse (p.apvts, "reverse", "reverse"), stop (p.apvts, "stop", "tape stop"),
           trigger (p.apvts, "trigger", { "ALWAYS", "HOLD A KEY", "KEYS" }),
-          keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), grainTile (sleek::makeGrain())
+          keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), grainTile (sleek::makeGrain()),
+          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f))
     {
         keyboard.accent = palOf (ed).accent;
+        addAndMakeVisible (loudness);
         for (int m = 0; m < numModules; ++m) { tiles[(size_t) m] = std::make_unique<ModuleTile> (p.apvts, m);  addAndMakeVisible (*tiles[(size_t) m]); }
 
         preset.arrowWidth = 30;
@@ -368,7 +371,8 @@ public:
         outBar.setBounds (w - 12 - 10, 10, 10, 40);
         inBar.setBounds (w - 12 - 24, 10, 10, 40);
         learnButton.setBounds (w - 12 - 34 - 150, 12, 150, 36);
-        tempo.setBounds (w - 12 - 34 - 150 - 8 - 200, 12, 200, 36);
+        tempo.setBounds (w - 12 - 34 - 150 - 8 - 160, 12, 160, 36);
+        loudness.setBounds (x, 16, tempo.getX() - 8 - x, 28);
 
         // ---- the left side ----
         const int leftW = 556, top = 62;
@@ -528,6 +532,7 @@ private:
     String replyShown;
     int64 randomCount = 0;
     Image grainTile;
+    skweepy::ui::LoudnessButton loudness;
 };
 
 // =================================================================================================================================

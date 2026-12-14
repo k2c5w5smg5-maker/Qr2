@@ -12,6 +12,7 @@
 #include <iostream>
 
 #include "stut/StutProcessor.h"
+#include "LoudnessCheck.h"
 #include "stut/ui/StutEditor.h"
 
 using namespace juce;
@@ -206,6 +207,7 @@ int main (int argc, char** argv)
         ed->setSize (ed->getWidth(), ed->getHeight());
         if (auto* se = dynamic_cast<StutEditor*> (ed.get())) se->refreshForTests();
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
+        if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = cwd.getChildFile (argv[2]);
         file.deleteFile();
@@ -224,8 +226,8 @@ int main (int argc, char** argv)
         StutProcessor p;
         int count = 0;  StringArray ids;  bool unique = true;
         for (auto* prm : p.getParameters())
-            if (auto* r = dynamic_cast<RangedAudioParameter*> (prm)) { ++count;  unique = unique && ! ids.contains (r->getParameterID());  ids.add (r->getParameterID()); }
-        std::cout << "      " << count << " parameters, " << p.getFactoryPresets().size() << " factory presets, " << StutProcessor::knownWords().size() << " words" << std::endl;
+            if (auto* r = dynamic_cast<RangedAudioParameter*> (prm); r != nullptr && ! skweepy::LoudnessControl::isOwnId (r->getParameterID())) { ++count;  unique = unique && ! ids.contains (r->getParameterID());  ids.add (r->getParameterID()); }
+        std::cout << "      " << count << " parameters (and the 7 loudness settings), " << p.getFactoryPresets().size() << " factory presets, " << StutProcessor::knownWords().size() << " words" << std::endl;
         check (count == 17 + 3 * numModules && unique, "17 main parameters and three for each of the 24 effects, no id twice");
         check (p.getCurrentPresetName() == "Init" && getParam (p, "on") > 0.5f && roundToInt (getParam (p, "stutter")) == 4 && roundToInt (getParam (p, "refresh")) == 3,
                "opens on Init: on, 1/16 repeats, a new piece every 1/2 bar");
@@ -457,6 +459,11 @@ int main (int argc, char** argv)
     }
 
     temp.deleteRecursively();
+    {   // the loudness controls (an effect: a tone goes in)
+        StutProcessor p;
+        loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); }, false };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;
 }

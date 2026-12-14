@@ -13,6 +13,7 @@
 #include <iostream>
 
 #include "bass/BassProcessor.h"
+#include "LoudnessCheck.h"
 #include "bass/ui/BassEditor.h"
 
 using namespace juce;
@@ -506,7 +507,7 @@ namespace
             const auto ids = p.getParameters();
             int firstNew = -1, lastOld = -1;
             for (int i = 0; i < ids.size(); ++i)
-                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]))
+                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]); w != nullptr && ! skweepy::LoudnessControl::isOwnId (w->paramID))   // the loudness settings come last of all
                 {
                     if (performanceParameterIds().contains (w->paramID)) { if (firstNew < 0) firstNew = i; }
                     else lastOld = i;
@@ -1175,6 +1176,7 @@ int main (int argc, char** argv)
         }
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
+        if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -1470,6 +1472,11 @@ int main (int argc, char** argv)
     skweepy::checks::controllerChecks<BassProcessor> ([] (BassProcessor& cp) { cp.initPatch(); }, [] (bool ok, const String& what) { check (ok, what); }, false, 0.5f);
 
     temp.deleteRecursively();
+    {   // the loudness controls
+        BassProcessor p;
+        loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -30,9 +30,10 @@ WtProcessor::WtProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    loudness.attach (*this, apvts);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
-            apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
 }
 
 WtProcessor::~WtProcessor()
@@ -56,6 +57,7 @@ void WtProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.reset();
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
     reverbRunning = false;
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 void WtProcessor::reset()
@@ -150,6 +152,7 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     statusMod.store (engine.modWheelNow(), std::memory_order_relaxed);
     statusVoices.store (engine.soundingVoices(), std::memory_order_relaxed);
     statusBass.store (engine.bassSounding(), std::memory_order_relaxed);
+    loudness.process (buffer);
 }
 
 WtProcessor::Status WtProcessor::getStatus() const
@@ -165,6 +168,7 @@ AudioProcessorEditor* WtProcessor::createEditor()   { return new WtEditor (*this
 // ---- presets ---------------------------------------------------------------------------------------------------------------------
 void WtProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters())
         if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "quality")
@@ -214,6 +218,7 @@ void WtProcessor::loadAdjacentPreset (int delta)
 
 bool WtProcessor::loadUserPreset (const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;

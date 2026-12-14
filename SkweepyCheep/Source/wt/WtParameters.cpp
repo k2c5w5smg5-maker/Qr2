@@ -1,4 +1,5 @@
 #include "WtParameters.h"
+#include "../LoudnessControl.h"
 
 using namespace juce;
 
@@ -197,6 +198,7 @@ Layout createLayout()
     addF (l, "reverb_size", "Reverb Size", unit, 0.62f, percent);
     addF (l, "reverb_damp", "Reverb Damping", unit, 0.45f, percent);
     addF (l, "reverb_width", "Reverb Width", unit, 1.0f, percent);
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

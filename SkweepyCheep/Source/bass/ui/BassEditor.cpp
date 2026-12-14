@@ -1,5 +1,6 @@
 #include "BassEditor.h"
 #include "BassViews.h"
+#include "../../ui/LoudnessPanel.h"
 
 using namespace juce;
 
@@ -408,9 +409,11 @@ public:
     Content (BassEditor& ed, BassProcessor& p)
         : editor (ed), proc (p), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), levelMeter (p, false), breathMeter (p, true), exportTile (p),
           modDepth (p.apvts, "mod_depth", "depth"), modOffset (p.apvts, "mod_offset", "offset"), modSmooth (p.apvts, "mod_smooth", "smooth"), modContrast (p.apvts, "mod_contrast", "contrast"),
-          sync (p.apvts, "ev_sync", "FREE", "SYNC"), bend (p.apvts, "bend", "bend"), velocity (p.apvts, "vel_sens", "velocity"), gain (p.apvts, "master", "gain")
+          sync (p.apvts, "ev_sync", "FREE", "SYNC"), bend (p.apvts, "bend", "bend"), velocity (p.apvts, "vel_sens", "velocity"), gain (p.apvts, "master", "gain"),
+          loudness (*this, p.loudness, nightPalette().accent)
     {
         modules.fill (nullptr);
+        addAndMakeVisible (loudness);
         pages[pageOscillator] = std::make_unique<OscPage> (p, modules);
         pages[pageFilters] = std::make_unique<FiltersPage> (p, modules);
         for (int k = 0; k < numEngines; ++k) pages[(size_t) (pageAnalog + k)] = std::make_unique<SynthPage> (p, k);
@@ -517,6 +520,7 @@ public:
         const int w = getWidth();
         preset.setBounds (246, 17, 340, 34);
         saveButton.setBounds (594, 17, 70, 34);
+        loudness.setBounds (686, 20, 112, 28);
         exportTile.setBounds (w - 12 - 84, 12, 84, 46);
         breathMeter.setBounds (exportTile.getX() - 20, 12, 10, 46);
         levelMeter.setBounds (breathMeter.getX() - 14, 12, 10, 46);
@@ -613,6 +617,7 @@ private:
     Knob modDepth, modOffset, modSmooth, modContrast;
     ParamButton sync;
     Knob bend, velocity, gain;
+    skweepy::ui::LoudnessButton loudness;
     Rectangle<int> modArea;
 };
 

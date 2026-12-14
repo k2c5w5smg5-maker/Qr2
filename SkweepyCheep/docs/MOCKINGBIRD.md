@@ -87,3 +87,7 @@ Six sounds are built in: Pluck, Bowed, Flute, Voice, Brass and Organ. There are 
 
 The downloads are `Mockingbird-macOS.zip`, `Mockingbird-Windows.zip` and `Mockingbird-Linux.tar.gz`. Install it the same way as
 Skweepy Cheep: see [Using it in Ableton Live](ABLETON.md). In Live it is under Plug-Ins > VST3 > Skweepy > Mockingbird.
+
+## Loudness
+
+The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).

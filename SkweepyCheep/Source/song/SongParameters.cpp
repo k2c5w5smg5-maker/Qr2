@@ -1,4 +1,5 @@
 #include "SongParameters.h"
+#include "../LoudnessControl.h"
 
 using namespace juce;
 
@@ -109,6 +110,7 @@ Layout createLayout()
     addF (l, "drums_db", "Drum Level", NormalisableRange<float> (-60.0f, 6.0f, 0.1f), d.drumsDb, decibels);
     addF (l, "dry_db", "Dry Voice", NormalisableRange<float> (-60.0f, 6.0f, 0.1f), d.dryDb, decibels);
     addB (l, "follow", "Sound Follows Loudness", d.follow);
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

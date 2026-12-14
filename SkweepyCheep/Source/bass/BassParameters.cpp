@@ -1,4 +1,5 @@
 #include "BassParameters.h"
+#include "../LoudnessControl.h"
 #include "BassEngines.h"
 
 using namespace juce;
@@ -213,6 +214,7 @@ Layout createLayout()
     addF (l, "imp_out", "Impact Output", NormalisableRange<float> (0.0f, 2.0f), 1.0f, percent);
     addF (l, "vel_sens", "Velocity Sensitivity", unit, 1.0f, percent);
     addB (l, "ev_sync", "Envelope Sync", true);
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

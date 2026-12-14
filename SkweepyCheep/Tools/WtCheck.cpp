@@ -10,6 +10,7 @@
 #include <iostream>
 
 #include "wt/WtProcessor.h"
+#include "LoudnessCheck.h"
 #include "wt/ui/WtEditor.h"
 
 using namespace juce;
@@ -243,6 +244,7 @@ int main (int argc, char** argv)
             for (auto* c : we->getChildren()) c->repaint();
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
+        if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -427,6 +429,11 @@ int main (int argc, char** argv)
     skweepy::checks::controllerChecks<WtProcessor> ([] (WtProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
 
     temp.deleteRecursively();
+    {   // the loudness controls
+        WtProcessor p;
+        loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;
 }

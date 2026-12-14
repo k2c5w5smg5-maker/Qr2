@@ -8,6 +8,7 @@
 #include <atomic>
 #include <memory>
 
+#include "../LoudnessControl.h"
 #include "../midi/PolyMidi.h"
 #include "StarEngine.h"
 #include "StarParameters.h"
@@ -44,6 +45,7 @@ public:
     void setStateInformation (const void*, int) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 
     struct Status

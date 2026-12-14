@@ -175,6 +175,7 @@ SkweepyProcessor::SkweepyProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, paramsType, createParameterLayout())
 {
+    loudness.attach (*this, apvts);
     formats.registerBasicFormats();
 
     for (auto& row : macroDepth)
@@ -188,10 +189,11 @@ SkweepyProcessor::SkweepyProcessor()
             Slot s;
             s.param = ranged;
             s.raw = apvts.getRawParameterValue (ranged->paramID);
-            s.mappable = dynamic_cast<AudioParameterFloat*> (ranged) != nullptr && ! ranged->paramID.startsWith ("macro");
+            const bool loudnessSetting = LoudnessControl::isOwnId (ranged->paramID);        // the player's, not the sound's
+            s.mappable = dynamic_cast<AudioParameterFloat*> (ranged) != nullptr && ! ranged->paramID.startsWith ("macro") && ! loudnessSetting;
             slots.push_back (s);
             slotIds.add (ranged->paramID);
-            apvts.addParameterListener (ranged->paramID, this);
+            if (! loudnessSetting) apvts.addParameterListener (ranged->paramID, this);
         }
     jassert ((int) slots.size() <= maxSlots);
 
@@ -242,7 +244,7 @@ SkweepyProcessor::SkweepyProcessor()
 
     PresetManager::SoundIO io;
     io.capture = [this] { return captureSound(); };
-    io.apply   = [this] (const ValueTree& sound) { applySound (sound); };
+    io.apply   = [this] (const ValueTree& sound) { const LoudnessControl::Keep keepLoudness (apvts);  applySound (sound); };   // presets and A/B leave the loudness settings alone
     io.factory = [this] (int index) { return makeFactorySound (index); };
     io.changed = [this] { contentBroadcaster.sendChangeMessage(); };
     presets = std::make_unique<PresetManager> (std::move (io), factoryNames);
@@ -276,6 +278,7 @@ void SkweepyProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverbRunning = false;
     monoScratch.assign ((size_t) jmax (samplesPerBlock, 8192), 0.0f);
     keyboardState.reset();
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 // ---- parameters -> engine ---------------------------------------------------------
@@ -547,6 +550,7 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             left[i] = 0.5f * (left[i] + right[i]);
     for (int ch = 2; ch < numChannels; ++ch)
         buffer.clear (ch, 0, numSamples);
+    loudness.process (buffer);
 }
 
 // ---- editor ---------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 #include "HybEditor.h"
 
 #include "../HybProcessor.h"
+#include "../../ui/LoudnessPanel.h"
 
 using namespace juce;
 
@@ -295,8 +296,10 @@ namespace
 class HybEditor::Content : public Component
 {
 public:
-    Content (HybProcessor& p) : proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard)
+    Content (HybProcessor& p) : proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard),
+                                loudness (*this, p.loudness, kiwi::amber)
     {
+        addAndMakeVisible (loudness);
         // header
         prevButton.setButtonText ("<");  nextButton.setButtonText (">");
         prevButton.onClick = [this] { proc.loadAdjacentPreset (-1); };
@@ -441,6 +444,7 @@ public:
         level.setBounds (right.removeFromRight (12).reduced (0, 2));
         right.removeFromRight (8);
         master.setBounds (right.removeFromRight (64).withY (2).withHeight (headerH - 4));
+        loudness.setBounds (head.removeFromRight (104).withSizeKeepingCentre (100, 28));
         auto pre = head.withSizeKeepingCentre (jmin (head.getWidth(), 400), 32);
         prevButton.setBounds (pre.removeFromLeft (32));
         nextButton.setBounds (pre.removeFromRight (32));
@@ -599,6 +603,7 @@ private:
     Toggle mono { state, "mono", "Mono", "pill", kiwi::coral };
 
     sleek::Keyboard keyboard;
+    skweepy::ui::LoudnessButton loudness;
     std::unique_ptr<FileChooser> chooser;
 };
 

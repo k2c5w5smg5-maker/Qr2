@@ -1,4 +1,5 @@
 #include "Parameters.h"
+#include "LoudnessControl.h"
 
 #include "wt/WtLibrary.h"
 
@@ -201,6 +202,7 @@ Layout createParameterLayout()
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { macroParam (i), 1 }, "Macro " + String (i + 1), unit, 0.0f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction (percent)));
 
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

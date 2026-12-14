@@ -131,6 +131,12 @@ spirit of Dubler 2.
 
 Read [the Songbird guide](docs/SONGBIRD.md). The downloads are `Songbird-macOS.zip`, `Songbird-Windows.zip` and `Songbird-Linux.tar.gz`.
 
+## Loudness (LUFS) in every plug-in
+
+Every plug-in has the same LUFS pill in its top bar: it shows the short-term loudness and opens a panel with a
+BS.1770 / EBU R128 meter (momentary, short-term, integrated, true peak), AUTO LEVEL to a target loudness, output trim
+and a true-peak limiter. The settings stay put when you change presets. Read [the loudness guide](docs/LOUDNESS.md).
+
 ## The look
 
 All seven plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
@@ -148,6 +154,7 @@ and canary yellow on deep blue for Songbird.
 - [Woodpecker](docs/WOODPECKER.md): the stutter effect.
 - [Magpipes](docs/MAGPIPES.md): the bass house wavetable synth.
 - [Songbird](docs/SONGBIRD.md): voice to MIDI.
+- [Loudness](docs/LOUDNESS.md): the LUFS meter, auto level and limiter in every plug-in.
 
 ## Getting the plug-in
 

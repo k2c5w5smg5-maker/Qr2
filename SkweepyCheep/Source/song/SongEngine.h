@@ -588,6 +588,12 @@ private:
                 if (p.bendOn) sendBend (offset, (target - (float) heldRoot) * p.bendAmount);
             }
         }
+        else if (voiced && ! wait && f.frameDb < f.levelDb - 4.0f)
+        {
+            // a sound just starting out of silence: most of the analysis window still holds the silence before it, and a pitch
+            // read from a part-filled window comes out sharp. Wait the few milliseconds until the window has filled.
+            candidate = -1;  stable = 0;
+        }
         else if (voiced && ! wait)
         {
             const float target = raw + 12.0f * (float) p.octave + (float) p.transpose;
@@ -695,8 +701,25 @@ private:
         for (size_t k = 0; k < a.size(); ++k) { const float w = k < (size_t) dsp::numBands ? 1.0f : 1.6f;  d += w * (a[k] - b[k]) * (a[k] - b[k]); }
         return std::sqrt (d);
     }
+    // A pad you trained wins whenever the sound lands inside the cloud of your own takes: how close it must be is measured against how
+    // much your takes differ from each other (their spread), not as a raw distance, so a trained sound is not lost to a built-in pad
+    // that merely has a similar brightness. Outside every trained cloud, the nearest pad wins as before (or none, past the sensitivity).
+    static float spreadOf (const std::vector<Features>& ex)       // the typical distance from one of your takes to its nearest other take
+    {
+        if (ex.size() < 2) return 0.6f;
+        std::vector<float> nn;
+        for (size_t i = 0; i < ex.size(); ++i)
+        {
+            float nearest = 1.0e9f;
+            for (size_t j = 0; j < ex.size(); ++j) if (j != i) nearest = std::min (nearest, distance (ex[i], ex[j]));
+            nn.push_back (nearest);
+        }
+        std::sort (nn.begin(), nn.end());
+        return nn[nn.size() / 2];                                     // the median: one odd take does not widen the pad
+    }
     int classify (const Features& f) const
     {
+        int bestTrained = -1;  float bestScore = 1.0e9f;
         int best = -1;  float bestD = 1.0e9f;
         for (int i = 0; i < numPads; ++i)
         {
@@ -705,16 +728,17 @@ private:
             {
                 // untrained kick, snare and hat: told apart by brightness alone (the centroid, feature 16: 0 = 1 kHz, +-1 = x4 / 4)
                 static const float ideal[3] = { -1.4f, 0.35f, 1.7f };
-                const float d = 2.0f * std::abs (f[(size_t) dsp::numBands] - ideal[i]) * 1.15f;      // a trained sound beats a built-in one
+                const float d = 2.0f * std::abs (f[(size_t) dsp::numBands] - ideal[i]) * 1.15f;
                 if (d < bestD) { bestD = d;  best = i; }
                 continue;
             }
-            for (const auto& e : pads[(size_t) i].examples)
-            {
-                const float d = distance (f, e);
-                if (d < bestD) { bestD = d;  best = i; }
-            }
+            float d = 1.0e9f;
+            for (const auto& e : pads[(size_t) i].examples) d = std::min (d, distance (f, e));
+            const float radius = std::clamp (1.0f + 1.0f * spreadOf (pads[(size_t) i].examples), 1.2f, 2.0f);
+            if (d / radius < bestScore) { bestScore = d / radius;  bestTrained = i; }
+            if (d < bestD) { bestD = d;  best = i; }
         }
+        if (bestTrained >= 0 && bestScore <= 1.0f) return bestTrained;
         return bestD < 2.2f + 3.0f * p.trigSens ? best : -1;
     }
 

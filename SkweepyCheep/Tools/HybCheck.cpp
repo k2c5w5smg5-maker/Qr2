@@ -12,6 +12,7 @@
 #include <iostream>
 
 #include "hyb/HybProcessor.h"
+#include "LoudnessCheck.h"
 #include "hyb/ui/HybEditor.h"
 
 using namespace juce;
@@ -294,6 +295,7 @@ int main (int argc, char** argv)
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
+        if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -311,8 +313,8 @@ int main (int argc, char** argv)
         HybProcessor p;
         int count = 0;  StringArray ids;  bool unique = true;
         for (auto* prm : p.getParameters())
-            if (auto* r = dynamic_cast<RangedAudioParameter*> (prm)) { ++count;  unique = unique && ! ids.contains (r->getParameterID());  ids.add (r->getParameterID()); }
-        std::cout << "      " << count << " parameters, " << p.getFactoryPresets().size() << " factory presets" << std::endl;
+            if (auto* r = dynamic_cast<RangedAudioParameter*> (prm); r != nullptr && ! skweepy::LoudnessControl::isOwnId (r->getParameterID())) { ++count;  unique = unique && ! ids.contains (r->getParameterID());  ids.add (r->getParameterID()); }
+        std::cout << "      " << count << " parameters (and the 7 loudness settings), " << p.getFactoryPresets().size() << " factory presets" << std::endl;
         bool four = true;
         for (const char* id : { "cyc_mix", "pitch_mix", "amp_mix", "atk_mix", "cyc_mode" }) four = four && p.apvts.getParameter (id) != nullptr;
         check (count == 20 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
@@ -537,6 +539,11 @@ int main (int argc, char** argv)
     skweepy::checks::controllerChecks<HybProcessor> ([] (HybProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
 
     temp.deleteRecursively();
+    {   // the loudness controls
+        HybProcessor p;
+        loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;
 }

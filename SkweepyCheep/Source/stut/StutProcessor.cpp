@@ -28,12 +28,13 @@ StutProcessor::StutProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    loudness.attach (*this, apvts);
     int index = 0;
     for (auto* p : getParameters())
     {
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
         {
-            apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
             indexOf[r->getParameterID()] = index;
         }
         ++index;
@@ -63,6 +64,7 @@ void StutProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.setParams (params);
     engine.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 void StutProcessor::reset()        { engine.reset(); }
@@ -118,6 +120,7 @@ void StutProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     sSlice.store (st.sliceSeconds, std::memory_order_relaxed);  sCycleSeconds.store (st.cycleSeconds, std::memory_order_relaxed);
     sLevel.store (st.level, std::memory_order_relaxed);  sRepeatIndex.store (st.repeatIndex, std::memory_order_relaxed);
     sLive.store (st.live, std::memory_order_relaxed);  sEngaged.store (st.engaged, std::memory_order_relaxed);  sFrozen.store (st.frozen, std::memory_order_relaxed);
+    loudness.process (buffer);
 }
 
 StutProcessor::Status StutProcessor::getStatus() const
@@ -150,6 +153,7 @@ int StutProcessor::paramIndex (const String& id) const
 
 void StutProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
     for (const auto& [id, value] : values)
@@ -200,6 +204,7 @@ void StutProcessor::loadAdjacentPreset (int delta)
 
 bool StutProcessor::loadUserPreset (const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;

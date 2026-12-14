@@ -28,9 +28,10 @@ BassProcessor::BassProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    loudness.attach (*this, apvts);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
-            apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
     for (auto& a : sCutoff) a.store (-1.0f);
     for (auto& a : sEnvPos) a.store (-1.0f);
     for (int e = 0; e < numEnvs; ++e) { shapeIndex[(size_t) e] = defaultShapeIndex (e);  shapes[(size_t) e] = libraryShape (defaultShapeIndex (e)); }
@@ -56,6 +57,7 @@ void BassProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (sampleRate);
     router.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 void BassProcessor::reset()
@@ -131,6 +133,7 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         sLfo[(size_t) k].store (engine.lfoNow (k), std::memory_order_relaxed);
         sCutoff[(size_t) k].store (engine.cutoffNow (k), std::memory_order_relaxed);
     }
+    loudness.process (buffer);
 }
 
 BassProcessor::Status BassProcessor::getStatus() const
@@ -157,6 +160,7 @@ AudioProcessorEditor* BassProcessor::createEditor()   { return new BassEditor (*
 // ---- presets -------------------------------------------------------------------------------------------------------------------
 void BassProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name, const std::array<int, numEnvs>* presetShapes)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters())
         if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "breath_src")
@@ -368,6 +372,7 @@ void BassProcessor::loadAdjacentPreset (int delta)
 
 bool BassProcessor::loadUserPreset (const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;

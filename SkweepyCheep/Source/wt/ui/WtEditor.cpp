@@ -1,6 +1,7 @@
 #include "WtEditor.h"
 
 #include "../WtProcessor.h"
+#include "../../ui/LoudnessPanel.h"
 
 using namespace juce;
 
@@ -111,9 +112,11 @@ namespace
 class WtEditor::Content : public Component
 {
 public:
-    Content (WtEditor& e, WtProcessor& p) : editor (e), proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard)
+    Content (WtEditor& e, WtProcessor& p) : editor (e), proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard),
+                                            loudness (*this, p.loudness, kiwi::green)
     {
         buildHeader();
+        addAndMakeVisible (loudness);
         for (int i = 0; i < 4; ++i)
         {
             static const char* names[] = { "OSC", "MOD", "FX", "GLOBAL" };
@@ -213,6 +216,8 @@ public:
         quality.setBounds (right.removeFromRight (120).withTrimmedTop (2));
         right.removeFromRight (10);
         master.setBounds (right.removeFromRight (64).withY (r.getY() - headerH + 2).withHeight (headerH - 4));
+        right.removeFromRight (10);
+        loudness.setBounds (right.removeFromRight (100).withSizeKeepingCentre (100, 28));
         auto pre = head.withSizeKeepingCentre (jmin (head.getWidth(), 420), 32);
         prevButton.setBounds (pre.removeFromLeft (32));
         nextButton.setBounds (pre.removeFromRight (32));
@@ -717,6 +722,7 @@ private:
     std::array<std::unique_ptr<Component>, 4> pages;
     std::array<Panel*, numOsc> oscPanels {};
     sleek::Keyboard keyboard;
+    skweepy::ui::LoudnessButton loudness;
     std::vector<Animated*> animated;
     std::unique_ptr<FileChooser> chooser;
     File lastFolder;

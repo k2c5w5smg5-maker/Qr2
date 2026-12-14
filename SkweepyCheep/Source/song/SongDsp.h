@@ -283,6 +283,21 @@ private:
             if (diff[(size_t) t] < best) { best = diff[(size_t) t];  bestLag = t; }
         }
         if (bestLag < 0) return;
+        // A dip at two, three or more times the period can come out deeper than the period's own (a high note with a weak
+        // fundamental, a breathy one): then the note is the shortest dip that is nearly as deep and sits at a whole fraction of it.
+        // Without this a held high note now and then dropped to an octave, a twelfth or two octaves under itself for a frame.
+        for (int t = minLag + 1; t <= bestLag / 2 + 1 && t < maxLag; ++t)
+        {
+            const float v = diff[(size_t) t];
+            if (! (v < diff[(size_t) (t - 1)] && v <= diff[(size_t) (t + 1)])) continue;
+            const float ratio = (float) bestLag / (float) t, k = std::round (ratio);
+            const bool whole = k >= 2.0f && std::abs (ratio - k) < 0.04f * k;
+            if ((whole && v < best + 0.1f && v < 0.35f) || (best >= yinThreshold && v < best + 0.1f))
+            {
+                bestLag = t;  best = v;
+                break;
+            }
+        }
         if (best >= yinThreshold)
             for (int t = minLag + 1; t < bestLag; ++t)
                 if (diff[(size_t) t] < diff[(size_t) (t - 1)] && diff[(size_t) t] <= diff[(size_t) (t + 1)] && diff[(size_t) t] < best + 0.1f)

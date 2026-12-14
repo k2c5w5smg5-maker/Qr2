@@ -1,4 +1,5 @@
 #include "StutParameters.h"
+#include "../LoudnessControl.h"
 
 using namespace juce;
 
@@ -62,6 +63,7 @@ Layout createLayout()
         addF (l, moduleParam (m, "amt"), name + " Amount", unit, 0.5f, percent);
         addF (l, moduleParam (m, "x"), name + " " + String (info.second).toLowerCase(), unit, info.secondDefault, percent);
     }
+    skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     return l;
 }
 

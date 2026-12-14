@@ -122,3 +122,7 @@ Then rescan plug-ins in your host. In Ableton Live it appears under Plug-Ins > V
 - Pitch is read with four-point interpolation. The saturator and the distortion are anti-aliased.
 - The tape stop is its own stage after the repeats: a delay line whose speed runs down to zero.
 - 89 parameters, all automatable. It adds no latency.
+
+## Loudness
+
+The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).

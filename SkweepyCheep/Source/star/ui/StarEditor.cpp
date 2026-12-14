@@ -1,6 +1,7 @@
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
+#include "../../ui/LoudnessPanel.h"
 
 #include <map>
 
@@ -1037,8 +1038,9 @@ class StarEditor::Content final : public Component
 public:
     Content (StarEditor& ed, StarProcessor& p)
         : editor (ed), proc (p), scope (p), deck (p), master (p.apvts, "master", "master"),
-          keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard)
+          keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), loudness (*this, p.loudness, ufoPalette().accent)
     {
+        addAndMakeVisible (loudness);
         pages.push_back (std::make_unique<OscPage> (p));
         pages.push_back (std::make_unique<ShapePage> (p));
         pages.push_back (std::make_unique<MotionPage> (p));
@@ -1098,6 +1100,7 @@ public:
         for (const auto& pg : pages) s.addArray (pg->ids);
         s.addArray (deck.ids);
         s.add ("master");
+        for (const char* id : { "lufs_auto", "lufs_target", "lufs_speed", "lufs_boost", "lufs_trim", "lufs_limit", "lufs_ceiling" }) s.add (id);   // behind the LUFS pill
         return s;
     }
 
@@ -1146,6 +1149,7 @@ public:
         preset.setBounds (120, 144, 330, 34);
         saveButton.setBounds (190, 202, 90, 28);
         initButton.setBounds (290, 202, 90, 28);
+        loudness.setBounds (w - 380, 202, 120, 28);                 // across the hull from SAVE and INIT
         master.setBounds (w - 214, 140, 80, 84);
 
         const int tabY = 252, tabW = 168, tabGap = 10;
@@ -1361,6 +1365,7 @@ private:
     Stepper preset;
     TextButton saveButton, initButton;
     sleek::Keyboard keyboard;
+    skweepy::ui::LoudnessButton loudness;
     Image stars;
     Rectangle<float> hullArea, domeArea;
     float glow = 0.0f;

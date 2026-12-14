@@ -86,3 +86,7 @@ Four controller slots, each with a source, a CC number, a low and high value, sm
 
 21 ready-made setups in four groups: Pitch, Horn, Chords and Triggers (for example Chord Singer, Beatbox Kit and Beatbox + Bass Hum).
 SAVE keeps your own, trained pads included.
+
+## Loudness
+
+The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).

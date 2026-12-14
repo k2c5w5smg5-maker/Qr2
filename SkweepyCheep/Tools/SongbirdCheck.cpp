@@ -13,6 +13,7 @@
 #include <random>
 
 #include "song/SongProcessor.h"
+#include "LoudnessCheck.h"
 #include "song/ui/SongEditor.h"
 
 using namespace juce;
@@ -28,11 +29,23 @@ namespace
     struct Msg { double t; MidiMessage m; };
 
     // ---- made-up sounds ---------------------------------------------------------------------------------------------------------
+    // Gaussian noise that is the same on every platform: std::mt19937 is, but std::normal_distribution is not (libstdc++, libc++ and
+    // MSVC each draw differently), which once made the beatbox checks pass on Linux and fail on macOS and Windows.
+    struct Gauss
+    {
+        float operator() (std::mt19937& r) const
+        {
+            const double u1 = ((double) r() + 1.0) / 4294967297.0, u2 = (double) r() / 4294967296.0;
+            return (float) (std::sqrt (-2.0 * std::log (u1)) * std::cos (2.0 * MathConstants<double>::pi * u2));
+        }
+    };
+    // SONGBIRD_SEED shifts every random take, to try the recognition on many different takes of the same sounds
+    inline int seedShift() { static const int k = [] { const char* e = std::getenv ("SONGBIRD_SEED");  return e != nullptr ? std::atoi (e) : 0; }();  return k; }
     // a sung vowel: band-limited pulses through three formant resonances, vibrato after a moment, a little breath
     struct Singer
     {
         double ph = 0.0;
-        std::mt19937 rng { 7 };
+        std::mt19937 rng { (unsigned) (7 + seedShift()) };
         float f1 = 700.0f, f2 = 1200.0f, f3 = 2600.0f;     // "ah"
         float bright = 1.0f;                                // the harmonics' slope (1 = 1/n)
         float vibrato = 0.3f, breath = 0.02f, level = 0.25f;
@@ -53,7 +66,7 @@ namespace
         void sing (std::vector<float>& out, float note, double seconds, double gap = 0.12, float to = -1.0f, bool fadeIn = true, bool fadeOut = true)
         {
             const int n = (int) (seconds * sr);
-            std::normal_distribution<float> nd (0.0f, 1.0f);
+            const Gauss nd;
             for (int i = 0; i < n; ++i)
             {
                 const float t = (float) i / (float) sr;
@@ -73,8 +86,8 @@ namespace
     // beatbox: "b" (a lip thump), "pf" (a snare-like burst), "ts" (a hat), and a tongue click
     void beatbox (std::vector<float>& out, char kind, float level = 0.5f, int seed = 1)
     {
-        std::mt19937 rng ((unsigned) seed);
-        std::normal_distribution<float> nd (0.0f, 1.0f);
+        std::mt19937 rng ((unsigned) (seed + 1000 * seedShift()));
+        const Gauss nd;
         skweepy::song::dsp::Biquad a, b;
         if (kind == 'k') { a.highpass (900.0f, 0.7f, (float) sr);  b.lowpass (4500.0f, 0.7f, (float) sr); }
         if (kind == 'h') { a.highpass (6000.0f, 0.7f, (float) sr);  b.highpass (5000.0f, 0.7f, (float) sr); }
@@ -168,6 +181,7 @@ namespace
         ed.showPage (page);
         ed.setSize (roundToInt (SongEditor::baseWidth * scale), roundToInt (SongEditor::baseHeight * scale));
         ed.refreshForTests();
+        if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (ed);
         const auto img = ed.createComponentSnapshot (ed.getLocalBounds(), true, 1.0f);
         out.deleteFile();
         FileOutputStream os (out);
@@ -422,10 +436,14 @@ int main (int argc, char** argv)
         check (p.padTrained (4) && p.status().trainingPad.load() < 0, "pad 5 learned the click from five tries");
         in.clear();
         silence (in, 0.1);
-        for (int i = 0; i < 4; ++i) { beatbox (in, 'c', 0.45f, 60 + i);  silence (in, 0.12);  beatbox (in, 'b', 0.5f, 70 + i);  silence (in, 0.12);  beatbox (in, 'h', 0.5f, 80 + i);  silence (in, 0.12); }
+        for (int i = 0; i < 4; ++i)
+        {
+            beatbox (in, 'c', 0.45f, 60 + i);  silence (in, 0.12);  beatbox (in, 'b', 0.5f, 70 + i);  silence (in, 0.12);
+            beatbox (in, 'h', 0.5f, 80 + i);   silence (in, 0.12);  beatbox (in, 'k', 0.5f, 90 + i);  silence (in, 0.12);
+        }
         const auto r2 = run (p, in, false);
-        check (notesOn (r2, 10) == std::vector<int> ({ 39, 36, 42, 39, 36, 42, 39, 36, 42, 39, 36, 42 }), "afterwards clicks hit pad 5, kicks and hats still theirs ("
-                                                                                               + list (notesOn (r2, 10)) + ")");
+        check (notesOn (r2, 10) == std::vector<int> ({ 39, 36, 42, 38, 39, 36, 42, 38, 39, 36, 42, 38, 39, 36, 42, 38 }),
+               "afterwards clicks hit pad 5; kicks, hats and snares still theirs (" + list (notesOn (r2, 10)) + ")");
         // the learned sound is kept with the session
         MemoryBlock state;
         p.getStateInformation (state);
@@ -478,8 +496,8 @@ int main (int argc, char** argv)
         SongProcessor p;
         set (p, "sound", 0);
         std::vector<float> in;
-        std::mt19937 rng (9);
-        std::normal_distribution<float> nd (0.0f, 1.0f);
+        std::mt19937 rng ((unsigned) (9 + seedShift()));
+        const Gauss nd;
         for (int i = 0; i < (int) (2.6 * sr); ++i) in.push_back (0.003f * nd (rng));     // about -50 dBFS of room noise
         p.calibrate();
         auto r = run (p, in);
@@ -580,6 +598,12 @@ int main (int argc, char** argv)
         check (img.getWidth() == SongEditor::baseWidth * 3 / 4, "it draws at another size");
     }
 
+    {   // the loudness controls (a voice goes in; Songbird plays its own sound back)
+        SongProcessor p;
+        loudcheck::setReal (p.apvts, "sound", 1.0f);
+        loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { const float sound = p.apvts.getRawParameterValue ("sound")->load();  p.loadFactoryPreset (1);  loudcheck::setReal (p.apvts, "sound", sound); }, false };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;
 }

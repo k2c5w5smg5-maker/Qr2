@@ -8,6 +8,7 @@
 #include <array>
 #include <memory>
 
+#include "../LoudnessControl.h"
 #include "../midi/PolyMidi.h"
 #include "WtEngine.h"
 #include "WtFx.h"
@@ -47,6 +48,7 @@ public:
 
     // ---- for the editor ------------------------------------------------------------------------------------------------------------
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 
     struct Status { int voices = 0; float level = 0.0f, mod = 0.0f; bool bass = false; };

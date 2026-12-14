@@ -186,6 +186,11 @@ older Live, raising **BR INTERV** on the NuRAD (SETUP BR menu) to 10-15 ms thins
   parameters, Live's own device panel starts empty: click the device's **Configure** button, then
   touch a knob in the plug-in window to add it.
 
+### Loudness
+
+The LUFS pill at the top right of the window shows how loud the synth is and opens the loudness panel: a LUFS
+meter, AUTO LEVEL to a target, output trim and a true-peak limiter. See [the loudness guide](LOUDNESS.md).
+
 ## 9. MPE
 
 Keep MPE **off** for the NuRAD: the port's MPE switch in step 4, and the device's MPE mode. Live

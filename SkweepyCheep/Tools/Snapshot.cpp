@@ -4,6 +4,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "PluginProcessor.h"
+#include "ui/LoudnessPanel.h"
+
+#include <cstdlib>
 
 int main (int argc, char** argv)
 {
@@ -23,6 +26,7 @@ int main (int argc, char** argv)
         processor.getPresets().loadFactoryPreset (juce::String (argv[3]).getIntValue());
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*editor);
     const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, scale);
 
     const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));

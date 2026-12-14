@@ -8,6 +8,7 @@
 #include <map>
 #include <vector>
 
+#include "../LoudnessControl.h"
 #include "StutEngine.h"
 #include "StutParameters.h"
 #include "StutPresets.h"
@@ -44,6 +45,7 @@ public:
 
     // ---- for the editor ----
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 
     struct Status

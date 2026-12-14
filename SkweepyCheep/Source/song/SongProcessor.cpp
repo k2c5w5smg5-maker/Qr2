@@ -28,9 +28,10 @@ SongProcessor::SongProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    loudness.attach (*this, apvts);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
-            apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
     binding.read (params);
     engine.setParams (params);
     engine.prepare (48000.0);
@@ -64,6 +65,7 @@ void SongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     if (wrapperType == wrapperType_Standalone && virtualOut == nullptr)
         virtualOut = MidiOutput::createNewDevice ("Songbird");
    #endif
+    loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
 void SongProcessor::reset()        { engine.reset(); }
@@ -126,6 +128,7 @@ void SongProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         else midi.addEvent (MidiMessage (e.status, e.d1, e.d2), at);
     }
     if (virtualOut != nullptr && ! midi.isEmpty()) virtualOut->sendBlockOfMessagesNow (midi);
+    loudness.process (buffer);
 }
 
 AudioProcessorEditor* SongProcessor::createEditor()   { return new SongEditor (*this); }
@@ -232,6 +235,7 @@ void SongProcessor::parameterChanged (const String&, float)
 
 void SongProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
     for (const auto& [id, value] : values) setParam (id, value);
@@ -277,6 +281,7 @@ void SongProcessor::loadAdjacentPreset (int delta)
 
 bool SongProcessor::loadUserPreset (const String& name)
 {
+    const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
     auto tree = ValueTree::fromXml (*xml);

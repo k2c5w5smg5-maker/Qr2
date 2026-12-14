@@ -190,3 +190,7 @@ The oscillators read four samples at once (SSE on Intel, NEON on Apple silicon).
   less, for about twice the CPU.
 
 As a guide, a heavy patch (three oscillators with 7-voice unison and two filters) holding an 8-note chord takes about a sixth of one core at 1×.
+
+## Loudness
+
+The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).

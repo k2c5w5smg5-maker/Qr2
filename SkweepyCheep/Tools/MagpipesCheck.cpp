@@ -12,6 +12,7 @@
 #include <iostream>
 
 #include "star/StarProcessor.h"
+#include "LoudnessCheck.h"
 #include "star/ui/StarEditor.h"
 
 using namespace juce;
@@ -281,6 +282,7 @@ int main (int argc, char** argv)
             if (auto* se = dynamic_cast<StarEditor*> (ed.get())) se->showPage (String (argv[5]).getIntValue());
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
+        if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -478,6 +480,11 @@ int main (int argc, char** argv)
     }
 
     temp.deleteRecursively();
+    {   // the loudness controls
+        StarProcessor p;
+        loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
+        loudcheck::checkLoudness (rig, check);
+    }
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;
 }

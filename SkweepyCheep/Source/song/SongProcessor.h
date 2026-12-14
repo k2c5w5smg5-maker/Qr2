@@ -11,6 +11,7 @@
 #include <memory>
 #include <vector>
 
+#include "../LoudnessControl.h"
 #include "SongEngine.h"
 #include "SongParameters.h"
 #include "SongPresets.h"
@@ -46,6 +47,7 @@ public:
     void setStateInformation (const void*, int) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
 
     // ---- for the editor and the tests ----
     Engine& getEngine()                                       { return engine; }

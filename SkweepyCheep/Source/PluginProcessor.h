@@ -9,6 +9,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "EditorHost.h"
+#include "LoudnessControl.h"
 #include "Parameters.h"
 #include "PresetManager.h"
 #include "dsp/SynthEngine.h"
@@ -171,6 +172,10 @@ private:
     void consumeMidi (juce::MidiBuffer&, int numSamples); // play MIDI without rendering (empty blocks, bypass)
 
     juce::AudioProcessorValueTreeState apvts;
+public:
+    LoudnessControl loudness;        // the loudness meter, auto level, trim and true-peak limiter at the very end
+    LoudnessControl* getLoudness() override   { return &loudness; }
+private:
     juce::MidiKeyboardState keyboardState;
     std::unique_ptr<PresetManager> presets;
     juce::ChangeBroadcaster contentBroadcaster;

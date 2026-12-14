@@ -2,6 +2,7 @@
 
 #include "Controls.h"
 #include "celestial/CelestialView.h"
+#include "LoudnessPanel.h"
 
 using namespace juce;
 
@@ -47,6 +48,7 @@ struct SkweepyEditor::Impl
 
     CelestialView celestial;
     PageSwitch pageSwitch;
+    std::unique_ptr<LoudnessButton> loudness;          // only when there is a processor behind the editor
     TooltipWindow tooltips { &celestial, 650 };
 };
 
@@ -59,6 +61,11 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
     addAndMakeVisible (impl->celestial);
     addAndMakeVisible (impl->pageSwitch);
     impl->pageSwitch.onClick = [this] { impl->celestial.setSoundPage (impl->pageSwitch.getToggleState()); };
+    if (auto* loud = host.getLoudness())
+    {
+        impl->loudness = std::make_unique<LoudnessButton> (*this, *loud, Colour (0xffffd98a));
+        addAndMakeVisible (*impl->loudness);
+    }
 
     setResizable (true, true);
     setResizeLimits (roundToInt ((float) design::width * minScale), roundToInt ((float) design::height * minScale),
@@ -104,6 +111,14 @@ void SkweepyEditor::resized()
     impl->pageSwitch.setTransform (AffineTransform());
     impl->pageSwitch.setBounds (design::width - 78, 4, 72, 22);
     impl->pageSwitch.setTransform (transform);
+
+    // the loudness pill just under it
+    if (impl->loudness != nullptr)
+    {
+        impl->loudness->setTransform (AffineTransform());
+        impl->loudness->setBounds (design::width - 112, 31, 106, 22);
+        impl->loudness->setTransform (transform);
+    }
 
     if (ready)
         host.setEditorScale (jlimit (minScale, maxScale, scale));

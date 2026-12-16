@@ -26,7 +26,7 @@ namespace
 
 StarProcessor::StarProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "SKWEEPY_MAGPIE", createLayout()),     // the name it was first saved under: kept so older sessions still load
+      apvts (*this, &undoManager, "SKWEEPY_MAGPIE", createLayout()),     // the name it was first saved under: kept so older sessions still load
       engine (std::make_unique<Engine>()),
       binding (apvts),
       factory (presets::factory())

@@ -105,14 +105,16 @@ Read [the Woodpecker guide](docs/WOODPECKER.md). The downloads are `Woodpecker-m
 
 This project also builds **Magpipes**, a sixth plug-in: a polyphonic wavetable synth for bass house, with its feature set modelled on
 Massive X's.
-- **Two wavetable oscillators** with ten ways to read a table, **two phase modulators**, **two noise sources** (twelve types), **three
-  inserts** (eleven types), a **filter** with nine types and **feedback**, in one of six routings.
-- **Eight modulators** (envelopes, exciters, LFOs), **three performers** (drawn step patterns, switched from the keys), **four
-  trackers**, **sixteen macros** and a 32-row matrix.
+- **Eight wavetable oscillators** with ten ways to read a table, **two phase modulators**, **two noise sources** (twelve types), **three
+  inserts** (eleven types), a **filter** with nine types, its own FM input and **feedback**, in one of six routings or patched freely
+  on a grid (modulators can be patched in as audio).
+- **Eight modulators** (envelopes, exciters, LFOs, Switcher LFOs), **three performers** (drawn step patterns, switched from the keys),
+  **four trackers**, **sixteen macros** and a 32-row matrix.
 - **Three effects**, unison up to eight voices with chords, MPE, and breath from a NuRAD with nothing to set up.
 - **300 thick, layered factory presets** in twenty families: organ basses, Reeses, donks, wobbles, talk basses, growls, stabs, garage keys, leads,
   pads and more.
-- **The window is a flying saucer** from an old science-fiction film, with the waves drawn in its glass dome.
+- **Everything on one screen**: a tile for each part, and a pop-up with all of its controls. Undo and redo. The window is a flying
+  saucer from an old science-fiction film, with the waves drawn in its glass dome.
 
 Read [the Magpipes guide](docs/MAGPIPES.md). The downloads are `Magpipes-macOS.zip`, `Magpipes-Windows.zip` and `Magpipes-Linux.tar.gz`.
 

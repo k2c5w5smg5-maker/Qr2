@@ -1,7 +1,8 @@
-// Magpipes: the editor, dressed as a flying saucer from an old science-fiction film. Up top the saucer: a chrome hull with a ring of
-// running lights that glow with what is playing, a glass dome where the oscillators' waves are drawn in phosphor green, the preset
-// browser on the left of the hull and the output on the right. Under it, six pages chosen with porthole buttons (oscillators,
-// shape, motion, perform, matrix, FX and voice), then the sixteen macros on the control deck and a keyboard.
+// Magpipes: the editor, dressed as a flying saucer from an old science-fiction film. Up top a chrome band with running lights that
+// glow with what is playing, a glass dome where the oscillators' waves are drawn in phosphor green, the preset browser, SAVE, INIT,
+// UNDO and REDO on the left and the output on the right. Everything else is on one screen: a tile for each part of the synth (the
+// eight oscillators, PM and noise, the inserts, filter, amp, routing, modulators, performers, matrix, effects and voices), each opening
+// a pop-up with every control of that part; then the sixteen macros and a keyboard.
 // Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
 #pragma once
 
@@ -42,11 +43,11 @@ public:
     void resized() override;
 
     // what the mouse does, without it (for the check tool)
-    void showPage (int page);
-    int currentPage() const;
+    void showPage (int page);                          // opens that pop-up (pageNames() order); -1 closes it
+    int currentPage() const;                           // the open pop-up, or -1 for the main screen
     static const juce::StringArray& pageNames();
     juce::String shownPresetName() const;
-    int countControls() const;                         // controls tied to a parameter, on every page
+    int countControls() const;                         // controls tied to a parameter, on the screen and in every pop-up
     juce::StringArray controlledParameters() const;    // their parameter ids
     void selectModulator (int slot);
     void selectPerformer (int perf);

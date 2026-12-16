@@ -44,6 +44,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    juce::UndoManager undoManager;                     // the editor's UNDO and REDO (declared before the state, which uses it)
     juce::AudioProcessorValueTreeState apvts;
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;

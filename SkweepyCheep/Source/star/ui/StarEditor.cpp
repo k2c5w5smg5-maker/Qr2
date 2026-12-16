@@ -294,11 +294,18 @@ public:
         else
         {
             const int shape = type == mtRandom ? 6 : whole (s, pid::mod (k, "shape"));
+            const int shape2 = whole (s, pid::mod (k, "shape2")), every = whole (s, pid::mod (k, "every"));
             const bool bip = whole (s, pid::mod (k, "bipolar")) != 0;
             Path p;
             for (int i = 0; i <= 200; ++i)
             {
-                const float u = (float) i / 200.0f, w = lfoShapeAt (shape, std::fmod (u * 2.0f + v ("phase"), 1.0f));
+                const float u = (float) i / 200.0f, at = u * 2.0f + v ("phase"), ph = std::fmod (at, 1.0f);
+                float w = lfoShapeAt (shape, ph);
+                if (type == mtSwitcher)                     // the switcher: the two shapes in turn, or blended
+                {
+                    const float w2 = lfoShapeAt (shape2, ph);
+                    w = every > 0 ? (((int) at & 1) == 0 ? w : w2) : w + (w2 - w) * v ("morph");
+                }
                 const float y = bip ? inner.getCentreY() - w * inner.getHeight() * 0.45f : inner.getBottom() - (w * 0.5f + 0.5f) * inner.getHeight();
                 if (i == 0) p.startNewSubPath (inner.getX() + u * inner.getWidth(), y); else p.lineTo (inner.getX() + u * inner.getWidth(), y);
             }
@@ -409,231 +416,6 @@ private:
 // the pages
 // =====================================================================================================================================
 
-class OscPage final : public Page
-{
-public:
-    explicit OscPage (StarProcessor& p) : Page (p)
-    {
-        for (int k = 0; k < numWt; ++k)
-        {
-            auto& O = osc[(size_t) k];
-            O.box = &group (*this, "OSCILLATOR " + String (k + 1));
-            O.pic = own (new TablePic (p, k));  O.box->addAndMakeVisible (O.pic);
-            O.on = &button (*O.box, pid::osc (k, "on"), "OFF", "ON");
-            O.table = &choice (*O.box, pid::osc (k, "table"), "wavetable");
-            O.mode = &choice (*O.box, pid::osc (k, "mode"), "mode");
-            O.pos = &knob (*O.box, pid::osc (k, "pos"), "position", "Where in the table it reads: the waves morph from first to last");
-            O.a = &knob (*O.box, pid::osc (k, "a"), "control 1");
-            O.b = &knob (*O.box, pid::osc (k, "b"), "control 2");
-            O.level = &knob (*O.box, pid::osc (k, "level"), "level");
-            O.pan = &knob (*O.box, pid::osc (k, "pan"), "pan");
-            O.oct = &knob (*O.box, pid::osc (k, "oct"), "octave");
-            O.semi = &knob (*O.box, pid::osc (k, "semi"), "semi");
-            O.fine = &knob (*O.box, pid::osc (k, "fine"), "fine");
-            O.pm1 = &knob (*O.box, pid::osc (k, "pm1"), "pm 1", "How much phase modulator 1 bends this wave");
-            O.pm2 = &knob (*O.box, pid::osc (k, "pm2"), "pm 2", "How much phase modulator 2 bends this wave");
-            O.aux = &knob (*O.box, pid::osc (k, "aux"), "aux", "How much the aux source bends this wave's phase");
-            O.auxSrc = &choice (*O.box, pid::osc (k, "auxsrc"), "aux from");
-            O.key = &button (*O.box, pid::osc (k, "key"), "FIXED", "KEYS");
-            O.free = &button (*O.box, pid::osc (k, "free"), "RESET", "FREE");
-            O.uni = &button (*O.box, pid::osc (k, "uni"), "SOLO", "UNISON");
-            O.uni->setTooltip ("UNISON: the unison voices play this oscillator. SOLO: one voice in the middle (a solid sub under a wide layer)");
-            O.phase = &knob (*O.box, pid::osc (k, "phase"), "phase");
-            O.load = own (new TextButton ("LOAD"));
-            O.load->setTooltip ("Load your own wavetable from a .wav file (frames of 2048 samples)");
-            O.load->onClick = [this, k] { loadTable (k); };
-            O.box->addAndMakeVisible (O.load);
-        }
-        pmBox = &group (*this, "PHASE MODULATORS");
-        noiseBox = &group (*this, "NOISE");
-        for (int k = 0; k < numPm; ++k)
-        {
-            auto& P = pm[(size_t) k];
-            P.name = &title (*pmBox, "PM " + String (k + 1));
-            P.ratio = &knob (*pmBox, pid::pm (k, "ratio"), "ratio");
-            P.fine = &knob (*pmBox, pid::pm (k, "fine"), "fine");
-            P.level = &knob (*pmBox, pid::pm (k, "level"), "level");
-            P.fixed = &button (*pmBox, pid::pm (k, "fixed"), "KEYS", "FIXED");
-        }
-        for (int k = 0; k < numNoise; ++k)
-        {
-            auto& N = noise[(size_t) k];
-            N.name = &title (*noiseBox, "NOISE " + String (k + 1));
-            N.on = &button (*noiseBox, pid::noise (k, "on"), "OFF", "ON");
-            N.type = &choice (*noiseBox, pid::noise (k, "type"), "type");
-            N.color = &knob (*noiseBox, pid::noise (k, "color"), "colour");
-            N.level = &knob (*noiseBox, pid::noise (k, "level"), "level");
-        }
-    }
-
-    void resized() override
-    {
-        const int leftW = 828;
-        for (int k = 0; k < numWt; ++k)
-        {
-            auto& O = osc[(size_t) k];
-            O.box->setBounds (0, k * 196, leftW, 190);
-            auto b = O.box->body();
-            O.pic->setBounds (b.removeFromLeft (190));
-            b.removeFromLeft (8);
-            auto r1 = b.removeFromTop (b.getHeight() / 2);
-            lay (r1, { { O.on, 54 }, { O.uni, 66 }, { O.table, 196 }, { O.mode, 112 }, { O.pos, 0 }, { O.a, 0 }, { O.b, 0 }, { O.level, 0 }, { O.pan, 0 } });
-            lay (b, { { O.oct, 0 }, { O.semi, 0 }, { O.fine, 0 }, { O.pm1, 0 }, { O.pm2, 0 }, { O.aux, 0 }, { O.auxSrc, 96 }, { O.key, 52 }, { O.free, 52 }, { O.phase, 0 }, { O.load, 52 } });
-            for (auto* c : { (Component*) O.on, (Component*) O.uni, (Component*) O.key, (Component*) O.free, (Component*) O.load })
-                c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
-        }
-        pmBox->setBounds (leftW + 8, 0, getWidth() - leftW - 8, 190);
-        noiseBox->setBounds (leftW + 8, 196, getWidth() - leftW - 8, 190);
-        auto pb = pmBox->body();
-        for (int k = 0; k < numPm; ++k)
-        {
-            auto& P = pm[(size_t) k];
-            lay (pb.removeFromTop (pb.getHeight() / (numPm - k)), { { P.name, 50 }, { P.ratio, 0 }, { P.fine, 0 }, { P.level, 0 }, { P.fixed, 70 } });
-            P.fixed->setBounds (P.fixed->getBounds().withSizeKeepingCentre (70, 30));
-        }
-        auto nb = noiseBox->body();
-        for (int k = 0; k < numNoise; ++k)
-        {
-            auto& N = noise[(size_t) k];
-            lay (nb.removeFromTop (nb.getHeight() / (numNoise - k)), { { N.name, 62 }, { N.on, 52 }, { N.type, 104 }, { N.color, 0 }, { N.level, 0 } });
-            N.on->setBounds (N.on->getBounds().withSizeKeepingCentre (52, 30));
-        }
-    }
-
-    void tick() override
-    {
-        for (int k = 0; k < numWt; ++k)
-        {
-            auto& O = osc[(size_t) k];
-            const int mode = whole (state, pid::osc (k, "mode"));
-            O.a->setLabel (String (oscModeLabel (mode, 0)).toLowerCase());
-            O.b->setLabel (String (oscModeLabel (mode, 1)).toLowerCase());
-            O.pic->repaint();
-        }
-    }
-
-private:
-    void loadTable (int k)
-    {
-        chooser = std::make_unique<FileChooser> ("Load a wavetable", File(), "*.wav");
-        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this, k] (const FileChooser& fc)
-        {
-            const auto f = fc.getResult();
-            if (! f.existsAsFile()) return;
-            const auto r = proc.loadUserWavetable (k, f);
-            if (r.failed()) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpipes", r.getErrorMessage());  return; }
-            setParamValue (state, pid::osc (k, "table"), (float) Tables::userIndex());
-            osc[(size_t) k].pic->repaint();
-        });
-    }
-
-    struct Osc { Group* box = nullptr;  TablePic* pic = nullptr;  ParamButton *on = nullptr, *key = nullptr, *free = nullptr, *uni = nullptr;  Choice *table = nullptr, *mode = nullptr, *auxSrc = nullptr;
-                 Knob *pos = nullptr, *a = nullptr, *b = nullptr, *level = nullptr, *pan = nullptr, *oct = nullptr, *semi = nullptr, *fine = nullptr, *pm1 = nullptr, *pm2 = nullptr,
-                      *aux = nullptr, *phase = nullptr;  TextButton* load = nullptr; };
-    struct Pm { Title* name = nullptr;  Knob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
-    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr;  Choice* type = nullptr;  Knob *color = nullptr, *level = nullptr; };
-    std::array<Osc, numWt> osc;
-    std::array<Pm, numPm> pm;
-    std::array<Noise, numNoise> noise;
-    Group *pmBox = nullptr, *noiseBox = nullptr;
-    std::unique_ptr<FileChooser> chooser;
-};
-
-class ShapePage final : public Page
-{
-public:
-    explicit ShapePage (StarProcessor& p) : Page (p)
-    {
-        for (int k = 0; k < numIns; ++k)
-        {
-            auto& I = ins[(size_t) k];
-            I.box = &group (*this, String ("INSERT ") + (char) ('A' + k));
-            I.type = &choice (*I.box, pid::ins (k, "type"), "type");
-            I.key = &button (*I.box, pid::ins (k, "key"), "FIXED", "KEYS");
-            I.p1 = &knob (*I.box, pid::ins (k, "p1"), "control 1");
-            I.p2 = &knob (*I.box, pid::ins (k, "p2"), "control 2");
-            I.mix = &knob (*I.box, pid::ins (k, "mix"), "mix");
-        }
-        filBox = &group (*this, "FILTER");
-        filOn = &button (*filBox, pid::fil ("on"), "OFF", "ON");
-        filType = &choice (*filBox, pid::fil ("type"), "type");
-        filMode = &knob (*filBox, pid::fil ("mode"), "mode");
-        filMode->valueText = [this] { return String (filModeName (whole (state, pid::fil ("type")), whole (state, pid::fil ("mode")))); };
-        cutoff = &knob (*filBox, pid::fil ("cutoff"), "cutoff");
-        res = &knob (*filBox, pid::fil ("res"), "resonance");
-        third = &knob (*filBox, pid::fil ("third"), "drive");
-        filMix = &knob (*filBox, pid::fil ("mix"), "mix");
-        filKey = &knob (*filBox, pid::fil ("key"), "keys");
-        filGain = &knob (*filBox, pid::fil ("gain"), "gain");
-
-        routeBox = &group (*this, "ROUTING");
-        route = &choice (*routeBox, "route", "signal flow");
-        feedback = &knob (*routeBox, "feedback", "feedback", "Sends some of the voice back into the inserts: growl and scream");
-        fbTap = &choice (*routeBox, "fbtap", "feedback from");
-
-        ampBox = &group (*this, "AMP");
-        ampPic = own (new EnvPic (state, "amp_"));  ampBox->addAndMakeVisible (ampPic);
-        for (auto [w, label] : { std::pair<const char*, const char*> { "attack", "attack" }, { "hold", "hold" }, { "decay", "decay" }, { "sustain", "sustain" },
-                                 { "release", "release" }, { "curve", "curve" }, { "vel", "velocity" } })
-            amp.push_back (&knob (*ampBox, pid::amp (w), label));
-    }
-
-    void resized() override
-    {
-        const int w = getWidth(), gap = 8;
-        const int iw = (w - 2 * gap) / 3;
-        for (int k = 0; k < numIns; ++k)
-        {
-            auto& I = ins[(size_t) k];
-            I.box->setBounds (k * (iw + gap), 0, iw, 190);
-            auto b = I.box->body();
-            lay (b.removeFromTop (48), { { I.type, 0 }, { I.key, 70 } });
-            I.key->setBounds (I.key->getBounds().withSizeKeepingCentre (70, 30));
-            lay (b.reduced (10, 0), { { I.p1, 0 }, { I.p2, 0 }, { I.mix, 0 } }, 12);
-        }
-        filBox->setBounds (0, 196, 556, 190);
-        auto fb = filBox->body();
-        lay (fb.removeFromTop (48), { { filOn, 54 }, { filType, 0 } });
-        filOn->setBounds (filOn->getBounds().withSizeKeepingCentre (54, 30));
-        lay (fb, { { filMode, 0 }, { cutoff, 0 }, { res, 0 }, { third, 0 }, { filMix, 0 }, { filKey, 0 }, { filGain, 0 } });
-        routeBox->setBounds (556 + gap, 196, 292, 190);
-        auto rb = routeBox->body();
-        route->setBounds (rb.removeFromTop (48));
-        lay (rb, { { feedback, 96 }, { fbTap, 0 } });
-        fbTap->setBounds (fbTap->getBounds().withSizeKeepingCentre (fbTap->getWidth(), 48));
-        ampBox->setBounds (556 + gap + 292 + gap, 196, w - (556 + gap + 292 + gap), 190);
-        auto ab = ampBox->body();
-        ampPic->setBounds (ab.removeFromTop (52));
-        ab.removeFromTop (4);
-        auto ar = ab;
-        const int kw = ar.getWidth() / (int) amp.size();
-        for (auto* k : amp) k->setBounds (ar.removeFromLeft (kw));
-    }
-
-    void tick() override
-    {
-        for (int k = 0; k < numIns; ++k)
-        {
-            auto& I = ins[(size_t) k];
-            const int t = whole (state, pid::ins (k, "type"));
-            I.p1->setLabel (t == itOff ? String ("control 1") : String (insLabel (t, 0)).toLowerCase());
-            I.p2->setLabel (t == itOff ? String ("control 2") : String (insLabel (t, 1)).toLowerCase());
-        }
-        third->setLabel (String (filThirdLabel (whole (state, pid::fil ("type")))).toLowerCase());
-        ampPic->repaint();
-    }
-
-private:
-    struct Ins { Group* box = nullptr;  Choice* type = nullptr;  ParamButton* key = nullptr;  Knob *p1 = nullptr, *p2 = nullptr, *mix = nullptr; };
-    std::array<Ins, numIns> ins;
-    Group *filBox = nullptr, *routeBox = nullptr, *ampBox = nullptr;
-    ParamButton* filOn = nullptr;
-    Choice *filType = nullptr, *route = nullptr, *fbTap = nullptr;
-    Knob *filMode = nullptr, *cutoff = nullptr, *res = nullptr, *third = nullptr, *filMix = nullptr, *filKey = nullptr, *filGain = nullptr, *feedback = nullptr;
-    EnvPic* ampPic = nullptr;
-    std::vector<Knob*> amp;
-};
-
 // a modulator's own panel: its picture, then its envelope controls and its LFO controls
 class ModPanel final : public Page
 {
@@ -651,6 +433,10 @@ public:
                 &knob (*this, pid::mod (k, "phase"), "phase"), &knob (*this, pid::mod (k, "fade"), "fade in"), &knob (*this, pid::mod (k, "jitter"), "jitter"),
                 &knob (*this, pid::mod (k, "smooth"), "smooth"), &button (*this, pid::mod (k, "retrig"), "FREE", "RETRIG"),
                 &button (*this, pid::mod (k, "bipolar"), "UNIPOLAR", "BIPOLAR"), &button (*this, pid::mod (k, "global"), "VOICE", "GLOBAL") };
+        swTitle = &title (*this, "SWITCHER LFO");
+        sw = { &choice (*this, pid::mod (k, "shape2"), "second shape"),
+               &knob (*this, pid::mod (k, "morph"), "morph", "Switcher LFO: blends the first shape into the second (when it does not switch)"),
+               &knob (*this, pid::mod (k, "every"), "switch every", "Switcher LFO: changes shape every so many cycles (0: blend with morph instead)") };
     }
     void resized() override
     {
@@ -672,17 +458,21 @@ public:
                 c->setBounds (cell);
             }
         };
+        const int rowH = (r.getHeight() - 54) / 3;
         envTitle->setBounds (r.removeFromTop (18));
-        row (r.removeFromTop (r.getHeight() / 2 - 9), env);
+        row (r.removeFromTop (rowH), env);
         lfoTitle->setBounds (r.removeFromTop (18));
-        row (r, lfo);
+        row (r.removeFromTop (rowH), lfo);
+        swTitle->setBounds (r.removeFromTop (18));
+        auto sr = r.removeFromLeft (r.getWidth() * 4 / 10);
+        row (sr, sw);
     }
     void tick() override                                   { pic->repaint(); }
 private:
     int k;
     ModPic* pic = nullptr;
-    Title *envTitle = nullptr, *lfoTitle = nullptr;
-    std::vector<Component*> env, lfo;
+    Title *envTitle = nullptr, *lfoTitle = nullptr, *swTitle = nullptr;
+    std::vector<Component*> env, lfo, sw;
 };
 
 class MotionPage final : public Page
@@ -714,7 +504,7 @@ public:
     {
         selected = jlimit (0, numMod - 1, k);
         for (int i = 0; i < numMod; ++i) { panels[(size_t) i]->setVisible (i == selected);  pick[(size_t) i]->setToggleState (i == selected, dontSendNotification); }
-        panelBox->title = "MODULATOR " + String (selected + 1) + String::fromUTF8 ("   \xc2\xb7   ROUTE IT ON THE MATRIX PAGE");
+        panelBox->title = "MODULATOR " + String (selected + 1) + String::fromUTF8 ("   \xc2\xb7   ROUTE IT ON THE MATRIX");
         panelBox->repaint();
     }
     void resized() override
@@ -918,93 +708,6 @@ private:
     OwnedArray<APVTS::SliderAttachment> sliders;
 };
 
-class FxPage final : public Page
-{
-public:
-    explicit FxPage (StarProcessor& p) : Page (p)
-    {
-        for (int k = 0; k < numFx; ++k)
-        {
-            auto& F = fx[(size_t) k];
-            F.box = &group (*this, String ("FX ") + (char) ('X' + k));
-            F.type = &choice (*F.box, pid::fx (k, "type"), "type");
-            F.p[0] = &knob (*F.box, pid::fx (k, "p1"), "control 1");
-            F.p[1] = &knob (*F.box, pid::fx (k, "p2"), "control 2");
-            F.p[2] = &knob (*F.box, pid::fx (k, "p3"), "control 3");
-            F.mix = &knob (*F.box, pid::fx (k, "mix"), "mix");
-        }
-        voiceBox = &group (*this, "VOICES");
-        vmode = &choice (*voiceBox, "vmode", "voice mode");
-        harmony = &choice (*voiceBox, "harmony", "unison chord");
-        glideAlways = &button (*voiceBox, "glidealways", "GLIDE: LEGATO", "GLIDE: ALWAYS");
-        for (auto [id, label] : { std::pair<const char*, const char*> { "voices", "voices" }, { "glide", "glide" }, { "unison", "unison" }, { "unidetune", "detune" },
-                                  { "unispread", "spread" }, { "uniblend", "blend" }, { "bendrange", "bend range" }, { "pitch", "pitch" } })
-            voice.push_back (&knob (*voiceBox, id, label));
-        windBox = &group (*this, String::fromUTF8 ("NURAD  \xc2\xb7  BREATH"));
-        wind = &choice (*windBox, "wind", "wind controller");
-        breathLevel = &knob (*windBox, "breathlevel", "breath > level", "How much your breath sets the loudness (CC2)");
-        breathSmooth = &knob (*windBox, "breathsmooth", "smoothing");
-        breathBar = own (new Bar (runningLight()));
-        windBox->addAndMakeVisible (breathBar);
-        windLamp = &title (*windBox, "WIND: AUTO", 11.0f);
-        outBox = &group (*this, "OUTPUT");
-        fxRoute = &choice (*outBox, "fxroute", "fx order");
-        outBar = own (new Bar());
-        outBox->addAndMakeVisible (outBar);
-    }
-    void resized() override
-    {
-        const int w = getWidth(), gap = 8, fw = (w - 2 * gap) / 3;
-        for (int k = 0; k < numFx; ++k)
-        {
-            auto& F = fx[(size_t) k];
-            F.box->setBounds (k * (fw + gap), 0, fw, 190);
-            auto b = F.box->body();
-            F.type->setBounds (b.removeFromTop (48));
-            lay (b, { { F.p[0], 0 }, { F.p[1], 0 }, { F.p[2], 0 }, { F.mix, 0 } });
-        }
-        voiceBox->setBounds (0, 196, 700, 190);
-        auto vb = voiceBox->body();
-        lay (vb.removeFromTop (48), { { vmode, 150 }, { harmony, 150 }, { nullptr, 0 }, { glideAlways, 150 } });
-        glideAlways->setBounds (glideAlways->getBounds().withSizeKeepingCentre (150, 30));
-        const int kw = vb.getWidth() / (int) voice.size();
-        for (auto* k : voice) k->setBounds (vb.removeFromLeft (kw));
-        windBox->setBounds (700 + gap, 196, 300, 190);
-        auto wb = windBox->body();
-        wind->setBounds (wb.removeFromTop (48));
-        breathBar->setBounds (wb.removeFromRight (12).reduced (0, 4));
-        wb.removeFromRight (6);
-        windLamp->setBounds (wb.removeFromBottom (16));
-        lay (wb, { { breathLevel, 0 }, { breathSmooth, 0 } });
-        outBox->setBounds (700 + gap + 300 + gap, 196, w - (700 + gap + 300 + gap), 190);
-        auto ob = outBox->body();
-        fxRoute->setBounds (ob.removeFromTop (48));
-        outBar->setBounds (ob.withSizeKeepingCentre (16, ob.getHeight() - 10));
-    }
-    void tick() override
-    {
-        for (int k = 0; k < numFx; ++k)
-        {
-            const int t = whole (state, pid::fx (k, "type"));
-            for (int j = 0; j < 3; ++j) fx[(size_t) k].p[(size_t) j]->setLabel (t == fxOff ? "control " + String (j + 1) : String (fxLabel (t, j)).toLowerCase());
-        }
-        const auto st = proc.getStatus();
-        breathBar->set (st.breath);
-        outBar->set (st.level * 2.0f);
-        windLamp->setText (st.wind ? "WIND CONTROLLER: PLAYING" : "WIND CONTROLLER: NOT HEARD");
-    }
-private:
-    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  std::array<Knob*, 3> p {};  Knob* mix = nullptr; };
-    std::array<Fx, numFx> fx;
-    Group *voiceBox = nullptr, *windBox = nullptr, *outBox = nullptr;
-    Choice *vmode = nullptr, *harmony = nullptr, *wind = nullptr, *fxRoute = nullptr;
-    ParamButton* glideAlways = nullptr;
-    std::vector<Knob*> voice;
-    Knob *breathLevel = nullptr, *breathSmooth = nullptr;
-    Bar *breathBar = nullptr, *outBar = nullptr;
-    Title* windLamp = nullptr;
-};
-
 // the control deck: the sixteen macros, always in reach
 class Deck final : public Page
 {
@@ -1027,35 +730,957 @@ private:
     std::vector<Knob*> macros;
 };
 
+// ---- the pop-up panels: each holds every control of one part of the synth --------------------------------------------------------------
+// one wavetable oscillator
+class OscPanel final : public Page
+{
+public:
+    OscPanel (StarProcessor& p, int index) : Page (p), k (index)
+    {
+        pic = own (new TablePic (p, k));  addAndMakeVisible (pic);
+        on = &button (*this, pid::osc (k, "on"), "OFF", "ON");
+        uni = &button (*this, pid::osc (k, "uni"), "SOLO", "UNISON");
+        uni->setTooltip ("UNISON: the unison voices play this oscillator. SOLO: one voice in the middle (a solid sub under a wide layer)");
+        table = &choice (*this, pid::osc (k, "table"), "wavetable");
+        mode = &choice (*this, pid::osc (k, "mode"), "mode");
+        pos = &knob (*this, pid::osc (k, "pos"), "position", "Where in the table it reads: the waves morph from first to last");
+        a = &knob (*this, pid::osc (k, "a"), "control 1");
+        b = &knob (*this, pid::osc (k, "b"), "control 2");
+        level = &knob (*this, pid::osc (k, "level"), "level");
+        pan = &knob (*this, pid::osc (k, "pan"), "pan");
+        oct = &knob (*this, pid::osc (k, "oct"), "octave");
+        semi = &knob (*this, pid::osc (k, "semi"), "semi");
+        fine = &knob (*this, pid::osc (k, "fine"), "fine");
+        pm1 = &knob (*this, pid::osc (k, "pm1"), "pm 1", "How much phase modulator 1 bends this wave");
+        pm2 = &knob (*this, pid::osc (k, "pm2"), "pm 2", "How much phase modulator 2 bends this wave");
+        aux = &knob (*this, pid::osc (k, "aux"), "aux", "How much the aux source bends this wave's phase");
+        auxSrc = &choice (*this, pid::osc (k, "auxsrc"), "aux from");
+        key = &button (*this, pid::osc (k, "key"), "FIXED", "KEYS");
+        key->setTooltip ("KEYS: follows the keyboard. FIXED: always the same pitch");
+        free = &button (*this, pid::osc (k, "free"), "RESET", "FREE");
+        free->setTooltip ("RESET: each note starts the wave at its start phase. FREE: the wave keeps running");
+        phase = &knob (*this, pid::osc (k, "phase"), "phase");
+        rev = &button (*this, pid::osc (k, "rev"), "FORWARD", "BACKWARD");
+        rev->setTooltip ("Read the wave backwards");
+        inv = &button (*this, pid::osc (k, "inv"), "UPRIGHT", "INVERTED");
+        inv->setTooltip ("Turn the wave upside down: against another oscillator it cancels where it used to add");
+        load = own (new TextButton ("LOAD"));
+        load->setTooltip ("Load your own wavetable from a .wav file (frames of 2048 samples)");
+        load->onClick = [this] { loadTable(); };
+        addAndMakeVisible (load);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        pic->setBounds (r.removeFromLeft (200));
+        r.removeFromLeft (10);
+        const int h = r.getHeight() / 3;
+        lay (r.removeFromTop (h), { { on, 56 }, { table, 0 }, { mode, 130 }, { auxSrc, 120 }, { load, 64 } });
+        lay (r.removeFromTop (h), { { pos, 0 }, { a, 0 }, { b, 0 }, { level, 0 }, { pan, 0 }, { pm1, 0 }, { pm2, 0 }, { aux, 0 } });
+        lay (r, { { oct, 0 }, { semi, 0 }, { fine, 0 }, { phase, 0 }, { key, 74 }, { free, 74 }, { uni, 80 }, { rev, 92 }, { inv, 92 } });
+        for (auto* c : { (Component*) on, (Component*) uni, (Component*) key, (Component*) free, (Component*) load, (Component*) rev, (Component*) inv })
+            c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
+        for (auto* c : { (Component*) table, (Component*) mode, (Component*) auxSrc })
+            c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), jmin (c->getHeight(), 54)));
+    }
+    void tick() override
+    {
+        const int m = whole (state, pid::osc (k, "mode"));
+        a->setLabel (String (oscModeLabel (m, 0)).toLowerCase());
+        b->setLabel (String (oscModeLabel (m, 1)).toLowerCase());
+        pic->repaint();
+    }
+private:
+    void loadTable()
+    {
+        chooser = std::make_unique<FileChooser> ("Load a wavetable", File(), "*.wav");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (! f.existsAsFile()) return;
+            const auto res = proc.loadUserWavetable (k, f);
+            if (res.failed()) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpipes", res.getErrorMessage());  return; }
+            setParamValue (state, pid::osc (k, "table"), (float) Tables::userIndex());
+            pic->repaint();
+        });
+    }
+    int k;
+    TablePic* pic = nullptr;
+    ParamButton *on = nullptr, *uni = nullptr, *key = nullptr, *free = nullptr, *rev = nullptr, *inv = nullptr;
+    Choice *table = nullptr, *mode = nullptr, *auxSrc = nullptr;
+    Knob *pos = nullptr, *a = nullptr, *b = nullptr, *level = nullptr, *pan = nullptr, *oct = nullptr, *semi = nullptr, *fine = nullptr, *pm1 = nullptr, *pm2 = nullptr,
+         *aux = nullptr, *phase = nullptr;
+    TextButton* load = nullptr;
+    std::unique_ptr<FileChooser> chooser;
+};
+
+// all eight oscillators, one at a time, chosen along the top
+class OscPopup final : public Page
+{
+public:
+    explicit OscPopup (StarProcessor& p) : Page (p)
+    {
+        for (int k = 0; k < numWt; ++k)
+        {
+            auto* b = own (new TextButton ("OSC " + String (k + 1)));
+            b->setRadioGroupId (781);
+            b->setClickingTogglesState (true);
+            b->onClick = [this, k] { select (k); };
+            addAndMakeVisible (b);
+            pick.push_back (b);
+            auto* panel = own (new OscPanel (p, k));
+            addChildComponent (panel);
+            panels.push_back (panel);
+            ids.addArray (panel->ids);
+        }
+        select (0);
+    }
+    void select (int k)
+    {
+        selected = jlimit (0, numWt - 1, k);
+        for (int i = 0; i < numWt; ++i) { panels[(size_t) i]->setVisible (i == selected);  pick[(size_t) i]->setToggleState (i == selected, dontSendNotification); }
+        panels[(size_t) selected]->tick();
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto top = r.removeFromTop (32);
+        const int bw = top.getWidth() / numWt;
+        for (auto* b : pick) b->setBounds (top.removeFromLeft (bw).reduced (3, 1));
+        r.removeFromTop (10);
+        for (auto* pn : panels) pn->setBounds (r);
+    }
+    void tick() override
+    {
+        for (int k = 0; k < numWt; ++k) pick[(size_t) k]->setButtonText ("OSC " + String (k + 1) + (whole (state, pid::osc (k, "on")) != 0 ? String::fromUTF8 ("  \xe2\x97\x8f") : String()));
+        panels[(size_t) selected]->tick();
+    }
+private:
+    std::vector<TextButton*> pick;
+    std::vector<OscPanel*> panels;
+    int selected = 0;
+};
+
+// the two phase modulators and the two noises
+class PmNoisePanel final : public Page
+{
+public:
+    explicit PmNoisePanel (StarProcessor& p) : Page (p)
+    {
+        pmBox = &group (*this, "PHASE MODULATORS");
+        noiseBox = &group (*this, "NOISE");
+        for (int k = 0; k < numPm; ++k)
+        {
+            auto& P = pm[(size_t) k];
+            P.name = &title (*pmBox, "PM " + String (k + 1));
+            P.ratio = &knob (*pmBox, pid::pm (k, "ratio"), "ratio");
+            P.fine = &knob (*pmBox, pid::pm (k, "fine"), "fine");
+            P.level = &knob (*pmBox, pid::pm (k, "level"), "level");
+            P.fixed = &button (*pmBox, pid::pm (k, "fixed"), "KEYS", "FIXED");
+        }
+        for (int k = 0; k < numNoise; ++k)
+        {
+            auto& N = noise[(size_t) k];
+            N.name = &title (*noiseBox, "NOISE " + String (k + 1));
+            N.on = &button (*noiseBox, pid::noise (k, "on"), "OFF", "ON");
+            N.type = &choice (*noiseBox, pid::noise (k, "type"), "type");
+            N.color = &knob (*noiseBox, pid::noise (k, "color"), "colour");
+            N.level = &knob (*noiseBox, pid::noise (k, "level"), "level");
+            N.key = &knob (*noiseBox, pid::noise (k, "key"), "keys", "How far the colour follows the note: brighter up the keyboard (or, below the middle, darker)");
+        }
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        pmBox->setBounds (r.removeFromLeft (r.getWidth() * 2 / 5));
+        r.removeFromLeft (10);
+        noiseBox->setBounds (r);
+        auto pb = pmBox->body();
+        for (int k = 0; k < numPm; ++k)
+        {
+            auto& P = pm[(size_t) k];
+            lay (pb.removeFromTop (pb.getHeight() / (numPm - k)), { { P.name, 50 }, { P.ratio, 0 }, { P.fine, 0 }, { P.level, 0 }, { P.fixed, 70 } });
+            P.fixed->setBounds (P.fixed->getBounds().withSizeKeepingCentre (70, 30));
+        }
+        auto nb = noiseBox->body();
+        for (int k = 0; k < numNoise; ++k)
+        {
+            auto& N = noise[(size_t) k];
+            lay (nb.removeFromTop (nb.getHeight() / (numNoise - k)), { { N.name, 66 }, { N.on, 52 }, { N.type, 120 }, { N.color, 0 }, { N.level, 0 }, { N.key, 0 } });
+            N.on->setBounds (N.on->getBounds().withSizeKeepingCentre (52, 30));
+            N.type->setBounds (N.type->getBounds().withSizeKeepingCentre (120, 54));
+        }
+    }
+private:
+    struct Pm { Title* name = nullptr;  Knob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
+    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr;  Choice* type = nullptr;  Knob *color = nullptr, *level = nullptr, *key = nullptr; };
+    std::array<Pm, numPm> pm;
+    std::array<Noise, numNoise> noise;
+    Group *pmBox = nullptr, *noiseBox = nullptr;
+};
+
+// the three insert slots
+class InsertsPanel final : public Page
+{
+public:
+    explicit InsertsPanel (StarProcessor& p) : Page (p)
+    {
+        for (int k = 0; k < numIns; ++k)
+        {
+            auto& I = ins[(size_t) k];
+            I.box = &group (*this, String ("INSERT ") + (char) ('A' + k));
+            I.type = &choice (*I.box, pid::ins (k, "type"), "type");
+            I.key = &button (*I.box, pid::ins (k, "key"), "FIXED", "KEYS");
+            I.key->setTooltip ("KEYS: an oscillator or delay insert follows the note");
+            I.p1 = &knob (*I.box, pid::ins (k, "p1"), "control 1");
+            I.p2 = &knob (*I.box, pid::ins (k, "p2"), "control 2");
+            I.mix = &knob (*I.box, pid::ins (k, "mix"), "mix");
+        }
+    }
+    void resized() override
+    {
+        const int gap = 10, iw = (getWidth() - 2 * gap) / 3;
+        for (int k = 0; k < numIns; ++k)
+        {
+            auto& I = ins[(size_t) k];
+            I.box->setBounds (k * (iw + gap), 0, iw, getHeight());
+            auto b = I.box->body();
+            lay (b.removeFromTop (54), { { I.type, 0 }, { I.key, 70 } });
+            I.key->setBounds (I.key->getBounds().withSizeKeepingCentre (70, 30));
+            lay (b.reduced (8, 0), { { I.p1, 0 }, { I.p2, 0 }, { I.mix, 0 } }, 12);
+        }
+    }
+    void tick() override
+    {
+        for (int k = 0; k < numIns; ++k)
+        {
+            auto& I = ins[(size_t) k];
+            const int t = whole (state, pid::ins (k, "type"));
+            I.p1->setLabel (t == itOff ? String ("control 1") : String (insLabel (t, 0)).toLowerCase());
+            I.p2->setLabel (t == itOff ? String ("control 2") : String (insLabel (t, 1)).toLowerCase());
+        }
+    }
+private:
+    struct Ins { Group* box = nullptr;  Choice* type = nullptr;  ParamButton* key = nullptr;  Knob *p1 = nullptr, *p2 = nullptr, *mix = nullptr; };
+    std::array<Ins, numIns> ins;
+};
+
+// the filter
+class FilterPanel final : public Page
+{
+public:
+    explicit FilterPanel (StarProcessor& p) : Page (p)
+    {
+        on = &button (*this, pid::fil ("on"), "OFF", "ON");
+        type = &choice (*this, pid::fil ("type"), "type");
+        fmSrc = &choice (*this, pid::fil ("fmsrc"), "fm from");
+        mode = &knob (*this, pid::fil ("mode"), "mode");
+        mode->valueText = [this] { return String (filModeName (whole (state, pid::fil ("type")), whole (state, pid::fil ("mode")))); };
+        cutoff = &knob (*this, pid::fil ("cutoff"), "cutoff");
+        res = &knob (*this, pid::fil ("res"), "resonance");
+        third = &knob (*this, pid::fil ("third"), "drive");
+        mix = &knob (*this, pid::fil ("mix"), "mix");
+        key = &knob (*this, pid::fil ("key"), "keys");
+        gain = &knob (*this, pid::fil ("gain"), "gain");
+        fm = &knob (*this, pid::fil ("fm"), "fm", "Swings the cutoff at audio rate from the FM source: growls, buzzes and metal");
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        lay (r.removeFromTop (60), { { on, 56 }, { type, 220 }, { nullptr, 0 }, { fmSrc, 160 } });
+        on->setBounds (on->getBounds().withSizeKeepingCentre (56, 30));
+        r.removeFromTop (8);
+        lay (r, { { mode, 0 }, { cutoff, 0 }, { res, 0 }, { third, 0 }, { mix, 0 }, { key, 0 }, { gain, 0 }, { fm, 0 } });
+    }
+    void tick() override                                   { third->setLabel (String (filThirdLabel (whole (state, pid::fil ("type")))).toLowerCase()); }
+private:
+    ParamButton* on = nullptr;
+    Choice *type = nullptr, *fmSrc = nullptr;
+    Knob *mode = nullptr, *cutoff = nullptr, *res = nullptr, *third = nullptr, *mix = nullptr, *key = nullptr, *gain = nullptr, *fm = nullptr;
+};
+
+// the amp envelope
+class AmpPanel final : public Page
+{
+public:
+    explicit AmpPanel (StarProcessor& p) : Page (p)
+    {
+        pic = own (new EnvPic (state, "amp_"));  addAndMakeVisible (pic);
+        for (auto [w, label] : { std::pair<const char*, const char*> { "attack", "attack" }, { "hold", "hold" }, { "decay", "decay" }, { "sustain", "sustain" },
+                                 { "release", "release" }, { "curve", "curve" }, { "vel", "velocity" }, { "pan", "pan" } })
+            amp.push_back (&knob (*this, pid::amp (w), label));
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        pic->setBounds (r.removeFromTop (r.getHeight() - 96));
+        r.removeFromTop (6);
+        const int kw = r.getWidth() / (int) amp.size();
+        for (auto* k : amp) k->setBounds (r.removeFromLeft (kw));
+    }
+    void tick() override                                   { pic->repaint(); }
+private:
+    EnvPic* pic = nullptr;
+    std::vector<Knob*> amp;
+};
+
+// the custom routing: a grid of outputs (across) into inputs (down); a lit cell is a wire
+class PatchGrid final : public Component
+{
+public:
+    explicit PatchGrid (APVTS& s) : state (s)
+    {
+        for (int d = 0; d < numRouteDsts; ++d)
+            if (auto* p = s.getParameter (pid::routeIn (d)))
+            {
+                attach.add (new ParameterAttachment (*p, [this] (float) { repaint(); }));
+                params.push_back (dynamic_cast<RangedAudioParameter*> (p));
+            }
+    }
+    int mask (int d) const                                 { return whole (state, pid::routeIn (d)); }
+    void toggle (int d, int src)
+    {
+        if (! isPositiveAndBelow (d, (int) attach.size())) return;
+        attach[d]->setValueAsCompleteGesture ((float) (mask (d) ^ (1 << src)));
+    }
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        const auto cell = cells();
+        g.setFont (spaced (10.0f, 0.05f));
+        for (int s = 0; s < numRouteSrcs; ++s)
+        {
+            g.setColour (pal.label);
+            auto r = Rectangle<float> ((float) (cell.getX() + s * cell.getWidth()), 0.0f, (float) cell.getWidth(), (float) cell.getY() - 4.0f);
+            g.saveState();
+            g.addTransform (AffineTransform::rotation (-MathConstants<float>::halfPi, r.getCentreX(), r.getCentreY()));
+            g.drawFittedText (String (routeSrcNames()[(size_t) s]).toUpperCase(), Rectangle<float> (r.getCentreX() - r.getHeight() * 0.5f, r.getCentreY() - 7.0f, r.getHeight(), 14.0f).toNearestInt(),
+                              Justification::centredLeft, 1, 0.7f);
+            g.restoreState();
+        }
+        for (int d = 0; d < numRouteDsts; ++d)
+        {
+            g.setColour (pal.label);
+            g.drawFittedText (String (routeDstNames()[(size_t) d]).toUpperCase(), Rectangle<int> (0, cell.getY() + d * cell.getHeight(), cell.getX() - 8, cell.getHeight()),
+                              Justification::centredRight, 1, 0.7f);
+            const int m = mask (d);
+            for (int s = 0; s < numRouteSrcs; ++s)
+            {
+                auto r = Rectangle<float> ((float) (cell.getX() + s * cell.getWidth()), (float) (cell.getY() + d * cell.getHeight()), (float) cell.getWidth(), (float) cell.getHeight()).reduced (3.0f);
+                const bool on = (m >> s & 1) != 0, self = (d < 4 && s == rsInsA + d);
+                g.setColour (self ? pal.displayGrid.withAlpha (0.08f) : on ? pal.accent : pal.displayGrid);
+                g.fillRoundedRectangle (r, 4.0f);
+                if (on && ! self) { g.setColour (pal.accent.withAlpha (0.35f));  g.drawRoundedRectangle (r.expanded (2.0f), 5.0f, 2.0f); }
+            }
+        }
+    }
+    void mouseDown (const MouseEvent& e) override
+    {
+        const auto cell = cells();
+        const int s = (e.x - cell.getX()) / jmax (1, cell.getWidth()), d = (e.y - cell.getY()) / jmax (1, cell.getHeight());
+        if (e.x < cell.getX() || e.y < cell.getY() || ! isPositiveAndBelow (s, (int) numRouteSrcs) || ! isPositiveAndBelow (d, (int) numRouteDsts)) return;
+        if (d < 4 && s == rsInsA + d) return;                                     // a box into itself: not a wire
+        toggle (d, s);
+    }
+private:
+    Rectangle<int> cells() const
+    {
+        const int left = 92, top = 86;
+        const int cw = (getWidth() - left) / numRouteSrcs, ch = (getHeight() - top) / numRouteDsts;
+        return { left, top, cw, ch };
+    }
+    APVTS& state;
+    OwnedArray<ParameterAttachment> attach;
+    std::vector<RangedAudioParameter*> params;
+};
+
+class RoutingPanel final : public Page
+{
+public:
+    explicit RoutingPanel (StarProcessor& p) : Page (p)
+    {
+        route = &choice (*this, "route", "signal flow");
+        feedback = &knob (*this, "feedback", "feedback", "Sends some of the voice back into the start: growl and scream");
+        fbTap = &choice (*this, "fbtap", "feedback from");
+        fbHp = &button (*this, "fbhp", "FULL", "LOW CUT");
+        fbHp->setTooltip ("LOW CUT: the feedback loses its lows, so a bass does not swamp the loop");
+        modA = &choice (*this, pid::modAudio (0), "mod audio 1");
+        modB = &choice (*this, pid::modAudio (1), "mod audio 2");
+        note = &title (*this, "", 11.0f);
+        grid = own (new PatchGrid (state));
+        addAndMakeVisible (grid);
+        for (int d = 0; d < numRouteDsts; ++d) ids.add (pid::routeIn (d));
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto top = r.removeFromTop (92);
+        lay (top, { { route, 300 }, { feedback, 90 }, { fbTap, 150 }, { fbHp, 90 }, { modA, 150 }, { modB, 150 } }, 10);
+        fbHp->setBounds (fbHp->getBounds().withSizeKeepingCentre (90, 30));
+        for (auto* c : { (Component*) route, (Component*) fbTap, (Component*) modA, (Component*) modB }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 54));
+        note->setBounds (r.removeFromTop (20));
+        r.removeFromTop (4);
+        grid->setBounds (r);
+    }
+    void tick() override
+    {
+        const bool custom = whole (state, "route") == rCustom;
+        grid->setAlpha (custom ? 1.0f : 0.45f);
+        note->setText (custom ? "CUSTOM: CLICK A CELL TO WIRE AN OUTPUT (ACROSS) INTO AN INPUT (DOWN). FEEDBACK HERE IS WHAT THE FEEDBACK ROW TAKES."
+                              : "THE GRID IS USED WHEN THE SIGNAL FLOW IS CUSTOM (IT STARTS AS A > B > FILTER > C). ODD OSCILLATORS TAKE THE FIRST PATH OF A SPLIT LAYOUT.");
+        grid->repaint();
+    }
+private:
+    Choice *route = nullptr, *fbTap = nullptr, *modA = nullptr, *modB = nullptr;
+    Knob* feedback = nullptr;
+    ParamButton* fbHp = nullptr;
+    Title* note = nullptr;
+    PatchGrid* grid = nullptr;
+};
+
+// the three stereo effects
+class FxPanel final : public Page
+{
+public:
+    explicit FxPanel (StarProcessor& p) : Page (p)
+    {
+        for (int k = 0; k < numFx; ++k)
+        {
+            auto& F = fx[(size_t) k];
+            F.box = &group (*this, String ("FX ") + (char) ('X' + k));
+            F.type = &choice (*F.box, pid::fx (k, "type"), "type");
+            F.p[0] = &knob (*F.box, pid::fx (k, "p1"), "control 1");
+            F.p[1] = &knob (*F.box, pid::fx (k, "p2"), "control 2");
+            F.p[2] = &knob (*F.box, pid::fx (k, "p3"), "control 3");
+            F.mix = &knob (*F.box, pid::fx (k, "mix"), "mix");
+        }
+        fxRoute = &choice (*this, "fxroute", "fx order");
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        fxRoute->setBounds (r.removeFromTop (58).removeFromLeft (220));
+        r.removeFromTop (6);
+        const int gap = 10, fw = (r.getWidth() - 2 * gap) / 3;
+        for (int k = 0; k < numFx; ++k)
+        {
+            auto& F = fx[(size_t) k];
+            F.box->setBounds (r.getX() + k * (fw + gap), r.getY(), fw, r.getHeight());
+            auto b = F.box->body();
+            F.type->setBounds (b.removeFromTop (54));
+            lay (b, { { F.p[0], 0 }, { F.p[1], 0 }, { F.p[2], 0 }, { F.mix, 0 } });
+        }
+    }
+    void tick() override
+    {
+        for (int k = 0; k < numFx; ++k)
+        {
+            const int t = whole (state, pid::fx (k, "type"));
+            for (int j = 0; j < 3; ++j) fx[(size_t) k].p[(size_t) j]->setLabel (t == fxOff ? "control " + String (j + 1) : String (fxLabel (t, j)).toLowerCase());
+        }
+    }
+private:
+    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  std::array<Knob*, 3> p {};  Knob* mix = nullptr; };
+    std::array<Fx, numFx> fx;
+    Choice* fxRoute = nullptr;
+};
+
+// voices, unison and the wind controller
+class VoicePanel final : public Page
+{
+public:
+    explicit VoicePanel (StarProcessor& p) : Page (p)
+    {
+        voiceBox = &group (*this, "VOICES AND UNISON");
+        vmode = &choice (*voiceBox, "vmode", "voice mode");
+        harmony = &choice (*voiceBox, "harmony", "unison chord");
+        glideAlways = &button (*voiceBox, "glidealways", "GLIDE: LEGATO", "GLIDE: ALWAYS");
+        wide = &button (*voiceBox, "uniwide", "DETUNE: FINE", "DETUNE: WIDE");
+        wide->setTooltip ("WIDE: the unison detune reaches an octave in place of half a semitone");
+        for (auto [id, label, tip] : { std::tuple<const char*, const char*, const char*> { "voices", "voices", "" }, { "glide", "glide", "" }, { "unison", "unison", "How many voices each note stacks" },
+                                       { "unidetune", "detune", "" }, { "unispread", "spread", "How far apart left to right" }, { "uniblend", "blend", "The outer voices' level" },
+                                       { "unipos", "position", "The unison voices read the wavetable at different places: a wider, moving sound" },
+                                       { "uniphase", "phase", "How far apart the unison voices' cycles start (low: a harder, phasey attack)" },
+                                       { "bendrange", "bend range", "" }, { "pitch", "pitch", "" } })
+            voice.push_back (&knob (*voiceBox, id, label, tip));
+        windBox = &group (*this, String::fromUTF8 ("NURAD  \xc2\xb7  BREATH"));
+        wind = &choice (*windBox, "wind", "wind controller");
+        breathLevel = &knob (*windBox, "breathlevel", "breath > level", "How much your breath sets the loudness (CC2)");
+        breathSmooth = &knob (*windBox, "breathsmooth", "smoothing");
+        breathBar = own (new Bar (runningLight()));
+        windBox->addAndMakeVisible (breathBar);
+        windLamp = &title (*windBox, "WIND: AUTO", 11.0f);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        windBox->setBounds (r.removeFromRight (300));
+        r.removeFromRight (10);
+        voiceBox->setBounds (r);
+        auto vb = voiceBox->body();
+        lay (vb.removeFromTop (58), { { vmode, 150 }, { harmony, 150 }, { nullptr, 0 }, { wide, 140 }, { glideAlways, 150 } });
+        for (auto* c : { (Component*) glideAlways, (Component*) wide }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
+        const int kw = vb.getWidth() / (int) voice.size();
+        for (auto* k : voice) k->setBounds (vb.removeFromLeft (kw));
+        auto wb = windBox->body();
+        wind->setBounds (wb.removeFromTop (58));
+        breathBar->setBounds (wb.removeFromRight (12).reduced (0, 4));
+        wb.removeFromRight (6);
+        windLamp->setBounds (wb.removeFromBottom (16));
+        lay (wb, { { breathLevel, 0 }, { breathSmooth, 0 } });
+    }
+    void tick() override
+    {
+        const auto st = proc.getStatus();
+        breathBar->set (st.breath);
+        windLamp->setText (st.wind ? "WIND CONTROLLER: PLAYING" : "WIND CONTROLLER: NOT HEARD");
+    }
+private:
+    Group *voiceBox = nullptr, *windBox = nullptr;
+    Choice *vmode = nullptr, *harmony = nullptr, *wind = nullptr;
+    ParamButton *glideAlways = nullptr, *wide = nullptr;
+    std::vector<Knob*> voice;
+    Knob *breathLevel = nullptr, *breathSmooth = nullptr;
+    Bar* breathBar = nullptr;
+    Title* windLamp = nullptr;
+};
+
+// ---- the main screen ------------------------------------------------------------------------------------------------------------------
+// a tile: a card with a title; its title, its picture or its ••• button opens the pop-up with everything in that part
+class Tile final : public Group
+{
+public:
+    Tile (const String& t, std::function<void()> open) : Group (t), onOpen (std::move (open))
+    {
+        titleHeight = 26;  titleSize = 12.5f;
+        more.setButtonText (String::fromUTF8 ("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"));
+        more.setTooltip ("Open every control of " + t.toLowerCase());
+        more.onClick = [this] { if (onOpen) onOpen(); };
+        addAndMakeVisible (more);
+        setMouseCursor (MouseCursor::PointingHandCursor);
+    }
+    void resized() override                                { more.setBounds (getWidth() - 40, 4, 32, 19);  if (layout) layout (body()); }
+    void mouseUp (const MouseEvent& e) override            { if (e.mouseWasClicked() && e.y < titleHeight && onOpen) onOpen(); }
+    std::function<void()> onOpen;
+    std::function<void (Rectangle<int>)> layout;
+    TextButton more;
+};
+
+// a small picture that opens a pop-up when clicked
+class Clicky : public Component, public SettableTooltipClient
+{
+public:
+    std::function<void()> onClick;
+    Clicky()                                               { setMouseCursor (MouseCursor::PointingHandCursor); }
+    void mouseUp (const MouseEvent& e) override            { if (e.mouseWasClicked() && onClick) onClick(); }
+};
+
+// an oscillator's wave as it is now (its table, at its position), dim when the oscillator is off
+class MiniWave final : public Clicky
+{
+public:
+    MiniWave (StarProcessor& p, int index) : proc (p), k (index)  {}
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, pal, r, 6.0f);
+        const bool on = whole (proc.apvts, pid::osc (k, "on")) != 0;
+        const auto* t = proc.getDisplayTable (k);
+        auto inner = r.reduced (6.0f, 5.0f);
+        auto foot = inner.removeFromBottom (12.0f);
+        if (t != nullptr && ! t->empty())
+        {
+            const int frame = jlimit (0, t->numFrames - 1, roundToInt (real (proc.apvts, pid::osc (k, "pos")) * (float) (t->numFrames - 1)));
+            const float* d = t->data (frame, 3);
+            const int n = wt::mipSize (3);
+            Path p;
+            for (int i = 0; i <= n; ++i)
+            {
+                const float x = inner.getX() + inner.getWidth() * (float) i / (float) n, y = inner.getCentreY() - inner.getHeight() * 0.42f * jlimit (-1.2f, 1.2f, d[i % n]);
+                if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            }
+            trace (g, p, pal.line, 1.3f, on ? 1.0f : 0.22f);
+        }
+        g.setColour (pal.line.withAlpha (on ? 0.85f : 0.35f));
+        g.setFont (spaced (9.0f, 0.06f));
+        const String name = whole (proc.apvts, pid::osc (k, "table")) == Tables::userIndex() && proc.getUserWavetableName (k).isNotEmpty()
+                                ? proc.getUserWavetableName (k) : (t != nullptr ? String (t->name) : String());
+        g.drawFittedText (name.toUpperCase(), foot.toNearestInt(), Justification::centred, 1, 0.6f);
+    }
+private:
+    StarProcessor& proc;
+    int k;
+};
+
+// a performer's pattern, small, with the step it is on lit
+class MiniSteps final : public Clicky
+{
+public:
+    MiniSteps (StarProcessor& p, int index) : proc (p), k (index)  {}
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, pal, r, 5.0f);
+        const bool on = whole (proc.apvts, pid::perf (k, "on")) != 0;
+        const auto st = proc.getStatus();
+        const int pat = jlimit (0, perfPatterns - 1, st.pattern[(size_t) k]);
+        const int n = jlimit (1, perfSteps, whole (proc.apvts, pid::perf (k, "steps")));
+        auto inner = r.reduced (5.0f, 4.0f);
+        const float w = inner.getWidth() / (float) perfSteps;
+        for (int s = 0; s < perfSteps; ++s)
+        {
+            const float v = proc.getPerfValue (k, pat, s);
+            const bool lit = on && s == st.step[(size_t) k];
+            g.setColour ((lit ? runningLight() : pal.line).withAlpha (s >= n ? 0.12f : on ? (lit ? 1.0f : 0.6f) : 0.25f));
+            g.fillRect (inner.getX() + (float) s * w + 1.0f, inner.getBottom() - jmax (1.5f, v * inner.getHeight()), w - 2.0f, jmax (1.5f, v * inner.getHeight()));
+        }
+        g.setColour (pal.label.withAlpha (on ? 0.9f : 0.45f));
+        g.setFont (spaced (9.0f, 0.06f));
+        g.drawText (String (k + 1), r.reduced (6.0f, 3.0f), Justification::topLeft);
+    }
+private:
+    StarProcessor& proc;
+    int k;
+};
+
+// how many matrix rows are in use
+class MatrixCount final : public Clicky
+{
+public:
+    explicit MatrixCount (APVTS& s) : state (s)  {}
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        int n = 0;
+        for (int i = 0; i < numSlots; ++i)
+            if (whole (state, pid::slot (i, "src")) != 0 && whole (state, pid::slot (i, "dst")) != 0 && std::abs (real (state, pid::slot (i, "amt"))) > 1.0e-4f) ++n;
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, pal, r, 6.0f);
+        g.setColour (pal.line);
+        g.setFont (spaced (30.0f, 0.05f));
+        g.drawText (String (n), r.withTrimmedBottom (r.getHeight() * 0.35f), Justification::centred);
+        g.setColour (pal.label);
+        g.setFont (spaced (9.5f, 0.1f));
+        g.drawText (n == 1 ? "ROUTE OF 32" : "ROUTES OF 32", r.withTrimmedTop (r.getHeight() * 0.6f), Justification::centred);
+    }
+private:
+    APVTS& state;
+};
+
+class MainScreen final : public Page
+{
+public:
+    // which pop-up each part opens
+    enum { popOsc = 0, popPmNoise, popInserts, popFilter, popAmp, popRouting, popMods, popPerform, popMatrix, popFx, popVoice, numPops };
+    std::function<void (int pop, int item)> open;
+
+    explicit MainScreen (StarProcessor& p) : Page (p)
+    {
+        for (int k = 0; k < numWt; ++k)                                           // the eight oscillators
+        {
+            auto* t = tile ("OSC " + String (k + 1), popOsc, k);
+            auto* on = &button (*t, pid::osc (k, "on"), "OFF", "ON");
+            auto* wave = own (new MiniWave (p, k));  t->addAndMakeVisible (wave);
+            wave->onClick = [this, k] { if (open) open (popOsc, k); };
+            wave->setTooltip ("Oscillator " + String (k + 1) + ": click for its table, mode, pitch and the rest");
+            auto* pos = &knob (*t, pid::osc (k, "pos"), "position");
+            auto* lvl = &knob (*t, pid::osc (k, "level"), "level");
+            t->layout = [on, wave, pos, lvl] (Rectangle<int> b)
+            {
+                on->setBounds (b.getRight() - 80, b.getY() - 22, 44, 19);
+                wave->setBounds (b.removeFromTop (60));
+                b.removeFromTop (4);
+                lay (b, { { pos, 0 }, { lvl, 0 } });
+            };
+            waves.push_back (wave);
+        }
+        {   // phase modulators and noise
+            auto* t = tile ("PM + NOISE", popPmNoise);
+            auto* a = &knob (*t, pid::pm (0, "ratio"), "pm 1 ratio");
+            auto* b = &knob (*t, pid::pm (1, "ratio"), "pm 2 ratio");
+            auto* c = &knob (*t, pid::noise (0, "level"), "noise 1");
+            auto* d = &knob (*t, pid::noise (1, "level"), "noise 2");
+            t->layout = [a, b, c, d] (Rectangle<int> r)
+            {
+                auto top = r.removeFromTop (r.getHeight() / 2);
+                lay (top, { { a, 0 }, { b, 0 } });
+                lay (r, { { c, 0 }, { d, 0 } });
+            };
+        }
+        for (int k = 0; k < numIns; ++k)                                          // the inserts
+        {
+            auto* t = tile (String ("INSERT ") + (char) ('A' + k), popInserts);
+            auto* type = &choice (*t, pid::ins (k, "type"), "type");
+            auto* p1 = &knob (*t, pid::ins (k, "p1"), "control 1");
+            auto* mix = &knob (*t, pid::ins (k, "mix"), "mix");
+            insP1.push_back (p1);
+            t->layout = [type, p1, mix] (Rectangle<int> r) { type->setBounds (r.removeFromTop (52));  r.removeFromTop (4);  lay (r, { { p1, 0 }, { mix, 0 } }); };
+        }
+        {   // the filter
+            auto* t = tile ("FILTER", popFilter);
+            auto* type = &choice (*t, pid::fil ("type"), "type");
+            auto* cut = &knob (*t, pid::fil ("cutoff"), "cutoff");
+            auto* res = &knob (*t, pid::fil ("res"), "resonance");
+            filThird = &knob (*t, pid::fil ("third"), "drive");
+            auto* third = filThird;
+            t->layout = [type, cut, res, third] (Rectangle<int> r) { type->setBounds (r.removeFromTop (52));  r.removeFromTop (4);  lay (r, { { cut, 0 }, { res, 0 }, { third, 0 } }); };
+        }
+        {   // the amp
+            auto* t = tile ("AMP", popAmp);
+            ampPic = own (new EnvPic (state, "amp_"));  t->addAndMakeVisible (ampPic);
+            auto* pic = ampPic;
+            std::vector<Knob*> ks;
+            for (auto [w, label] : { std::pair<const char*, const char*> { "attack", "att" }, { "decay", "dec" }, { "sustain", "sus" }, { "release", "rel" } })
+                ks.push_back (&knob (*t, pid::amp (w), label));
+            t->layout = [pic, ks] (Rectangle<int> r)
+            {
+                pic->setBounds (r.removeFromTop (56));
+                r.removeFromTop (4);
+                const int kw = r.getWidth() / (int) ks.size();
+                for (auto* k : ks) k->setBounds (r.removeFromLeft (kw));
+            };
+        }
+        {   // the routing
+            auto* t = tile ("ROUTING", popRouting);
+            auto* route = &choice (*t, "route", "signal flow");
+            auto* fb = &knob (*t, "feedback", "feedback");
+            t->layout = [route, fb] (Rectangle<int> r) { route->setBounds (r.removeFromTop (52));  r.removeFromTop (4);  fb->setBounds (r); };
+        }
+        {   // the modulators: one button each, lit as it moves
+            auto* t = tile ("MODULATORS", popMods);
+            for (int k = 0; k < numMod; ++k)
+            {
+                auto* b = own (new TextButton());
+                b->onClick = [this, k] { if (open) open (popMods, k); };
+                b->setTooltip ("Modulator " + String (k + 1) + ": click to set it up (route it on the matrix)");
+                t->addAndMakeVisible (b);
+                modButtons.push_back (b);
+                auto* bar = own (new Bar (runningLight()));
+                t->addAndMakeVisible (bar);
+                modBars.push_back (bar);
+            }
+            t->layout = [this] (Rectangle<int> r)
+            {
+                const int cols = 4, w = r.getWidth() / cols, h = r.getHeight() / 2;
+                for (int k = 0; k < numMod; ++k)
+                {
+                    auto cell = Rectangle<int> (r.getX() + (k % cols) * w, r.getY() + (k / cols) * h, w, h).reduced (3, 6);
+                    modBars[(size_t) k]->setBounds (cell.removeFromBottom (6));
+                    cell.removeFromBottom (3);
+                    modButtons[(size_t) k]->setBounds (cell);
+                }
+            };
+        }
+        {   // the performers
+            auto* t = tile ("PERFORMERS", popPerform);
+            std::vector<MiniSteps*> ms;
+            for (int k = 0; k < numPerf; ++k)
+            {
+                auto* m = own (new MiniSteps (p, k));
+                m->onClick = [this, k] { if (open) open (popPerform, k); };
+                m->setTooltip ("Performer " + String (k + 1) + ": click to draw its steps (and set the trackers)");
+                t->addAndMakeVisible (m);
+                ms.push_back (m);
+                steps.push_back (m);
+            }
+            t->layout = [ms] (Rectangle<int> r)
+            {
+                const int h = r.getHeight() / numPerf;
+                for (auto* m : ms) m->setBounds (r.removeFromTop (h).reduced (0, 3));
+            };
+        }
+        {   // the matrix
+            auto* t = tile ("MATRIX", popMatrix);
+            matrixCount = own (new MatrixCount (state));
+            matrixCount->onClick = [this] { if (open) open (popMatrix, 0); };
+            matrixCount->setTooltip ("The modulation matrix: what moves what");
+            t->addAndMakeVisible (matrixCount);
+            auto* mc = matrixCount;
+            t->layout = [mc] (Rectangle<int> r) { mc->setBounds (r.reduced (0, 4)); };
+        }
+        for (int k = 0; k < numFx; ++k)                                           // the effects
+        {
+            auto* t = tile (String ("FX ") + (char) ('X' + k), popFx);
+            auto* type = &choice (*t, pid::fx (k, "type"), "type");
+            auto* mix = &knob (*t, pid::fx (k, "mix"), "mix");
+            t->layout = [type, mix] (Rectangle<int> r) { type->setBounds (r.removeFromTop (52));  r.removeFromTop (4);  mix->setBounds (r); };
+        }
+        {   // the voices
+            auto* t = tile ("VOICES", popVoice);
+            auto* uni = &knob (*t, "unison", "unison");
+            auto* det = &knob (*t, "unidetune", "detune");
+            auto* glide = &knob (*t, "glide", "glide");
+            auto* vm = &choice (*t, "vmode", "mode");
+            t->layout = [uni, det, glide, vm] (Rectangle<int> r)
+            {
+                vm->setBounds (r.removeFromTop (52));
+                r.removeFromTop (4);
+                lay (r, { { uni, 0 }, { det, 0 }, { glide, 0 } });
+            };
+        }
+    }
+
+    void resized() override
+    {
+        const int gap = 8, w = getWidth(), rowH = (getHeight() - 2 * gap) / 3;
+        // row 1: the eight oscillators
+        {
+            const int tw = (w - (numWt - 1) * gap) / numWt;
+            for (int k = 0; k < numWt; ++k) tiles[(size_t) k]->setBounds (k * (tw + gap), 0, tw, rowH);
+        }
+        // row 2: PM + noise, inserts A B C, filter, amp, routing
+        placeRow (rowH + gap, rowH, numWt, { 176, 150, 150, 150, 236, 190, 0 });
+        // row 3: modulators, performers, matrix, FX X Y Z, voices
+        placeRow (2 * (rowH + gap), rowH, numWt + 7, { 270, 190, 120, 140, 140, 140, 0 });
+    }
+
+    void tick() override
+    {
+        const auto st = proc.getStatus();
+        for (int k = 0; k < numMod; ++k)
+        {
+            const int type = whole (state, pid::mod (k, "type"));
+            static const char* shortName[] = { "ENV", "EXC", "LFO", "RND", "SWT" };
+            modButtons[(size_t) k]->setButtonText (String (k + 1) + "  " + shortName[jlimit (0, numModTypes - 1, type)]);
+            modBars[(size_t) k]->set (std::abs (st.mod[(size_t) k]));
+        }
+        for (int k = 0; k < numIns; ++k)
+        {
+            const int t = whole (state, pid::ins (k, "type"));
+            insP1[(size_t) k]->setLabel (t == itOff ? String ("control 1") : String (insLabel (t, 0)).toLowerCase());
+        }
+        filThird->setLabel (String (filThirdLabel (whole (state, pid::fil ("type")))).toLowerCase());
+        for (auto* wv : waves) wv->repaint();
+        for (auto* s : steps) s->repaint();
+        ampPic->repaint();
+        matrixCount->repaint();
+    }
+
+private:
+    Tile* tile (const String& name, int pop, int item = 0)
+    {
+        auto* t = own (new Tile (name, [this, pop, item] { if (open) open (pop, item); }));
+        addAndMakeVisible (t);
+        tiles.push_back (t);
+        return t;
+    }
+    void placeRow (int y, int h, int first, std::initializer_list<int> widths)
+    {
+        const int gap = 8;
+        int fixed = 0, flex = 0;
+        for (int wd : widths) { if (wd > 0) fixed += wd; else ++flex; }
+        const int share = flex > 0 ? (getWidth() - fixed - gap * ((int) widths.size() - 1)) / flex : 0;
+        int x = 0, i = first;
+        for (int wd : widths)
+        {
+            const int ww = wd > 0 ? wd : share;
+            tiles[(size_t) i++]->setBounds (x, y, ww, h);
+            x += ww + gap;
+        }
+    }
+    std::vector<Tile*> tiles;
+    std::vector<MiniWave*> waves;
+    std::vector<MiniSteps*> steps;
+    std::vector<TextButton*> modButtons;
+    std::vector<Bar*> modBars;
+    std::vector<Knob*> insP1;
+    Knob* filThird = nullptr;
+    EnvPic* ampPic = nullptr;
+    MatrixCount* matrixCount = nullptr;
+};
+
+// ---- the pop-up: the window dims, and a card in the middle holds one part's controls; a click outside it or Esc closes it ---------
+class Overlay final : public Component
+{
+public:
+    Overlay()
+    {
+        setWantsKeyboardFocus (true);
+        close.setButtonText (String::fromUTF8 ("\xc3\x97"));
+        close.setTooltip ("Close (Esc)");
+        close.onClick = [this] { if (onClose) onClose(); };
+        addAndMakeVisible (close);
+    }
+    void show (Component* panel, const String& t, Rectangle<int> card)
+    {
+        if (current != nullptr) current->setVisible (false);
+        current = panel;  title = t;  frame = card;
+        close.setBounds (frame.getRight() - 46, frame.getY() + 8, 34, 26);
+        if (current != nullptr) { current->setBounds (frame.reduced (18, 0).withTrimmedTop (44).withTrimmedBottom (16));  current->setVisible (true); }
+        setVisible (true);
+        toFront (true);
+        grabKeyboardFocus();
+        repaint();
+    }
+    void hide()                                            { if (current != nullptr) current->setVisible (false);  current = nullptr;  setVisible (false); }
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        g.fillAll (Colours::black.withAlpha (0.62f));
+        auto f = frame.toFloat();
+        g.setColour (pal.accent.withAlpha (0.18f));
+        g.drawRoundedRectangle (f.expanded (3.0f), 14.0f, 4.0f);
+        g.setColour (pal.bgTop.brighter (0.06f));
+        g.fillRoundedRectangle (f, 12.0f);
+        g.setColour (pal.accent.withAlpha (0.55f));
+        g.drawRoundedRectangle (f, 12.0f, 1.2f);
+        g.setColour (pal.title);
+        g.setFont (titleFont (pal, 17.0f));
+        g.drawText (title, frame.reduced (20, 0).removeFromTop (44), Justification::centredLeft);
+    }
+    void mouseDown (const MouseEvent& e) override          { if (! frame.contains (e.getPosition()) && onClose) onClose(); }
+    bool keyPressed (const KeyPress& k) override           { if (k == KeyPress::escapeKey && onClose) { onClose();  return true; } return false; }
+    std::function<void()> onClose;
+    TextButton close;
+private:
+    Component* current = nullptr;
+    String title;
+    Rectangle<int> frame;
+};
+
 } // namespace
 
 // =====================================================================================================================================
-// the saucer and everything on it
+// the saucer, the main screen and the pop-ups
 // =====================================================================================================================================
 
 class StarEditor::Content final : public Component
 {
 public:
+    // the pop-ups, in the order the check tool and showPage() number them, with each card's size
+    struct PopInfo { const char* name;  int w, h; };
+    static const PopInfo& popInfo (int i)
+    {
+        static const PopInfo info[] = { { "OSCILLATORS", 1080, 350 }, { "PHASE MODULATORS AND NOISE", 1000, 320 }, { "INSERTS", 1000, 320 }, { "FILTER", 1000, 270 },
+                                        { "AMP ENVELOPE", 900, 340 }, { "ROUTING", 1120, 580 }, { "MODULATORS", 1240, 560 }, { "PERFORMERS AND TRACKERS", 1240, 460 },
+                                        { "MODULATION MATRIX", 1240, 580 }, { "EFFECTS", 1100, 340 }, { "VOICES, UNISON AND NURAD", 1240, 320 } };
+        return info[jlimit (0, MainScreen::numPops - 1, i)];
+    }
+
     Content (StarEditor& ed, StarProcessor& p)
-        : editor (ed), proc (p), scope (p), deck (p), master (p.apvts, "master", "master"),
+        : editor (ed), proc (p), scope (p), screen (p), deck (p), master (p.apvts, "master", "master"),
           keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), loudness (*this, p.loudness, ufoPalette().accent)
     {
         addAndMakeVisible (loudness);
-        pages.push_back (std::make_unique<OscPage> (p));
-        pages.push_back (std::make_unique<ShapePage> (p));
-        pages.push_back (std::make_unique<MotionPage> (p));
-        pages.push_back (std::make_unique<PerformPage> (p));
-        pages.push_back (std::make_unique<MatrixPage> (p));
-        pages.push_back (std::make_unique<FxPage> (p));
-        for (int i = 0; i < (int) pages.size(); ++i)
-        {
-            addChildComponent (*pages[(size_t) i]);
-            auto* b = tabs.add (new TextButton (pageNames()[i]));
-            b->setRadioGroupId (770);
-            b->setClickingTogglesState (true);
-            b->onClick = [this, i] { show (i); };
-            addAndMakeVisible (b);
-        }
+        addAndMakeVisible (screen);
+        screen.open = [this] (int pop, int item) { open (pop, item); };
+
+        pops.push_back (std::make_unique<OscPopup> (p));
+        pops.push_back (std::make_unique<PmNoisePanel> (p));
+        pops.push_back (std::make_unique<InsertsPanel> (p));
+        pops.push_back (std::make_unique<FilterPanel> (p));
+        pops.push_back (std::make_unique<AmpPanel> (p));
+        pops.push_back (std::make_unique<RoutingPanel> (p));
+        pops.push_back (std::make_unique<MotionPage> (p));
+        pops.push_back (std::make_unique<PerformPage> (p));
+        pops.push_back (std::make_unique<MatrixPage> (p));
+        pops.push_back (std::make_unique<FxPanel> (p));
+        pops.push_back (std::make_unique<VoicePanel> (p));
+        for (auto& pg : pops) overlay.addChildComponent (*pg);
+        overlay.onClose = [this] { close(); };
+        addChildComponent (overlay);
 
         preset.arrowWidth = 30;
         preset.setTooltip ("Choose a preset: 300 for bass house, in twenty families");
@@ -1063,44 +1688,52 @@ public:
         preset.next.setTooltip ("Next preset");
         preset.onStep = [this] (int d) { proc.loadAdjacentPreset (d); };
         preset.onOpen = [this] { presetMenu(); };
-        saveButton.setButtonText ("SAVE");
-        saveButton.setTooltip ("Save the setting as one of your presets");
-        saveButton.onClick = [this] { askToSave(); };
-        initButton.setButtonText ("INIT");
-        initButton.setTooltip ("Start from a plain saw");
-        initButton.onClick = [this] { proc.initPatch(); };
+        const auto setup = [this] (TextButton& b, const char* text, const char* tip, std::function<void()> f)
+        {
+            b.setButtonText (text);  b.setTooltip (tip);  b.onClick = std::move (f);
+            addAndMakeVisible (b);
+        };
+        setup (saveButton, "SAVE", "Save the setting as one of your presets", [this] { askToSave(); });
+        setup (initButton, "INIT", "Start from a plain saw", [this] { proc.initPatch(); });
+        setup (undoButton, "UNDO", "Take back the last change", [this] { proc.undoManager.undo(); });
+        setup (redoButton, "REDO", "Put back what UNDO took back", [this] { proc.undoManager.redo(); });
         master.setTooltip ("Output level");
         keyboard.accent = palOf (ed).accent;
         keyboard.setAvailableRange (24, 96);
         keyboard.setScrollButtonsVisible (false);
-        for (Component* c : { (Component*) &scope, (Component*) &preset, (Component*) &saveButton, (Component*) &initButton, (Component*) &master,
-                              (Component*) &deck, (Component*) &keyboard })
+        for (Component* c : { (Component*) &scope, (Component*) &preset, (Component*) &master, (Component*) &deck, (Component*) &keyboard })
             addAndMakeVisible (c);
-        show (0);
+        overlay.toFront (false);
         tick();
     }
 
-    void show (int page)
+    void open (int pop, int item = 0)
     {
-        current = jlimit (0, (int) pages.size() - 1, page);
-        for (int i = 0; i < (int) pages.size(); ++i)
-        {
-            pages[(size_t) i]->setVisible (i == current);
-            tabs[i]->setToggleState (i == current, dontSendNotification);
-        }
-        pages[(size_t) current]->tick();
+        if (pop < 0 || pop >= (int) pops.size()) { close();  return; }
+        if (pop == MainScreen::popOsc)     dynamic_cast<OscPopup&> (*pops[(size_t) pop]).select (item);
+        if (pop == MainScreen::popMods)    dynamic_cast<MotionPage&> (*pops[(size_t) pop]).select (item);
+        if (pop == MainScreen::popPerform) dynamic_cast<PerformPage&> (*pops[(size_t) pop]).select (item);
+        current = pop;
+        const auto& in = popInfo (pop);
+        const auto card = Rectangle<int> (in.w, in.h).withCentre ({ getWidth() / 2, jmax (in.h / 2 + 16, getHeight() / 2 - 20) });
+        overlay.setBounds (getLocalBounds());
+        overlay.show (pops[(size_t) pop].get(), in.name, card);
+        pops[(size_t) pop]->tick();
     }
+    void close()                                           { overlay.hide();  current = -1; }
     int page() const                                       { return current; }
-    MotionPage& motion()                                   { return *dynamic_cast<MotionPage*> (pages[2].get()); }
-    PerformPage& perform()                                 { return *dynamic_cast<PerformPage*> (pages[3].get()); }
+    MotionPage& motion()                                   { return dynamic_cast<MotionPage&> (*pops[MainScreen::popMods]); }
+    PerformPage& perform()                                 { return dynamic_cast<PerformPage&> (*pops[MainScreen::popPerform]); }
     String presetText() const                              { return preset.getText(); }
     StringArray allIds() const
     {
         StringArray s;
-        for (const auto& pg : pages) s.addArray (pg->ids);
+        s.addArray (screen.ids);
+        for (const auto& pg : pops) s.addArray (pg->ids);
         s.addArray (deck.ids);
         s.add ("master");
         for (const char* id : { "lufs_auto", "lufs_target", "lufs_speed", "lufs_boost", "lufs_trim", "lufs_limit", "lufs_ceiling" }) s.add (id);   // behind the LUFS pill
+        s.removeDuplicates (false);
         return s;
     }
 
@@ -1108,13 +1741,17 @@ public:
     {
         const auto name = proc.getCurrentPresetName() + (proc.isModified() ? " *" : "");
         if (preset.getText() != name) preset.setText (name);
-        pages[(size_t) current]->tick();
+        if (! ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.undoManager.beginNewTransaction();   // one drag, one undo
+        undoButton.setEnabled (proc.undoManager.canUndo());
+        redoButton.setEnabled (proc.undoManager.canRedo());
+        screen.tick();
+        if (current >= 0) pops[(size_t) current]->tick();
         const auto st = proc.getStatus();
         glow = glow * 0.8f + 0.2f * jlimit (0.0f, 1.0f, st.level * 3.0f);
         voices = st.voices;
         ++frame;
         scope.repaint();
-        repaint (hullArea.toNearestInt().expanded (4));
+        repaint (Rectangle<int> (0, 0, getWidth(), 116));
     }
 
     void paint (Graphics& g) override
@@ -1123,43 +1760,26 @@ public:
         g.fillAll (pal.bgBottom);
         if (stars.isNull() || stars.getWidth() != getWidth()) makeStars();
         g.drawImageAt (stars, 0, 0);
-
-        // the tractor beam: a pale cone from the saucer's belly over the pages
-        {
-            const float cx = (float) getWidth() * 0.5f, top = hullArea.getBottom() - 8.0f, bottom = (float) getHeight();
-            Path beam;
-            beam.startNewSubPath (cx - 90.0f, top);
-            beam.lineTo (cx + 90.0f, top);
-            beam.lineTo (cx + 520.0f, bottom);
-            beam.lineTo (cx - 520.0f, bottom);
-            beam.closeSubPath();
-            g.setGradientFill (ColourGradient (pal.accent.withAlpha (0.10f + 0.08f * glow), cx, top, pal.accent.withAlpha (0.0f), cx, bottom * 0.85f, false));
-            g.fillPath (beam);
-        }
-
         drawSaucer (g, pal);
     }
 
     void resized() override
     {
-        const int w = getWidth();
-        hullArea = { 30.0f, 116.0f, (float) w - 60.0f, 124.0f };
-        domeArea = { (float) w * 0.5f - 250.0f, 8.0f, 500.0f, 144.0f };
-        scope.setBounds ((int) ((float) w * 0.5f) - 150, 42, 300, 92);
-        preset.setBounds (120, 144, 330, 34);
-        saveButton.setBounds (190, 202, 90, 28);
-        initButton.setBounds (290, 202, 90, 28);
-        loudness.setBounds (w - 380, 202, 120, 28);                 // across the hull from SAVE and INIT
-        master.setBounds (w - 214, 140, 80, 84);
-
-        const int tabY = 252, tabW = 168, tabGap = 10;
-        const int tabsW = (int) pages.size() * tabW + ((int) pages.size() - 1) * tabGap;
-        for (int i = 0; i < tabs.size(); ++i) tabs[i]->setBounds ((w - tabsW) / 2 + i * (tabW + tabGap), tabY, tabW, 32);
-        const auto area = Rectangle<int> (16, 294, w - 32, 386);
-        for (auto& pg : pages) pg->setBounds (area);
-        deck.setBounds (16, 688, w - 32, 110);
-        keyboard.setBounds (16, 806, w - 32, baseHeight - 806 - 12);
+        const int w = getWidth(), cx = w / 2;
+        hull = { 16.0f, 46.0f, (float) w - 32.0f, 64.0f };
+        scope.setBounds (cx - 100, 8, 200, 36);
+        preset.setBounds (70, 52, 316, 26);
+        const int bw = 74;
+        for (auto [b, i] : { std::pair<TextButton*, int> { &saveButton, 0 }, { &initButton, 1 }, { &undoButton, 2 }, { &redoButton, 3 } })
+            b->setBounds (70 + i * (bw + 6), 82, bw, 22);
+        loudness.setBounds (w - 400, 82, 120, 22);
+        master.setBounds (w - 140, 42, 76, 70);
+        screen.setBounds (16, 120, w - 32, 548);
+        deck.setBounds (16, 674, w - 32, 108);
+        keyboard.setBounds (16, 788, w - 32, baseHeight - 788 - 10);
         keyboard.setKeyWidth ((float) (w - 32) / 42.0f);
+        overlay.setBounds (getLocalBounds());
+        if (current >= 0) open (current);
     }
 
     void presetMenu()
@@ -1217,159 +1837,118 @@ private:
         const auto& pal = palOf (*this);
         g.setGradientFill (ColourGradient (pal.bgTop, 0.0f, 0.0f, pal.bgBottom, 0.0f, (float) getHeight(), false));
         g.fillAll();
-        // a faint band of the galaxy across the top, and a few hundred stars, the same every time
-        g.setGradientFill (ColourGradient (Colour (0x142a4a6a), (float) getWidth() * 0.2f, 0.0f, Colour (0x00000000), (float) getWidth() * 0.2f, 260.0f, true));
-        g.fillRect (getLocalBounds());
         Random r (1957);
-        for (int i = 0; i < 420; ++i)
+        for (int i = 0; i < 260; ++i)
         {
             const float x = r.nextFloat() * (float) getWidth(), y = r.nextFloat() * (float) getHeight();
-            const float s = r.nextFloat() < 0.92f ? 1.0f : 2.0f;
-            const float a = 0.15f + 0.6f * r.nextFloat() * (y < 280.0f ? 1.0f : 0.5f);
-            g.setColour ((r.nextFloat() < 0.2f ? Colour (0xffcfe6ff) : Colours::white).withAlpha (a));
+            const float s = r.nextFloat() < 0.94f ? 1.0f : 1.8f;
+            const float a = 0.08f + 0.35f * r.nextFloat() * (y < 120.0f ? 1.6f : 0.6f);
+            g.setColour ((r.nextFloat() < 0.2f ? Colour (0xffcfe6ff) : Colours::white).withAlpha (jmin (1.0f, a)));
             g.fillEllipse (x, y, s, s);
-            if (s > 1.5f && a > 0.5f)
-            {
-                g.setColour (Colours::white.withAlpha (a * 0.25f));
-                g.drawLine (x - 3.0f, y + 1.0f, x + 5.0f, y + 1.0f, 0.6f);
-                g.drawLine (x + 1.0f, y - 3.0f, x + 1.0f, y + 5.0f, 0.6f);
-            }
         }
     }
 
-    // the saucer: a chrome hull (a wide, flat ellipse), a band of running lights round its middle, a glass dome on top
+    // the saucer, seen from the side: a chrome band with running lights along its rim and a glass dome on top
     void drawSaucer (Graphics& g, const Palette& pal)
     {
-        const auto h = hullArea;
+        const auto h = hull;
         const float cx = h.getCentreX();
 
-        // shadow and the underside glow
-        g.setColour (Colours::black.withAlpha (0.55f));
-        g.fillEllipse (h.translated (0.0f, 10.0f));
-        g.setGradientFill (ColourGradient (pal.accent.withAlpha (0.25f * (0.4f + glow)), cx, h.getBottom(), pal.accent.withAlpha (0.0f), cx + 220.0f, h.getBottom() + 30.0f, true));
-        g.fillEllipse (cx - 240.0f, h.getBottom() - 28.0f, 480.0f, 56.0f);
-
-        // the dome: dark green glass, lit from inside
-        const auto d = domeArea;
+        // the dome: dark green glass, lit from inside, sitting on a collar
+        const float domeBase = h.getY() + 10.0f, domeRx = 150.0f, domeRy = 52.0f;
         Path dome;
-        dome.addCentredArc (d.getCentreX(), h.getY() + 34.0f, d.getWidth() * 0.5f, d.getHeight() - 6.0f, 0.0f, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, true);
+        dome.addCentredArc (cx, domeBase, domeRx, domeRy, 0.0f, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, true);
         dome.closeSubPath();
-        g.setGradientFill (ColourGradient (Colour (0xff0d2a22).interpolatedWith (pal.accent, 0.12f * glow), d.getCentreX(), d.getY() + 40.0f,
-                                           Colour (0xff020806), d.getCentreX(), h.getY() + 34.0f, false));
+        g.setGradientFill (ColourGradient (Colour (0xff0d2a22).interpolatedWith (pal.accent, 0.12f * glow), cx, domeBase - domeRy, Colour (0xff020806), cx, domeBase, false));
         g.fillPath (dome);
-        g.setGradientFill (ColourGradient (pal.accent.withAlpha (0.10f + 0.20f * glow), d.getCentreX(), h.getY() + 10.0f, pal.accent.withAlpha (0.0f), d.getCentreX(), d.getY(), true));
-        g.fillPath (dome);
-        // the glass: a rim, and a sheen across the upper left
-        g.setColour (Colour (0xffcfe9e0).withAlpha (0.55f));
-        g.strokePath (dome, PathStrokeType (2.0f));
+        g.setColour (Colour (0xffcfe9e0).withAlpha (0.5f));
+        g.strokePath (dome, PathStrokeType (1.6f));
         Path sheen;
-        sheen.addCentredArc (d.getCentreX(), h.getY() + 34.0f, d.getWidth() * 0.5f - 18.0f, d.getHeight() - 26.0f, 0.0f, -1.25f, -0.55f, true);
-        g.setColour (Colours::white.withAlpha (0.18f));
-        g.strokePath (sheen, PathStrokeType (7.0f, PathStrokeType::curved, PathStrokeType::rounded));
-        // the dome's ribs, as on a 1950s saucer
-        g.setColour (Colour (0xffbcd4cc).withAlpha (0.16f));
-        for (float a : { -0.9f, -0.45f, 0.0f, 0.45f, 0.9f })
-        {
-            Path rib;
-            rib.addCentredArc (d.getCentreX(), h.getY() + 34.0f, d.getWidth() * 0.5f * std::abs (std::sin (a)) + 1.0f, d.getHeight() - 6.0f, 0.0f,
-                               a < 0.0f ? -MathConstants<float>::halfPi : 0.0f, a < 0.0f ? 0.0f : MathConstants<float>::halfPi, true);
-            g.strokePath (rib, PathStrokeType (1.0f));
-        }
+        sheen.addCentredArc (cx, domeBase, domeRx - 14.0f, domeRy - 12.0f, 0.0f, -1.25f, -0.6f, true);
+        g.setColour (Colours::white.withAlpha (0.16f));
+        g.strokePath (sheen, PathStrokeType (5.0f, PathStrokeType::curved, PathStrokeType::rounded));
 
-        // the hull: chrome, bright along the upper slope, dark beneath, a polished band at the rim
-        Path hull;
-        hull.addEllipse (h);
+        // the band: chrome, bright along the top, dark beneath
+        Path band;
+        band.addRoundedRectangle (h, h.getHeight() * 0.5f);
         ColourGradient chrome (Colour (0xff2c333b), cx, h.getY(), Colour (0xff0b0e12), cx, h.getBottom(), false);
-        chrome.addColour (0.18, Colour (0xff9aa6b2));
-        chrome.addColour (0.34, Colour (0xffe8eef4));
-        chrome.addColour (0.46, Colour (0xff6c7783));
-        chrome.addColour (0.50, Colour (0xff1c2229));
-        chrome.addColour (0.56, Colour (0xff8a96a2));
-        chrome.addColour (0.72, Colour (0xff3a434c));
+        chrome.addColour (0.10, Colour (0xff9aa6b2));
+        chrome.addColour (0.24, Colour (0xffdfe6ed));
+        chrome.addColour (0.42, Colour (0xff6c7783));
+        chrome.addColour (0.70, Colour (0xff2a3139));
+        chrome.addColour (0.86, Colour (0xff59636e));
         g.setGradientFill (chrome);
-        g.fillPath (hull);
-        // the dome sits in a collar
-        g.setGradientFill (ColourGradient (Colour (0xffe6ecf2), cx, h.getY() + 22.0f, Colour (0xff59636e), cx, h.getY() + 46.0f, false));
-        g.fillEllipse (d.getCentreX() - d.getWidth() * 0.5f - 14.0f, h.getY() + 22.0f, d.getWidth() + 28.0f, 26.0f);
-        g.setColour (Colours::black.withAlpha (0.6f));
-        g.drawEllipse (d.getCentreX() - d.getWidth() * 0.5f - 14.0f, h.getY() + 22.0f, d.getWidth() + 28.0f, 26.0f, 1.2f);
-        // panel lines radiating on the hull
-        g.setColour (Colours::black.withAlpha (0.22f));
-        for (int i = -7; i <= 7; ++i)
-        {
-            if (i == 0) continue;
-            const float u = (float) i / 8.0f;
-            g.drawLine (cx + u * h.getWidth() * 0.2f, h.getY() + 26.0f, cx + u * h.getWidth() * 0.48f, h.getCentreY(), 0.8f);
-        }
+        g.fillPath (band);
         g.setColour (Colours::black.withAlpha (0.85f));
-        g.strokePath (hull, PathStrokeType (1.5f));
+        g.strokePath (band, PathStrokeType (1.4f));
+        // the collar under the dome
+        g.setGradientFill (ColourGradient (Colour (0xffe6ecf2), cx, domeBase - 4.0f, Colour (0xff59636e), cx, domeBase + 12.0f, false));
+        g.fillEllipse (cx - domeRx - 12.0f, domeBase - 6.0f, (domeRx + 12.0f) * 2.0f, 16.0f);
+        g.setColour (Colours::black.withAlpha (0.6f));
+        g.drawEllipse (cx - domeRx - 12.0f, domeBase - 6.0f, (domeRx + 12.0f) * 2.0f, 16.0f, 1.0f);
 
-        // the band of running lights round the middle: they chase while notes play and glow with the level
-        const int lights = 30;
-        const float lit = (float) (frame % 60) / 60.0f;
+        // the running lights along the rim: they chase while notes play and glow with the level
+        const int lights = 44;
+        const float lit = (float) (frame % 60) / 60.0f, y = h.getBottom() - 5.0f;
         for (int i = 0; i < lights; ++i)
         {
             const float u = ((float) i + 0.5f) / (float) lights;
-            const float ang = MathConstants<float>::pi * (u - 0.5f) * 0.92f;
-            const float x = cx + std::sin (ang) * h.getWidth() * 0.49f, y = h.getCentreY() + 4.0f + std::cos (ang) * 6.0f;
+            const float x = h.getX() + 30.0f + u * (h.getWidth() - 60.0f);
             float on = 0.25f;
             if (voices > 0)
             {
                 const float dist = std::abs (u - lit);
-                on = 0.35f + 0.65f * jmax (0.0f, 1.0f - jmin (dist, 1.0f - dist) * 6.0f) * (0.4f + 0.6f * glow);
+                on = 0.35f + 0.65f * jmax (0.0f, 1.0f - jmin (dist, 1.0f - dist) * 8.0f) * (0.4f + 0.6f * glow);
             }
             const auto col = (i % 5 == 2) ? pal.accent : runningLight();
             g.setColour (col.withAlpha (0.25f * on));
-            g.fillEllipse (x - 9.0f, y - 6.0f, 18.0f, 12.0f);
-            g.setColour (Colours::black);
-            g.fillEllipse (x - 5.0f, y - 3.5f, 10.0f, 7.0f);
+            g.fillEllipse (x - 6.0f, y - 3.5f, 12.0f, 7.0f);
             g.setColour (col.withAlpha (0.35f + 0.65f * on));
-            g.fillEllipse (x - 3.8f, y - 2.4f, 7.6f, 4.8f);
+            g.fillEllipse (x - 2.6f, y - 1.6f, 5.2f, 3.2f);
         }
 
-        // the name on the hull's front, and small labels by the controls
+        // the name, under the dome
+        const auto nameBox = Rectangle<float> (cx - 180.0f, domeBase + 12.0f, 360.0f, 24.0f);
+        g.setFont (spaced (21.0f, 0.55f).boldened());
         g.setColour (Colours::black.withAlpha (0.55f));
-        g.setFont (spaced (27.0f, 0.55f).boldened());
-        g.drawText ("MAGPIPES", Rectangle<float> (cx - 200.0f, h.getBottom() - 46.0f, 400.0f, 30.0f).translated (0.0f, 1.5f), Justification::centred);
+        g.drawText ("MAGPIPES", nameBox.translated (0.0f, 1.5f), Justification::centred);
         g.setColour (Colour (0xfff3f7fb));
-        g.drawText ("MAGPIPES", Rectangle<float> (cx - 200.0f, h.getBottom() - 46.0f, 400.0f, 30.0f), Justification::centred);
-        g.setFont (spaced (9.5f, 0.3f));
-        g.setColour (Colour (0xffc9d4de).withAlpha (0.85f));
-        g.drawText (String::fromUTF8 ("SKWEEPY  \xc2\xb7  WAVETABLE SYNTH FOR BASS HOUSE  \xc2\xb7  NURAD READY"), Rectangle<float> (cx - 260.0f, h.getBottom() - 20.0f, 520.0f, 12.0f), Justification::centred);
-        g.setColour (Colour (0xff0b1014).withAlpha (0.75f));
-        g.setFont (spaced (10.0f, 0.25f));
-        g.drawText ("PRESET", Rectangle<float> (120.0f, 130.0f, 330.0f, 12.0f), Justification::centred);
-        g.drawText ("OUTPUT", Rectangle<float> ((float) getWidth() - 322.0f, 156.0f, 110.0f, 12.0f), Justification::centredLeft);
-        // the output lamps on the right of the hull
+        g.drawText ("MAGPIPES", nameBox, Justification::centred);
+        g.setFont (spaced (8.5f, 0.3f));
+        g.setColour (Colour (0xff0b1014).withAlpha (0.7f));
+        g.drawText (String::fromUTF8 ("8 WAVETABLE OSCILLATORS  \xc2\xb7  BASS HOUSE  \xc2\xb7  NURAD READY"), Rectangle<float> (cx - 220.0f, domeBase + 36.0f, 440.0f, 11.0f), Justification::centred);
+
+        // the output lamps and voice count on the right
         for (int i = 0; i < 8; ++i)
         {
             const bool onLamp = glow * 8.0f > (float) i + 0.3f;
-            const float x = (float) getWidth() - 320.0f + (float) i * 13.0f, y = 172.0f;
+            const float x = (float) getWidth() - 270.0f + (float) i * 12.0f, ly = 58.0f;
             g.setColour (Colours::black);
-            g.fillEllipse (x - 1.0f, y - 1.0f, 10.0f, 10.0f);
+            g.fillEllipse (x - 1.0f, ly - 1.0f, 9.0f, 9.0f);
             g.setColour ((i < 6 ? pal.accent : runningLight()).withAlpha (onLamp ? 1.0f : 0.18f));
-            g.fillEllipse (x + 0.5f, y + 0.5f, 7.0f, 7.0f);
+            g.fillEllipse (x + 0.5f, ly + 0.5f, 6.0f, 6.0f);
         }
         g.setColour (Colour (0xff0b1014).withAlpha (0.8f));
-        g.setFont (spaced (10.0f, 0.2f));
-        g.drawText (String (voices) + (voices == 1 ? " VOICE" : " VOICES"), Rectangle<float> ((float) getWidth() - 322.0f, 186.0f, 110.0f, 14.0f), Justification::centredLeft);
+        g.setFont (spaced (9.5f, 0.2f));
+        g.drawText (String (voices) + (voices == 1 ? " VOICE" : " VOICES"), Rectangle<float> ((float) getWidth() - 270.0f, 68.0f, 100.0f, 12.0f), Justification::centredLeft);
     }
 
     StarEditor& editor;
     StarProcessor& proc;
     DomeScope scope;
-    std::vector<std::unique_ptr<Page>> pages;
-    OwnedArray<TextButton> tabs;
+    MainScreen screen;
+    std::vector<std::unique_ptr<Page>> pops;
+    Overlay overlay;
     Deck deck;
     Knob master;
     Stepper preset;
-    TextButton saveButton, initButton;
+    TextButton saveButton, initButton, undoButton, redoButton;
     sleek::Keyboard keyboard;
     skweepy::ui::LoudnessButton loudness;
     Image stars;
-    Rectangle<float> hullArea, domeArea;
+    Rectangle<float> hull;
     float glow = 0.0f;
-    int voices = 0, current = 0;
+    int voices = 0, current = -1;
     int64 frame = 0;
 };
 
@@ -1377,7 +1956,12 @@ private:
 
 const StringArray& StarEditor::pageNames()
 {
-    static const StringArray n { "OSCILLATORS", "SHAPE", "MOTION", "PERFORM", "MATRIX", "FX & VOICE" };
+    static const StringArray n = []
+    {
+        StringArray s;
+        for (int i = 0; i < 11; ++i) s.add (Content::popInfo (i).name);
+        return s;
+    }();
     return n;
 }
 
@@ -1418,13 +2002,13 @@ void StarEditor::resized()
 void StarEditor::timerCallback()                      { content->tick(); }
 void StarEditor::changeListenerCallback (ChangeBroadcaster*)   { content->tick();  content->repaint(); }
 
-void StarEditor::showPage (int page)                  { content->show (page); }
+void StarEditor::showPage (int page)                  { content->open (page); }
 int StarEditor::currentPage() const                   { return content->page(); }
 String StarEditor::shownPresetName() const            { return content->presetText(); }
 StringArray StarEditor::controlledParameters() const  { return content->allIds(); }
 int StarEditor::countControls() const                 { return content->allIds().size(); }
-void StarEditor::selectModulator (int slot)           { content->show (2);  content->motion().select (slot); }
-void StarEditor::selectPerformer (int perf)           { content->show (3);  content->perform().select (perf); }
+void StarEditor::selectModulator (int slot)           { content->open (MainScreen::popMods, slot); }
+void StarEditor::selectPerformer (int perf)           { content->open (MainScreen::popPerform, perf); }
 void StarEditor::drawStep (int step, float value)
 {
     auto& pp = content->perform();

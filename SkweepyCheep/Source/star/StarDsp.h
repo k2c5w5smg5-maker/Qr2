@@ -336,24 +336,27 @@ public:
     {
         type_ = type;  mode_ = mode;  res = clamp01 (res01);  third = clamp01 (third01);
         hz = clampf (cutoffHz, 16.0f, 0.45f * rate);
-        g = std::tan (pi * hz / rate);
+        g0 = std::tan (pi * hz / rate);
         kSvf = 2.0f - 1.96f * res;
         kLad = 4.0f * res;
         switch (type)
         {
             case ftLadder:  gainIn = 0.7f + 4.0f * third;  gainOut = 1.0f / tanhA (0.45f * gainIn + 0.3f); break;
             case ftMono:    gainIn = 1.0f + 6.0f * third;  gainOut = 1.0f / tanhA (0.5f * gainIn + 0.3f); break;
-            case ftVowel:   vow.setCharacter (res, 0.1f);  g = std::tan (pi * clampf (hz * (mode == 1 ? 1.25f : 1.0f) * (0.7f + 0.7f * third), 16.0f, 0.45f * rate) / rate); break;
+            case ftVowel:   vow.setCharacter (res, 0.1f);  g0 = std::tan (pi * clampf (hz * (mode == 1 ? 1.25f : 1.0f) * (0.7f + 0.7f * third), 16.0f, 0.45f * rate) / rate); break;
             case ftCreak:
             case ftSvfPar:
-            case ftSvfSer:  g2 = std::tan (pi * clampf (hz * std::exp2 (4.0f * third), 16.0f, 0.45f * rate) / rate); break;
+            case ftSvfSer:  g20 = std::tan (pi * clampf (hz * std::exp2 (4.0f * third), 16.0f, 0.45f * rate) / rate); break;
             case ftSvf:     gainIn = 1.0f + 5.0f * third;  gainOut = 1.0f / tanhA (0.5f * gainIn + 0.4f); break;
             default: break;
         }
     }
 
-    float process (float x)
+    // fm: what the cutoff is multiplied by for this one sample (1 = as set)
+    float process (float x, float fm = 1.0f)
     {
+        const bool plain = ! (fm < 1.0f || fm > 1.0f);
+        const float g = plain ? g0 : clampf (g0 * fm, 1.0e-4f, 6.0f), g2 = plain ? g20 : clampf (g20 * fm, 1.0e-4f, 6.0f);
         switch (type_)
         {
             case ftLadder:
@@ -378,7 +381,7 @@ public:
             }
             case ftComb:
             {
-                const float d = clampf (rate / hz, 2.0f, 8000.0f);
+                const float d = clampf (rate / (plain ? hz : hz * fm), 2.0f, 8000.0f);
                 float r = (float) w - d;  if (r < 0.0f) r += 8192.0f;
                 const int i0 = (int) r & 8191, i1 = (i0 + 1) & 8191;  const float f = r - std::floor (r);
                 float delayed = line[(size_t) i0] + (line[(size_t) i1] - line[(size_t) i0]) * f;
@@ -449,7 +452,7 @@ public:
 
 private:
     int type_ = 0, mode_ = 0;
-    float rate = 88200.0f, hz = 1000.0f, g = 0.1f, g2 = 0.1f, res = 0.0f, third = 0.0f, kSvf = 2.0f, kLad = 0.0f, gainIn = 1.0f, gainOut = 1.0f;
+    float rate = 88200.0f, hz = 1000.0f, g0 = 0.1f, g20 = 0.1f, res = 0.0f, third = 0.0f, kSvf = 2.0f, kLad = 0.0f, gainIn = 1.0f, gainOut = 1.0f;
     float s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, s4 = 0.0f, damp = 0.0f, y1p = 0.0f, y2p = 0.0f;
     Svf a, b;
     VoiceFilter vow;

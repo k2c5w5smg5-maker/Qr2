@@ -1,7 +1,7 @@
 // Runs Magpipes headlessly: parameters, every oscillator mode, insert, filter, route and effect, breath, the performers,
 // state, user presets and every factory preset.
 //   skweepy_magpipes_check                        the checks
-//   skweepy_magpipes_check --png out.png [preset index] [scale] [page]   render the editor to an image
+//   skweepy_magpipes_check --png out.png [preset index] [scale] [pop-up]   render the editor to an image (pop-up -1: the main screen)
 //   skweepy_magpipes_check --render score.txt out.wav                       play a score through the plug-in
 //   skweepy_magpipes_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -363,6 +363,95 @@ int main (int argc, char** argv)
         check (diff / (float) ta.out.getNumSamples() > 0.01f && tb.finite(), "phase modulation from PM 1 changes the wave");
     }
 
+    // ---- the Massive X additions: eight oscillators, free routing, filter FM and the rest ---------------------------------------------
+    // the average difference between two settings playing the same note (both start from Init)
+    auto difference = [] (std::function<void (StarProcessor&)> setA, std::function<void (StarProcessor&)> setB, int note = 48, double secs = 0.4, bool* finite = nullptr)
+    {
+        StarProcessor a, b;
+        if (setA) setA (a);
+        if (setB) setB (b);
+        Player ta (a), tb (b);
+        ta.on (note);  tb.on (note);  ta.run (secs);  tb.run (secs);
+        double d = 0.0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < ta.out.getNumSamples(); ++i) d += std::abs (ta.out.getSample (c, i) - tb.out.getSample (c, i));
+        if (finite != nullptr) *finite = ta.finite() && tb.finite();
+        return (float) (d / (2.0 * ta.out.getNumSamples()));
+    };
+
+    {   // eight oscillators, each sounds alone
+        StringArray bad;
+        for (int k = 0; k < numWt; ++k)
+        {
+            StarProcessor p;
+            setParam (p, pid::osc (0, "on"), 0.0f);
+            setParam (p, pid::osc (k, "on"), 1.0f);
+            setParam (p, pid::osc (k, "table"), (float) (k % Tables::count()));
+            float pk = 0.0f;  bool fin = true;
+            const float r = noteRms (p, 40, 0.4, &pk, &fin);
+            if (! fin || r < 0.02f || pk > 1.0f) bad.add ("osc " + String (k + 1) + " (rms " + String (r, 3) + ")");
+        }
+        check (bad.isEmpty() && numWt == 8, "eight wavetable oscillators, each plays on its own" + (bad.isEmpty() ? String() : ": " + bad.joinIntoString (", ")));
+        bool fin = true;
+        const float all = difference (nullptr, [] (StarProcessor& p) { for (int k = 1; k < numWt; ++k) { setParam (p, pid::osc (k, "on"), 1.0f);  setParam (p, pid::osc (k, "semi"), (float) (k * 7 % 12)); } }, 36, 0.4, &fin);
+        check (all > 0.01f && fin, "all eight together, cleanly");
+    }
+
+    {   // custom routing: left as it starts it is the serial layout; a wire changes it
+        const auto voiced = [] (StarProcessor& p) { setParam (p, "insA_type", (float) itDist);  setParam (p, "insB_type", (float) itFold);  setParam (p, "insA_p1", 0.5f);
+                                                    setParam (p, "feedback", 0.4f);  setParam (p, "o2_on", 1.0f);  setParam (p, "fil_cutoff", 1200.0f); };
+        bool fin = true;
+        const float same = difference (voiced, [voiced] (StarProcessor& p) { voiced (p);  setParam (p, "route", (float) rCustom); }, 48, 0.4, &fin);
+        std::cout << "      custom routing as it starts vs A > B > Filter > C: difference " << String (same, 7) << std::endl;
+        check (same < 1.0e-5f && fin, "custom routing starts as A > B > Filter > C (with feedback after the filter)");
+        const float wired = difference ([voiced] (StarProcessor& p) { voiced (p);  setParam (p, "route", (float) rCustom); },
+                                        [voiced] (StarProcessor& p) { voiced (p);  setParam (p, "route", (float) rCustom);
+                                                                      setParam (p, pid::routeIn (rdOut), (float) ((1 << rsInsC) | (1 << rsOsc1))); }, 48, 0.4, &fin);
+        check (wired > 0.005f && fin, "a wire on the patch grid (oscillator 1 straight to the output) changes the sound");
+        const float modAudio = difference ([] (StarProcessor& p) { setParam (p, "route", (float) rCustom); },
+                                           [] (StarProcessor& p) { setParam (p, "route", (float) rCustom);  setParam (p, "mod1_type", (float) mtLfo);  setParam (p, "mod1_rate", 60.0f);
+                                                                   setParam (p, pid::modAudio (0), (float) sMod1);
+                                                                   setParam (p, pid::routeIn (rdFilter), (float) ((1 << rsInsB) | (1 << rsMod1))); }, 48, 0.4, &fin);
+        check (modAudio > 0.002f && fin, "a modulator patched in as audio is heard");
+    }
+
+    {   // the rest
+        bool fin = true;
+        const auto report = [&] (const String& what, float d, float least = 0.005f) { check (d > least && fin, what + " (difference " + String (d, 4) + ")"); };
+        report ("filter FM from oscillator 2 changes the filter",
+                difference ([] (StarProcessor& p) { setParam (p, "o2_on", 1.0f);  setParam (p, "o2_semi", 7.0f);  setParam (p, "fil_cutoff", 700.0f);  setParam (p, "fil_fmsrc", 1.0f); },
+                            [] (StarProcessor& p) { setParam (p, "o2_on", 1.0f);  setParam (p, "o2_semi", 7.0f);  setParam (p, "fil_cutoff", 700.0f);  setParam (p, "fil_fmsrc", 1.0f);  setParam (p, "fil_fm", 0.7f); }, 48, 0.4, &fin));
+        report ("an oscillator read backwards", difference (nullptr, [] (StarProcessor& p) { setParam (p, "o1_rev", 1.0f); }, 48, 0.4, &fin));
+        report ("an oscillator upside down", difference (nullptr, [] (StarProcessor& p) { setParam (p, "o1_inv", 1.0f); }, 48, 0.4, &fin));
+        report ("unison position spread reads the table in several places",
+                difference ([] (StarProcessor& p) { setParam (p, "unison", 4.0f);  setParam (p, "o1_table", 5.0f);  setParam (p, "o1_pos", 0.4f); },
+                            [] (StarProcessor& p) { setParam (p, "unison", 4.0f);  setParam (p, "o1_table", 5.0f);  setParam (p, "o1_pos", 0.4f);  setParam (p, "unipos", 0.8f); }, 48, 0.4, &fin));
+        report ("unison phase spread", difference ([] (StarProcessor& p) { setParam (p, "unison", 4.0f); },
+                                                   [] (StarProcessor& p) { setParam (p, "unison", 4.0f);  setParam (p, "uniphase", 0.0f); }, 48, 0.4, &fin));
+        report ("wide unison detune", difference ([] (StarProcessor& p) { setParam (p, "unison", 4.0f);  setParam (p, "unidetune", 0.5f); },
+                                                  [] (StarProcessor& p) { setParam (p, "unison", 4.0f);  setParam (p, "unidetune", 0.5f);  setParam (p, "uniwide", 1.0f); }, 48, 0.4, &fin));
+        report ("noise colour follows the keys",
+                difference ([] (StarProcessor& p) { setParam (p, "o1_on", 0.0f);  setParam (p, "n1_on", 1.0f);  setParam (p, "n1_level", 0.7f); },
+                            [] (StarProcessor& p) { setParam (p, "o1_on", 0.0f);  setParam (p, "n1_on", 1.0f);  setParam (p, "n1_level", 0.7f);  setParam (p, "n1_key", 1.0f); }, 84, 0.4, &fin), 0.001f);
+        report ("the feedback low cut",
+                difference ([] (StarProcessor& p) { setParam (p, "feedback", 0.8f);  setParam (p, "insA_type", (float) itDist); },
+                            [] (StarProcessor& p) { setParam (p, "feedback", 0.8f);  setParam (p, "insA_type", (float) itDist);  setParam (p, "fbhp", 1.0f); }, 36, 0.4, &fin), 0.001f);
+        const auto lfoToCutoff = [] (StarProcessor& p, int type)
+        {
+            setParam (p, "fil_cutoff", 500.0f);  setParam (p, "mod5_type", (float) type);  setParam (p, "mod5_rate", 3.0f);
+            setParam (p, "mod5_shape", 0.0f);  setParam (p, "mod5_shape2", 4.0f);  setParam (p, "mod5_every", 1.0f);
+            setParam (p, "m01_src", (float) (sMod1 + 4));  setParam (p, "m01_dst", (float) dCutoff);  setParam (p, "m01_amt", 0.6f);
+        };
+        report ("the switcher LFO changes shape between cycles",
+                difference ([lfoToCutoff] (StarProcessor& p) { lfoToCutoff (p, mtLfo); }, [lfoToCutoff] (StarProcessor& p) { lfoToCutoff (p, mtSwitcher); }, 36, 1.0, &fin));
+        {
+            StarProcessor p;  setParam (p, "amp_pan", 1.0f);
+            Player t (p);  t.on (48);  t.run (0.3);
+            const int n = t.out.getNumSamples();
+            check (t.out.getRMSLevel (0, 0, n) < t.out.getRMSLevel (1, 0, n) * 0.2f, "the amp pans the voice");
+        }
+    }
+
     {   // an LFO in the matrix moves the cutoff
         StarProcessor p;
         setParam (p, "fil_cutoff", 500.0f);  setParam (p, "mod5_type", (float) mtLfo);  setParam (p, "mod5_rate", 4.0f);
@@ -449,7 +538,7 @@ int main (int argc, char** argv)
         check (problems.isEmpty(), "every factory preset sounds, without clipping (" + String (n) + ")");
     }
 
-    {   // the editor: the saucer, its six pages, every parameter within reach
+    {   // the editor: the saucer, one screen, its pop-ups, every parameter within reach
         StarProcessor p;
         p.loadFactoryPreset (3);
         std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
@@ -459,7 +548,9 @@ int main (int argc, char** argv)
         {
             bool pagesOk = true;
             for (int i = 0; i < StarEditor::pageNames().size(); ++i) { ed->showPage (i);  ed->refreshForTests();  pagesOk = pagesOk && ed->currentPage() == i; }
-            check (pagesOk && StarEditor::pageNames().size() == 6, "six pages, each can be shown");
+            check (pagesOk && StarEditor::pageNames().size() == 11, "one screen and eleven pop-ups, each can be opened");
+            ed->showPage (-1);
+            check (ed->currentPage() == -1, "a pop-up closes back to the main screen");
             const auto shown = ed->controlledParameters();
             StringArray missing;
             for (auto* prm : p.getParameters())
@@ -473,7 +564,7 @@ int main (int argc, char** argv)
             ed->drawStep (5, 0.25f);
             check (std::abs (p.getPerfValue (1, pat, 5) - 0.25f) < 1.0e-4f, "drawing a performer step sets it");
             ed->selectModulator (6);
-            check (ed->currentPage() == 2, "choosing a modulator shows the motion page");
+            check (ed->currentPage() == 6, "choosing a modulator opens the modulators pop-up");
             ed->setSize (StarEditor::baseWidth / 2 * 3 / 2, StarEditor::baseHeight / 2 * 3 / 2);
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 0.5f);
             check (img.isValid(), "draws at another size");

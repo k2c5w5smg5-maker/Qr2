@@ -1,6 +1,6 @@
-// Magpipes: the sound engine. Up to sixteen voices; each is two wavetable oscillators (ten ways of reading a table, unison of up to
+// Magpipes: the sound engine. Up to sixteen voices; each is eight wavetable oscillators (ten ways of reading a table, unison of up to
 // eight with chords), two phase-modulation oscillators, two noises, three insert effects, a filter and feedback, in one of six
-// orders. Eight modulators, three performers, four trackers and sixteen macros go to anything through a 32-row matrix.
+// set orders or patched freely. Eight modulators, three performers, four trackers and sixteen macros go to anything through a 32-row matrix.
 // Everything runs at twice the sample rate and comes down through a half-band filter. Plain C++; nothing is allocated while playing.
 #pragma once
 
@@ -77,7 +77,21 @@ namespace detail
     {
         Env env;
         float phase = 0.0f, fade = 0.0f, cur = 0.0f, next = 0.0f, speed = 1.0f, out = 0.0f;
+        int cycles = 0;                          // switcher: whole cycles since it started
     };
+    inline float lfoWave (int shape, float ph, const ModState& m)
+    {
+        switch (shape)
+        {
+            case wt::lsTriangle:      return ph < 0.25f ? 4.0f * ph : ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f;
+            case wt::lsSawUp:         return 2.0f * ph - 1.0f;
+            case wt::lsSawDown:       return 1.0f - 2.0f * ph;
+            case wt::lsSquare:        return ph < 0.5f ? 1.0f : -1.0f;
+            case wt::lsRandom:        return m.cur;
+            case wt::lsSmoothRandom:  { const float s = ph * ph * (3.0f - 2.0f * ph); return m.cur + (m.next - m.cur) * s; }
+            default:                  return sinC (ph);
+        }
+    }
 
     // one control period of a modulator
     inline float modTick (ModState& m, const ModParams& p, dsp::Rng& rng, float dtMs, double bpm, float rateOct, float velocity)
@@ -96,6 +110,7 @@ namespace detail
         while (m.phase >= 1.0f) { m.phase -= 1.0f; wrapped = true; }
         if (wrapped)
         {
+            ++m.cycles;
             m.cur = m.next;  m.next = rng.next();
             m.speed = p.type == mtRandom ? std::exp2 (1.5f * p.jitter * rng.next()) : 1.0f;
         }
@@ -107,24 +122,20 @@ namespace detail
             s = s * s * (3.0f - 2.0f * s);
             v = m.cur + (m.next - m.cur) * s;
         }
+        else if (p.type == mtSwitcher)                                         // two waves: blended, or taking turns every few cycles
+        {
+            const float a = lfoWave (p.shape, m.phase, m), b = lfoWave (p.shape2, m.phase, m);
+            v = p.every > 0 ? (((m.cycles / p.every) & 1) == 0 ? a : b) : a + (b - a) * clamp01 (p.morph);
+        }
         else
-            switch (p.shape)
-            {
-                case wt::lsTriangle:      v = m.phase < 0.25f ? 4.0f * m.phase : m.phase < 0.75f ? 2.0f - 4.0f * m.phase : 4.0f * m.phase - 4.0f; break;
-                case wt::lsSawUp:         v = 2.0f * m.phase - 1.0f; break;
-                case wt::lsSawDown:       v = 1.0f - 2.0f * m.phase; break;
-                case wt::lsSquare:        v = m.phase < 0.5f ? 1.0f : -1.0f; break;
-                case wt::lsRandom:        v = m.cur; break;
-                case wt::lsSmoothRandom:  { const float s = m.phase * m.phase * (3.0f - 2.0f * m.phase); v = m.cur + (m.next - m.cur) * s; break; }
-                default:                  v = sinC (m.phase); break;
-            }
+            v = lfoWave (p.shape, m.phase, m);
         m.fade = p.fadeIn > 0.5f ? std::min (1.0f, m.fade + dtMs / p.fadeIn) : 1.0f;
         return m.out = (p.bipolar ? v : 0.5f + 0.5f * v) * m.fade;
     }
     inline void modStart (ModState& m, const ModParams& p, dsp::Rng& rng, bool fromZero)
     {
         m.env.on (fromZero);
-        if (p.retrig) { m.phase = p.phase - std::floor (p.phase);  m.fade = 0.0f;  m.cur = rng.next();  m.next = rng.next();  m.speed = 1.0f; }
+        if (p.retrig) { m.phase = p.phase - std::floor (p.phase);  m.fade = 0.0f;  m.cycles = 0;  m.cur = rng.next();  m.next = rng.next();  m.speed = 1.0f; }
     }
 
     // a wavetable oscillator while it plays
@@ -132,7 +143,8 @@ namespace detail
     {
         bool on = false;
         const Table* tab = nullptr;
-        Table::Pick pk;
+        Table::Pick pk[maxUnison];                                                 // each unison voice can read the table at its own place
+        bool rev = false;
         int mode = omStandard, mip = 0, mip2 = 0, uni = 1, auxSrc = 0;
         float mipFrac = 0.0f, k1 = 0.0f, k2 = 0.0f, k3 = 0.0f;
         uint32_t ph[maxUnison] = {}, inc[maxUnison] = {};
@@ -145,6 +157,7 @@ namespace detail
     {
         constexpr float toF = 1.0f / 4294967296.0f;
         const Table& t = *o.tab;
+        const Table::Pick& pk = o.pk[u];
         switch (o.mode)
         {
             case omBend:
@@ -156,45 +169,45 @@ namespace detail
                 float q;
                 if (o.k2 < 0.5f) q = qp + (qs - qp) * (2.0f * o.k2);
                 else { const float qm = p * c / (p * c + 1.0f - p);  q = qs + (qm - qs) * (2.0f * o.k2 - 1.0f); }   // pushed early
-                return t.read (o.pk, u32 (q), o.mip);
+                return t.read (pk, u32 (q), o.mip);
             }
             case omMirror:
             {
                 const float p = (float) ph * toF, pv = o.k2;
                 const float qm = p < pv ? p / pv : (1.0f - p) / (1.0f - pv);                            // forwards, then back again
-                return t.read (o.pk, u32 (p + (qm - p) * o.k1), o.mip);
+                return t.read (pk, u32 (p + (qm - p) * o.k1), o.mip);
             }
             case omSync:
             {
                 const float p = (float) ph * toF;
-                float s = t.read (o.pk, u32 (p * o.k1), o.mip);
+                float s = t.read (pk, u32 (p * o.k1), o.mip);
                 const float w = std::max (1.0e-6f, 2.0f * o.incF[u]);
-                if (p > 1.0f - w) s += (t.read (o.pk, u32 ((p - 1.0f) * o.k1), o.mip) - s) * ((p - (1.0f - w)) / w);   // the restart, rounded off
+                if (p > 1.0f - w) s += (t.read (pk, u32 ((p - 1.0f) * o.k1), o.mip) - s) * ((p - (1.0f - w)) / w);   // the restart, rounded off
                 if (o.k2 > 0.0f) s *= 1.0f - o.k2 * (0.5f - 0.5f * sinC (0.25f + 0.5f * p));
                 return s;
             }
             case omWrap:
             {
-                const float s = t.read (o.pk, ph, o.mip) * o.k1;
+                const float s = t.read (pk, ph, o.mip) * o.k1;
                 const float wr = s - 2.0f * std::round (s * 0.5f), fo = dsp::foldTri (s);
                 return wr + (fo - wr) * o.k2;
             }
             case omFormant:
             {
                 const float p = (float) ph * toF, x = p * o.k1, p2 = p * p;
-                return t.read (o.pk, u32 (x), o.mip) * (x < 1.0f ? 1.0f : o.k2) * (1.0f - p2 * p2);
+                return t.read (pk, u32 (x), o.mip) * (x < 1.0f ? 1.0f : o.k2) * (1.0f - p2 * p2);
             }
             case omFracture:
             {
                 const float p = (float) ph * toF;
-                float s = t.read (o.pk, u32 (std::floor (p * o.k1) / o.k1), o.mip);
-                if (o.k2 > 0.0f) s += 0.5f * o.k2 * t.read (o.pk, ph << 1, o.mip2);
+                float s = t.read (pk, u32 (std::floor (p * o.k1) / o.k1), o.mip);
+                if (o.k2 > 0.0f) s += 0.5f * o.k2 * t.read (pk, ph << 1, o.mip2);
                 return s;
             }
             case omBeast:
             {
                 const float fb = o.prev[u], d = fb + (fb * std::abs (fb) - fb) * o.k2;
-                const float s = t.read (o.pk, ph + u32 (d * o.k1), o.mip);
+                const float s = t.read (pk, ph + u32 (d * o.k1), o.mip);
                 o.prev[u] = 0.5f * (s + o.prev[u]);
                 return s;
             }
@@ -203,18 +216,18 @@ namespace detail
                 if (base < o.inc[u]) o.rndT[u] = rng.next();                                            // a new bend each cycle
                 o.wob[u] += (o.rndT[u] - o.wob[u]) * o.k2;
                 const float p = (float) ph * toF, x = 0.8f * o.k1 * o.wob[u], c = (1.0f - x) / (1.0f + x);
-                return t.read (o.pk, u32 (p / (p + (1.0f - p) * c)), o.mip);
+                return t.read (pk, u32 (p / (p + (1.0f - p) * c)), o.mip);
             }
             case omJitter:
                 o.wob[u] += (rng.next() - o.wob[u]) * o.k2;
-                return t.read (o.pk, ph + u32 (o.wob[u] * o.k1), o.mip);
+                return t.read (pk, ph + u32 (o.wob[u] * o.k1), o.mip);
             case omStandard:
             default:
             {
                 uint32_t q = ph;
                 if (o.k1 < 0.499f) { const float p = (float) ph * toF, m = o.k1;  q = u32 (p < m ? 0.5f * p / m : 0.5f + 0.5f * (p - m) / (1.0f - m)); }
-                float s = t.read (o.pk, q, o.mip);
-                if (o.mipFrac > 0.0f) s += (t.read (o.pk, q, o.mip2) - s) * o.mipFrac;
+                float s = t.read (pk, q, o.mip);
+                if (o.mipFrac > 0.0f) s += (t.read (pk, q, o.mip2) - s) * o.mipFrac;
                 return s;
             }
         }
@@ -418,7 +431,11 @@ private:
         int route = rSerial, fbTap = 0, parallelLive = 1;
         float fbAmt = 0.0f, fbL = 0.0f, fbR = 0.0f;
         float gainL = 0.0f, gainR = 0.0f, gainLInc = 0.0f, gainRInc = 0.0f;
-        float aux[8] = {};                                                         // auxNames(): last sample of each
+        float aux[numAux] = {};                                                    // auxNames(): last sample of each
+        float nodeL[4] = {}, nodeR[4] = {};                                        // the custom layout: what inserts A, B, C and the filter gave last sample
+        float modAud[2] = {}, modAudInc[2] = {};                                   // modulators sent in as sound
+        float filFm = 0.0f, fbLpL = 0.0f, fbLpR = 0.0f;
+        int filFmSrc = 0, numOn = 0, onIdx[numWt] = {};
         float src[numSources] = {}, dest[numDests] = {};
         dsp::Rng rng;
 
@@ -433,8 +450,10 @@ private:
             for (auto& pair : ins) for (auto& i : pair) i.reset();
             for (auto& f : fil) f.reset();
             for (auto& n : noise) n.reset();
-            fbL = fbR = 0.0f;  gainL = gainR = gainLInc = gainRInc = 0.0f;
+            fbL = fbR = fbLpL = fbLpR = 0.0f;  gainL = gainR = gainLInc = gainRInc = 0.0f;
             for (auto& a : aux) a = 0.0f;
+            for (int i = 0; i < 4; ++i) nodeL[i] = nodeR[i] = 0.0f;
+            modAud[0] = modAud[1] = modAudInc[0] = modAudInc[1] = 0.0f;
             for (auto& o : osc) { o.level = o.levelInc = 0.0f; for (int u = 0; u < maxUnison; ++u) o.prev[u] = o.wob[u] = o.rndT[u] = 0.0f; }
             for (auto& d : dest) d = 0.0f;
         }
@@ -444,6 +463,9 @@ private:
             for (auto& f : fil) f.flush();
             if (std::abs (fbL) < 1.0e-20f) fbL = 0.0f;
             if (std::abs (fbR) < 1.0e-20f) fbR = 0.0f;
+            if (std::abs (fbLpL) < 1.0e-20f) fbLpL = 0.0f;
+            if (std::abs (fbLpR) < 1.0e-20f) fbLpR = 0.0f;
+            for (int i = 0; i < 4; ++i) { if (std::abs (nodeL[i]) < 1.0e-20f) nodeL[i] = 0.0f;  if (std::abs (nodeR[i]) < 1.0e-20f) nodeR[i] = 0.0f; }
         }
     };
 
@@ -483,8 +505,15 @@ private:
             {
                 const auto& op = params.osc[(size_t) k];
                 if (op.freeRun) continue;
+                // oscillators 3 to 8 draw from their own numbers, so that oscillators 1 and 2 start exactly as they always did
+                dsp::Rng own;  own.s = (v.rng.s ^ (0x9e3779b9u * (uint32_t) (k + 1))) | 1u;
+                dsp::Rng& rr = k < numWtFirst ? v.rng : own;
                 for (int u = 0; u < maxUnison; ++u)
-                    v.osc[k].ph[u] = params.unison > 1 && u > 0 ? (uint32_t) (v.rng.uni() * 4294967040.0f) : detail::u32 (op.phase);
+                {
+                    if (! (params.unison > 1 && u > 0)) { v.osc[k].ph[u] = detail::u32 (op.phase);  continue; }
+                    const float r = rr.uni();                                   // the unison voices start apart: all the way round, or less
+                    v.osc[k].ph[u] = params.uniPhase > 0.999f ? (uint32_t) (r * 4294967040.0f) : detail::u32 (dsp::frac (op.phase + params.uniPhase * r) * 0.99999f);
+                }
             }
             for (auto& p : v.pmPh) p = 0.0f;
         }
@@ -514,6 +543,24 @@ private:
             const Table* u = userTable[k].load (std::memory_order_acquire);
             table[k] = idx >= Tables::userIndex() ? (u != nullptr ? u : &Tables::get().table (0)) : &Tables::get().table (idx);
         }
+        // the custom layout: work the inserts and the filter in an order that follows the patching (a loop is cut after one sample)
+        {
+            bool placed[4] = {};
+            for (int q = 0; q < 4; ++q)
+            {
+                int pick = -1;
+                for (int n = 0; n < 4 && pick < 0; ++n)
+                {
+                    if (placed[n]) continue;
+                    bool ready = true;
+                    for (int m = 0; m < 4; ++m) if (m != n && ! placed[m] && (params.routeMask[(size_t) n] & (1 << (rsInsA + m))) != 0) ready = false;
+                    if (ready) pick = n;
+                }
+                if (pick < 0) for (int n = 0; n < 4 && pick < 0; ++n) if (! placed[n]) pick = n;
+                placed[pick] = true;  routeOrder[q] = pick;
+            }
+        }
+        fbHpCoef = 1.0f - std::exp (-6.2831853f * 150.0f / (float) osRate);
         glideCoef = params.glide > 0.5f ? 1.0f - std::exp (-dtMs / (params.glide * 0.33f)) : 1.0f;
         breathCoef = 1.0f - std::exp (-dtMs / std::max (1.0f, params.breathSmooth));
     }
@@ -651,7 +698,8 @@ private:
 
         // the wavetable oscillators
         const int uni = std::max (1, std::min (maxUnison, P.unison));
-        const float detune = detail::clampf (P.uniDetune + d[dUniDetune], 0.0f, 1.0f) * 0.5f;      // semitones at the outside
+        const float detune = detail::clampf (P.uniDetune + d[dUniDetune], 0.0f, 1.0f) * (P.uniWide ? 12.0f : 0.5f);   // semitones at the outside
+        const float posSpread = detail::clampf (P.uniPos + d[dUniPos], 0.0f, 1.0f) * 0.5f;
         const float spread = detail::clampf (P.uniSpread + d[dUniSpread], 0.0f, 1.0f);
         const int* chord = harmonySteps (P.harmony);
         float norm = 0.0f, weight[maxUnison], place[maxUnison];
@@ -662,22 +710,26 @@ private:
             norm += weight[u] * weight[u];
         }
         norm = 1.0f / std::sqrt (std::max (0.05f, norm));
+        v.numOn = 0;
         for (int k = 0; k < numWt; ++k)
         {
             const auto& op = P.osc[(size_t) k];
             auto& o = v.osc[k];
+            if (o.on && ! op.on) v.aux[auxOfOsc (k)] = 0.0f;
             o.on = op.on;
             if (! op.on) continue;
+            v.onIdx[v.numOn++] = k;
             const int ou = op.unison ? uni : 1;                                   // a solo oscillator: one voice in the middle
-            o.tab = table[k];  o.mode = op.mode;  o.uni = ou;  o.auxSrc = std::max (0, std::min (7, op.auxSrc));
-            o.pk = o.tab->pick (detail::clamp01 (op.pos + d[oscDest (k, odPos)]));
+            o.tab = table[k];  o.mode = op.mode;  o.uni = ou;  o.auxSrc = std::max (0, std::min (numAux - 1, op.auxSrc));  o.rev = op.reverse;
+            const float pos = detail::clamp01 (op.pos + d[oscDest (k, odPos)]), sign = op.invert ? -1.0f : 1.0f;
             const float a = detail::clamp01 (op.a + d[oscDest (k, odA)]), b = detail::clamp01 (op.b + d[oscDest (k, odB)]);
             const float base = (op.keytrack ? notePitch : 60.0f + P.pitch) + (float) (12 * op.octave + op.semi) + (op.fine + d[oscDest (k, odFine)]) * 0.01f + d[oscDest (k, odPitch)];
             const float pan = op.pan + d[oscDest (k, odPan)];
             float maxInc = 0.0f;
             for (int u = 0; u < ou; ++u)
             {
-                const float pl = ou > 1 ? place[u] : 0.0f, wt = ou > 1 ? weight[u] * norm : 1.0f;
+                const float pl = ou > 1 ? place[u] : 0.0f, wt = (ou > 1 ? weight[u] * norm : 1.0f) * sign;
+                o.pk[u] = o.tab->pick (posSpread > 0.0f ? detail::clamp01 (pos + pl * posSpread) : pos);
                 const float pitch = base + detune * pl * (1.0f + 0.13f * (float) (u & 1)) + (float) chord[u];
                 const float incF = std::min (0.45f, detail::noteHz (pitch) / os);
                 o.incF[u] = incF;  o.inc[u] = detail::u32 (incF);  maxInc = std::max (maxInc, incF);
@@ -730,7 +782,7 @@ private:
             const auto& np = P.noise[(size_t) k];
             v.noiseOn[k] = np.on;  v.noiseType[k] = np.type;
             v.noiseLevel[k] = detail::clampf (np.level + d[k == 0 ? dNoise1Level : dNoise2Level], 0.0f, 1.0f);
-            v.noiseColor[k] = detail::clamp01 (np.color + d[k == 0 ? dNoise1Color : dNoise2Color]);
+            v.noiseColor[k] = detail::clamp01 (np.color + d[k == 0 ? dNoise1Color : dNoise2Color] + np.key * (v.pitch - 60.0f) * (1.0f / 48.0f));
         }
 
         // inserts and the filter
@@ -757,13 +809,22 @@ private:
             v.filMix = detail::clamp01 (P.filter.mix + d[dFilMix]);
             v.filGain = std::pow (10.0f, P.filter.gain / 20.0f);
         }
+        v.filFm = detail::clampf (P.filter.fm + d[dFilFm], 0.0f, 1.0f) * 4.0f;
+        v.filFmSrc = std::max (0, std::min (numAux - 1, P.filter.fmSrc));
+        for (int k = 0; k < 2; ++k)                                                // a modulator, as sound for the custom layout
+        {
+            const int ms = P.modAudio[(size_t) k];
+            const float target = ms > sNone && ms < numSources ? s[ms] : 0.0f;
+            v.modAudInc[k] = (target - v.modAud[k]) * inv;
+            if (first) { v.modAud[k] = target;  v.modAudInc[k] = 0.0f; }
+        }
         v.route = P.route;  v.fbTap = P.fbTap;
         v.fbAmt = detail::clampf (P.feedback + d[dFeedback], 0.0f, 1.0f) * 1.1f;
 
         // loudness and place
         float g = ampEnv * (1.0f - P.amp.velocity + P.amp.velocity * v.velocity) * detail::clampf (1.0f + d[dAmp], 0.0f, 2.0f) * 0.4f;
         if (windActive()) g *= 1.0f - P.breathLevel + P.breathLevel * breath * std::sqrt (std::max (0.0f, breath));
-        const float pan = detail::clampf (d[dPan], -1.0f, 1.0f);
+        const float pan = detail::clampf (P.amp.pan + d[dPan], -1.0f, 1.0f);
         const float gl = g * detail::sinC (0.25f + (pan + 1.0f) * 0.125f) * 1.4142f, gr = g * detail::sinC ((pan + 1.0f) * 0.125f) * 1.4142f;
         v.gainLInc = (gl - v.gainL) * inv;  v.gainRInc = (gr - v.gainR) * inv;
         if (first) { v.gainLInc = v.gainRInc = 0.0f; }
@@ -777,14 +838,15 @@ private:
         const float yl = v.ins[k][0].process (type, l), yr = v.ins[k][1].process (type, r), mix = v.insMix[k];
         if (type == itOsc) { l += yl * mix;  r += yr * mix; }
         else               { l += (yl - l) * mix;  r += (yr - r) * mix; }
-        v.aux[3 + k] = 0.5f * (l + r);
+        v.aux[auxInsA + k] = 0.5f * (l + r);
     }
     static void filter (Voice& v, float& l, float& r)
     {
         if (! v.filOn) return;
-        const float yl = v.fil[0].process (l), yr = v.fil[1].process (r);
+        const float fm = v.filFm > 0.0f ? detail::clampf (1.0f + v.filFm * v.aux[v.filFmSrc], 0.05f, 8.0f) : 1.0f;
+        const float yl = v.fil[0].process (l, fm), yr = v.fil[1].process (r, fm);
         l = (l + (yl - l) * v.filMix) * v.filGain;  r = (r + (yr - r) * v.filMix) * v.filGain;
-        v.aux[6] = 0.5f * (l + r);
+        v.aux[auxFilter] = 0.5f * (l + r);
     }
 
     void renderVoice (Voice& v, float* outL, float* outR, int n)
@@ -799,12 +861,12 @@ private:
                 v.pmPh[k] += v.pmInc[k];  if (v.pmPh[k] >= 1.0f) v.pmPh[k] -= 1.0f;
                 pm[k] = detail::sinC (v.pmPh[k]) * v.pmLevel[k];
             }
-            // the wavetable oscillators
-            float ol[numWt] = {}, orr[numWt] = {};
-            for (int k = 0; k < numWt; ++k)
+            // the wavetable oscillators: the odd ones (1, 3, 5, 7) are summed as one group and the even ones as another
+            float ol[numWt], orr[numWt], g1l = 0.0f, g1r = 0.0f, g2l = 0.0f, g2r = 0.0f;
+            for (int q = 0; q < v.numOn; ++q)
             {
+                const int k = v.onIdx[q];
                 auto& o = v.osc[k];
-                if (! o.on) { v.aux[k] = 0.0f; continue; }
                 o.level += o.levelInc;  o.pm1 += o.pm1Inc;  o.pm2 += o.pm2Inc;  o.aux += o.auxInc;
                 const float push = pm[0] * o.pm1 + pm[1] * o.pm2 + v.aux[o.auxSrc] * o.aux;
                 const uint32_t offset = std::abs (push) > 0.0f ? detail::u32 (push) : 0u;
@@ -813,32 +875,41 @@ private:
                 {
                     const uint32_t base = o.ph[u];
                     o.ph[u] = base + o.inc[u];
-                    const float s = detail::oscRead (o, u, base, base + offset, v.rng);
+                    const uint32_t ph = base + offset;
+                    const float s = detail::oscRead (o, u, base, o.rev ? 0u - ph : ph, v.rng);
                     sl += s * o.gl[u];  sr2 += s * o.gr[u];
                 }
                 ol[k] = sl * o.level;  orr[k] = sr2 * o.level;
-                v.aux[k] = 0.5f * (ol[k] + orr[k]);
+                v.aux[auxOfOsc (k)] = 0.5f * (ol[k] + orr[k]);
+                if ((k & 1) == 0) { g1l += ol[k];  g1r += orr[k]; } else { g2l += ol[k];  g2r += orr[k]; }
             }
             float nz[numNoise] = {};
             for (int k = 0; k < numNoise; ++k)
                 if (v.noiseOn[k]) nz[k] = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os) * v.noiseLevel[k];
-            v.aux[2] = nz[0];
+            v.aux[auxNoise1] = nz[0];  v.aux[auxNoise2] = nz[1];
+            v.modAud[0] += v.modAudInc[0];  v.modAud[1] += v.modAudInc[1];
+            v.aux[auxModAudio] = v.modAud[0];  v.aux[auxModAudio + 1] = v.modAud[1];
 
-            const float fbl = v.fbAmt > 0.0f ? detail::tanhA (v.fbL) * v.fbAmt : 0.0f, fbr = v.fbAmt > 0.0f ? detail::tanhA (v.fbR) * v.fbAmt : 0.0f;
-            float l = 0.0f, r = 0.0f;
+            float fbl = v.fbAmt > 0.0f ? detail::tanhA (v.fbL) * v.fbAmt : 0.0f, fbr = v.fbAmt > 0.0f ? detail::tanhA (v.fbR) * v.fbAmt : 0.0f;
+            if (params.fbHighPass && v.fbAmt > 0.0f)
+            {
+                v.fbLpL += (fbl - v.fbLpL) * fbHpCoef;  v.fbLpR += (fbr - v.fbLpR) * fbHpCoef;
+                fbl -= v.fbLpL;  fbr -= v.fbLpR;
+            }
+            float l = 0.0f, r = 0.0f, sendL = 0.0f, sendR = 0.0f;
             switch (v.route)
             {
                 case rInsFirst:
-                    l = ol[0] + ol[1] + nz[0] + nz[1] + fbl;  r = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    l = g1l + g2l + nz[0] + nz[1] + fbl;  r = g1r + g2r + nz[0] + nz[1] + fbr;
                     insert (v, 0, l, r);  insert (v, 1, l, r);  insert (v, 2, l, r);  filter (v, l, r);
                     break;
                 case rFilterFirst:
-                    l = ol[0] + ol[1] + nz[0] + nz[1] + fbl;  r = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    l = g1l + g2l + nz[0] + nz[1] + fbl;  r = g1r + g2r + nz[0] + nz[1] + fbr;
                     filter (v, l, r);  insert (v, 0, l, r);  insert (v, 1, l, r);  insert (v, 2, l, r);
                     break;
                 case rSplit:
                 {
-                    float al = ol[0] + nz[0] + fbl, ar = orr[0] + nz[0] + fbr, bl = ol[1] + nz[1], br = orr[1] + nz[1];
+                    float al = g1l + nz[0] + fbl, ar = g1r + nz[0] + fbr, bl = g2l + nz[1], br = g2r + nz[1];
                     insert (v, 0, al, ar);  insert (v, 1, bl, br);
                     l = al + bl;  r = ar + br;
                     filter (v, l, r);  insert (v, 2, l, r);
@@ -846,7 +917,7 @@ private:
                 }
                 case rParallel:
                 {
-                    const float xl = ol[0] + ol[1] + nz[0] + nz[1] + fbl, xr = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    const float xl = g1l + g2l + nz[0] + nz[1] + fbl, xr = g1r + g2r + nz[0] + nz[1] + fbr;
                     float fl = xl, fr = xr;
                     filter (v, fl, fr);
                     l = fl;  r = fr;
@@ -859,21 +930,47 @@ private:
                 }
                 case rDual:
                 {
-                    float al = ol[0] + nz[0] + fbl, ar = orr[0] + nz[0] + fbr, bl = ol[1] + nz[1], br = orr[1] + nz[1];
+                    float al = g1l + nz[0] + fbl, ar = g1r + nz[0] + fbr, bl = g2l + nz[1], br = g2r + nz[1];
                     insert (v, 0, al, ar);  filter (v, al, ar);  insert (v, 1, bl, br);
                     l = al + bl;  r = ar + br;
                     insert (v, 2, l, r);
                     break;
                 }
+                case rCustom:
+                {
+                    float sl[numRouteSrcs] = {}, sr2[numRouteSrcs] = {};
+                    for (int q = 0; q < v.numOn; ++q) { const int k = v.onIdx[q];  sl[k] = ol[k];  sr2[k] = orr[k]; }
+                    sl[rsNoise1] = sr2[rsNoise1] = nz[0];  sl[rsNoise2] = sr2[rsNoise2] = nz[1];
+                    for (int j = 0; j < 4; ++j) { sl[rsInsA + j] = v.nodeL[j];  sr2[rsInsA + j] = v.nodeR[j]; }
+                    sl[rsFeedback] = fbl;  sr2[rsFeedback] = fbr;
+                    sl[rsMod1] = sr2[rsMod1] = v.modAud[0];  sl[rsMod2] = sr2[rsMod2] = v.modAud[1];
+                    auto sum = [&sl, &sr2] (int mask, float& xl, float& xr)
+                    {
+                        xl = xr = 0.0f;
+                        for (int bit = 0; mask != 0 && bit < numRouteSrcs; ++bit, mask >>= 1) if ((mask & 1) != 0) { xl += sl[bit];  xr += sr2[bit]; }
+                    };
+                    for (int q = 0; q < 4; ++q)
+                    {
+                        const int node = routeOrder[q];
+                        float xl, xr;
+                        sum (params.routeMask[(size_t) node], xl, xr);
+                        if (node < 3) insert (v, node, xl, xr); else filter (v, xl, xr);
+                        sl[rsInsA + node] = v.nodeL[node] = xl;  sr2[rsInsA + node] = v.nodeR[node] = xr;
+                    }
+                    sum (params.routeMask[rdOut], l, r);
+                    sum (params.routeMask[rdFeedback], sendL, sendR);
+                    break;
+                }
                 default:
-                    l = ol[0] + ol[1] + nz[0] + nz[1] + fbl;  r = orr[0] + orr[1] + nz[0] + nz[1] + fbr;
+                    l = g1l + g2l + nz[0] + nz[1] + fbl;  r = g1r + g2r + nz[0] + nz[1] + fbr;
                     insert (v, 0, l, r);  insert (v, 1, l, r);  filter (v, l, r);  insert (v, 2, l, r);
                     break;
             }
             v.gainL += v.gainLInc;  v.gainR += v.gainRInc;
             const float yl = l * v.gainL, yr = r * v.gainR;
-            v.aux[7] = 0.5f * (yl + yr) * 2.5f;
-            if (v.fbTap == 0)      { v.fbL = v.aux[6];  v.fbR = v.aux[6]; if (! v.filOn) { v.fbL = l; v.fbR = r; } }
+            v.aux[auxOut] = 0.5f * (yl + yr) * 2.5f;
+            if (v.route == rCustom) { v.fbL = sendL;  v.fbR = sendR; }
+            else if (v.fbTap == 0) { v.fbL = v.aux[auxFilter];  v.fbR = v.aux[auxFilter]; if (! v.filOn) { v.fbL = l; v.fbR = r; } }
             else if (v.fbTap == 1) { v.fbL = l;  v.fbR = r; }
             else                   { v.fbL = yl * 2.5f;  v.fbR = yr * 2.5f; }
             outL[i] += yl;  outR[i] += yr;
@@ -881,7 +978,8 @@ private:
     }
 
     double sr = 44100.0, osRate = 88200.0, hostBpm = 120.0, hostPpq = -1.0, songBeats = 0.0, beatsInBlock = 0.0;
-    float dtMs = 0.18f, glideCoef = 1.0f, breathCoef = 1.0f;
+    float dtMs = 0.18f, glideCoef = 1.0f, breathCoef = 1.0f, fbHpCoef = 0.01f;
+    int routeOrder[4] = { 0, 1, 3, 2 };
     Voice voices[maxVoices];
     std::vector<Held> held;
     bool sustain = false, anyGate = false, perNotePressure = false, breathFound = false;

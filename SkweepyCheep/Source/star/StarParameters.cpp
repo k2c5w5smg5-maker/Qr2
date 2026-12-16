@@ -76,6 +76,8 @@ namespace
             B.f (pid::osc (k, "phase"), n + "Start Phase", unit, 0.0f, percent, [z] (Params& p, float x) { p.osc[z].phase = x; });
             B.b (pid::osc (k, "free"), n + "Free Running", false, [z] (Params& p, float x) { p.osc[z].freeRun = yes (x); });
             B.b (pid::osc (k, "uni"), n + "Unison", true, [z] (Params& p, float x) { p.osc[z].unison = yes (x); });
+            B.b (pid::osc (k, "rev"), n + "Backwards", false, [z] (Params& p, float x) { p.osc[z].reverse = yes (x); });
+            B.b (pid::osc (k, "inv"), n + "Upside Down", false, [z] (Params& p, float x) { p.osc[z].invert = yes (x); });
         }
         for (int k = 0; k < numPm; ++k)
         {
@@ -94,6 +96,7 @@ namespace
             B.c (pid::noise (k, "type"), n + "Type", list (noiseNames()), k == 0 ? 0 : 5, [z] (Params& p, float x) { p.noise[z].type = whole (x); });
             B.f (pid::noise (k, "color"), n + "Colour", unit, 0.5f, percent, [z] (Params& p, float x) { p.noise[z].color = x; });
             B.f (pid::noise (k, "level"), n + "Level", unit, 0.3f, percent, [z] (Params& p, float x) { p.noise[z].level = x; });
+            B.f (pid::noise (k, "key"), n + "Colour Follows Keys", bipolarUnit, 0.0f, signedPercent, [z] (Params& p, float x) { p.noise[z].key = x; });
         }
         for (int k = 0; k < numIns; ++k)
         {
@@ -114,9 +117,22 @@ namespace
         B.f (pid::fil ("mix"), "Filter Mix", unit, 1.0f, percent, [] (Params& p, float x) { p.filter.mix = x; });
         B.f (pid::fil ("key"), "Filter Follows Keys", unit, 0.3f, percent, [] (Params& p, float x) { p.filter.keytrack = x; });
         B.f (pid::fil ("gain"), "Filter Gain", Range (-12.0f, 12.0f), 0.0f, decibels, [] (Params& p, float x) { p.filter.gain = x; });
+        B.f (pid::fil ("fm"), "Filter FM", unit, 0.0f, percent, [] (Params& p, float x) { p.filter.fm = x; });
+        B.c (pid::fil ("fmsrc"), "Filter FM Source", list (auxNames()), 1, [] (Params& p, float x) { p.filter.fmSrc = whole (x); });
         B.c ("route", "Routing", list (routeNames()), 0, [] (Params& p, float x) { p.route = whole (x); });
         B.f ("feedback", "Feedback", unit, 0.0f, percent, [] (Params& p, float x) { p.feedback = x; });
         B.c ("fbtap", "Feedback From", list (fbTapNames()), 0, [] (Params& p, float x) { p.fbTap = whole (x); });
+        B.b ("fbhp", "Feedback Low Cut", false, [] (Params& p, float x) { p.fbHighPass = yes (x); });
+        for (int k = 0; k < numRouteDsts; ++k)                                     // the custom layout: one bit per output that feeds this input
+        {
+            const size_t z = (size_t) k;
+            B.i (pid::routeIn (k), "Custom Routing: Into " + String (routeDstNames()[z]), 0, (1 << numRouteSrcs) - 1, routeDefault (k), [z] (Params& p, float x) { p.routeMask[z] = whole (x); });
+        }
+        for (int k = 0; k < 2; ++k)
+        {
+            const size_t z = (size_t) k;
+            B.c (pid::modAudio (k), "Mod Audio " + String (k + 1) + " Source", list (sourceNames()), 0, [z] (Params& p, float x) { p.modAudio[z] = whole (x); });
+        }
 
         B.f (pid::amp ("attack"), "Amp Attack", skewed (0.0f, 10000.0f, 250.0f), 2.0f, millis, [] (Params& p, float x) { p.amp.attack = x; });
         B.f (pid::amp ("hold"), "Amp Hold", skewed (0.0f, 2000.0f, 150.0f), 0.0f, millis, [] (Params& p, float x) { p.amp.hold = x; });
@@ -125,6 +141,7 @@ namespace
         B.f (pid::amp ("release"), "Amp Release", skewed (1.0f, 15000.0f, 500.0f), 200.0f, millis, [] (Params& p, float x) { p.amp.release = x; });
         B.f (pid::amp ("curve"), "Amp Curve", unit, 0.5f, percent, [] (Params& p, float x) { p.amp.curve = x; });
         B.f (pid::amp ("vel"), "Amp Velocity", unit, 0.6f, percent, [] (Params& p, float x) { p.amp.velocity = x; });
+        B.f (pid::amp ("pan"), "Amp Pan", bipolarUnit, 0.0f, signedPercent, [] (Params& p, float x) { p.amp.pan = x; });
 
         for (int k = 0; k < numMod; ++k)
         {
@@ -150,6 +167,9 @@ namespace
             B.b (pid::mod (k, "global"), n + "Shared By All Notes", false, [z] (Params& p, float x) { p.mod[z].global = yes (x); });
             B.f (pid::mod (k, "jitter"), n + "Jitter", unit, 0.0f, percent, [z] (Params& p, float x) { p.mod[z].jitter = x; });
             B.f (pid::mod (k, "smooth"), n + "Smooth", unit, 0.0f, percent, [z] (Params& p, float x) { p.mod[z].smooth = x; });
+            B.c (pid::mod (k, "shape2"), n + "Second Shape", list (wt::lfoShapeNames()), 1, [z] (Params& p, float x) { p.mod[z].shape2 = whole (x); });
+            B.f (pid::mod (k, "morph"), n + "Morph", unit, 0.0f, percent, [z] (Params& p, float x) { p.mod[z].morph = x; });
+            B.i (pid::mod (k, "every"), n + "Switch Every", 0, 16, 0, [z] (Params& p, float x) { p.mod[z].every = whole (x); });
         }
         for (int k = 0; k < numPerf; ++k)
         {
@@ -201,6 +221,9 @@ namespace
         B.f ("unispread", "Unison Spread", unit, 0.6f, percent, [] (Params& p, float x) { p.uniSpread = x; });
         B.f ("uniblend", "Unison Blend", unit, 0.7f, percent, [] (Params& p, float x) { p.uniBlend = x; });
         B.c ("harmony", "Unison Chord", list (harmonyNames()), 0, [] (Params& p, float x) { p.harmony = whole (x); });
+        B.f ("unipos", "Unison Position Spread", unit, 0.0f, percent, [] (Params& p, float x) { p.uniPos = x; });
+        B.f ("uniphase", "Unison Phase Spread", unit, 1.0f, percent, [] (Params& p, float x) { p.uniPhase = x; });
+        B.b ("uniwide", "Unison Wide Detune", false, [] (Params& p, float x) { p.uniWide = yes (x); });
         B.i ("bendrange", "Bend Range", 0, 24, 2, [] (Params& p, float x) { p.bendRange = (float) whole (x); });
         B.f ("pitch", "Pitch", Range (-24.0f, 24.0f, 1.0f), 0.0f, semis, [] (Params& p, float x) { p.pitch = x; });
         B.c ("wind", "Wind Controller", list (windNames()), 0, [] (Params& p, float x) { p.wind = whole (x); });

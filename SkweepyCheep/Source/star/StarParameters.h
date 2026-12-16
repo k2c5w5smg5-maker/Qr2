@@ -26,6 +26,8 @@ namespace pid
     inline juce::String macro (int i)                    { return "macro" + juce::String (i + 1); }
     inline juce::String slot (int s, const char* what)   { return "m" + juce::String (s + 1).paddedLeft ('0', 2) + "_" + what; }
     inline juce::String fx (int k, const char* what)     { return juce::String ("fx") + (char) ('X' + k) + "_" + what; }
+    inline juce::String routeIn (int dst)                { static const char* n[] = { "rt_insA", "rt_insB", "rt_insC", "rt_filter", "rt_feedback", "rt_out" }; return n[dst < 0 || dst > 5 ? 0 : dst]; }
+    inline juce::String modAudio (int k)                 { return "rt_mod" + juce::String (k + 1); }
 }
 
 struct ParamDef

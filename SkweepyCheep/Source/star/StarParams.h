@@ -25,6 +25,8 @@ struct OscParams                     // a wavetable oscillator
     float phase = 0.0f;              // where a note starts in the cycle, 0..1
     bool freeRun = false;            // the phase is not reset by a note
     bool unison = true;              // the unison voices play this oscillator (off: one voice in the middle, e.g. a solid sub under a wide layer)
+    bool reverse = false;            // the wave is read backwards
+    bool invert = false;             // upside down: against another oscillator this cancels where it used to add
 };
 
 struct PmParams                      // a phase-modulation oscillator: a sine at a ratio of the note
@@ -40,6 +42,7 @@ struct NoiseParams
     bool on = false;
     int type = ntWhite;
     float color = 0.5f, level = 0.3f;
+    float key = 0.0f;                // -1..1: how far the colour follows the note (brighter up the keyboard, or the other way)
 };
 
 struct InsParams
@@ -57,6 +60,8 @@ struct FilParams
     float res = 0.2f, third = 0.0f, mix = 1.0f;
     float keytrack = 0.5f;
     float gain = 0.0f;               // dB after the filter
+    float fm = 0.0f;                 // 0..1: how far the FM source swings the cutoff, at audio rate
+    int fmSrc = 0;                   // auxNames()
 };
 
 struct EnvParams                     // the amp envelope
@@ -64,6 +69,7 @@ struct EnvParams                     // the amp envelope
     float attack = 2.0f, hold = 0.0f, decay = 400.0f, sustain = 0.8f, release = 200.0f;   // ms
     float curve = 0.5f;              // 0 linear .. 1 very curved
     float velocity = 0.6f;           // how much the level follows how hard a note is played
+    float pan = 0.0f;                // -1..1
 };
 
 struct ModParams                     // one of the eight modulators: an envelope, an exciter, an LFO or a random LFO
@@ -80,6 +86,9 @@ struct ModParams                     // one of the eight modulators: an envelope
     float phase = 0.0f, fadeIn = 0.0f;   // 0..1, ms
     bool retrig = true, bipolar = true, global = false;
     float jitter = 0.0f, smooth = 0.0f;   // random: how uneven its timing is, how rounded its steps
+    int shape2 = 1;                  // switcher: the second wave
+    float morph = 0.0f;              // switcher: 0 the first wave .. 1 the second
+    int every = 0;                   // switcher: 0 blend by Morph, else swap waves every this many cycles
 };
 
 struct PerfParams                    // a performer: a drawn pattern of sixteen steps, twelve of them to choose from
@@ -124,6 +133,9 @@ struct Params
     int route = rSerial;
     float feedback = 0.0f;           // 0..1 of the tapped signal back to the start of the chain
     int fbTap = 0;                   // fbTapNames()
+    bool fbHighPass = false;         // the feedback loses its lows, so a bass does not swamp the loop
+    std::array<int, numRouteDsts> routeMask { routeDefault (0), routeDefault (1), routeDefault (2), routeDefault (3), routeDefault (4), routeDefault (5) };   // the custom layout
+    std::array<int, 2> modAudio { 0, 0 };   // sourceNames(): a modulator sent into the custom layout as sound (an envelope as a comb filter's exciter)
     EnvParams amp;
     std::array<ModParams, numMod> mod;
     std::array<PerfParams, numPerf> perf;
@@ -140,6 +152,9 @@ struct Params
     int unison = 1;
     float uniDetune = 0.2f, uniSpread = 0.6f, uniBlend = 0.7f;   // 0..1: up to 50 cents; how far apart left to right; the outer voices' level
     int harmony = 0;                 // harmonyNames()
+    float uniPos = 0.0f;             // 0..1: the unison voices read the table at different places
+    float uniPhase = 1.0f;           // 0..1: how far apart their cycles start (0 = together: a hard, phasey attack)
+    bool uniWide = false;            // detune reaches an octave, not half a semitone
     float bendRange = 2.0f;          // semitones
     float pitch = 0.0f;              // semitones, the whole synth
 

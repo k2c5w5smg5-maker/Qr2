@@ -86,3 +86,4 @@ The scripts that wrote and mixed them are in `scripts/`, one folder per track; t
 | Magpipes preset tour - thick and layered | 1:27 | 2026-12-12 |
 | Your MIDI Track - v23 - smoother, more movement | 3:32 | 2026-12-12 |
 | Four Part Dance v4 | 3:26 | 2026-12-12 |
+| Four Part Dance v5 (808 vs kick EQ; Ableton MIDI in "Ableton MIDI/Four Part Dance v5") | 3:26 | 2026-12-16 |

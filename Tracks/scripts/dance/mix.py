@@ -2,6 +2,7 @@
 # per section. Every effect is Woodpecker: its modules (sidechain duck, saturate, comp, reverb, delay, spread, limiter) on each bus and on the
 # master, and its factory presets for every stutter, roll, stop and glitch. Drums are the sampled kit (the one exception the user allowed).
 import json, subprocess, sys, os, numpy as np
+sys.path.insert(0, '../tools'); import kick808
 exec(open('../wob/fx.py').read())
 M = json.load(open('meta.json')); BPM = M['bpm']; SB = M['sb']; STY = M['styles'] + ['outro']; NS = len(M['styles']); SBT = SB * 4
 BPM_A = M.get('bpm_a', BPM); HB = M.get('half', 0) * SBT          # the first half runs at BPM_A, from beat HB on at BPM
@@ -102,6 +103,8 @@ def duck_by_section(amt):                                # the sidechain pump on
 # ---- drums (sampled kit, levels only) ----------------------------------------------------------------------------------------------------
 D = M['drums']; dr = lambda k: D.get(k, [])
 kick = place(unit(smp('bd_tek')), dr('kick_bd_tek')) + place(unit(smp('bd_haus')), dr('kick_bd_haus'))
+kick_raw = kick.copy(); kick, PUNCH = kick808.kick_eq(kick, SR)                 # the 808 vs kick cheat sheet: low cut, punch, mud cut, click
+print('kick punch at %.0f Hz' % PUNCH, flush=True)
 kick = level(kick, -16.0)[0]                                          # a heavier house kick
 snare = sum(place(unit(smp(s)), dr('sn_' + s)) for s in ('elec_snare', 'sn_dolf'))
 snare = level(snare, -19.0)[0]
@@ -109,11 +112,11 @@ clap = level(place(unit(smp('perc_snap')), dr('clap_perc_snap')), -18.5)[0]
 hats = pan(level(place(unit(smp('drum_cymbal_closed'), .12), dr('hat')), -21.0)[0], 0.22) + pan(level(place(unit(smp('drum_cymbal_open'), .35), dr('ohat')), -22.5)[0], -0.25)
 tick = pan(level(place(unit(smp('elec_tick')), dr('tick')), -25.0)[0], -0.3)
 snap = pan(level(place(unit(smp('perc_snap2')), dr('snap')), -24.0)[0], 0.12)
-softk = level(place(unit(smp('bd_boom'), .35), dr('softkick')), -21.0)[0]
+softk = level(kick808.kick_eq(place(unit(smp('bd_boom'), .35), dr('softkick')), SR, PUNCH)[0], -21.0)[0]
 ghost = pan(level(place(unit(smp('elec_hi_snare'), .1), dr('ghost')), -30.0)[0], 0.25)
 roll = level(place(unit(smp('elec_snare'), .14), dr('roll')) + 0.6 * place(unit(smp('elec_hi_snare'), .1), dr('roll')), -23.0)[0]
 crash = level(place(unit(smp('drum_splash_hard')), dr('crash')), -23.0)[0]
-subdrop = level(place(unit(smp('bd_808')), dr('subdrop')), -22.0)[0]
+subdrop = level(kick808.eq808(place(unit(smp('bd_808')), dr('subdrop')), SR, PUNCH), -22.0)[0]
 drums = kick + snare + clap + hats + tick + snap + softk + ghost + roll + crash + subdrop
 print('drums ready', flush=True)
 
@@ -138,6 +141,8 @@ for fn, info in sorted(M['stems'].items()):
     b = BUS.get(role, 'music'); put(bus[b], x, a)
     if role in ('lead', 'vox'): parts.setdefault(si, np.zeros((N, 2))); put(parts[si], x, a)
     grp.setdefault(role, []).append(g)
+bass_raw = bus['bass'].copy(); bus['bass'] = kick808.eq808(bus['bass'], SR, PUNCH)
+HITS = kick808.hits_of(kick_raw, SR); kick808.report('Four Part Dance', level(kick_raw, -16.0)[0], bass_raw, kick, bus['bass'], SR, HITS)
 print('%d parts placed; gain needed per role (dB, median): ' % len(M['stems']) + '  '.join('%s %+.0f' % (k, np.median(v)) for k, v in sorted(grp.items())), flush=True)
 
 # ---- the melody stays on top: per section, the lead at least 3.5 dB over the rest in 500 Hz-4 kHz while it plays (a level ride) ---------------

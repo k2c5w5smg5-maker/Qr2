@@ -15,47 +15,200 @@ Sections (also markers in the MIDI file):
   bar  73  2:44  Drop 2 (part 4)
   bar  81  3:01  Outro (part 5)
 
-MIDI tracks: load the plug-in on each track and pick the preset named in the track.
+TRACKS
 
-   1  Bass 808 - Bittern: Deep Ground                        26 notes, bars 5-86
-   2  Bass 808 - Bittern: Motown Round                       30 notes, bars 9-16
-   3  Bass 808 - Magpipes: Ninety One                        86 notes, bars 17-32
-   4  Sub drop - Bittern: Deep Ground                       257 notes, bars 17-80
-   5  Growl - Bittern: Bear Growl                            27 notes, bars 67-76
-   6  Growl - Bittern: Classic Reese                         27 notes, bars 33-80
-   7  Growl - Magpipes: Beast                                26 notes, bars 65-78
-   8  Growl - Magpipes: Ninety One                           18 notes, bars 35-40
-   9  Growl - Magpipes: Yapper                               46 notes, bars 57-74
-  10  Gritty bass - Bittern: Gritty Reese                   114 notes, bars 9-86
-  11  Unison growl - Magpipes: Snarl                        114 notes, bars 9-86
-  12  Lead - Magpipes: Lead                                 218 notes, bars 18-80
-  13  Vocal lead - Kiwibird: Vocal Lead                      47 notes, bars 41-55
-  14  Double - Mockingbird: Singing Organ                    50 notes, bars 41-55
-  15  Stabs - Skweepy Cheep: M1 House Organ                 650 notes, bars 9-80
-  16  Stabs - Magpipes: Dirty Organ                         207 notes, bars 57-72
-  17  Arp - Mockingbird: Plucked Voice                      255 notes, bars 1-88
-  18  Arp - Magpipes: Ripple                                 88 notes, bars 65-73
-  19  Bells - Kiwibird: Star Pluck                           10 notes, bars 74-80
-  20  Bells - Magpipes: Bell Tower                           22 notes, bars 58-72
-  21  Bells - Magpipes: Garage Bell                          19 notes, bars 26-41
-  22  Twinkle - Kiwibird: Moon Bell                          19 notes, bars 43-48
-  23  Pad - Magpipes: Velvet                                128 notes, bars 1-88
-  24  Keys - Skweepy Cheep: Gospel Organ                     65 notes, bars 49-56
-  25  Keys - Skweepy Cheep: Rhodes Mk1                      170 notes, bars 41-88
-  26  Organ - Skweepy Cheep: Gospel Organ                    60 notes, bars 5-88
-  27  Steel pan - Skweepy Cheep: Steel Drum                  66 notes, bars 9-86
-  28  Steel pan - Magpipes: Tin Donk                         48 notes, bars 57-74
-  29  Woodblock - Skweepy Cheep: Woodblock                   99 notes, bars 9-86
-  30  Woodblock - Magpipes: Knock                            50 notes, bars 57-74
-  31  Unison bells - Kiwibird: Moon Bell                     66 notes, bars 9-86
-  32  Unison bells - Magpipes: Bell Tower                    48 notes, bars 57-74
-  33  FX - Kiwibird: Downlifter                               2 notes, bars 40-82
-  34  FX - Kiwibird: Shimmer Hit                              1 notes, bars 17-18
-  35  FX - Magpipes: Abduction                                1 notes, bars 57-58
-  36  FX - Magpipes: Riser                                    1 notes, bars 15-16
-  37  Drums - Drum Rack: sampled kit                       1514 hits (MIDI channel 10)
+Drag "Four Part Dance v5.mid" into the Arrangement: one track each, in this order. A track named with one sound plays only
+that sound: load that plug-in and preset on it. A track that changes sound lists its clips below; either put an Instrument Rack on
+it with one chain per sound and switch chains at those bars (Chain Selector in each clip's envelope), or split the clip there and
+move that part to a track of its own.
 
-Drum Rack pads (the samples are in "Drum Kit samples", named by pad):
+   1  Kick - Drum Rack                                407 hits, Drum Rack (MIDI channel 10)
+   2  Drums - Drum Rack                              1107 hits, Drum Rack (MIDI channel 10)
+   3  808 & Sub 1                                     313 notes, 2 sounds:
+        bars   5-8    Bittern: Deep Ground
+        bars   9-16   Bittern: Motown Round
+        bars  17-86   Bittern: Deep Ground
+   4  808 & Sub 2 - Magpipes: Ninety One               86 notes
+   5  Growl 1                                         140 notes, 2 sounds:
+        bars   9-12   Bittern: Gritty Reese
+        bars  21-24   Bittern: Gritty Reese
+        bars  33-36   Bittern: Gritty Reese
+        bars  45-48   Bittern: Gritty Reese
+        bars  57-60   Bittern: Gritty Reese
+        bars  65-70   Magpipes: Beast
+        bars  71-74   Bittern: Gritty Reese
+        bars  77-78   Magpipes: Beast
+        bars  83-86   Bittern: Gritty Reese
+   6  Growl 2 - Magpipes: Snarl                       114 notes
+   7  Growl 3                                         100 notes, 3 sounds:
+        bars  33-38   Bittern: Classic Reese
+        bars  57-64   Magpipes: Yapper
+        bars  67-72   Bittern: Bear Growl
+        bars  73-74   Magpipes: Yapper
+        bars  75-76   Bittern: Bear Growl
+        bars  79-80   Bittern: Classic Reese
+   8  Growl 4 - Magpipes: Ninety One                   18 notes
+   9  Lead 1                                          265 notes, 2 sounds:
+        bars  18-40   Magpipes: Lead
+        bars  41-55   Kiwibird: Vocal Lead
+        bars  58-80   Magpipes: Lead
+  10  Lead 2 - Mockingbird: Singing Organ              50 notes
+  11  Chords 1                                        982 notes, 3 sounds:
+        bars   5-8    Skweepy Cheep: Gospel Organ
+        bars   9-40   Skweepy Cheep: M1 House Organ
+        bars  45-56   Skweepy Cheep: Gospel Organ
+        bars  57-72   Magpipes: Dirty Organ
+        bars  73-80   Skweepy Cheep: M1 House Organ
+        bars  81-88   Skweepy Cheep: Gospel Organ
+  12  Chords 2 - Skweepy Cheep: Rhodes Mk1            170 notes
+  13  Pad - Magpipes: Velvet                          128 notes
+  14  Arp & Pluck 1 - Mockingbird: Plucked Voice      255 notes
+  15  Arp & Pluck 2 - Magpipes: Ripple                 88 notes
+  16  Bells & Perc 1                                  169 notes, 2 sounds:
+        bars   9-12   Skweepy Cheep: Woodblock
+        bars  21-24   Skweepy Cheep: Woodblock
+        bars  33-36   Skweepy Cheep: Woodblock
+        bars  45-48   Skweepy Cheep: Woodblock
+        bars  57-74   Magpipes: Bell Tower
+        bars  83-86   Skweepy Cheep: Woodblock
+  17  Bells & Perc 2                                  135 notes, 2 sounds:
+        bars   9-12   Kiwibird: Moon Bell
+        bars  21-24   Kiwibird: Moon Bell
+        bars  33-36   Kiwibird: Moon Bell
+        bars  43-48   Kiwibird: Moon Bell
+        bars  57-60   Magpipes: Knock
+        bars  71-74   Magpipes: Knock
+        bars  83-86   Kiwibird: Moon Bell
+  18  Bells & Perc 3                                  114 notes, 2 sounds:
+        bars   9-12   Skweepy Cheep: Steel Drum
+        bars  21-24   Skweepy Cheep: Steel Drum
+        bars  33-36   Skweepy Cheep: Steel Drum
+        bars  45-48   Skweepy Cheep: Steel Drum
+        bars  57-60   Magpipes: Tin Donk
+        bars  71-74   Magpipes: Tin Donk
+        bars  83-86   Skweepy Cheep: Steel Drum
+  19  Bells & Perc 4                                   29 notes, 2 sounds:
+        bars  26-41   Magpipes: Garage Bell
+        bars  74-80   Kiwibird: Star Pluck
+  20  FX                                                5 notes, 4 sounds:
+        bars  15-16   Magpipes: Riser
+        bars  17-17   Kiwibird: Shimmer Hit
+        bars  40-41   Kiwibird: Downlifter
+        bars  57-57   Magpipes: Abduction
+        bars  80-81   Kiwibird: Downlifter
+  21  Woodpecker (master)                              44 presses (Woodpecker on the master, HOLD A KEY mode; the preset for each press:)
+        bar   2  Echo Throw
+        bar   5  Echo Throw
+        bar   8  Reverb Freeze
+        bar  19  Granular Smear
+        bar  23  Swing Gate
+        bar  25  Pluck Gate
+        bar  27  Dub Stutter
+        bar  27  Triplet Gate
+        bar  29  Shimmer Roll
+        bar  30  Pitch Ladder Up
+        bar  34  Phase Roll
+        bar  37  Tremolo 16ths
+        bar  38  Chop 8ths
+        bar  39  Pump It
+        bar  39  Trance Gate
+        bar  40  Power Down
+        bar  41  Roll Down
+        bar  42  Snare Roll
+        bar  50  Ratchet
+        bar  54  Glitch Hop
+        bar  55  Triplet Roll
+        bar  56  Glitch Hop
+        bar  56  Stutter and Stop
+        bar  62  Pitch Ladder Up
+        bar  62  Play the Keys
+        bar  63  Roll Up
+        bar  63  Pitch Ladder Up
+        bar  64  Scratch
+        bar  65  Glitch Hop
+        bar  66  Riser Roll
+        bar  66  Pitch Ladder Up
+        bar  69  Backspin
+        bar  70  Scratch
+        bar  73  Coin Flip
+        bar  76  Pitch Ladder Down
+        bar  77  Pitch Ladder Up
+        bar  81  Quick Stop
+        bar  81  Drop Fall
+        bar  82  Drop Fall
+        bar  85  Stutter and Stop
+        bar  85  Key Rolls
+        bar  86  Tape Stop Bar
+        bar  87  Drop Fall
+        bar  88  Drop Fall
+  22  Woodpecker (bass)                                25 presses (Woodpecker on the bass, HOLD A KEY mode; the preset for each press:)
+        bar   6  Echo Throw
+        bar  31  Dusty Loop
+        bar  33  Old Sampler
+        bar  35  Worn Tape
+        bar  43  Wide Chop
+        bar  45  Jet Stutter
+        bar  46  Dotted Skip
+        bar  47  Roll Down
+        bar  49  Robot Hiccup
+        bar  51  Telephone Stutter
+        bar  60  Data Burst
+        bar  64  Scratch
+        bar  66  Bright Cut
+        bar  67  Radio Cut
+        bar  67  Tape Stop Bar
+        bar  67  Smash
+        bar  68  Crunch Roll
+        bar  69  Data Burst
+        bar  70  Bright Cut
+        bar  73  Smash
+        bar  74  Smash
+        bar  76  Hold to Stutter
+        bar  77  Coin Flip
+        bar  81  Drop Fall
+        bar  85  Drop Fall
+  23  Woodpecker (lead)                                21 presses (Woodpecker on the lead, HOLD A KEY mode; the preset for each press:)
+        bar   3  Half Bar Echo
+        bar  10  Echo Throw
+        bar  13  Half Bar Echo
+        bar  31  Vibrato Wobble
+        bar  44  Play the Keys
+        bar  52  Buzz Roll
+        bar  53  Broken CD
+        bar  61  Data Burst
+        bar  63  Drop Fall
+        bar  71  Drop Fall
+        bar  72  Quick Stop
+        bar  74  Smash
+        bar  75  Broken CD
+        bar  76  Broken CD
+        bar  78  Hold to Stutter
+        bar  79  Drop Fall
+        bar  80  Drop Fall
+        bar  83  Crunch Roll
+        bar  87  Drop Fall
+        bar  88  Drop Fall
+        bar  88  Drop Fall
+  24  Woodpecker (music)                               17 presses (Woodpecker on the music, HOLD A KEY mode; the preset for each press:)
+        bar  32  Telephone Stutter
+        bar  36  Wash Out
+        bar  37  Pump It
+        bar  53  Pitch Ladder Up
+        bar  58  Classic 16ths
+        bar  59  Pitch Ladder Up
+        bar  71  Hold to Stop
+        bar  75  Smash
+        bar  78  Bright Cut
+        bar  79  Tape Stop Bar
+        bar  80  Pitch Ladder Up
+        bar  82  Tape Stop Bar
+        bar  83  Hold to Stop
+        bar  84  Ratchet
+        bar  84  Broken CD
+        bar  86  Crunch Roll
+        bar  87  Smash
+
+Drum Rack pads (the samples are in "Drum Kit samples", named by pad; Kick and Drums use the same kit):
   note 33 (A0)  bd_808
   note 34 (A#0)  bd_boom
   note 35 (B0)  bd_haus
@@ -70,83 +223,5 @@ Drum Rack pads (the samples are in "Drum Kit samples", named by pad):
   note 46 (A#1)  drum_cymbal_open
   note 49 (C#2)  drum_splash_hard
 
-Woodpecker tracks: Woodpecker (trigger mode, the preset named) on the bus named, fed by this track's notes (C3 = press):
-  Backspin                           on master    1 presses
-  Bright Cut                         on bass      2 presses
-  Bright Cut                         on music     1 presses
-  Broken CD                          on lead      3 presses
-  Broken CD                          on music     1 presses
-  Buzz Roll                          on lead      1 presses
-  Chop 8ths                          on master    1 presses
-  Classic 16ths                      on music     1 presses
-  Coin Flip                          on bass      1 presses
-  Coin Flip                          on master    1 presses
-  Crunch Roll                        on bass      1 presses
-  Crunch Roll                        on lead      1 presses
-  Crunch Roll                        on music     1 presses
-  Data Burst                         on bass      2 presses
-  Data Burst                         on lead      1 presses
-  Dotted Skip                        on bass      1 presses
-  Drop Fall                          on bass      2 presses
-  Drop Fall                          on lead      7 presses
-  Drop Fall                          on master    4 presses
-  Dub Stutter                        on master    1 presses
-  Dusty Loop                         on bass      1 presses
-  Echo Throw                         on bass      1 presses
-  Echo Throw                         on lead      1 presses
-  Echo Throw                         on master    2 presses
-  Glitch Hop                         on master    3 presses
-  Granular Smear                     on master    1 presses
-  Half Bar Echo                      on lead      2 presses
-  Hold to Stop                       on music     2 presses
-  Hold to Stutter                    on bass      1 presses
-  Hold to Stutter                    on lead      1 presses
-  Jet Stutter                        on bass      1 presses
-  Key Rolls                          on master    1 presses
-  Old Sampler                        on bass      1 presses
-  Phase Roll                         on master    1 presses
-  Pitch Ladder Down                  on master    1 presses
-  Pitch Ladder Up                    on master    5 presses
-  Pitch Ladder Up                    on music     3 presses
-  Play the Keys                      on lead      1 presses
-  Play the Keys                      on master    1 presses
-  Pluck Gate                         on master    1 presses
-  Power Down                         on master    1 presses
-  Pump It                            on master    1 presses
-  Pump It                            on music     1 presses
-  Quick Stop                         on lead      1 presses
-  Quick Stop                         on master    1 presses
-  Radio Cut                          on bass      1 presses
-  Ratchet                            on master    1 presses
-  Ratchet                            on music     1 presses
-  Reverb Freeze                      on master    1 presses
-  Riser Roll                         on master    1 presses
-  Robot Hiccup                       on bass      1 presses
-  Roll Down                          on bass      1 presses
-  Roll Down                          on master    1 presses
-  Roll Up                            on master    1 presses
-  Scratch                            on bass      1 presses
-  Scratch                            on master    2 presses
-  Shimmer Roll                       on master    1 presses
-  Smash                              on bass      3 presses
-  Smash                              on lead      1 presses
-  Smash                              on music     2 presses
-  Snare Roll                         on master    1 presses
-  Stutter and Stop                   on master    2 presses
-  Swing Gate                         on master    1 presses
-  Tape Stop Bar                      on bass      1 presses
-  Tape Stop Bar                      on master    1 presses
-  Tape Stop Bar                      on music     2 presses
-  Telephone Stutter                  on bass      1 presses
-  Telephone Stutter                  on music     1 presses
-  Trance Gate                        on master    1 presses
-  Tremolo 16ths                      on master    1 presses
-  Triplet Gate                       on master    1 presses
-  Triplet Roll                       on master    1 presses
-  Vibrato Wobble                     on lead      1 presses
-  Wash Out                           on music     1 presses
-  Wide Chop                          on bass      1 presses
-  Worn Tape                          on bass      1 presses
-
-Four Part Dance v5 (finished mix).wav: the mix as heard, for reference (it follows the tempo change, so set it to Warp off or
-warp it at 100 BPM up to bar 41 and 112 BPM after).
+Four Part Dance v5 (finished mix).flac: the mix as heard, for reference (it follows the tempo change: Warp off, or warp it at
+100 BPM up to bar 41 and 112 BPM after).

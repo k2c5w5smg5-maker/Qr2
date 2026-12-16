@@ -37,6 +37,12 @@ def draw(out, title, subtitle, end_beat, lanes, markers, tempo_text, length_text
         for a, z, lab in ln['clips']:
             d.rounded_rectangle((bx(a) + 1, yy + 3, max(bx(a) + 4, bx(z) - 1), yy + row_h - 5), 5, fill=tuple(int(c * .2) for c in col), outline=tuple(int(c * .8) for c in col))
             if lab and bx(z) - bx(a) > 70: d.text((bx(a) + 6, yy + 4), lab[:int((bx(z) - bx(a)) / 10)], font=F(15), fill=tuple(int(c * .95) for c in col))
+        for a, z, pk in ln.get('waves', ()):                  # audio clips: the waveform, like the Arrangement view draws it
+            xa, xb = int(bx(a)) + 2, int(bx(z)) - 2; mid = yy + (row_h + 16) / 2; half = (row_h - 26) / 2
+            if xb <= xa or len(pk) == 0: continue
+            idx = np.linspace(0, len(pk) - 1, xb - xa).astype(int)
+            for k, xx in enumerate(range(xa, xb)):
+                h = half * float(pk[idx[k]]); d.line((xx, mid - h, xx, mid + h), fill=tuple(int(c * .85) for c in col))
         ns = ln['notes']
         if not ns: continue
         ps = [p for b, l, p, v in ns]; lo, hi = min(ps), max(ps)

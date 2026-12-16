@@ -1,24 +1,229 @@
-SKWEEPY SUPER MIX (5-20 extended v5) - track sheet
+SKWEEPY SUPER MIX (5-20 extended v5) - how to set it up in Ableton Live
 
-140 BPM, 4/4. Bar 1 = 0:00 of the mix. Every song was time-stretched to 140 BPM;
-its MIDI below is stretched the same way, so it lines up with the audio.
+140 BPM, 4/4, length 8:53. Set the project to 140 BPM. Bar 1 = 0:00 of the mix.
 
-Songs (also markers in the MIDI file):
-  bar   1  0:00  01 Kiwibird Celestial Ultra  (from 2:30 in the song, 12 bars)
-  bar  12  0:18  02 Jazz Funk Chart  (from 0:46 in the song, x1.12 speed, 12 bars)
-  bar  24  0:39  03 Funk Organ Glitch  (from 0:46 in the song, x1.12 speed, 12 bars)
-  bar  36  1:00  04 Kiwibird x Skweepy Cheep - Glitch Hop  (from 1:41 in the song, x0.78 speed, 48 bars)
-  bar  84  2:22  05 Kiwibird x Skweepy Cheep - Glitch Hop (Upbeat Analog v2)  (from 0:18 in the song, x1.33 speed, 12 bars)
-  bar  96  2:42  06 Stutter Wobble Drop  (from 2:24 in the song, 12 bars)
-  bar 108  3:03  07 Fusion Trapstep  (from 3:32 in the song, 12 bars)
-  bar 120  3:24  08 Two Five One  (from 3:25 in the song, 24 bars)
-  bar 144  4:05  09 Mockingbird Demo  (from 1:00 in the song, x0.88 speed, 4 bars)
-  bar 148  4:12  10 Bittern Drop - All Synths Remix  (from 0:00 in the song, 72 bars)
-  bar 220  6:15  11 Celestial Ultra II  (from 2:58 in the song, 24 bars)
-  bar 244  6:56  12 Celestial Ultra III  (from 1:36 in the song, 68 bars)
+THE SET (4 tracks, the way a DJ lays out a mix)
 
-MIDI tracks: 337. Each is named "<song number> <song> - <plug-in>: <preset>"; load that plug-in and preset on it.
-Drum tracks (MIDI channel 10) play a Drum Rack; the samples are in "Drum Kit samples", named by pad:
+  1  Deck A  (audio)  the odd-numbered songs
+  2  Deck B  (audio)  the even-numbered songs
+  3  Woodpecker (master)  (MIDI)  Woodpecker on the master in HOLD A KEY mode; its MIDI To points at the master
+  4  Stops  (MIDI or automation)  the dead stops: the master volume drops to silence for each note
+
+1. Drag "Skweepy Super Mix v5.mid" into the Arrangement: it makes the Woodpecker and Stops tracks and the song markers.
+2. Make two audio tracks, Deck A and Deck B, and drop each file from "Audio clips" at the bar in its name (the list below).
+   They are already at 140 BPM: turn Warp off on each clip (or leave it on at 140 BPM). Each song starts exactly where the one
+   before ends, so the clips sit end to end, switching deck every song.
+
+AUDIO CLIPS
+
+  Deck A  bar   1  0:00  Deck A - 01 Kiwibird Celestial Ultra (bar 1).flac              11 bars
+  Deck B  bar  12  0:18  Deck B - 02 Jazz Funk Chart (bar 12).flac                      12 bars
+  Deck A  bar  24  0:39  Deck A - 03 Funk Organ Glitch (bar 24).flac                    12 bars
+  Deck B  bar  36  1:00  Deck B - 04 Kiwibird x Skweepy Cheep - Glitch Hop (bar 36).flac 48 bars
+  Deck A  bar  84  2:22  Deck A - 05 Kiwibird x Skweepy Cheep - Glitch Hop (Upbeat Analog v2) (bar 84).flac 12 bars
+  Deck B  bar  96  2:42  Deck B - 06 Stutter Wobble Drop (bar 96).flac                  12 bars
+  Deck A  bar 108  3:03  Deck A - 07 Fusion Trapstep (bar 108).flac                     12 bars
+  Deck B  bar 120  3:24  Deck B - 08 Two Five One (bar 120).flac                        24 bars
+  Deck A  bar 144  4:05  Deck A - 09 Mockingbird Demo (bar 144).flac                    4 bars
+  Deck B  bar 148  4:12  Deck B - 10 Bittern Drop - All Synths Remix (bar 148).flac     72 bars
+  Deck A  bar 220  6:15  Deck A - 11 Celestial Ultra II (bar 220).flac                  24 bars
+  Deck B  bar 244  6:56  Deck B - 12 Celestial Ultra III (bar 244).flac                 68 bars
+
+WOODPECKER PRESSES (load the preset named before each press; the note velocity is the mix):
+
+  bar   7  0:10  Jet Stutter                100 % mix
+  bar  11  0:17  Tape Stop Bar              100 % mix
+  bar  35  0:58  Stutter and Stop           100 % mix
+  bar  56  1:34  Data Burst                 60 % mix
+  bar  57  1:36  Granular Smear             60 % mix
+  bar  60  1:41  Broken CD                  60 % mix
+  bar  61  1:43  Wash Out                   60 % mix
+  bar  91  2:34  Roll Up                    100 % mix
+  bar  94  2:39  Power Down                 100 % mix
+  bar  99  2:49  Glitch Hop                 100 % mix
+  bar 115  3:15  Buzz Roll                  100 % mix
+  bar 117  3:18  Granular Smear             100 % mix
+  bar 119  3:22  Drop Fall                  100 % mix
+  bar 123  3:30  Data Burst                 100 % mix
+  bar 147  4:11  Quick Stop                 100 % mix
+  bar 151  4:18  Robot Hiccup               100 % mix
+  bar 175  4:59  Robot Hiccup               100 % mix
+  bar 191  5:25  Dotted Skip                100 % mix
+  bar 193  5:29  Granular Smear             100 % mix
+  bar 215  6:06  Dotted Skip                100 % mix
+  bar 227  6:27  Ratchet                    100 % mix
+  bar 229  6:30  Shimmer Roll               100 % mix
+  bar 243  6:54  Tape Stop Bar              100 % mix
+  bar 247  7:03  Backspin                   100 % mix
+  bar 271  7:44  Backspin                   100 % mix
+  bar 287  8:10  Roll Up                    100 % mix
+
+SONG MIDI (optional): to dig into a song, drag its file from "Song MIDI (optional)" into the Arrangement. Its parts land where
+they play in the mix, on role tracks; mute the deck while you play them. Drum tracks play a Drum Rack (the samples are in "Drum Kit samples",
+named by pad).
+
+  01 Kiwibird Celestial Ultra  (12 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub 1: bar 1 Kiwibird: Deep Pulse, bar 8 Kiwibird: Liquid Growl
+       808 & Sub 2 - Kiwibird: Purr Bass
+       Lead 1: bar 1 Kiwibird: Square Glide, bar 9 Kiwibird: Starlight Lead
+       Lead 2 - Kiwibird: Melodica
+       Chords - Kiwibird: Choir Stab
+       Pad 1: bar 1 Kiwibird: Breathing Pad, bar 8 Kiwibird: Comb Mist
+       Pad 2: bar 1 Kiwibird: Tilt Swell, bar 8 Kiwibird: Heaven Pad
+       Arp & Pluck: bar 1 Kiwibird: Star Pluck, bar 8 Kiwibird: Gamelan
+       FX 1: bar 5 Kiwibird: Sky Riser, bar 8 Kiwibird: Shimmer Hit
+       FX 2 - Kiwibird: Reverse Swell
+  02 Jazz Funk Chart  (9 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub: bar 12 Kiwibird: Halo Wobble, bar 20 Kiwibird: Purr Bass
+       Lead 1: bar 12 Skweepy Cheep: 04_lead_54, bar 20 Kiwibird: Drawbar Organ, bar 23 Kiwibird: Silk Whistle
+       Lead 2 - Kiwibird: Talk Lead
+       Chords: bar 12 Kiwibird: Choir Stab, bar 20 Skweepy Cheep: 00_comp_107
+       Pad: bar 12 Kiwibird: Aurora, bar 20 Kiwibird: Heaven Pad
+       FX 1: bar 12 Kiwibird: Shimmer Hit, bar 19 Kiwibird: Reverse Swell, bar 20 Kiwibird: Shimmer Hit
+       FX 2 - Kiwibird: Sparkle Arp
+  03 Funk Organ Glitch  (9 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub: bar 24 Kiwibird: Halo Wobble, bar 32 Kiwibird: Purr Bass
+       Lead 1: bar 24 Skweepy Cheep: 04_lead_54, bar 32 Kiwibird: Drawbar Organ, bar 35 Kiwibird: Silk Whistle
+       Lead 2 - Kiwibird: Talk Lead
+       Chords: bar 24 Kiwibird: Choir Stab, bar 32 Skweepy Cheep: 00_comp_107
+       Pad: bar 24 Kiwibird: Aurora, bar 32 Kiwibird: Heaven Pad
+       FX 1: bar 24 Kiwibird: Shimmer Hit, bar 31 Kiwibird: Reverse Swell, bar 32 Kiwibird: Shimmer Hit
+       FX 2 - Kiwibird: Sparkle Arp
+  04 Kiwibird x Skweepy Cheep - Glitch Hop  (14 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub 1 - Kiwibird: Square Shadow
+       808 & Sub 2 - Kiwibird: Sine Grit Flip
+       Lead 1: bar 36 Kiwibird: Rain Bell, bar 51 Kiwibird: Ribbon Sync, bar 80 Kiwibird: Rain Bell
+       Lead 2 - Kiwibird: Hollow Whistle
+       Chords - Skweepy Cheep: keys_dewkeys
+       Pad 1 - Kiwibird: Moss Strings
+       Pad 2: bar 36 Kiwibird: Fog Choir, bar 40 Kiwibird: Tidal Pad, bar 80 Kiwibird: Fog Choir
+       Arp & Pluck 1: bar 36 Kiwibird: Water Drop, bar 49 Kiwibird: Hex Pluck, bar 65 Kiwibird: Hex Pluck
+       Arp & Pluck 2 - Skweepy Cheep: chirp_sparkchirp
+       Arp & Pluck 3 - Kiwibird: Bit Scatter
+       FX 1: bar 44 Kiwibird: Vapor Riser, bar 48 Kiwibird: Exhale Drop, bar 80 Kiwibird: Exhale Drop
+       FX 2: bar 46 Kiwibird: Inhale Swell, bar 48 Kiwibird: Prism Hit, bar 78 Kiwibird: Inhale Swell, bar 80 Kiwibird: Prism Hit
+  05 Kiwibird x Skweepy Cheep - Glitch Hop (Upbeat Analog v2)  (13 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub 1 - Kiwibird: Square Shadow
+       808 & Sub 2 - Kiwibird: Sine Grit Flip
+       Lead: bar 84 Kiwibird: Sync Lead, bar 86 Kiwibird: Pulse Lead, bar 88 Skweepy Cheep: lead_gfunk, bar 90 Kiwibird: Hollow Whistle, bar 92 Skweepy Cheep: lead_skweeplead, bar 94 Kiwibird: Neon Sync
+       Pad 1 - Skweepy Cheep: pad_junopad
+       Pad 2 - Kiwibird: Tidal Pad
+       Arp & Pluck 1 - Skweepy Cheep: chirp_sparkchirp
+       Arp & Pluck 2 - Skweepy Cheep: chirp_laser
+       Arp & Pluck 3 - Kiwibird: Bit Scatter
+       Arp & Pluck 4 - Skweepy Cheep: pluck_futurepluck
+       FX 1 - Kiwibird: Exhale Drop
+       FX 2 - Kiwibird: Prism Hit
+  06 Stutter Wobble Drop  (5 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub - Bittern: Moog Low
+       Lead 1 - Skweepy Cheep: saw
+       Lead 2 - Skweepy Cheep: sawhook
+  07 Fusion Trapstep  (15 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub - Bittern: Moog Low
+       Growl 1: bar 108 Bittern: Fold Wobble, bar 110 Bittern: Growl Sweep, bar 111 Bittern: FM Growl, bar 114 Bittern: Fold Wobble, bar 115 Bittern: Growl Sweep, bar 118 Bittern: FM Growl
+       Growl 2: bar 108 Kiwibird: Machine Gun, bar 110 Kiwibird: OTT Growl, bar 111 Skweepy Cheep: s_mid_seq, bar 118 Kiwibird: Metal Grinder
+       Growl 3: bar 108 Skweepy Cheep: s_mid_trip, bar 110 Skweepy Cheep: s_mid_rise2, bar 111 Kiwibird: Yoi Bass, bar 114 Skweepy Cheep: s_mid_yoi
+       Growl 4: bar 114 Kiwibird: Digital Grind, bar 115 Kiwibird: Tearout Wobble
+       Lead 1: bar 114 Kiwibird: Neon Sync, bar 118 Kiwibird: Crushed Lead
+       Lead 2: bar 114 Skweepy Cheep: s_lead_f102, bar 118 Skweepy Cheep: s_lead_scream
+       Chords: bar 119 Kiwibird: Silk Keys, bar 119 Skweepy Cheep: s_keys_f107
+       Pad: bar 119 Kiwibird: Fog Choir, bar 119 Skweepy Cheep: s_pad_f123
+       FX 1: bar 108 Skweepy Cheep: s_hit_growl, bar 109 Kiwibird: Metal Stab, bar 111 Skweepy Cheep: s_hit_growl, bar 113 Kiwibird: Metal Stab, bar 115 Skweepy Cheep: s_hit_growl, bar 117 Kiwibird: Metal Stab, bar 119 Kiwibird: Rhythmic Gate
+       FX 2: bar 109 Skweepy Cheep: s_stut_gate, bar 111 Kiwibird: Laser Zap, bar 113 Skweepy Cheep: s_stut_gate, bar 115 Kiwibird: Laser Zap, bar 117 Skweepy Cheep: s_stut_gate, bar 119 Kiwibird: Laser Zap, bar 119 Skweepy Cheep: s_stut_gate
+       FX 3 - Skweepy Cheep: s_hit_zap
+       FX 4 - Skweepy Cheep: s_stut_tres
+  08 Two Five One  (12 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub - Bittern: Moog Low
+       Growl 1 - Bittern: Growl Sweep
+       Growl 2 - Kiwibird: Yoi Bass
+       Growl 3 - Skweepy Cheep: s_mid_yoi
+       Chords 1: bar 120 Kiwibird: Silk Keys, bar 127 Kiwibird: Digital Keys, bar 136 Kiwibird: Chorus Keys
+       Chords 2: bar 120 Skweepy Cheep: s_keys_f107, bar 127 Skweepy Cheep: s_keys_f114, bar 136 Skweepy Cheep: s_keys_f108
+       Pad 1: bar 120 Kiwibird: Fog Choir, bar 127 Kiwibird: Vox Cloud, bar 136 Kiwibird: Aurora
+       Pad 2: bar 120 Skweepy Cheep: s_pad_f123, bar 127 Skweepy Cheep: s_pad_f126, bar 136 Skweepy Cheep: s_pad_f125
+       FX 1: bar 120 Skweepy Cheep: s_hit_growl, bar 121 Skweepy Cheep: s_stut_gate, bar 124 Skweepy Cheep: s_hit_growl, bar 125 Skweepy Cheep: s_stut_gate, bar 127 Skweepy Cheep: s_hit_growl, bar 129 Skweepy Cheep: s_stut_tres, bar 132 Skweepy Cheep: s_hit_growl, bar 133 Skweepy Cheep: s_stut_tres, bar 136 Skweepy Cheep: s_stut_gate
+       FX 2: bar 121 Kiwibird: Metal Stab, bar 136 Kiwibird: Pumping Chords
+  09 Mockingbird Demo: audio only (its project files were not kept)
+  10 Bittern Drop - All Synths Remix  (20 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub 1: bar 148 Bittern: Thumb Bass, bar 156 Bittern: Clean Sub, bar 172 Bittern: Velvet Low, bar 180 Bittern: Clean Sub, bar 196 Bittern: Thumb Bass, bar 204 Bittern: Clean Sub
+       808 & Sub 2 - Bittern: Trap Glide
+       808 & Sub 3 - Bittern: Triplet Wob
+       Growl 1 - Bittern: Riddim One
+       Growl 2 - Bittern: Chain Saw
+       Growl 3 - Bittern: Donk Hit
+       Growl 4 - Bittern: Yoi Yoi
+       Growl 5: bar 157 Bittern: Talk Box, bar 160 Bittern: Rattle, bar 168 Bittern: Rattle, bar 185 Bittern: Talk Box, bar 192 Bittern: Rattle, bar 205 Bittern: Talk Box, bar 208 Bittern: Rattle, bar 216 Bittern: Rattle
+       Growl 6 - Bittern: Neuro Spine
+       Growl 7: bar 161 Bittern: Howler, bar 169 Bittern: Howler, bar 170 Bittern: Hoover Stab, bar 182 Bittern: Hoover Stab, bar 186 Bittern: Hoover Stab, bar 188 Bittern: Howler, bar 194 Bittern: Hoover Stab, bar 209 Bittern: Howler, bar 217 Bittern: Howler, bar 218 Bittern: Hoover Stab
+       Growl 8 - Bittern: Bear Growl
+       Lead 1: bar 148 Mockingbird: Brass Voice, bar 158 Skweepy Cheep: brass, bar 176 Mockingbird: Wind Lead, bar 196 Mockingbird: Brass Voice, bar 206 Skweepy Cheep: brass
+       Lead 2 - Kiwibird: Festival Supersaw
+       Chords 1: bar 148 Skweepy Cheep: dx, bar 156 Kiwibird: Sky Chords, bar 172 Skweepy Cheep: rhodes, bar 180 Kiwibird: Rave Stab, bar 196 Skweepy Cheep: dx, bar 204 Kiwibird: Sky Chords
+       Chords 2 - Skweepy Cheep: cstab
+       Pad: bar 148 Kiwibird: Aurora, bar 172 Kiwibird: Heaven Pad, bar 196 Kiwibird: Aurora
+       Arp & Pluck: bar 148 Kiwibird: Kiwi Arp, bar 184 Mockingbird: Plucked Voice, bar 192 Mockingbird: Plucked Voice, bar 196 Kiwibird: Kiwi Arp
+       FX: bar 163 Bittern: Synapse, bar 163 Bittern: Laser Drop, bar 171 Bittern: Laser Drop, bar 183 Bittern: Laser Drop, bar 188 Bittern: Space Zap, bar 195 Bittern: Laser Drop, bar 211 Bittern: Synapse, bar 211 Bittern: Laser Drop, bar 219 Bittern: Laser Drop
+  11 Celestial Ultra II  (21 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub 1: bar 220 Kiwibird: Velvet Sub, bar 228 Bittern: 808 Slide, bar 236 Bittern: Clean Sub
+       808 & Sub 2 - Bittern: Wah Wah
+       Growl 1: bar 236 Bittern: Bear Growl, bar 240 Kiwibird: Halo Wobble
+       Growl 2 - Bittern: Yoi Yoi
+       Growl 3 - Bittern: Neuro Spine
+       Growl 4: bar 237 Kiwibird: Liquid Growl, bar 240 Bittern: Synapse
+       Lead 1: bar 220 Kiwibird: Vibra Glass, bar 230 Kiwibird: Fold Flute, bar 237 Kiwibird: Talk Lead
+       Lead 2: bar 220 Kiwibird: Silk Whistle, bar 232 Kiwibird: Melodica, bar 240 Kiwibird: Starlight Lead
+       Lead 3 - Kiwibird: Silk Keys
+       Chords 1: bar 220 Kiwibird: Chorus Keys, bar 227 Skweepy Cheep: s13_keys_cheep_197, bar 230 Kiwibird: Vocal Chop, bar 236 Kiwibird: Rave Angel
+       Chords 2: bar 228 Skweepy Cheep: s14_keys_cheep_197, bar 239 Skweepy Cheep: s15_stab_cheep_199
+       Pad 1: bar 220 Skweepy Cheep: s13_pad_cheep_117, bar 228 Kiwibird: Heaven Pad, bar 236 Kiwibird: Aurora
+       Pad 2: bar 220 Kiwibird: Fog Choir, bar 228 Kiwibird: Tidal Pad, bar 236 Kiwibird: Organ Halo
+       Arp & Pluck 1: bar 220 Kiwibird: Music Box, bar 229 Kiwibird: Kiwi Arp, bar 237 Kiwibird: Gamelan
+       Arp & Pluck 2 - Kiwibird: Glass Marimba
+       Bells & Perc: bar 220 Kiwibird: Glass Pluck, bar 221 Kiwibird: Moon Bell
+       FX 1: bar 220 Kiwibird: Exhale Drop, bar 226 Kiwibird: Sky Riser, bar 228 Kiwibird: Shimmer Hit, bar 234 Kiwibird: Vapor Riser, bar 236 Kiwibird: Shimmer Hit
+       FX 2: bar 227 Kiwibird: Inhale Swell, bar 235 Kiwibird: Reverse Swell, bar 236 Kiwibird: Drop Impact
+       FX 3 - Bittern: Space Zap
+  12 Celestial Ultra III  (18 tracks)
+       Kick - Drum Rack
+       Drums - Drum Rack
+       808 & Sub 1: bar 244 Bittern: Warm Saw, bar 252 Bittern: Fat 808, bar 260 Bittern: Deep Ground, bar 276 Bittern: Fat 808, bar 284 Bittern: Deep Ground, bar 288 Bittern: Warm Saw, bar 296 Bittern: Fat 808, bar 304 Bittern: Deep Ground
+       808 & Sub 2: bar 253 Bittern: Motown Round, bar 277 Kiwibird: Rubber Bass, bar 297 Bittern: Motown Round
+       Growl 1 - Kiwibird: Liquid Growl
+       Growl 2 - Bittern: Bear Growl
+       Growl 3 - Bittern: Classic Reese
+       Lead 1: bar 244 Skweepy Cheep: s07_lead_cheep_183, bar 254 Kiwibird: FM Bell, bar 261 Skweepy Cheep: s09_lead_cheep_177, bar 268 Kiwibird: Hollow Whistle, bar 278 Skweepy Cheep: s11_lead_cheep_83, bar 285 Kiwibird: Vocal Lead, bar 288 Kiwibird: Silk Whistle, bar 298 Kiwibird: Square Glide, bar 305 Kiwibird: Talk Lead
+       Lead 2: bar 245 Kiwibird: Vibra Glass, bar 254 Kiwibird: Siren Angel, bar 269 Kiwibird: Digital Keys, bar 288 Kiwibird: Vibra Glass, bar 298 Kiwibird: Fold Flute, bar 308 Kiwibird: Starlight Lead
+       Lead 3 - Kiwibird: Silk Keys
+       Chords 1: bar 244 Kiwibird: Chorus Keys, bar 252 Kiwibird: Silk Keys, bar 260 Kiwibird: Rave Angel, bar 268 Kiwibird: Silk Keys, bar 276 Kiwibird: Chorus Keys, bar 284 Kiwibird: Choir Stab, bar 287 Kiwibird: Chorus Keys, bar 296 Skweepy Cheep: s14_keys_cheep_197, bar 304 Kiwibird: Rave Angel
+       Chords 2: bar 246 Kiwibird: Glitch Bits, bar 254 Kiwibird: Wub Stab, bar 278 Kiwibird: Ooh Chop, bar 298 Kiwibird: Vocal Chop, bar 305 Skweepy Cheep: s15_stab_cheep_199
+       Pad 1: bar 244 Kiwibird: Pulse Tide, bar 252 Kiwibird: Silver Lining, bar 260 Kiwibird: Digital Dawn, bar 268 Skweepy Cheep: s10_pad_cheep_126, bar 276 Kiwibird: Breathing Pad, bar 284 Kiwibird: Vox Cloud, bar 288 Skweepy Cheep: s13_pad_cheep_117, bar 296 Kiwibird: Heaven Pad, bar 304 Kiwibird: Aurora
+       Pad 2: bar 268 Kiwibird: Starfield, bar 276 Kiwibird: Tilt Swell, bar 288 Kiwibird: Fog Choir, bar 296 Kiwibird: Tidal Pad, bar 304 Kiwibird: Organ Halo
+       Arp & Pluck: bar 245 Kiwibird: Comb Pluck, bar 253 Skweepy Cheep: s08_pluck_cheep_84, bar 261 Kiwibird: Hex Pluck, bar 268 Kiwibird: Harp Glint, bar 277 Skweepy Cheep: s11_pluck_cheep_200, bar 285 Kiwibird: Digi Mallet, bar 288 Kiwibird: Music Box, bar 297 Kiwibird: Kiwi Arp, bar 305 Kiwibird: Gamelan
+       Bells & Perc: bar 268 Kiwibird: Glass Pluck, bar 288 Kiwibird: Glass Pluck, bar 289 Kiwibird: Moon Bell
+       FX 1: bar 244 Kiwibird: Shimmer Hit, bar 250 Kiwibird: Vapor Riser, bar 252 Kiwibird: Shimmer Hit, bar 258 Kiwibird: Sky Riser, bar 260 Kiwibird: Shimmer Hit, bar 268 Kiwibird: Downlifter, bar 274 Kiwibird: Vapor Riser, bar 276 Kiwibird: Shimmer Hit, bar 282 Kiwibird: Vapor Riser, bar 284 Kiwibird: Shimmer Hit, bar 288 Kiwibird: Exhale Drop, bar 294 Kiwibird: Sky Riser, bar 296 Kiwibird: Shimmer Hit, bar 302 Kiwibird: Vapor Riser, bar 304 Kiwibird: Shimmer Hit
+       FX 2: bar 251 Kiwibird: Inhale Swell, bar 259 Kiwibird: Reverse Swell, bar 260 Kiwibird: Drop Impact, bar 267 Kiwibird: Inhale Swell, bar 275 Kiwibird: Reverse Swell, bar 283 Kiwibird: Inhale Swell, bar 284 Kiwibird: Drop Impact, bar 287 Kiwibird: Reverse Swell, bar 295 Kiwibird: Inhale Swell, bar 303 Kiwibird: Reverse Swell, bar 304 Kiwibird: Drop Impact
+
+Drum Rack pads:
   note 32 (G#0)  drum_heavy_kick
   note 33 (A0)  bd_808
   note 34 (A#0)  bd_boom
@@ -37,10 +242,3 @@ Drum tracks (MIDI channel 10) play a Drum Rack; the samples are in "Drum Kit sam
   note 49 (C#2)  drum_splash_hard
   note 52 (E2)  drum_splash_soft
   note 56 (G#2)  drum_cowbell
-
-Woodpecker tracks: Woodpecker on the master in trigger mode with the preset named, fed by the track's notes (C3 = press; velocity = mix).
-Stops: each note is a dead stop (the mix silenced for the note's length).
-
-"Song clips (audio)": each song exactly as it plays in the mix before Woodpecker and the master, already at 140 BPM; drop each at the bar in its name.
-"Skweepy Super Mix v5 (finished mix).flac": the finished mix, from bar 1 (warp at 140 BPM).
-Mockingbird Demo has no project files any more, so it is audio only.

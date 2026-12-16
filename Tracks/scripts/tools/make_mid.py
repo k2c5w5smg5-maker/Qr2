@@ -69,7 +69,8 @@ DRUM_SAMPLE = {'hat': 'drum_cymbal_closed', 'ohat': 'drum_cymbal_open', 'tick': 
                'clap': 'perc_snap', 'rim': 'elec_hi_snare', 'ride': 'drum_cymbal_soft', 'perc': 'elec_tick'}
 PAD = {'bd_tek': 36, 'bd_haus': 35, 'bd_boom': 34, 'bd_808': 33, 'drum_heavy_kick': 32, 'drum_snare_hard': 38, 'elec_snare': 40, 'sn_dolf': 41,
        'elec_hi_snare': 37, 'perc_snap': 39, 'perc_snap2': 43, 'drum_cymbal_closed': 42, 'drum_cymbal_open': 46, 'elec_tick': 44,
-       'drum_splash_hard': 49, 'drum_cymbal_soft': 51}
+       'drum_splash_hard': 49, 'drum_cymbal_soft': 51,
+       'drum_tom_mid_soft': 45, 'drum_cymbal_pedal': 47, 'drum_snare_soft': 48, 'drum_splash_soft': 52, 'drum_cowbell': 56}   # the jazz kit
 NOTE_NAME = lambda n: ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][n % 12] + str(n // 12 - 2)     # Live's naming (C3 = 60)
 
 def drum_sample(key):

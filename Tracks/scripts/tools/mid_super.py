@@ -5,6 +5,9 @@
 import sys, os, json, re, shutil, glob, numpy as np, soundfile as sf
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_mid import Song, read_score, PAD, drum_sample, NOTE_NAME, parse_back
+OWN_KIT = {'jazz3': {'kick': 'drum_heavy_kick', 'cow': 'drum_cowbell', 'pedal': 'drum_cymbal_pedal', 'tom': 'drum_tom_mid_soft', 'ghost': 'drum_snare_soft',
+                     'crash': 'drum_splash_soft'},
+           'remix': {'boom': 'bd_808'}}
 from piano_roll import draw
 
 S = '/tmp/claude-0/-home-user-Qr2/b075f5d3-1189-50cd-89c9-da236638e3e7/scratchpad/'
@@ -86,11 +89,11 @@ for k, (i, s) in enumerate(segs):
         tn.sort(); trk = '%02d %s - %s: %s' % (k + 1, title[:22], tool, pre)
         song.track(trk, tn); ntr += 1; nnotes += len(tn); lane_notes += tn; lane_tools.add(tool)
         lane_clips.append((tn[0][0], max(b + l for b, l, p, v in tn), ''))
-    # drums
+    # drums (each song's own samples: the jazz songs play the jazz kit, the Bittern Drop's 'boom' is the 808)
     hits = []
     for key, lst in (M.get('drums') or {}).items():
         if not isinstance(lst, list): continue
-        smp = 'drum_heavy_kick' if (proj == 'jazz3' and key == 'kick') else drum_sample(key); pad = PAD.get(smp, 60)
+        smp = OWN_KIT.get(proj, {}).get(key) or drum_sample(key); pad = PAD[smp]
         for h in lst:
             try: b, g = (float(h[0]), float(h[1])) if isinstance(h, (list, tuple)) else (float(h), 1.0)
             except (TypeError, ValueError): continue
@@ -110,7 +113,8 @@ for pre, lst in sorted(wp.items()):
 stops = [(a - CUTB, b - a, 60, 127) for a, b in P['stops'] if a > CUTB]
 song.track('Stops (volume to silence: Woodpecker output, or a utility gain)', stops); ntr += 1
 for pad, smp in sorted(pads_used):
-    src = S + 'trap/drums/' + smp + '.flac'
+    src = next((S + d + '/drums/' + smp + '.flac' for d in ('trap', 'jazz') if os.path.exists(S + d + '/drums/' + smp + '.flac')), '')
+    if not src: print('NO SAMPLE FILE for', smp)
     if os.path.exists(src): shutil.copyfile(src, os.path.join(kitdir, '%d %s %s.flac' % (pad, NOTE_NAME(pad), smp)))
 mid = song.save(os.path.join(OUT, 'Skweepy Super Mix v5.mid'))
 shutil.copyfile(MIXWAV, os.path.join(OUT, 'Skweepy Super Mix v5 (finished mix).wav'))

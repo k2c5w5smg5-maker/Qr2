@@ -1,0 +1,46 @@
+SKWEEPY SUPER MIX (5-20 extended v5) - track sheet
+
+140 BPM, 4/4. Bar 1 = 0:00 of the mix. Every song was time-stretched to 140 BPM;
+its MIDI below is stretched the same way, so it lines up with the audio.
+
+Songs (also markers in the MIDI file):
+  bar   1  0:00  01 Kiwibird Celestial Ultra  (from 2:30 in the song, 12 bars)
+  bar  12  0:18  02 Jazz Funk Chart  (from 0:46 in the song, x1.12 speed, 12 bars)
+  bar  24  0:39  03 Funk Organ Glitch  (from 0:46 in the song, x1.12 speed, 12 bars)
+  bar  36  1:00  04 Kiwibird x Skweepy Cheep - Glitch Hop  (from 1:41 in the song, x0.78 speed, 48 bars)
+  bar  84  2:22  05 Kiwibird x Skweepy Cheep - Glitch Hop (Upbeat Analog v2)  (from 0:18 in the song, x1.33 speed, 12 bars)
+  bar  96  2:42  06 Stutter Wobble Drop  (from 2:24 in the song, 12 bars)
+  bar 108  3:03  07 Fusion Trapstep  (from 3:32 in the song, 12 bars)
+  bar 120  3:24  08 Two Five One  (from 3:25 in the song, 24 bars)
+  bar 144  4:05  09 Mockingbird Demo  (from 1:00 in the song, x0.88 speed, 4 bars)
+  bar 148  4:12  10 Bittern Drop - All Synths Remix  (from 0:00 in the song, 72 bars)
+  bar 220  6:15  11 Celestial Ultra II  (from 2:58 in the song, 24 bars)
+  bar 244  6:56  12 Celestial Ultra III  (from 1:36 in the song, 68 bars)
+
+MIDI tracks: 337. Each is named "<song number> <song> - <plug-in>: <preset>"; load that plug-in and preset on it.
+Drum tracks (MIDI channel 10) play a Drum Rack; the samples are in "Drum Kit samples", named by pad:
+  note 32 (G#0)  drum_heavy_kick
+  note 33 (A0)  bd_808
+  note 34 (A#0)  bd_boom
+  note 35 (B0)  bd_haus
+  note 36 (C1)  bd_tek
+  note 37 (C#1)  elec_hi_snare
+  note 38 (D1)  drum_snare_hard
+  note 39 (D#1)  perc_snap
+  note 40 (E1)  elec_snare
+  note 41 (F1)  sn_dolf
+  note 42 (F#1)  drum_cymbal_closed
+  note 43 (G1)  perc_snap2
+  note 44 (G#1)  elec_tick
+  note 46 (A#1)  drum_cymbal_open
+  note 48 (C2)  drum_snare_soft
+  note 49 (C#2)  drum_splash_hard
+  note 52 (E2)  drum_splash_soft
+  note 56 (G#2)  drum_cowbell
+
+Woodpecker tracks: Woodpecker on the master in trigger mode with the preset named, fed by the track's notes (C3 = press; velocity = mix).
+Stops: each note is a dead stop (the mix silenced for the note's length).
+
+"Song clips (audio)": each song exactly as it plays in the mix before Woodpecker and the master, already at 140 BPM; drop each at the bar in its name.
+"Skweepy Super Mix v5 (finished mix).flac": the finished mix, from bar 1 (warp at 140 BPM).
+Mockingbird Demo has no project files any more, so it is audio only.

@@ -23,15 +23,17 @@ namespace
 }
 
 BassProcessor::BassProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
+    : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)
+                                       .withInput ("Kick", AudioChannelSet::stereo(), false)),      // optional sidechain: the kick the 808 ducks under
       apvts (*this, nullptr, "SKWEEPY_BITTERN", createLayout()),
       binding (apvts),
       factory (presets::factory())
 {
     loudness.attach (*this, apvts);
+    kickRoom.attach (apvts);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
-            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
+            if (! skweepy::LoudnessControl::isOwnId (r->getParameterID()) && ! KickRoom::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
     for (auto& a : sCutoff) a.store (-1.0f);
     for (auto& a : sEnvPos) a.store (-1.0f);
     for (int e = 0; e < numEnvs; ++e) { shapeIndex[(size_t) e] = defaultShapeIndex (e);  shapes[(size_t) e] = libraryShape (defaultShapeIndex (e)); }
@@ -49,7 +51,9 @@ BassProcessor::~BassProcessor()
 
 bool BassProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == AudioChannelSet::stereo();
+    const auto in = layouts.getMainInputChannelSet();
+    return layouts.getMainOutputChannelSet() == AudioChannelSet::stereo()
+        && (in.isDisabled() || in == AudioChannelSet::mono() || in == AudioChannelSet::stereo());
 }
 
 void BassProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -58,12 +62,15 @@ void BassProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     router.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
     loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
+    kickRoom.prepare (sampleRate);
+    sideScratch.setSize (2, std::max (samplesPerBlock, 512));
 }
 
 void BassProcessor::reset()
 {
     engine.reset();
     router.reset();
+    kickRoom.reset();
 }
 
 void BassProcessor::handleMidi (const MidiMessage& m)
@@ -78,6 +85,15 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
+    // the sidechain kick (if the host feeds the "Kick" input) is copied out before the buffer becomes the synth's output
+    int sideChannels = 0;
+    if (auto* in = getBus (true, 0); in != nullptr && in->isEnabled() && getTotalNumInputChannels() > 0)
+    {
+        const auto side = getBusBuffer (buffer, true, 0);
+        sideChannels = std::min (2, side.getNumChannels());
+        if (sideScratch.getNumSamples() < numSamples) sideScratch.setSize (2, numSamples, false, false, true);
+        for (int c = 0; c < sideChannels; ++c) sideScratch.copyFrom (c, 0, side, c, 0, numSamples);
+    }
     buffer.clear();
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
@@ -86,9 +102,14 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     engine.setParams (params);
     routerSettings.breathSource = (BreathSource) binding.breathSource();
     routerSettings.bendRange = binding.bendRange();
+    double ppq = 0.0;  bool playing = false;
     if (auto* head = getPlayHead())
         if (const auto pos = head->getPosition())
+        {
             if (const auto b = pos->getBpm()) { engine.setTempo (*b);  lastBpm.store (*b, std::memory_order_relaxed); }
+            if (const auto q = pos->getPpqPosition()) { ppq = *q;  playing = pos->getIsPlaying(); }
+        }
+    kickRoom.setTransport (lastBpm.load (std::memory_order_relaxed), ppq, playing);
     router.applySettings (routerSettings, engine);
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
@@ -133,6 +154,10 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         sLfo[(size_t) k].store (engine.lfoNow (k), std::memory_order_relaxed);
         sCutoff[(size_t) k].store (engine.cutoffNow (k), std::memory_order_relaxed);
     }
+    {
+        const float* sides[2] = { sideScratch.getReadPointer (0), sideScratch.getReadPointer (sideScratch.getNumChannels() > 1 ? 1 : 0) };
+        kickRoom.process (left, right, numSamples, sideChannels > 0 ? sides : nullptr, sideChannels);
+    }
     loudness.process (buffer);
 }
 
@@ -161,6 +186,7 @@ AudioProcessorEditor* BassProcessor::createEditor()   { return new BassEditor (*
 void BassProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name, const std::array<int, numEnvs>* presetShapes)
 {
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
+    const KickRoom::Keep keepKickRoom (apvts);                     // and so is the kick room
     loading.store (true);
     for (auto* p : getParameters())
         if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "breath_src")
@@ -373,6 +399,7 @@ void BassProcessor::loadAdjacentPreset (int delta)
 bool BassProcessor::loadUserPreset (const String& name)
 {
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
+    const KickRoom::Keep keepKickRoom (apvts);                     // and so is the kick room
     const auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return false;

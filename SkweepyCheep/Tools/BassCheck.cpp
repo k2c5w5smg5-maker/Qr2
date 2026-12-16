@@ -16,6 +16,7 @@
 #include "LoudnessCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "bass/ui/BassEditor.h"
+#include "bass/ui/KickRoomPanel.h"
 
 using namespace juce;
 using namespace skweepy::bass;
@@ -497,6 +498,151 @@ namespace
         setParam (p, envId (e, "loop"), loop ? 1.0f : 0.0f);  setParam (p, envId (e, "ls"), ls);  setParam (p, envId (e, "le"), le);
     }
 
+    // ---- the kick room: the 808-vs-kick EQ and the kick duck ----
+    void kickRoomChecks()
+    {
+        std::cout << "---- the kick room" << std::endl;
+        const double fs = 48000.0;
+        auto setP = [] (BassProcessor& p, const char* id, float v) { auto* q = p.apvts.getParameter (id);  q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        auto sine = [fs] (double hz, int n, float amp) { std::vector<float> v ((size_t) n);  for (int i = 0; i < n; ++i) v[(size_t) i] = amp * (float) std::sin (2.0 * MathConstants<double>::pi * hz * i / fs);  return v; };
+        auto rmsOfV = [] (const std::vector<float>& v, int a, int z) { double s = 0.0;  for (int i = a; i < z; ++i) s += (double) v[(size_t) i] * v[(size_t) i];  return std::sqrt (s / std::max (1, z - a)); };
+        // a kick: a 0.25 s burst at `hz` that dies away, every half second
+        auto kicks = [fs] (double hz, int n) { std::vector<float> v ((size_t) n);
+            for (int i = 0; i < n; ++i) { const double t = std::fmod (i / fs, 0.5);  v[(size_t) i] = t < 0.25 ? (float) (0.8 * std::exp (-t / 0.07) * std::sin (2.0 * MathConstants<double>::pi * hz * t)) : 0.0f; }
+            return v; };
+
+        {   // the parameters, and off by default
+            BassProcessor p;
+            bool all = true;
+            for (auto id : { "kr_on", "kr_punch", "kr_follow", "kr_dip", "kr_mud", "kr_trigger", "kr_duck", "kr_release", "kr_lows" }) all = all && p.apvts.getParameter (id) != nullptr;
+            check (all, "the kick room's nine controls are parameters");
+            check (p.apvts.getRawParameterValue ("kr_on")->load() < 0.5f, "the kick room starts off, so every older project and preset sounds the same");
+            check (p.getBusCount (true) == 1 && ! p.getBus (true, 0)->isEnabledByDefault(), "a \"Kick\" sidechain input, off until the host turns it on");
+            BassProcessor::BusesLayout l;  l.inputBuses.add (AudioChannelSet::stereo());  l.outputBuses.add (AudioChannelSet::stereo());
+            BassProcessor::BusesLayout none;  none.inputBuses.add (AudioChannelSet::disabled());  none.outputBuses.add (AudioChannelSet::stereo());
+            check (p.checkBusesLayoutSupported (l) && p.checkBusesLayoutSupported (none), "the sidechain can be stereo, mono or not there");
+        }
+
+        {   // the EQ: a dip where the kick punches and a mud cut at 300 Hz, the rest left alone
+            const double atPunch = KickRoom::responseDb (85.0, 85.0, -5.0, -5.0), atMud = KickRoom::responseDb (300.0, 85.0, -5.0, -5.0);
+            const double at2k = KickRoom::responseDb (2000.0, 85.0, -5.0, -5.0), at35 = KickRoom::responseDb (35.0, 85.0, -5.0, -5.0);
+            std::cout << "      EQ: " << String (atPunch, 1) << " dB at 85 Hz, " << String (atMud, 1) << " at 300 Hz, " << String (at35, 1) << " at 35 Hz, " << String (at2k, 1) << " at 2 kHz" << std::endl;
+            check (std::abs (atPunch + 5.0) < 0.7 && std::abs (atMud + 5.0) < 0.7, "the curve is down 5 dB at the punch and at the mud, as the cheat sheet says");
+            check (at35 > -2.0 && std::abs (at2k) < 0.5, "the 808's own sub (35 Hz) and the top end are left nearly alone");
+
+            BassProcessor p;  setP (p, "kr_on", 1.0f);  setP (p, "kr_trigger", (float) KickRoom::noDuck);  setP (p, "kr_follow", 0.0f);
+            auto gainAt = [&] (double hz) {
+                KickRoom k;  k.attach (p.apvts);  k.prepare (fs);
+                const int n = (int) fs;  auto l = sine (hz, n, 0.5f), r = l;  const auto ref = rmsOfV (l, n / 2, n);
+                k.setTransport (120.0, 0.0, false);
+                for (int a = 0; a < n; a += 512) k.process (l.data() + a, r.data() + a, std::min (512, n - a), nullptr, 0);
+                return Decibels::gainToDecibels (rmsOfV (l, n / 2, n) / ref);
+            };
+            const double g85 = gainAt (85.0), g300 = gainAt (300.0), g1k = gainAt (1000.0);
+            std::cout << "      heard: " << String (g85, 1) << " dB at 85 Hz, " << String (g300, 1) << " at 300 Hz, " << String (g1k, 1) << " at 1 kHz" << std::endl;
+            check (std::abs (g85 - atPunch) < 0.5 && std::abs (g300 - atMud) < 0.5 && std::abs (g1k - KickRoom::responseDb (1000.0, 85.0, -5.0, -5.0)) < 0.5, "the sound is cut exactly as the curve says");
+        }
+
+        {   // ducking from the sidechain kick, lows only
+            BassProcessor p;  setP (p, "kr_on", 1.0f);  setP (p, "kr_trigger", (float) KickRoom::sidechain);  setP (p, "kr_duck", 0.6f);
+            setP (p, "kr_dip", 0.0f);  setP (p, "kr_mud", 0.0f);  setP (p, "kr_follow", 1.0f);
+            KickRoom k;  k.attach (p.apvts);  k.prepare (fs);  k.setTransport (120.0, 0.0, false);
+            const int n = (int) (fs * 4.0);
+            auto l = sine (45.0, n, 0.5f), r = l;  auto hi = sine (2000.0, n, 0.2f);
+            for (int i = 0; i < n; ++i) { l[(size_t) i] += hi[(size_t) i];  r[(size_t) i] += hi[(size_t) i]; }
+            const auto kick = kicks (72.0, n);
+            float lowest = 1.0f;
+            for (int a = 0; a < n; a += 256)
+            {
+                const float* sc[1] = { kick.data() + a };
+                k.process (l.data() + a, r.data() + a, std::min (256, n - a), sc, 1);
+                lowest = std::min (lowest, k.duckNow());
+            }
+            // in the last second: right on the kicks against the gaps between them
+            const int s0 = (int) (fs * 3.0);
+            const auto on = rmsOfV (l, s0 + (int) (0.005 * fs), s0 + (int) (0.04 * fs)), off = rmsOfV (l, s0 + (int) (0.40 * fs), s0 + (int) (0.49 * fs));
+            std::cout << "      sidechain duck: " << String (Decibels::gainToDecibels (on / off), 1) << " dB on the kick, deepest " << String (Decibels::gainToDecibels (lowest), 1)
+                      << " dB, kick heard at " << String (k.foundPunch(), 1) << " Hz" << std::endl;
+            check (on < off * 0.75 && lowest < 0.5f && lowest > 0.35f, "the 808 ducks under every kick on the sidechain, about as deep as asked");
+            check (std::abs (k.foundPunch() - 72.0f) < 4.0f, "it hears where the kick punches (72 Hz)");
+            check (std::abs (k.currentEqHz() - k.foundPunch()) < 0.5, "and follows it with the dip");
+        }
+
+        {   // with "lows only" the top of the sound goes straight through the duck
+            BassProcessor p;  setP (p, "kr_on", 1.0f);  setP (p, "kr_trigger", (float) KickRoom::sidechain);  setP (p, "kr_duck", 1.0f);
+            setP (p, "kr_dip", 0.0f);  setP (p, "kr_mud", 0.0f);  setP (p, "kr_follow", 0.0f);
+            KickRoom k;  k.attach (p.apvts);  k.prepare (fs);  k.setTransport (120.0, 0.0, false);
+            const int n = (int) (fs * 2.0);
+            auto l = sine (3000.0, n, 0.3f), r = l;  const auto ref = l;
+            const auto kick = kicks (72.0, n);
+            for (int a = 0; a < n; a += 256) { const float* sc[1] = { kick.data() + a };  k.process (l.data() + a, r.data() + a, std::min (256, n - a), sc, 1); }
+            const int s0 = (int) (fs * 1.5);
+            check (std::abs (Decibels::gainToDecibels (rmsOfV (l, s0, s0 + (int) (0.04 * fs)) / rmsOfV (ref, s0, s0 + (int) (0.04 * fs)))) < 1.0, "a full duck of the lows leaves a 3 kHz tone alone");
+        }
+
+        {   // every beat, from the host's tempo
+            BassProcessor p;  setP (p, "kr_on", 1.0f);  setP (p, "kr_trigger", (float) KickRoom::everyBeat);  setP (p, "kr_duck", 0.5f);
+            setP (p, "kr_dip", 0.0f);  setP (p, "kr_mud", 0.0f);  setP (p, "kr_lows", 0.0f);
+            KickRoom k;  k.attach (p.apvts);  k.prepare (fs);
+            const int n = (int) fs;  auto l = sine (50.0, n, 0.5f), r = l;  const auto ref = l;
+            double ppq = 0.0;
+            for (int a = 0; a < n; a += 480) { k.setTransport (120.0, ppq, true);  k.process (l.data() + a, r.data() + a, std::min (480, n - a), nullptr, 0);  ppq += 480.0 / (fs * 0.5); }
+            // beat 2 starts half a second in
+            const int b = (int) (fs * 0.5);
+            const auto on = rmsOfV (l, b + 240, b + 1200) / rmsOfV (ref, b + 240, b + 1200), off = rmsOfV (l, b - 4800, b - 1200) / rmsOfV (ref, b - 4800, b - 1200);
+            std::cout << "      every beat: " << String (Decibels::gainToDecibels (on), 1) << " dB on the beat, " << String (Decibels::gainToDecibels (off), 1) << " dB before the next" << std::endl;
+            check (on < 0.65 && off > 0.9, "on every beat the 808 dips by about half and comes back before the next beat");
+        }
+
+        {   // through the plug-in, with the host feeding the "Kick" input
+            BassProcessor p;  p.loadFactoryPreset (3);
+            BassProcessor::BusesLayout l;  l.inputBuses.add (AudioChannelSet::stereo());  l.outputBuses.add (AudioChannelSet::stereo());
+            const bool laid = p.setBusesLayout (l) && p.getBus (true, 0)->enable (true);
+            setP (p, "kr_on", 1.0f);  setP (p, "kr_trigger", (float) KickRoom::sidechain);  setP (p, "kr_duck", 0.8f);  setP (p, "kr_lows", 0.0f);
+            p.prepareToPlay (fs, 512);
+            const int n = (int) (fs * 3.0);
+            const auto kick = kicks (65.0, n);
+            std::vector<float> out ((size_t) n);
+            AudioBuffer<float> buf (2, 512);  MidiBuffer midi;
+            for (int a = 0; a < n; a += 512)
+            {
+                const int m = std::min (512, n - a);
+                buf.setSize (2, m, false, false, true);
+                for (int c = 0; c < 2; ++c) buf.copyFrom (c, 0, kick.data() + a, m);
+                midi.clear();
+                if (a == 0) midi.addEvent (MidiMessage::noteOn (1, 36, (uint8) 110), 0);
+                p.processBlock (buf, midi);
+                for (int i = 0; i < m; ++i) out[(size_t) (a + i)] = buf.getSample (0, i);
+            }
+            const int s0 = (int) (fs * 2.0);
+            const auto on = rmsOfV (out, s0 + 240, s0 + (int) (0.04 * fs)), off = rmsOfV (out, s0 + (int) (0.40 * fs), s0 + (int) (0.49 * fs));
+            std::cout << "      in the plug-in: " << String (Decibels::gainToDecibels (on / std::max (1.0e-9, off)), 1) << " dB on the sidechain kicks" << std::endl;
+            check (laid && off > 1.0e-4 && on < off * 0.6, "in the plug-in, a kick on the sidechain input ducks the bass, and the kick itself is not heard");
+            p.releaseResources();
+        }
+
+        {   // it belongs to the track: loading a preset keeps it
+            BassProcessor p;  setP (p, "kr_on", 1.0f);  setP (p, "kr_duck", 0.33f);  setP (p, "kr_punch", 70.0f);
+            p.loadFactoryPreset (12);
+            check (p.apvts.getRawParameterValue ("kr_on")->load() > 0.5f && std::abs (p.apvts.getRawParameterValue ("kr_duck")->load() - 0.33f) < 0.01f
+                   && std::abs (p.apvts.getRawParameterValue ("kr_punch")->load() - 70.0f) < 0.6f, "loading a preset keeps the kick room settings");
+            MemoryBlock mb;  p.getStateInformation (mb);
+            BassProcessor q;  q.setStateInformation (mb.getData(), (int) mb.getSize());
+            check (q.apvts.getRawParameterValue ("kr_on")->load() > 0.5f && std::abs (q.apvts.getRawParameterValue ("kr_punch")->load() - 70.0f) < 0.6f, "and the project saves and restores them");
+        }
+
+        {   // the pill and its panel
+            BassProcessor p;
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            std::vector<skweepy::bass::KickRoomButton*> pills;
+            std::function<void (Component&)> walk = [&] (Component& c) { for (auto* ch : c.getChildren()) { if (auto* k = dynamic_cast<skweepy::bass::KickRoomButton*> (ch)) pills.push_back (k);  walk (*ch); } };
+            walk (*ed);
+            bool opened = false;
+            if (pills.size() == 1) { pills[0]->open();  opened = pills[0]->isOpen();  pills[0]->close(); }
+            check (pills.size() == 1 && opened, "the KICK ROOM pill is in the header and opens its panel");
+        }
+    }
+
     void layerChecks (const File& temp)
     {
         std::cout << "---- the performance layer" << std::endl;
@@ -508,7 +654,7 @@ namespace
             const auto ids = p.getParameters();
             int firstNew = -1, lastOld = -1;
             for (int i = 0; i < ids.size(); ++i)
-                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]); w != nullptr && ! skweepy::LoudnessControl::isOwnId (w->paramID))   // the loudness settings come last of all
+                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]); w != nullptr && ! skweepy::LoudnessControl::isOwnId (w->paramID) && ! KickRoom::isOwnId (w->paramID))   // the player's loudness and kick room settings come last of all
                 {
                     if (performanceParameterIds().contains (w->paramID)) { if (firstNew < 0) firstNew = i; }
                     else lastOld = i;
@@ -1169,6 +1315,8 @@ int main (int argc, char** argv)
     {
         BassProcessor p;                                           // as it opens; a preset index of -1 keeps that
         if (argc >= 4 && String (argv[3]).getIntValue() >= 0) p.loadFactoryPreset (String (argv[3]).getIntValue());
+        if (auto* k = std::getenv ("SKWEEPY_SHOT_KICKROOM"); k != nullptr && String (k) == "on")
+            if (auto* q = p.apvts.getParameter ("kr_on")) q->setValueNotifyingHost (1.0f);
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         if (auto* be = dynamic_cast<BassEditor*> (ed.get()))
         {
@@ -1178,6 +1326,7 @@ int main (int argc, char** argv)
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
+        if (std::getenv ("SKWEEPY_SHOT_KICKROOM") != nullptr) skweepy::bass::KickRoomButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -1468,6 +1617,7 @@ int main (int argc, char** argv)
     }
 
     layerChecks (temp);
+    kickRoomChecks();
 
     // wind controllers and MPE
     skweepy::checks::controllerChecks<BassProcessor> ([] (BassProcessor& cp) { cp.initPatch(); }, [] (bool ok, const String& what) { check (ok, what); }, false, 0.5f);

@@ -10,6 +10,7 @@
 #include "../LoudnessControl.h"
 #include "../midi/MidiRouter.h"
 #include "BassEngine.h"
+#include "BassKickRoom.h"
 #include "BassParameters.h"
 #include "BassEngines.h"
 #include "BassPresets.h"
@@ -47,6 +48,7 @@ public:
     // ---- for the editor ----
     juce::AudioProcessorValueTreeState apvts;
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
+    KickRoom kickRoom;                     // room for the kick: the 808-vs-kick EQ and the kick duck (sidechain "Kick" input or every beat)
     juce::MidiKeyboardState keyboardState;
 
     struct Status
@@ -122,6 +124,7 @@ private:
     juce::ChangeBroadcaster presetBroadcaster;
     juce::File userFolder;
     std::vector<float> monoScratch;
+    juce::AudioBuffer<float> sideScratch;  // the sidechain kick, copied before the output is cleared
     std::atomic<float> sLevel { 0.0f }, sBreath { 0.0f };
     std::atomic<int> sNote { -1 };
     std::atomic<bool> sBreathFound { false };

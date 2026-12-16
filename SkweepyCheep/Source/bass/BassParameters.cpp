@@ -1,4 +1,5 @@
 #include "BassParameters.h"
+#include "BassKickRoom.h"
 #include "../LoudnessControl.h"
 #include "BassEngines.h"
 
@@ -215,6 +216,7 @@ Layout createLayout()
     addF (l, "vel_sens", "Velocity Sensitivity", unit, 1.0f, percent);
     addB (l, "ev_sync", "Envelope Sync", true);
     skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
+    KickRoom::addParameters (l);                      // kr_...: room for the kick (the 808-vs-kick EQ and the kick duck), also the player's
     return l;
 }
 

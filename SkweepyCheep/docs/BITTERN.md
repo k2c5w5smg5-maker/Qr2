@@ -34,6 +34,7 @@ value in a box below; round it is an arc that lights up as far as its value. Sli
 
 Along the top:
 - **Presets:** the arrows step through them, the name opens the list, **SAVE** stores your own.
+- **LUFS** and **KICK ROOM:** the loudness controls (see [Loudness](#loudness)) and the room for the kick (see [Kick Room](#kick-room)).
 - **bend**, **velocity** and **gain:** the pitch-bend range, how much key velocity changes the level, and the output level.
 - Two meters: the output level and the breath.
 - **DRAG NOTE** (see [Dragging a note out](#dragging-a-note-out)).
@@ -297,9 +298,34 @@ A project or preset saved before the envelopes existed loads with every envelope
 - breath, legato and last-note priority work;
 - project state, drawn shapes and user presets save and load;
 - the editor draws all six pages in the night look, and drawing, warping, the library and the loop markers work.
+- the Kick Room's EQ cuts as its curve says, the duck follows a sidechain kick or the beat, it hears where the kick punches,
+  a full duck of the lows leaves the top alone, and its settings stay put across presets and save with the project.
 
 `skweepy_bass_check --render score.txt out.wav` plays a score. It uses the same format as Kiwibird's.
 
 ## Loudness
 
 The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).
+
+## Kick Room
+
+![The Kick Room panel](screens/bittern-kick-room.png)
+
+An 808 and a kick fight between about 40 and 120 Hz. The **KICK ROOM** pill in the top bar opens a panel that makes the 808 step
+aside, as the usual 808-vs-kick EQ cheat sheet says: the 808 keeps its sub (40 to 60 Hz), the kick gets its punch (60 to 120 Hz),
+and neither one keeps the mud (200 to 500 Hz).
+
+- **ON** turns it on. It starts off, so older projects and presets sound as they did.
+- **PUNCH** is where the kick punches (50 to 130 Hz). With **FOLLOW** on and a kick on the sidechain, Bittern listens to the kick
+  and moves the dip there itself; the white dot on the curve is where it heard it.
+- **PUNCH DIP** cuts the 808 at the punch (5 dB is the cheat sheet's amount). **MUD CUT** cuts it at 300 Hz.
+- **DUCK ON** chooses what pulls the 808 down: **Sidechain kick** (the kick on Bittern's "Kick" sidechain input), **Every beat**
+  (the host's tempo, or 120 BPM with no host), or **Off**. The slider is how far down (100 % is silence) and **RELEASE** how fast it comes back.
+- **LOWS ONLY** ducks only what is under 150 Hz, so the 808's growl and top keep going through the kick.
+
+The curve is drawn over the cheat sheet's zones (808, kick punch, the clash and the mud), and the bar under it shows the duck as it
+happens. Like the loudness settings, the Kick Room belongs to the track, so changing presets leaves it alone.
+
+To feed it a kick: in Ableton Live, choose Bittern's track in the kick track's "Audio To", or open Bittern's sidechain and pick the
+kick track; in Logic, choose the kick in the plug-in's Side Chain menu; in other hosts, route the kick to Bittern's sidechain input.
+

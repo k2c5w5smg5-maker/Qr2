@@ -1,7 +1,8 @@
 // Runs Woodpecker (the stutter effect) headlessly: every factory preset, the keys, MIDI learn, the words box, state, user presets
 // and the editor.
 //   skweepy_stut_check                                   the checks
-//   skweepy_stut_check --png out.png [preset index] [scale]            render the editor to an image (-1: as it opens)
+//   skweepy_stut_check --png out.png [preset index] [scale] [effect] [tab]   render the editor to an image (preset -1: as it opens;
+//                                                                            effect: open that effect's pop-up, tab 0 main / 1 advanced)
 //   skweepy_stut_check --process in.wav score.txt out.wav              play a sound file through the plug-in
 // A score is lines of:  bpm 140 | start <beat> | preset "Roll Up" | describe <words> | param <id> <value> | set <beat> <id> <value> |
 //                       ramp <beat0> <beat1> <id> <v0> <v1> | note <beat> <length> <midi note> | tail <seconds>
@@ -206,7 +207,11 @@ int main (int argc, char** argv)
         play (p, in);
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         ed->setSize (ed->getWidth(), ed->getHeight());
-        if (auto* se = dynamic_cast<StutEditor*> (ed.get())) se->refreshForTests();
+        if (auto* se = dynamic_cast<StutEditor*> (ed.get()))
+        {
+            se->refreshForTests();
+            if (argc >= 6 && String (argv[5]).getIntValue() >= 0) se->openEffect (String (argv[5]).getIntValue(), argc >= 7 ? String (argv[6]).getIntValue() : 1);
+        }
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
@@ -229,7 +234,7 @@ int main (int argc, char** argv)
         for (auto* prm : p.getParameters())
             if (auto* r = dynamic_cast<RangedAudioParameter*> (prm); r != nullptr && ! skweepy::LoudnessControl::isOwnId (r->getParameterID())) { ++count;  unique = unique && ! ids.contains (r->getParameterID());  ids.add (r->getParameterID()); }
         std::cout << "      " << count << " parameters (and the 7 loudness settings), " << p.getFactoryPresets().size() << " factory presets, " << StutProcessor::knownWords().size() << " words" << std::endl;
-        check (count == 17 + 3 * numModules && unique, "17 main parameters and three for each of the 24 effects, no id twice");
+        check (count == 17 + 9 * numModules && unique, "17 main parameters and nine for each of the 24 effects (three on the tile, six more on its Advanced tab), no id twice");
         check (p.getCurrentPresetName() == "Init" && getParam (p, "on") > 0.5f && roundToInt (getParam (p, "stutter")) == 4 && roundToInt (getParam (p, "refresh")) == 3,
                "opens on Init: on, 1/16 repeats, a new piece every 1/2 bar");
         check (p.getBusCount (true) == 1 && p.getBusCount (false) == 1 && p.acceptsMidi() && ! p.producesMidi(), "an effect: one input, one output, MIDI in");
@@ -266,6 +271,39 @@ int main (int argc, char** argv)
         const bool init = p.getCurrentPresetName() == "Init";
         p.loadAdjacentPreset (-1);
         check (init && p.getCurrentPresetName() == p.getFactoryPresets().back().name, "the arrows step through Init and the presets, and wrap around");
+    }
+
+    {   // every effect's Advanced tab changes its sound; at their defaults they change nothing
+        StringArray dull, loud;
+        const auto run = [&in] (int m, const char* id, float value)
+        {
+            StutProcessor p;
+            setParam (p, "depth", 0.0f);                                          // the effects alone, no repeats
+            setParam (p, moduleParam (m, "on"), 1.0f);  setParam (p, moduleParam (m, "amt"), 0.6f);
+            if (m == modCrush) setParam (p, moduleParam (m, "amt"), 0.9f);       // few bits, so dither is heard
+            if (id != nullptr) setParam (p, moduleParam (m, id), value);
+            return play (p, in);
+        };
+        for (int m = 0; m < numModules; ++m)
+        {
+            const auto plain = run (m, nullptr, 0.0f);
+            const float def = moduleThird (m).def, other = def > 0.5f ? 0.0f : 1.0f;
+            const auto moved = run (m, "y", other);
+            const float d = meanDiff (plain, moved, bar, 4 * bar);
+            if (d < 0.0005f) dull.add (String (moduleInfo (m).name) + " " + moduleThird (m).name + " (" + String (d, 5) + ")");
+            if (! finite (moved) || peakOf (moved) > 4.0f) loud.add (String (moduleInfo (m).name) + " " + moduleThird (m).name);
+        }
+        check (dull.isEmpty() && loud.isEmpty(), "each effect's own Advanced control changes its sound, cleanly" + (dull.isEmpty() ? String() : ": too little from " + dull.joinIntoString (", ")) + loud.joinIntoString (", "));
+        const auto plain = run (modLoPass, nullptr, 0.0f);
+        const auto half = run (modLoPass, "mix", 0.5f), trimmed = run (modLoPass, "trim", -6.0f), swung = run (modLoPass, "lfo", 1.0f), built = run (modLoPass, "build", 1.0f);
+        check (meanDiff (plain, half, bar, 4 * bar) > 0.002f, "an effect's mix blends it with what goes in");
+        check (std::abs (rmsOf (trimmed, bar, 4 * bar) / rmsOf (plain, bar, 4 * bar) - 0.5f) < 0.05f, "an effect's trim sets its level (-6 dB: half)");
+        check (meanDiff (plain, swung, bar, 4 * bar) > 0.002f && meanDiff (plain, built, bar, 4 * bar) > 0.002f, "motion and build move the amount");
+        StutProcessor a, b;
+        for (auto* q : { &a, &b }) { setParam (*q, "depth", 0.0f);  setParam (*q, moduleParam (modDelay, "on"), 1.0f); }
+        setParam (b, moduleParam (modDelay, "y"), moduleThird (modDelay).def);
+        setParam (b, moduleParam (modDelay, "mix"), 1.0f);  setParam (b, moduleParam (modDelay, "trim"), 0.0f);
+        check (maxDiff (play (a, in), 0, play (b, in), 0, 4 * bar) <= 0.0f, "the Advanced tab at its defaults leaves the effect as it was");
     }
 
     {   // the keys, through the plug-in's MIDI input
@@ -402,6 +440,12 @@ int main (int argc, char** argv)
             std::cout << "      " << ed->countControls() << " controls; the window's edge " << edge.toDisplayString (false) << ", the light at the top " << glow.toDisplayString (false) << std::endl;
             check (edge.getBrightness() < 0.12f && glow.getGreen() > glow.getRed() + 10 && glow.getGreen() > glow.getBlue() + 10, "it draws: black, with forest green light coming over the top");
             check (ed->countControls() >= 24 * 3 + 20, "all 24 effects with their switch and two knobs, and the main controls");
+            ed->clickAdvanced (modReverb);
+            check (ed->shownEffect() == modReverb && ed->shownEffectTab() == 1, "an effect's ADVANCED button opens its pop-up on the Advanced tab");
+            ed->openEffect (modDelay, 0);
+            check (ed->shownEffect() == modDelay && ed->shownEffectTab() == 0, "and its Main tab can be shown");
+            ed->closeEffect();
+            check (ed->shownEffect() == -1, "the pop-up closes");
 
             check (ed->shownStutter() == "1/16" && ed->shownRefresh() == "1/2" && ed->countRepeatsDrawn() == 8, "the picture: 1/16 against 1/2 draws eight passes");
             setParam (p, "stutter", 7.0f);  setParam (p, "refresh", 4.0f);  setParam (p, "roll", 1.0f);

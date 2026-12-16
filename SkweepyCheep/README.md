@@ -94,7 +94,8 @@ Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbir
 This project also builds **Woodpecker**, a fifth plug-in and the first effect: a beat repeater.
 - **Two large knobs:** STUTTER is how long the repeated piece is (1/64 to 1 bar), REFRESH is how often a new piece is grabbed.
 - **Four moves** over each refresh: roll (faster or slower), pitch (climbing or falling), reverse and tape stop.
-- **24 small effects** in eight rows of three, from Gate and Sidechain to Reverb and Limiter.
+- **24 small effects** in eight rows of three, from Gate and Sidechain to Reverb and Limiter. Each has an Advanced tab: a control
+  of its own, plus mix, trim, a tempo-synced motion LFO and a build across each refresh.
 - **Three ways to trigger it:** always, while a key is held, or with each key as a stutter length.
 - **A words box** that sets the controls from plain words, a die, MIDI learn and 54 factory presets.
 

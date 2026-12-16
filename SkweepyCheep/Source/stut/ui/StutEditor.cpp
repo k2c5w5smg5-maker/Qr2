@@ -206,6 +206,10 @@ public:
         amount.setTooltip (info.what);
         second.setTooltip (info.secondWhat);
         addAndMakeVisible (on);  addAndMakeVisible (amount);  addAndMakeVisible (second);
+        advanced.setButtonText ("ADVANCED");
+        advanced.setTooltip ("Every control of " + String (info.name).toLowerCase() + ": its Main and Advanced tabs");
+        advanced.onClick = [this] { if (onAdvanced) onAdvanced (module); };
+        addAndMakeVisible (advanced);
         tick();
     }
     bool isOn() const                                      { return paramValue (state, moduleParam (module, "on")) > 0.5f; }
@@ -213,6 +217,12 @@ public:
     {
         const float a = isOn() ? 1.0f : 0.5f;
         if (std::abs (amount.getAlpha() - a) > 0.01f) { amount.setAlpha (a);  second.setAlpha (a); }
+        // the ADVANCED button is lit when anything on that tab is away from where it starts
+        bool moved = false;
+        for (const char* id : { "y", "mix", "trim", "lfo", "lforate", "build" })
+            if (auto* prm = dynamic_cast<RangedAudioParameter*> (state.getParameter (moduleParam (module, id))))
+                moved = moved || std::abs (prm->getValue() - prm->getDefaultValue()) > 1.0e-4f;
+        advanced.setToggleState (moved, dontSendNotification);
     }
     void resized() override
     {
@@ -220,12 +230,153 @@ public:
         second.setBounds (r.removeFromRight (50).reduced (0, 5));
         amount.setBounds (r.removeFromRight (62));
         r.removeFromRight (4);
-        on.setBounds (r.withSizeKeepingCentre (r.getWidth(), 34));
+        auto top = r.withSizeKeepingCentre (r.getWidth(), 34).translated (0, -9);
+        on.setBounds (top);
+        advanced.setBounds (top.getX(), top.getBottom() + 3, top.getWidth(), 17);
     }
     const int module;
     APVTS& state;
     ParamButton on;
     Knob amount, second;
+    TextButton advanced;
+    std::function<void (int)> onAdvanced;
+};
+
+// ---- an effect's pop-up: its MAIN tab (the tile's controls, larger) and its ADVANCED tab ---------------------------------------------
+class ModulePanel final : public Component
+{
+public:
+    ModulePanel (APVTS& s, int m)
+        : module (m), on (s, moduleParam (m, "on"), "OFF", "ON"), amount (s, moduleParam (m, "amt"), "amount"),
+          second (s, moduleParam (m, "x"), String (moduleInfo (m).second).toLowerCase()),
+          third (s, moduleParam (m, "y"), String (moduleThird (m).name).toLowerCase()), mix (s, moduleParam (m, "mix"), "mix"),
+          trim (s, moduleParam (m, "trim"), "trim"), motion (s, moduleParam (m, "lfo"), "motion"), rate (s, moduleParam (m, "lforate"), "motion rate"),
+          build (s, moduleParam (m, "build"), "build")
+    {
+        const auto& info = moduleInfo (m);
+        for (auto [b, text, tab] : { std::tuple<TextButton*, const char*, int> { &mainTab, "MAIN", 0 }, { &advTab, "ADVANCED", 1 } })
+        {
+            b->setButtonText (text);
+            b->setRadioGroupId (901);
+            b->setClickingTogglesState (true);
+            b->onClick = [this, tab] { show (tab); };
+            addAndMakeVisible (*b);
+        }
+        on.setTooltip (info.what);  amount.setTooltip (info.what);  second.setTooltip (info.secondWhat);
+        third.setTooltip (moduleThird (m).what);
+        mix.setTooltip ("How much of this effect is heard against the sound going into it");
+        trim.setTooltip ("This effect's own output level");
+        motion.setTooltip ("The amount swings up and down with an LFO in time with the song");
+        build.setTooltip ("The amount climbs (right) or falls (left) across each refresh, then starts again");
+        mainText.setText (String (info.what) + "   " + String (info.second) + ": " + info.secondWhat);
+        advText.setText (String (moduleThird (m).name) + ": " + moduleThird (m).what);
+        for (Component* c : { (Component*) &on, (Component*) &amount, (Component*) &second, (Component*) &mainText }) mainPage.push_back (c);
+        for (Component* c : { (Component*) &third, (Component*) &mix, (Component*) &trim, (Component*) &motion, (Component*) &rate, (Component*) &build, (Component*) &advText }) advPage.push_back (c);
+        for (auto* c : mainPage) addChildComponent (c);
+        for (auto* c : advPage) addChildComponent (c);
+        show (1);
+    }
+    void show (int tab)
+    {
+        current = tab;
+        mainTab.setToggleState (tab == 0, dontSendNotification);
+        advTab.setToggleState (tab == 1, dontSendNotification);
+        for (auto* c : mainPage) c->setVisible (tab == 0);
+        for (auto* c : advPage) c->setVisible (tab == 1);
+    }
+    int tab() const                                        { return current; }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto tabs = r.removeFromTop (30);
+        mainTab.setBounds (tabs.removeFromLeft (130).reduced (2, 0));
+        advTab.setBounds (tabs.removeFromLeft (130).reduced (2, 0));
+        r.removeFromTop (10);
+        auto foot = r.removeFromBottom (36);
+        mainText.setBounds (foot);  advText.setBounds (foot);
+        {
+            auto m = r;
+            on.setBounds (m.removeFromLeft (110).withSizeKeepingCentre (96, 36));
+            const int kw = jmin (150, m.getWidth() / 2);
+            amount.setBounds (m.removeFromLeft (kw));
+            second.setBounds (m.removeFromLeft (kw));
+        }
+        {
+            auto a = r;
+            rate.setBounds (a.removeFromRight (130).withSizeKeepingCentre (124, 54));
+            const int kw = a.getWidth() / 5;
+            for (auto* k : { &third, &mix, &trim, &motion, &build }) k->setBounds (a.removeFromLeft (kw));
+        }
+    }
+    const int module;
+private:
+    TextButton mainTab, advTab;
+    ParamButton on;
+    Knob amount, second, third, mix, trim, motion;
+    Choice rate;
+    Knob build;
+    Title mainText { "", 12.5f }, advText { "", 12.5f };
+    std::vector<Component*> mainPage, advPage;
+    int current = 1;
+};
+
+// the pop-up window: the editor dims and a card holds one effect's panel; Esc, the x or a click outside closes it
+class EffectOverlay final : public Component
+{
+public:
+    explicit EffectOverlay (APVTS& s)
+    {
+        setWantsKeyboardFocus (true);
+        close.setButtonText (String::fromUTF8 ("\xc3\x97"));
+        close.setTooltip ("Close (Esc)");
+        close.onClick = [this] { hide(); };
+        addAndMakeVisible (close);
+        for (int m = 0; m < numModules; ++m) { panels[(size_t) m] = std::make_unique<ModulePanel> (s, m);  addChildComponent (*panels[(size_t) m]); }
+    }
+    void open (int m, int tab)
+    {
+        if (current >= 0) panels[(size_t) current]->setVisible (false);
+        current = jlimit (0, numModules - 1, m);
+        panels[(size_t) current]->show (tab);
+        panels[(size_t) current]->setVisible (true);
+        setVisible (true);
+        toFront (true);
+        resized();
+        grabKeyboardFocus();
+        repaint();
+    }
+    void hide()                                            { if (current >= 0) panels[(size_t) current]->setVisible (false);  current = -1;  setVisible (false); }
+    int shown() const                                      { return current; }
+    ModulePanel* panel()                                   { return current >= 0 ? panels[(size_t) current].get() : nullptr; }
+    void resized() override
+    {
+        card = Rectangle<int> (820, 260).withCentre (getLocalBounds().getCentre());
+        close.setBounds (card.getRight() - 46, card.getY() + 10, 34, 26);
+        if (current >= 0) panels[(size_t) current]->setBounds (card.reduced (20, 0).withTrimmedTop (48).withTrimmedBottom (14));
+    }
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        g.fillAll (Colours::black.withAlpha (0.6f));
+        auto f = card.toFloat();
+        g.setColour (pal.bgTop.brighter (0.05f));
+        g.fillRoundedRectangle (f, 12.0f);
+        g.setColour (pal.accent.withAlpha (0.7f));
+        g.drawRoundedRectangle (f, 12.0f, 1.3f);
+        if (current >= 0)
+        {
+            g.setColour (pal.title);
+            g.setFont (spaced (19.0f));
+            g.drawText (moduleInfo (current).name, card.reduced (22, 0).removeFromTop (48), Justification::centredLeft);
+        }
+    }
+    void mouseDown (const MouseEvent& e) override          { if (! card.contains (e.getPosition())) hide(); }
+    bool keyPressed (const KeyPress& k) override           { if (k == KeyPress::escapeKey) { hide();  return true; } return false; }
+private:
+    TextButton close;
+    std::array<std::unique_ptr<ModulePanel>, numModules> panels;
+    Rectangle<int> card;
+    int current = -1;
 };
 
 class LevelBar final : public Component
@@ -256,11 +407,17 @@ public:
           roll (p.apvts, "roll", "roll"), pitch (p.apvts, "pitch", "pitch"), reverse (p.apvts, "reverse", "reverse"), stop (p.apvts, "stop", "tape stop"),
           trigger (p.apvts, "trigger", { "ALWAYS", "HOLD A KEY", "KEYS" }),
           keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), grainTile (sleek::makeGrain()),
-          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f))
+          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f)), overlay (p.apvts)
     {
         keyboard.accent = palOf (ed).accent;
         addAndMakeVisible (loudness);
-        for (int m = 0; m < numModules; ++m) { tiles[(size_t) m] = std::make_unique<ModuleTile> (p.apvts, m);  addAndMakeVisible (*tiles[(size_t) m]); }
+        for (int m = 0; m < numModules; ++m)
+        {
+            tiles[(size_t) m] = std::make_unique<ModuleTile> (p.apvts, m);
+            tiles[(size_t) m]->onAdvanced = [this] (int mod) { overlay.open (mod, 1); };
+            addAndMakeVisible (*tiles[(size_t) m]);
+        }
+        addChildComponent (overlay);
 
         preset.arrowWidth = 30;
         preset.setTooltip ("Choose a preset");
@@ -307,9 +464,12 @@ public:
                               (Component*) &words, (Component*) &goButton, (Component*) &reply })
             addAndMakeVisible (c);
         for (Component* c : { (Component*) &roll, (Component*) &pitch, (Component*) &reverse, (Component*) &stop }) moves.addAndMakeVisible (c);
+        overlay.toFront (false);
         refreshPresetName();
         tick();
     }
+
+    EffectOverlay& effects()                               { return overlay; }
 
     void refreshPresetName()                               { preset.setText (proc.getCurrentPresetName() + (proc.isModified() ? " *" : "")); }
     String presetText() const                              { return preset.getText(); }
@@ -415,6 +575,7 @@ public:
         auto text = b;
         words.setBounds (text.removeFromTop (30));
         reply.setBounds (text.withTrimmedTop (2));
+        overlay.setBounds (getLocalBounds());
     }
 
     // the tiles in the order they are shown: eight rows of three
@@ -533,6 +694,7 @@ private:
     int64 randomCount = 0;
     Image grainTile;
     skweepy::ui::LoudnessButton loudness;
+    EffectOverlay overlay;
 };
 
 // =================================================================================================================================
@@ -570,6 +732,11 @@ void StutEditor::resized()
 
 String StutEditor::describe (const String& text)       { content->typeWords (text);  return content->go(); }
 void StutEditor::clickModule (int module)              { auto& b = content->tile (module).on;  b.setToggleState (! b.getToggleState(), sendNotificationSync); }
+void StutEditor::openEffect (int module, int tab)      { content->effects().open (module, tab); }
+void StutEditor::closeEffect()                         { content->effects().hide(); }
+int StutEditor::shownEffect() const                    { return content->effects().shown(); }
+int StutEditor::shownEffectTab() const                 { auto* p = content->effects().panel();  return p != nullptr ? p->tab() : -1; }
+void StutEditor::clickAdvanced (int module)            { auto& b = content->tile (module).advanced;  if (b.onClick) b.onClick(); }
 void StutEditor::clickRandom()                         { content->random(); }
 void StutEditor::clickLearn()                          { content->pressLearn(); }
 String StutEditor::shownPresetName() const             { return content->presetText(); }

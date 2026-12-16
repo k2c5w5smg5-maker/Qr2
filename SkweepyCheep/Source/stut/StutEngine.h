@@ -53,6 +53,43 @@ inline const ModuleInfo& moduleInfo (int m)
     return table[(size_t) std::clamp (m, 0, numModules - 1)];
 }
 
+// each effect's Advanced tab: one more control of its own (its default leaves the effect as it was), then the same five for all:
+// mix, trim, motion (the amount swings with a tempo LFO), motion rate and build (the amount climbs or falls across each refresh)
+struct ThirdInfo { const char* name; float def; const char* what; };
+inline const ThirdInfo& moduleThird (int m)
+{
+    static const ThirdInfo table[numModules] = {
+        { "SMOOTH",  0.5f, "How softly the gate opens and closes: left snaps, right glides." },
+        { "CURVE",   0.5f, "The pump's shape: left comes back slowly, right snaps back." },
+        { "CURVE",   0.5f, "The fade's shape: left is quick at first, right is slow at first." },
+        { "DRIVE",   0.0f, "Pushes the sound into the filter, for a growl at the peak." },
+        { "DRIVE",   0.0f, "Pushes the sound into the filter, for a growl at the peak." },
+        { "WIDTH",   0.5f, "How wide the band is: left a tin can, right a radio." },
+        { "TONE",    1.0f, "Takes the fizz off the top: left darker." },
+        { "TONE",    1.0f, "Takes the fizz off the top: left darker." },
+        { "DRIVE",   0.5f, "How hard the new harmonics are driven." },
+        { "DITHER",  0.0f, "A little noise before the bits are cut: smoother, hissier." },
+        { "JITTER",  0.0f, "The sample clock wavers, like a worn-out sampler." },
+        { "RUMBLE",  0.0f, "The low rumble of the turntable's motor." },
+        { "SHAPE",   0.0f, "Sine (left) to triangle (right)." },
+        { "SHAPE",   0.0f, "Smooth (left) to a hard on-off chop (right)." },
+        { "HISS",    0.5f, "How much tape hiss." },
+        { "DEPTH",   0.5f, "How far the copies drift." },
+        { "RATE",    0.5f, "How often it sweeps: 4 bars, 2 bars, 1 bar, 1/2 or 1/4." },
+        { "FEED",    0.5f, "Feedback: how sharp the notches are." },
+        { "SPEED",   0.5f, "How quickly it lets go after a harsh sound." },
+        { "FEED",    0.5f, "How long the echoes last." },
+        { "DAMP",    0.5f, "How dark the room is: left bright tiles, right heavy curtains." },
+        { "DELAY",   0.5f, "The delay that makes the width: short is tight, long is wide." },
+        { "RATIO",   0.5f, "How hard it holds the level down: 2:1 (left) up to a brick wall (right)." },
+        { "CEILING", 1.0f, "How high the ceiling is: from -12 dB (left) up to just under full scale (right)." },
+    };
+    return table[(size_t) std::clamp (m, 0, numModules - 1)];
+}
+constexpr int numMotionRates = 7;
+inline double motionBeats (int i)      { static const double v[numMotionRates] = { 16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25 }; return v[(size_t) std::clamp (i, 0, numMotionRates - 1)]; }
+inline const char* motionName (int i)  { static const char* v[numMotionRates] = { "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16" }; return v[(size_t) std::clamp (i, 0, numMotionRates - 1)]; }
+
 // the lengths STUTTER can take when it follows the tempo, as parts of a bar (4 beats)
 constexpr int numStutterDivs = 13;
 inline double stutterBars (int i)
@@ -94,10 +131,13 @@ struct Params
     uint32_t seed = 1;
     std::array<bool, numModules> modOn {};
     std::array<float, numModules> amt {}, tone {};
+    // the Advanced tab of each effect
+    std::array<float, numModules> third {}, wetMix {}, trimDb {}, motion {}, build {};
+    std::array<int, numModules> motionRate {};
     Params()
     {
-        amt.fill (0.5f);
-        for (int m = 0; m < numModules; ++m) tone[(size_t) m] = moduleInfo (m).secondDefault;
+        amt.fill (0.5f);  wetMix.fill (1.0f);  motionRate.fill (2);
+        for (int m = 0; m < numModules; ++m) { tone[(size_t) m] = moduleInfo (m).secondDefault;  third[(size_t) m] = moduleThird (m).def; }
     }
 };
 
@@ -237,7 +277,8 @@ public:
         held = 0;  keyDiv = -1;  heldKeys.fill (false);
         for (auto& l : stopRing) l.clear();
         stopLag = 0.0f;  stopPrevLag = 0.0f;  stopXf = 1.0f;  stopGain = 1.0f;
-        for (int m = 0; m < numModules; ++m) { wet[(size_t) m] = 0.0f;  moduleIdle[(size_t) m] = true;  amtS[(size_t) m] = p.amt[(size_t) m];  toneS[(size_t) m] = p.tone[(size_t) m]; }
+        for (int m = 0; m < numModules; ++m) { wet[(size_t) m] = 0.0f;  moduleIdle[(size_t) m] = true;  amtS[(size_t) m] = p.amt[(size_t) m];  toneS[(size_t) m] = p.tone[(size_t) m];
+                                          thirdS[(size_t) m] = p.third[(size_t) m];  wetMixS[(size_t) m] = p.wetMix[(size_t) m];  trimS[(size_t) m] = dsp::dbToGain (p.trimDb[(size_t) m]); }
         depthS = p.depth;  mixS = p.mix;  volS = dsp::dbToGain (p.volumeDb);
         for (auto& b : peaks) b.store (0.0f, std::memory_order_relaxed);
         peakBin = -1;  levelNow = 0.0f;
@@ -414,15 +455,31 @@ private:
         if (! on && w <= 0.0f) { moduleIdle[(size_t) m] = true;  return; }
         if (moduleIdle[(size_t) m]) { resetModule (m);  moduleIdle[(size_t) m] = false; }
         for (int i = 0; i < n; ++i) { sl[i] = l[i];  sr2[i] = r[i]; }
-        f (amtS[(size_t) m], toneS[(size_t) m]);
-        const float target = on ? 1.0f : 0.0f;
+        // the amount, moved by the Advanced tab's motion (a tempo LFO) and build (across each refresh)
+        float a = amtS[(size_t) m];
+        const float mo = p.motion[(size_t) m], bu = p.build[(size_t) m];
+        if (mo > 0.0f) a += mo * 0.5f * std::sin (dsp::twoPi * dsp::frac (beat / motionBeats (p.motionRate[(size_t) m])));
+        if (bu < 0.0f || bu > 0.0f) a += bu * (cycleArr[0] - 0.5f);
+        if (mo > 0.0f || bu < 0.0f || bu > 0.0f) a = std::clamp (a, 0.0f, 1.0f);
+        f (a, toneS[(size_t) m], thirdS[(size_t) m]);
+        const float target = on ? 1.0f : 0.0f, mx = wetMixS[(size_t) m], tr = trimS[(size_t) m];
         for (int i = 0; i < n; ++i)
         {
             w += (target - w) * kFade;
-            l[i] = sl[i] + w * (l[i] - sl[i]);  r[i] = sr2[i] + w * (r[i] - sr2[i]);
+            const float k = w * mx;
+            l[i] = sl[i] + k * (l[i] * tr - sl[i]);  r[i] = sr2[i] + k * (r[i] * tr - sr2[i]);
         }
         if (on && w > 0.9999f) w = 1.0f;
         if (! on && w < 1.0e-4f) w = 0.0f;
+    }
+
+    // the TONE control of saturate and distort: a low pass after it (all the way right: none)
+    void toneFilter (std::array<dsp::Svf, 2>& f, float* l, float* r, int n, float y)
+    {
+        if (y >= 0.999f) return;
+        const double hz = 800.0 * std::pow (25.0, (double) y);
+        f[0].set (sr, hz, 0.707);  f[1].set (sr, hz, 0.707);
+        for (int i = 0; i < n; ++i) { f[0].run (l[i]);  l[i] = f[0].lp;  f[1].run (r[i]);  r[i] = f[1].lp; }
     }
 
     void resetModule (int m)
@@ -435,12 +492,12 @@ private:
             case modLoPass:   for (auto& f : lpF) f.reset(); break;
             case modHiPass:   for (auto& f : hpF) f.reset(); break;
             case modPhone:    for (auto& f : phoneLo) f.reset();  for (auto& f : phoneHi) f.reset(); break;
-            case modSaturate: for (auto& s : satSh) s.reset();  for (auto& d : satDc) d.reset(); break;
-            case modDistort:  for (auto& s : distClip) s.reset();  for (auto& s : distFold) s.reset(); break;
+            case modSaturate: for (auto& s : satSh) s.reset();  for (auto& d : satDc) d.reset();  for (auto& f : satTone) f.reset(); break;
+            case modDistort:  for (auto& s : distClip) s.reset();  for (auto& s : distFold) s.reset();  for (auto& f : distTone) f.reset(); break;
             case modExcite:   for (auto& f : excPre) f.reset();  for (auto& f : excPost) f.reset(); break;
             case modCrush:    for (auto& f : crushLp) f.reset(); break;
             case modLofi:     for (auto& f : lofiLp) f.reset();  lofiPhase = 1.0f;  lofiHold[0] = lofiHold[1] = 0.0f; break;
-            case modVinyl:    for (auto& f : vinylHp) f.reset();  for (auto& f : vinylLp) f.reset();  for (auto& f : vinylBp) f.reset();  for (auto& f : hissLp) f.reset(); break;
+            case modVinyl:    for (auto& f : vinylHp) f.reset();  for (auto& f : vinylLp) f.reset();  for (auto& f : vinylBp) f.reset();  for (auto& f : hissLp) f.reset();  rumbleLp.reset(); break;
             case modVibrato:  for (auto& l : vibLine) l.clear(); break;
             case modTremolo:  break;
             case modTape:     for (auto& l : tapeLine) l.clear();  for (auto& f : tapeLp) f.reset();  for (auto& f : tapeHp) f.reset();  tapePh1 = tapePh2 = 0.0f; break;
@@ -472,6 +529,9 @@ private:
         {
             amtS[(size_t) m] += (p.amt[(size_t) m] - amtS[(size_t) m]) * kCtl;
             toneS[(size_t) m] += (p.tone[(size_t) m] - toneS[(size_t) m]) * kCtl;
+            thirdS[(size_t) m] += (p.third[(size_t) m] - thirdS[(size_t) m]) * kCtl;
+            wetMixS[(size_t) m] += (p.wetMix[(size_t) m] - wetMixS[(size_t) m]) * kCtl;
+            trimS[(size_t) m] += (dsp::dbToGain (p.trimDb[(size_t) m]) - trimS[(size_t) m]) * kCtl;
         }
         const double beatInc = 1.0 / spb;
         const bool want = wantEngaged();
@@ -573,42 +633,55 @@ private:
         auto phaseAt = [beat0, beatInc] (int i, double periodBeats) { return dsp::frac ((beat0 + beatInc * i) / periodBeats); };
 
         // ---- the 24 effects, in this order ----
-        runModule (modGate, l, r, n, [&] (float a, float t)
+        runModule (modGate, l, r, n, [&] (float a, float t, float y)
         {
-            const float open = 1.0f - 0.9f * a, depth = std::min (1.0f, a * 5.0f);
+            const float open = 1.0f - 0.9f * a, depth = std::min (1.0f, a * 5.0f), gk = std::min (1.0f, kFast * std::pow (8.0f, 1.0f - 2.0f * y));
             for (int i = 0; i < n; ++i)
             {
                 const float ph = phaseArr[i];
                 const float target = ph < open ? 1.0f - depth * t * (ph / open) : 1.0f - depth;
-                gateG += (target - gateG) * kFast;
+                gateG += (target - gateG) * gk;
                 l[i] *= gateG;  r[i] *= gateG;
             }
         });
-        runModule (modFade, l, r, n, [&] (float a, float t)
+        runModule (modFade, l, r, n, [&] (float a, float t, float y)
         {
+            const bool plain = std::abs (y - 0.5f) < 1.0e-4f;
+            const float ex = std::pow (4.0f, 2.0f * y - 1.0f);
             for (int i = 0; i < n; ++i)
             {
-                const float u = cycleArr[i], target = 1.0f - a * (t < 0.5f ? u : 1.0f - u);
+                const float u0 = cycleArr[i], u = plain ? u0 : std::pow (u0, ex), target = 1.0f - a * (t < 0.5f ? u : 1.0f - u);
                 fadeG += (target - fadeG) * kFast;
                 l[i] *= fadeG;  r[i] *= fadeG;
             }
         });
-        runModule (modLoPass, l, r, n, [&] (float a, float t)
+        runModule (modLoPass, l, r, n, [&] (float a, float t, float y)
         {
             const double f = 20000.0 * std::pow (150.0 / 20000.0, (double) a), q = 0.707 + 7.0 * t;
             lpF[0].set (sr, f, q);  lpF[1].set (sr, f, q);
+            if (y > 0.001f)                                     // drive: push the sound into the filter
+            {
+                const float pre = 1.0f + 6.0f * y, post = 1.0f / std::sqrt (pre);
+                for (int i = 0; i < n; ++i) { l[i] = std::tanh (l[i] * pre) * post;  r[i] = std::tanh (r[i] * pre) * post; }
+            }
             for (int i = 0; i < n; ++i) { lpF[0].run (l[i]);  l[i] = lpF[0].lp;  lpF[1].run (r[i]);  r[i] = lpF[1].lp; }
         });
-        runModule (modHiPass, l, r, n, [&] (float a, float t)
+        runModule (modHiPass, l, r, n, [&] (float a, float t, float y)
         {
             const double f = 20.0 * std::pow (4000.0 / 20.0, (double) a), q = 0.707 + 7.0 * t;
             hpF[0].set (sr, f, q);  hpF[1].set (sr, f, q);
+            if (y > 0.001f)                                     // drive: push the sound into the filter
+            {
+                const float pre = 1.0f + 6.0f * y, post = 1.0f / std::sqrt (pre);
+                for (int i = 0; i < n; ++i) { l[i] = std::tanh (l[i] * pre) * post;  r[i] = std::tanh (r[i] * pre) * post; }
+            }
             for (int i = 0; i < n; ++i) { hpF[0].run (l[i]);  l[i] = hpF[0].hp;  hpF[1].run (r[i]);  r[i] = hpF[1].hp; }
         });
-        runModule (modPhone, l, r, n, [&] (float a, float t)
+        runModule (modPhone, l, r, n, [&] (float a, float t, float y)
         {
             const double c = 500.0 * std::pow (2.0, 2.6 * t);
-            const double lo = 20.0 * std::pow (c / 1.8 / 20.0, (double) a), hi = 20000.0 * std::pow (c * 1.8 / 20000.0, (double) a), q = 0.707 + 0.7 * a;
+            const double wd = 1.8 * std::pow (2.0, 2.0 * (double) y - 1.0);
+            const double lo = 20.0 * std::pow (c / wd / 20.0, (double) a), hi = 20000.0 * std::pow (c * wd / 20000.0, (double) a), q = 0.707 + 0.7 * a;
             const float makeup = 1.0f + 0.8f * a;
             for (size_t ch = 0; ch < 2; ++ch) { phoneLo[ch].set (sr, lo, q);  phoneHi[ch].set (sr, hi, q); }
             for (int i = 0; i < n; ++i)
@@ -617,7 +690,7 @@ private:
                 phoneLo[1].run (r[i]);  phoneHi[1].run (phoneLo[1].hp);  r[i] = phoneHi[1].lp * makeup;
             }
         });
-        runModule (modSaturate, l, r, n, [&] (float a, float t)
+        runModule (modSaturate, l, r, n, [&] (float a, float t, float y)
         {
             const float d = 1.0f + 9.0f * a, bias = 0.35f * t, off = std::tanh (bias), out = 1.0f / std::sqrt (d);
             satDc[0].set (sr, 12.0);  satDc[1].set (sr, 12.0);
@@ -627,8 +700,9 @@ private:
                 l[i] = satDc[0].hp ((satSh[0].run (d * l[i] + bias, curve, dsp::lnCosh) - off) * out);
                 r[i] = satDc[1].hp ((satSh[1].run (d * r[i] + bias, curve, dsp::lnCosh) - off) * out);
             }
+            toneFilter (satTone, l, r, n, y);
         });
-        runModule (modDistort, l, r, n, [&] (float a, float t)
+        runModule (modDistort, l, r, n, [&] (float a, float t, float y)
         {
             const float g = 1.0f + 30.0f * a * a, out = 1.0f / (1.0f + 2.2f * a);
             auto clip = [] (float v) { return std::clamp (v, -1.0f, 1.0f); };
@@ -640,19 +714,20 @@ private:
                 const float fl = distFold[0].run (vl, fold, dsp::foldInt), fr = distFold[1].run (vr, fold, dsp::foldInt);
                 l[i] = (cl + t * (fl - cl)) * out;  r[i] = (cr + t * (fr - cr)) * out;
             }
+            toneFilter (distTone, l, r, n, y);
         });
-        runModule (modExcite, l, r, n, [&] (float a, float t)
+        runModule (modExcite, l, r, n, [&] (float a, float t, float y)
         {
             const double f = 2000.0 * std::pow (4.0, (double) t);
             for (size_t ch = 0; ch < 2; ++ch) { excPre[ch].set (sr, f, 0.707);  excPost[ch].set (sr, f, 0.707); }
-            const float drive = 3.0f + 14.0f * a, level = 0.55f * a;
+            const float drive = (3.0f + 14.0f * a) * std::pow (3.0f, 2.0f * y - 1.0f), level = 0.55f * a;
             for (int i = 0; i < n; ++i)
             {
                 excPre[0].run (l[i]);  excPost[0].run (std::tanh (std::max (0.0f, excPre[0].hp) * drive));  l[i] += excPost[0].hp * level;
                 excPre[1].run (r[i]);  excPost[1].run (std::tanh (std::max (0.0f, excPre[1].hp) * drive));  r[i] += excPost[1].hp * level;
             }
         });
-        runModule (modCrush, l, r, n, [&] (float a, float t)
+        runModule (modCrush, l, r, n, [&] (float a, float t, float y)
         {
             const float levels = std::pow (2.0f, 15.0f - 13.0f * a), inv = 1.0f / levels;
             const bool smooth = t > 0.02f;
@@ -660,12 +735,13 @@ private:
             crushLp[0].set (sr, f, 0.707);  crushLp[1].set (sr, f, 0.707);
             for (int i = 0; i < n; ++i)
             {
-                float yl = std::floor (l[i] * levels + 0.5f) * inv, yr = std::floor (r[i] * levels + 0.5f) * inv;
+                const float dl0 = y > 0.001f ? noise.bi() * y : 0.0f, dr0 = y > 0.001f ? noise.bi() * y : 0.0f;    // dither
+                float yl = std::floor (l[i] * levels + 0.5f + dl0) * inv, yr = std::floor (r[i] * levels + 0.5f + dr0) * inv;
                 if (smooth) { crushLp[0].run (yl);  yl = crushLp[0].lp;  crushLp[1].run (yr);  yr = crushLp[1].lp; }
                 l[i] = yl;  r[i] = yr;
             }
         });
-        runModule (modLofi, l, r, n, [&] (float a, float t)
+        runModule (modLofi, l, r, n, [&] (float a, float t, float y)
         {
             const float step = std::pow (0.03f, a);
             const bool smooth = t > 0.02f;
@@ -673,17 +749,18 @@ private:
             lofiLp[0].set (sr, f, 0.707);  lofiLp[1].set (sr, f, 0.707);
             for (int i = 0; i < n; ++i)
             {
-                lofiPhase += step;
+                lofiPhase += y > 0.001f ? step * (1.0f + 0.8f * y * noise.bi()) : step;
                 if (lofiPhase >= 1.0f) { lofiPhase -= 1.0f;  lofiHold[0] = l[i];  lofiHold[1] = r[i]; }
                 float yl = lofiHold[0], yr = lofiHold[1];
                 if (smooth) { lofiLp[0].run (yl);  yl = lofiLp[0].lp;  lofiLp[1].run (yr);  yr = lofiLp[1].lp; }
                 l[i] = yl;  r[i] = yr;
             }
         });
-        runModule (modVinyl, l, r, n, [&] (float a, float t)
+        runModule (modVinyl, l, r, n, [&] (float a, float t, float y)
         {
             const double lo = 20.0 * std::pow (6.0, (double) a), hi = 20000.0 * std::pow (0.3, (double) a);
             for (size_t ch = 0; ch < 2; ++ch) { vinylHp[ch].set (sr, lo, 0.707);  vinylLp[ch].set (sr, hi, 0.707);  vinylBp[ch].set (sr, 2600.0 + 900.0 * (double) ch, 2.5);  hissLp[ch].set (sr, 7000.0); }
+            rumbleLp.set (sr, 30.0);
             const float chance = t * 30.0f / (float) sr, hiss = 0.004f * t * t;
             for (int i = 0; i < n; ++i)
             {
@@ -693,9 +770,10 @@ private:
                 vinylBp[0].run (click * side);  vinylBp[1].run (click * (1.0f - side));
                 vinylHp[0].run (l[i]);  vinylLp[0].run (vinylHp[0].hp);  l[i] = vinylLp[0].lp + vinylBp[0].bp * 2.5f + hissLp[0].lp (noise.bi()) * hiss;
                 vinylHp[1].run (r[i]);  vinylLp[1].run (vinylHp[1].hp);  r[i] = vinylLp[1].lp + vinylBp[1].bp * 2.5f + hissLp[1].lp (noise.bi()) * hiss;
+                if (y > 0.001f) { const float rb = rumbleLp.lp (noise.bi()) * 0.6f * y;  l[i] += rb;  r[i] += rb; }
             }
         });
-        runModule (modVibrato, l, r, n, [&] (float a, float t)
+        runModule (modVibrato, l, r, n, [&] (float a, float t, float y)
         {
             static const double periods[6] = { 4.0, 2.0, 1.0, 0.5, 0.25, 0.125 };
             const double period = periods[std::clamp ((int) (t * 6.0f), 0, 5)];
@@ -703,28 +781,32 @@ private:
             const float depth = (float) std::min (0.011 * sr, (double) a * 0.07 / (6.283185307179586 * hz) * sr);
             for (int i = 0; i < n; ++i)
             {
-                const float d = 2.0f + depth * (1.0f + std::sin (dsp::twoPi * phaseAt (i, period)));
+                const float ph = phaseAt (i, period), sn = std::sin (dsp::twoPi * ph);
+                const float tri = ph < 0.25f ? 4.0f * ph : ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f;
+                const float d = 2.0f + depth * (1.0f + (y > 0.0f ? sn + y * (tri - sn) : sn));
                 vibLine[0].push (l[i]);  vibLine[1].push (r[i]);
                 l[i] = vibLine[0].read (d);  r[i] = vibLine[1].read (d);
             }
         });
-        runModule (modTremolo, l, r, n, [&] (float a, float t)
+        runModule (modTremolo, l, r, n, [&] (float a, float t, float y)
         {
             static const double periods[6] = { 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
             const double period = periods[std::clamp ((int) (t * 6.0f), 0, 5)];
             for (int i = 0; i < n; ++i)
             {
-                const float g = 1.0f - a * 0.5f * (1.0f - std::cos (dsp::twoPi * phaseAt (i, period)));
+                const float cs = std::cos (dsp::twoPi * phaseAt (i, period)), smooth = 0.5f * (1.0f - cs);
+                const float shape = y > 0.0f ? smooth + y * (0.5f * (1.0f - std::tanh (10.0f * cs)) - smooth) : smooth;
+                const float g = 1.0f - a * shape;
                 l[i] *= g;  r[i] *= g;
             }
         });
-        runModule (modTape, l, r, n, [&] (float a, float t)
+        runModule (modTape, l, r, n, [&] (float a, float t, float y)
         {
             const float drive = 1.0f + 2.5f * a, out = 1.0f / (1.0f + 0.9f * a);
             const double top = 18000.0 * std::pow (4500.0 / 18000.0, (double) a);
             for (size_t ch = 0; ch < 2; ++ch) { tapeLp[ch].set (sr, top, 0.6);  tapeHp[ch].set (sr, 30.0); }
             const float wow = (float) (0.0012 * sr) * t, flutter = (float) (0.00012 * sr) * t;
-            const float inc1 = (float) (0.55 / sr), inc2 = (float) (6.3 / sr), hiss = 0.0012f * a;
+            const float inc1 = (float) (0.55 / sr), inc2 = (float) (6.3 / sr), hiss = 0.0012f * a * (4.0f * y * y);
             for (int i = 0; i < n; ++i)
             {
                 tapePh1 += inc1;  if (tapePh1 >= 1.0f) tapePh1 -= 1.0f;
@@ -735,9 +817,9 @@ private:
                 tapeLp[1].run (std::tanh (tapeLine[1].read (d + 3.0f) * drive) * out);  r[i] = tapeHp[1].hp (tapeLp[1].lp) + noise.bi() * hiss;
             }
         });
-        runModule (modChorus, l, r, n, [&] (float a, float t)
+        runModule (modChorus, l, r, n, [&] (float a, float t, float y)
         {
-            const float inc = (float) (0.15 * std::pow (30.0, (double) t) / sr), depth = (float) (0.0035 * sr), level = 0.7f * a;
+            const float inc = (float) (0.15 * std::pow (30.0, (double) t) / sr), depth = (float) (0.0035 * sr) * (2.0f * y), level = 0.7f * a;
             const float base1 = (float) (0.014 * sr), base2 = (float) (0.021 * sr);
             for (int i = 0; i < n; ++i)
             {
@@ -749,19 +831,21 @@ private:
                 l[i] += 0.5f * wl * level;  r[i] += 0.5f * wr * level;
             }
         });
-        runModule (modFlanger, l, r, n, [&] (float a, float t)
+        runModule (modFlanger, l, r, n, [&] (float a, float t, float y)
         {
+            static const double sweeps[5] = { 16.0, 8.0, 4.0, 2.0, 1.0 };
+            const double sweep = sweeps[std::clamp ((int) (y * 5.0f), 0, 4)];
             const float fb = 0.9f * t, lo = (float) (0.0004 * sr), span = (float) (0.0066 * sr);
             for (int i = 0; i < n; ++i)
             {
-                const float ph = phaseAt (i, 4.0);
+                const float ph = phaseAt (i, sweep);
                 const float dL = lo + span * (0.5f - 0.5f * std::cos (dsp::twoPi * ph)), dR = lo + span * (0.5f - 0.5f * std::cos (dsp::twoPi * (ph + 0.25f)));
                 flangerLine[0].push (l[i] + flangerFb[0] * fb);  flangerLine[1].push (r[i] + flangerFb[1] * fb);
                 flangerFb[0] = std::tanh (flangerLine[0].read (dL + 1.0f));  flangerFb[1] = std::tanh (flangerLine[1].read (dR + 1.0f));
                 l[i] += flangerFb[0] * a;  r[i] += flangerFb[1] * a;
             }
         });
-        runModule (modPhaser, l, r, n, [&] (float a, float t)
+        runModule (modPhaser, l, r, n, [&] (float a, float t, float y)
         {
             const float inc = (float) (0.05 * std::pow (100.0, (double) t) / sr);
             for (int i = 0; i < n; ++i)
@@ -773,20 +857,20 @@ private:
                     const float f = 250.0f * std::pow (14.0f, sweep);
                     const float tn = std::tan (dsp::pi * std::min (f, 0.45f * (float) sr) / (float) sr), c = (tn - 1.0f) / (tn + 1.0f);
                     float& x = ch == 0 ? l[i] : r[i];
-                    float v = x + phaserFb[ch] * 0.55f;
-                    for (int s = 0; s < 6; ++s) { const float y = c * v + phaserZ[(size_t) ch][(size_t) s];  phaserZ[(size_t) ch][(size_t) s] = v - c * y;  v = y; }
+                    float v = x + phaserFb[ch] * std::min (0.95f, 1.1f * y);
+                    for (int s = 0; s < 6; ++s) { const float ap = c * v + phaserZ[(size_t) ch][(size_t) s];  phaserZ[(size_t) ch][(size_t) s] = v - c * ap;  v = ap; }
                     phaserFb[ch] = v;
                     x += v * a;
                 }
             }
         });
-        runModule (modDeEss, l, r, n, [&] (float a, float t)
+        runModule (modDeEss, l, r, n, [&] (float a, float t, float y)
         {
             const double f = 4000.0 * std::pow (2.5, (double) t);
             essF[0].set (sr, f, 0.707);  essF[1].set (sr, f, 0.707);
             essSplit[0].set (sr, 0.5 * f);  essSplit[1].set (sr, 0.5 * f);
             const float thr = 0.004f + 0.12f * (1.0f - a) * (1.0f - a), amount = std::min (1.0f, 0.2f + 1.5f * a);
-            const float att = (float) (1.0 - std::exp (-1.0 / (0.0005 * sr))), rel = (float) (1.0 - std::exp (-1.0 / (0.04 * sr)));
+            const float att = (float) (1.0 - std::exp (-1.0 / (0.0005 * sr))), rel = (float) (1.0 - std::exp (-1.0 / (0.04 * std::pow (4.0, 1.0 - 2.0 * (double) y) * sr)));
             for (int i = 0; i < n; ++i)
             {
                 essF[0].run (l[i]);  essF[1].run (r[i]);
@@ -796,12 +880,12 @@ private:
                 l[i] -= essSplit[0].hp (l[i]) * red;  r[i] -= essSplit[1].hp (r[i]) * red;
             }
         });
-        runModule (modDelay, l, r, n, [&] (float a, float t)
+        runModule (modDelay, l, r, n, [&] (float a, float t, float y)
         {
             static const double times[6] = { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0 };
             const float delayWant = (float) std::min (2.0 * sr, times[std::clamp ((int) (t * 6.0f), 0, 5)] * spb);
             if (delayNow <= 0.0f) delayNow = delayWant;
-            const float fb = 0.2f + 0.55f * a, level = 0.6f * a, slew = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));
+            const float fb = std::min (0.95f, (0.2f + 0.55f * a) * (2.0f * y)), level = 0.6f * a, slew = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));
             delayLp[0].set (sr, 5000.0);  delayLp[1].set (sr, 5000.0);
             for (int i = 0; i < n; ++i)
             {
@@ -812,9 +896,9 @@ private:
                 l[i] += el * level;  r[i] += er * level;
             }
         });
-        runModule (modReverb, l, r, n, [&] (float a, float t)
+        runModule (modReverb, l, r, n, [&] (float a, float t, float y)
         {
-            const float feedback = 0.72f + 0.26f * t, damp = 0.35f, level = 0.035f * a * (1.6f - 0.5f * t), dry = 1.0f - 0.25f * a;
+            const float feedback = 0.72f + 0.26f * t, damp = 0.7f * y, level = 0.035f * a * (1.6f - 0.5f * t), dry = 1.0f - 0.25f * a;
             revHp[0].set (sr, 160.0);  revHp[1].set (sr, 160.0);
             for (int i = 0; i < n; ++i)
             {
@@ -826,40 +910,42 @@ private:
                     for (int k = 0; k < 8; ++k)
                     {
                         auto& buf = comb[ch][k];  int& pos = combPos[ch][k];
-                        const float y = buf[(size_t) pos];
-                        combLp[ch][k] = y * (1.0f - damp) + combLp[ch][k] * damp;
+                        const float cy = buf[(size_t) pos];
+                        combLp[ch][k] = cy * (1.0f - damp) + combLp[ch][k] * damp;
                         buf[(size_t) pos] = x + combLp[ch][k] * feedback;
                         if (++pos >= (int) buf.size()) pos = 0;
-                        out[ch] += y;
+                        out[ch] += cy;
                     }
                     for (int k = 0; k < 4; ++k)
                     {
                         auto& buf = allp[ch][k];  int& pos = allpPos[ch][k];
-                        const float b = buf[(size_t) pos], y = b - out[ch];
+                        const float b = buf[(size_t) pos], ay = b - out[ch];
                         buf[(size_t) pos] = out[ch] + b * 0.5f;
                         if (++pos >= (int) buf.size()) pos = 0;
-                        out[ch] = y;
+                        out[ch] = ay;
                     }
                 }
                 l[i] = l[i] * dry + out[0] * level;  r[i] = r[i] * dry + out[1] * level;
             }
         });
-        runModule (modDuck, l, r, n, [&] (float a, float t)
+        runModule (modDuck, l, r, n, [&] (float a, float t, float y)
         {
             static const double periods[4] = { 2.0, 1.0, 0.5, 0.25 };
             const double period = periods[std::clamp ((int) (t * 4.0f), 0, 3)];
+            const bool plain = std::abs (y - 0.5f) < 1.0e-4f;
+            const float ex = 2.5f * std::pow (3.0f, 2.0f * y - 1.0f);
             for (int i = 0; i < n; ++i)
             {
-                const float x = 1.0f - phaseAt (i, period), target = 1.0f - a * x * x * std::sqrt (x);
+                const float x = 1.0f - phaseAt (i, period), target = 1.0f - a * (plain ? x * x * std::sqrt (x) : std::pow (x, ex));
                 duckG += (target - duckG) * kFast;
                 l[i] *= duckG;  r[i] *= duckG;
             }
         });
-        runModule (modSpread, l, r, n, [&] (float a, float t)
+        runModule (modSpread, l, r, n, [&] (float a, float t, float y)
         {
             const double f = 80.0 * std::pow (5.0, (double) t);
             for (auto& h : spreadHp) h.set (sr, f, 0.707);
-            const float d = (float) (0.011 * sr);
+            const float d = (float) (0.022 * (double) y * sr);
             for (int i = 0; i < n; ++i)
             {
                 const float m = 0.5f * (l[i] + r[i]), s = 0.5f * (l[i] - r[i]);
@@ -869,22 +955,22 @@ private:
                 l[i] = m + s2;  r[i] = m - s2;
             }
         });
-        runModule (modComp, l, r, n, [&] (float a, float t)
+        runModule (modComp, l, r, n, [&] (float a, float t, float y)
         {
-            const float thrDb = -6.0f - 30.0f * a, makeup = dsp::dbToGain (-thrDb * 0.75f * 0.55f);
+            const float slope = 0.5f + 0.5f * y, thrDb = -6.0f - 30.0f * a, makeup = dsp::dbToGain (-thrDb * slope * 0.55f);
             const float att = (float) (1.0 - std::exp (-1.0 / (0.003 * sr))), rel = (float) (1.0 - std::exp (-1.0 / ((0.04 + 0.36 * t) * sr)));
             for (int i = 0; i < n; ++i)
             {
                 const float pk = std::max (std::abs (l[i]), std::abs (r[i]));
                 compEnv += (pk - compEnv) * (pk > compEnv ? att : rel);
                 const float envDb = 20.0f * std::log10 (std::max (compEnv, 1.0e-6f));
-                const float g = envDb > thrDb ? dsp::dbToGain (-(envDb - thrDb) * 0.75f) * makeup : makeup;
+                const float g = envDb > thrDb ? dsp::dbToGain (-(envDb - thrDb) * slope) * makeup : makeup;
                 l[i] *= g;  r[i] *= g;
             }
         });
-        runModule (modLimiter, l, r, n, [&] (float a, float t)
+        runModule (modLimiter, l, r, n, [&] (float a, float t, float y)
         {
-            const float pre = dsp::dbToGain (18.0f * a), ceiling = 0.966f;
+            const float pre = dsp::dbToGain (18.0f * a), ceiling = y >= 1.0f ? 0.966f : 0.966f * dsp::dbToGain (-12.0f * (1.0f - y));
             const float rel = (float) (1.0 - std::exp (-1.0 / ((0.02 + 0.28 * t) * sr)));
             for (int i = 0; i < n; ++i)
             {
@@ -929,11 +1015,13 @@ private:
 
     // controls, smoothed
     float depthS = 1.0f, mixS = 1.0f, volS = 1.0f, kFade = 0.01f, kFast = 0.02f, kCtl = 0.03f;
-    std::array<float, numModules> amtS {}, toneS {}, wet {};
+    std::array<float, numModules> amtS {}, toneS {}, wet {}, thirdS {}, wetMixS {}, trimS {};
     std::array<bool, numModules> moduleIdle {};
 
     // what the effects remember
     float gateG = 1.0f, duckG = 1.0f, fadeG = 1.0f;
+    std::array<dsp::Svf, 2> satTone, distTone;
+    dsp::OnePole rumbleLp;
     std::array<dsp::Svf, 2> lpF, hpF, phoneLo, phoneHi, excPre, excPost, crushLp, lofiLp, vinylHp, vinylLp, vinylBp, tapeLp, essF;
     std::array<dsp::Svf, 3> spreadHp;
     std::array<dsp::Shaper, 2> satSh, distClip, distFold;

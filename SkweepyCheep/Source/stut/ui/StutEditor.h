@@ -1,6 +1,6 @@
 // Woodpecker: the editor. Left: what the repeats are doing (the picture), the two large knobs STUTTER and REFRESH, the on and
 // freeze buttons, depth / swing / mix / volume, and the four moves (roll, pitch, reverse, tape stop). Right: the 24 effects, eight
-// rows of three, each with its switch and two knobs. Along the bottom: how it is triggered, a few keys, and a box that sets the
+// rows of three, each with its switch, two knobs and an ADVANCED button that opens its pop-up (a MAIN and an ADVANCED tab). Along the bottom: how it is triggered, a few keys, and a box that sets the
 // controls from plain words. Bittern's night look in its own colours: forest green light on black, cream controls, and grains
 // everywhere - the window is grained, a dial's arc is a ring of grains, and the picture draws the sound as grains.
 #pragma once
@@ -45,6 +45,11 @@ public:
     // what the mouse and the keyboard do, without them (for the check tool)
     juce::String describe (const juce::String& words);     // types the words into the box and presses GO; returns the reply shown
     void clickModule (int module);
+    void clickAdvanced (int module);                       // the ADVANCED button on an effect's tile
+    void openEffect (int module, int tab);                 // an effect's pop-up, on its MAIN (0) or ADVANCED (1) tab
+    void closeEffect();
+    int shownEffect() const;                               // the effect whose pop-up is open, or -1
+    int shownEffectTab() const;
     void clickRandom();
     void clickLearn();
     juce::String shownPresetName() const;

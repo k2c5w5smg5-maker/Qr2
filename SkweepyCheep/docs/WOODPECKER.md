@@ -49,7 +49,7 @@ WAITING FOR A KEY, EFFECTS ONLY or OFF.
 
 ## The 24 effects
 
-Eight rows of three. Each has a switch, an **amount** knob and one more knob.
+Eight rows of three. Each has a switch, an **amount** knob, one more knob and an **ADVANCED** button (see below).
 
 | | | |
 |---|---|---|
@@ -64,6 +64,55 @@ Eight rows of three. Each has a switch, an **amount** knob and one more knob.
 
 Gate, Sidechain, Fade and Tremolo follow the stutter length, so they stay in time with the repeats. The limiter never lets the output
 past just under full scale.
+
+### Each effect's Advanced tab
+
+Every effect tile has an **ADVANCED** button. It opens that effect's pop-up, which has two tabs:
+- **MAIN**: the tile's switch and two knobs, larger, with what they do.
+- **ADVANCED**: six more controls. The ADVANCED button on the tile lights up when any of them has been moved.
+
+| Control | What it does |
+|---|---|
+| *its own control* | One more control that only this effect has (see the table below). |
+| **mix** | How much of this effect is heard against the sound going into it. |
+| **trim** | This effect's own output level, -12 to +12 dB. |
+| **motion** | The amount swings up and down with an LFO in time with the song. |
+| **motion rate** | How long one swing takes: 4 bars down to 1/16. |
+| **build** | The amount climbs (right) or falls (left) across each refresh, then starts again. |
+
+Each effect's own control:
+
+| Effect | Control | What it does |
+|---|---|---|
+| **Gate** | smooth | How softly the gate opens and closes: left snaps, right glides. |
+| **Sidechain** | curve | The pump's shape: left comes back slowly, right snaps back. |
+| **Fade** | curve | The fade's shape: left is quick at first, right is slow at first. |
+| **Lo pass** | drive | Pushes the sound into the filter, for a growl at the peak. |
+| **Hi pass** | drive | Pushes the sound into the filter, for a growl at the peak. |
+| **Phone** | width | How wide the band is: left a tin can, right a radio. |
+| **Saturate** | tone | Takes the fizz off the top: left darker. |
+| **Distort** | tone | Takes the fizz off the top: left darker. |
+| **Excite** | drive | How hard the new harmonics are driven. |
+| **Bitcrush** | dither | A little noise before the bits are cut: smoother, hissier. |
+| **Lo-fi** | jitter | The sample clock wavers, like a worn-out sampler. |
+| **Vinyl** | rumble | The low rumble of the turntable's motor. |
+| **Vibrato** | shape | Sine (left) to triangle (right). |
+| **Tremolo** | shape | Smooth (left) to a hard on-off chop (right). |
+| **Tape** | hiss | How much tape hiss. |
+| **Chorus** | depth | How far the copies drift. |
+| **Flanger** | rate | How often it sweeps: 4 bars, 2 bars, 1 bar, 1/2 or 1/4. |
+| **Phaser** | feed | Feedback: how sharp the notches are. |
+| **De-ess** | speed | How quickly it lets go after a harsh sound. |
+| **Delay** | feed | How long the echoes last. |
+| **Reverb** | damp | How dark the room is: left bright tiles, right heavy curtains. |
+| **Spread** | delay | The delay that makes the width: short is tight, long is wide. |
+| **Comp** | ratio | How hard it holds the level down: 2:1 (left) up to a brick wall (right). |
+| **Limiter** | ceiling | How high the ceiling is: from -12 dB (left) up to just under full scale (right). |
+
+Every Advanced control starts where it leaves the effect sounding as it did before the tab existed, so older sessions and presets
+sound the same. Close the pop-up with the **x**, **Esc** or a click outside it.
+
+![An effect's Advanced tab](screens/woodpecker-advanced.png)
 
 ## How it is triggered
 

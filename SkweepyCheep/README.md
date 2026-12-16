@@ -91,7 +91,7 @@ Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbir
 
 ## Woodpecker, the stutter effect
 
-This project also builds **Woodpecker**, a fifth plug-in and the only effect: a beat repeater.
+This project also builds **Woodpecker**, a fifth plug-in and the first effect: a beat repeater.
 - **Two large knobs:** STUTTER is how long the repeated piece is (1/64 to 1 bar), REFRESH is how often a new piece is grabbed.
 - **Four moves** over each refresh: roll (faster or slower), pitch (climbing or falling), reverse and tape stop.
 - **24 small effects** in eight rows of three, from Gate and Sidechain to Reverb and Limiter.
@@ -131,6 +131,21 @@ spirit of Dubler 2.
 
 Read [the Songbird guide](docs/SONGBIRD.md). The downloads are `Songbird-macOS.zip`, `Songbird-Windows.zip` and `Songbird-Linux.tar.gz`.
 
+## Lyrebird, the effect rack
+
+**Lyrebird** is the second effect: a rack of eight slots in a chain, each holding any of **62 effects** or **31 defects**.
+- **Effects** in ten groups: filters and EQ, dynamics (compressor, limiter, gate, multiband, pump...), drive (saturation to bitcrusher),
+  modulation (chorus, flanger, phaser, rotary, frequency shifter...), seven delays, seven reverbs (shimmer, gated, reverse...), pitch,
+  stereo tools and a granular cloud.
+- **Defects**: broken gear as effects. Chewed tape, a warped or scratched record, worn VHS, a skipping CD, a corrupt file, a laptop that
+  can't keep up, low-bitrate streams, Bluetooth out of range, a dying battery, a loose cable, ground hum, a blown speaker, mic feedback,
+  a kicked spring reverb, water damage, a dropped call, a broken radio, a walkie-talkie and more.
+- Drag a slot's grip to reorder the chain; every slot has its own switch and mix, and its six knobs change with what it holds.
+- 83 factory presets, a die for random effects and **WRECK** for random defects, MIDI learn and the LUFS controls.
+
+Read [the Lyrebird guide](docs/LYREBIRD.md) for every effect and defect. The downloads are `Lyrebird-macOS.zip`,
+`Lyrebird-Windows.zip` and `Lyrebird-Linux.tar.gz`.
+
 ## Loudness (LUFS) in every plug-in
 
 Every plug-in has the same LUFS pill in its top bar: it shows the short-term loudness and opens a panel with a
@@ -139,10 +154,10 @@ and a true-peak limiter. The settings stay put when you change presets. Read [th
 
 ## The look
 
-All seven plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
+All eight plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
 keeps its own colour: gold for Skweepy Cheep (under a night sky), kiwi green for Kiwibird, neon purple with white controls for
 Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker, a chrome flying saucer in deep space for Magpipes,
-and canary yellow on deep blue for Songbird.
+canary yellow on deep blue for Songbird, and copper on brown-black for Lyrebird (its defects glow rust red).
 
 ## Guides
 
@@ -154,6 +169,7 @@ and canary yellow on deep blue for Songbird.
 - [Woodpecker](docs/WOODPECKER.md): the stutter effect.
 - [Magpipes](docs/MAGPIPES.md): the bass house wavetable synth.
 - [Songbird](docs/SONGBIRD.md): voice to MIDI.
+- [Lyrebird](docs/LYREBIRD.md): the effect rack, with every effect and defect listed.
 - [Loudness](docs/LOUDNESS.md): the LUFS meter, auto level and limiter in every plug-in.
 
 ## Getting the plug-in
@@ -219,6 +235,8 @@ Source/
   EditorHost.h      the small interface the editor talks to
   ui/               the editor (celestial face, wavetable and wave windows, shapes, sound page, scope, keyboard, presets, macros)
   StandaloneApp.cpp standalone app that opens MIDI devices by itself
-Tests/            EngineTest, MidiRouterTest (simulated NuRAD data)
+  lyre/             Lyrebird: LyreDsp.h (building blocks), LyreUnits.h (the catalogue of effects and defects), LyreSlot.h (one slot),
+                    LyreEngine.h (the rack), parameters, presets, processor and ui/ (plain C++ up to the engine)
+Tests/            EngineTest, MidiRouterTest (simulated NuRAD data), LyreTest (every effect and defect)
 Tools/            PluginCheck (end-to-end test + audio demos), Snapshot (editor to PNG), UiPreview
 ```

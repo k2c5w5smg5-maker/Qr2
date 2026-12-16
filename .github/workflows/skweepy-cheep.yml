@@ -1,7 +1,7 @@
 name: Skweepy Cheep
 
-# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker, Magpipes and Songbird: the VST3 (and a standalone app; Woodpecker is an effect and has
-# none) for macOS (universal: Apple silicon + Intel), Windows and Linux, runs the tests, and attaches ready-to-install downloads to the run.
+# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker, Magpipes, Songbird and Lyrebird: the VST3 (and a standalone app; Woodpecker and
+# Lyrebird are effects and have none) for macOS (universal: Apple silicon + Intel), Windows and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
     paths:
@@ -169,6 +169,22 @@ jobs:
           done
           (cd dist && ditto -c -k --keepParent "Songbird" "../Songbird-macOS.zip")
 
+          # the effect rack: a VST3 only, like Woodpecker
+          L="build/Lyrebird_artefacts/Release"
+          OUTL="dist/Lyrebird"
+          mkdir -p "$OUTL"
+          cp -R "$L/VST3/Lyrebird.vst3" "$OUTL/"
+          cp SkweepyCheep/packaging/install-mac-lyrebird.command "$OUTL/Install Lyrebird.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-lyrebird.txt "$OUTL/READ-ME-FIRST.txt"
+          chmod +x "$OUTL/Install Lyrebird.command"
+          for bundle in "$OUTL"/*.vst3; do
+            codesign --force --deep --sign - "$bundle"
+            binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            lipo "$binary" -verify_arch arm64 x86_64
+            echo "$bundle: $(lipo -archs "$binary")"
+          done
+          (cd dist && ditto -c -k --keepParent "Lyrebird" "../Lyrebird-macOS.zip")
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -208,6 +224,11 @@ jobs:
           Copy-Item "$v/Standalone/Songbird.exe" "dist/Songbird/"
           Copy-Item "SkweepyCheep/packaging/READ-ME-FIRST-songbird.txt" "dist/Songbird/READ-ME-FIRST.txt"
           Compress-Archive -Path "dist/Songbird" -DestinationPath "Songbird-Windows.zip"
+          $l = "build/Lyrebird_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Lyrebird" | Out-Null
+          Copy-Item -Recurse "$l/VST3/Lyrebird.vst3" "dist/Lyrebird/"
+          Copy-Item "SkweepyCheep/packaging/READ-ME-FIRST-lyrebird.txt" "dist/Lyrebird/READ-ME-FIRST.txt"
+          Compress-Archive -Path "dist/Lyrebird" -DestinationPath "Lyrebird-Windows.zip"
 
       - name: Package (Linux) and render checks
         if: runner.os == 'Linux'
@@ -242,6 +263,11 @@ jobs:
           cp -R "$V/VST3/Songbird.vst3" "$V/Standalone/Songbird" "dist/Songbird/"
           cp SkweepyCheep/packaging/READ-ME-FIRST-songbird.txt "dist/Songbird/READ-ME-FIRST.txt"
           tar -C dist -czf Songbird-Linux.tar.gz "Songbird"
+          L="build/Lyrebird_artefacts/Release"
+          mkdir -p "dist/Lyrebird"
+          cp -R "$L/VST3/Lyrebird.vst3" "dist/Lyrebird/"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-lyrebird.txt "dist/Lyrebird/READ-ME-FIRST.txt"
+          tar -C dist -czf Lyrebird-Linux.tar.gz "Lyrebird"
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor.png 2
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
@@ -257,6 +283,7 @@ jobs:
           for page in 0 1 2 3 4; do
             build/skweepy_songbird_check_artefacts/Release/skweepy_songbird_check --png checks/songbird-page-$page.png 19 2 $page
           done
+          build/skweepy_lyre_check_artefacts/Release/skweepy_lyre_check --png checks/lyrebird-editor.png 82 2 1
 
       # one plain file per platform (no zip inside a zip)
       - uses: actions/upload-artifact@v7
@@ -305,6 +332,13 @@ jobs:
         if: runner.os == 'macOS'
         with:
           path: Songbird-macOS.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: Lyrebird-macOS.zip
           archive: false
           if-no-files-found: error
 
@@ -358,6 +392,13 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          path: Lyrebird-Windows.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
           path: SkweepyCheep-Linux.tar.gz
@@ -403,6 +444,13 @@ jobs:
         if: runner.os == 'Linux'
         with:
           path: Songbird-Linux.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          path: Lyrebird-Linux.tar.gz
           archive: false
           if-no-files-found: error
 

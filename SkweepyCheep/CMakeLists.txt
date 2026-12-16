@@ -18,7 +18,7 @@ endif()
 
 # --- sound-engine and MIDI tests (plain C++, no JUCE needed) ------------------
 enable_testing()
-foreach(test_name EngineTest MidiRouterTest WtTest HybTest StutTest BassTest LoudnessTest)
+foreach(test_name EngineTest MidiRouterTest WtTest HybTest StutTest BassTest LoudnessTest LyreTest)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test_name}.cpp)
         add_executable(skweepy_${test_name} Tests/${test_name}.cpp)
         target_include_directories(skweepy_${test_name} PRIVATE Source)
@@ -385,3 +385,41 @@ juce_add_console_app(skweepy_songbird_check PRODUCT_NAME "skweepy_songbird_check
 target_sources(skweepy_songbird_check PRIVATE Tools/SongbirdCheck.cpp)
 target_link_libraries(skweepy_songbird_check PRIVATE skweepy_songbird_core)
 add_test(NAME SongbirdCheck COMMAND skweepy_songbird_check)
+
+# --- Lyrebird: an effect rack (8 slots in a chain; any of 62 effects or 31 defects, sounds of broken gear, in any slot) ---
+add_library(skweepy_lyre_core INTERFACE)
+target_sources(skweepy_lyre_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/lyre/LyreParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/lyre/LyreProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/lyre/ui/LyreEditor.cpp)
+target_include_directories(skweepy_lyre_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_lyre_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_lyre_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_audio_formats
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_lyre_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+juce_add_plugin(Lyrebird
+    PRODUCT_NAME "Lyrebird"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.lyrebird"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkLy
+    FORMATS ${SKWEEPY_FX_FORMATS}
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Fx
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_link_libraries(Lyrebird PRIVATE skweepy_lyre_core)
+
+juce_add_console_app(skweepy_lyre_check PRODUCT_NAME "skweepy_lyre_check")
+target_sources(skweepy_lyre_check PRIVATE Tools/LyreCheck.cpp)
+target_link_libraries(skweepy_lyre_check PRIVATE skweepy_lyre_core)
+add_test(NAME LyreCheck COMMAND skweepy_lyre_check)

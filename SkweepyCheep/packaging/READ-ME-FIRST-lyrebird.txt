@@ -1,0 +1,22 @@
+LYREBIRD  -  VST3 effect rack: 62 effects and 31 defects, eight slots in a chain
+
+Install on a Mac
+----------------
+1. Double-click "Install Lyrebird.command" and type your Mac password when asked.
+
+   If macOS says it can't open the installer (it isn't from the App Store), either:
+   - open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to
+     the message about "Install Lyrebird.command", then double-click it again; or
+   - skip the installer: open Terminal and paste these two lines (this folder must be
+     in your Downloads folder; adjust the path if it isn't):
+
+     sudo cp -R ~/Downloads/"Lyrebird"/"Lyrebird.vst3" /Library/Audio/Plug-Ins/VST3/
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"Lyrebird.vst3"
+
+2. Start Ableton Live. Settings (Live 11: Preferences) > Plug-Ins:
+   "Use VST3 Plug-In System Folders" On, then hold Option and click Rescan.
+
+3. Browser > Plug-Ins > VST3 > Skweepy > Lyrebird: drag it onto an audio or instrument
+   track, after the sound you want to change. It is an effect, so there is no standalone app.
+
+The full guide is docs/LYREBIRD.md in the project.

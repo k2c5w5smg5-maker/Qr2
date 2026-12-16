@@ -1,6 +1,7 @@
 #include "CelestialView.h"
 
 #include "Being.h"
+#include "AngelTouch.h"
 #include "CelestialControls.h"
 #include "CelestialLookAndFeel.h"
 #include "CelestialTopBar.h"
@@ -191,6 +192,7 @@ struct CelestialView::Parts
     struct Osc
     {
         std::unique_ptr<Being> being;
+        std::unique_ptr<AngelTouch> touch;               // its eyes, wings, rings, tongue... played by touch
         std::unique_ptr<OrbSwitch> power;
         std::unique_ptr<WaveGems> gems;                  // the angels
         std::unique_ptr<WaveEditor> waveEditor;          // the angels
@@ -313,6 +315,8 @@ CelestialView::CelestialView (EditorHost& h)
         o.waveParam = i > 0 ? params.getRawParameterValue (oscParam (i, "Wave")) : nullptr;
         o.levelParam = params.getRawParameterValue (oscParam (i, "Level"));
         addAndMakeVisible (*o.being);
+        o.touch = std::make_unique<AngelTouch> (p.context, i, spot.diameter);
+        addAndMakeVisible (*o.touch);
     }
 
     // ---- the oscillators' own controls ----------------------------------------------------------------
@@ -708,6 +712,7 @@ void CelestialView::resized()
         auto& o = p.oscs[(size_t) i];
         const auto& s = layout::spots[i];
         o.being->setBounds (Rectangle<float> (s.halo * 2.0f, s.halo * 2.0f).withCentre ({ s.x, s.y }).getSmallestIntegerContainer());
+        o.touch->setBounds (o.being->getBounds());
 
         if (i == 0)
         {
@@ -927,6 +932,9 @@ void CelestialView::tick()
     const double dt = p.lastTick > 0.0 ? (tickStart - p.lastTick) / 1000.0 : 1.0 / 30.0;
     p.lastTick = tickStart;
     const float seconds = (float) jlimit (0.0, 0.25, dt);
+
+    for (auto& o : p.oscs)
+        o.touch->tick();
 
     // finished artwork (a resize, or the first load)
     if (p.art.collect())
@@ -1196,6 +1204,38 @@ void CelestialView::showMacroTargets (int macro)
     auto& p = *parts;
     if (isPositiveAndBelow (macro, (int) p.macros.size()))
         p.targetsPopup.open (macro, p.macros[(size_t) macro]->getBounds().withTrimmedTop (FilmKnob::heightFor (layout::smallKnob)));
+}
+
+int CelestialView::angelPartAt (int osc, Point<float> point) const
+{
+    if (! isPositiveAndBelow (osc, numOscillators))
+        return -1;
+    const auto& t = *parts->oscs[(size_t) osc].touch;
+    return t.partAt (point - t.getPosition().toFloat());
+}
+
+void CelestialView::touchAngel (int osc, int part, float up, float across)
+{
+    if (isPositiveAndBelow (osc, numOscillators))
+        parts->oscs[(size_t) osc].touch->touch (part, up, across);
+}
+
+void CelestialView::tapAngel (int osc, int part)
+{
+    if (isPositiveAndBelow (osc, numOscillators))
+        parts->oscs[(size_t) osc].touch->tap (part);
+}
+
+void CelestialView::resetAngel (int osc, int part)
+{
+    if (isPositiveAndBelow (osc, numOscillators))
+        parts->oscs[(size_t) osc].touch->reset (part);
+}
+
+void CelestialView::showAngelPart (int osc, int part, bool pressed)
+{
+    if (isPositiveAndBelow (osc, numOscillators))
+        parts->oscs[(size_t) osc].touch->showPart (part, pressed);
 }
 
 void CelestialView::enterMapMode (int macro)

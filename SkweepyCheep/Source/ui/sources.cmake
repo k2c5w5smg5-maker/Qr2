@@ -16,5 +16,7 @@ set(SKWEEPY_UI_SOURCES
     Source/ui/celestial/CelestialControls.cpp
     Source/ui/celestial/SacredGeometry.cpp
     Source/ui/celestial/Being.cpp
+    Source/ui/celestial/AngelParts.cpp
+    Source/ui/celestial/AngelTouch.cpp
     Source/ui/celestial/CelestialTopBar.cpp
     Source/ui/celestial/CelestialView.cpp)

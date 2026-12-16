@@ -18,6 +18,8 @@
 #include "dsp/WaveFromSample.h"
 #include "Parameters.h"
 #include "ui/SkweepyEditor.h"
+#include "ui/celestial/AngelParts.h"
+#include "ui/celestial/CelestialView.h"
 
 namespace
 {
@@ -150,6 +152,9 @@ public:
 
         if (state == "init")
             return true;
+
+        if (state == "touch" || state == "touch-check")   // the angels being touched, on the Bassist sound
+            return applyState ("bassist");
 
         if (state == "bassist" || state == "mapping" || state == "list")
         {
@@ -423,6 +428,87 @@ private:
     int slot = 0;
 };
 
+//==============================================================================
+// Every part of every being: found where it is drawn, its drags move its two parameters (and switch on what they
+// need), its tap does something, and a double-click puts it back.
+int touchCheck (skweepy::SkweepyEditor& editor, StubHost& host)
+{
+    namespace angel = skweepy::ui::celestial::angel;
+    auto& view = editor.previewView();
+    auto& params = host.getParameters();
+    struct Centre { float x, y, diameter; const char* name; };
+    const Centre centres[] = { { 620.0f, 250.0f, 500.0f, "Tongue" }, { 190.0f, 258.0f, 360.0f, "Ophan" }, { 1050.0f, 258.0f, 360.0f, "Seraph" } };
+    int failures = 0, parts = 0;
+
+    auto report = [&failures] (bool ok, const juce::String& what)
+    {
+        std::cout << (ok ? "ok:   " : "FAIL: ") << what << "\n";
+        if (! ok) ++failures;
+    };
+
+    auto snapshot = [&params]
+    {
+        std::vector<float> v;
+        for (auto* p : params.processor.getParameters())
+            v.push_back (p->getValue());
+        return v;
+    };
+
+    for (int osc = 0; osc < 3; ++osc)
+    {
+        const auto& c = centres[osc];
+        report (view.angelPartAt (osc, { c.x, c.y - 2.0f * c.diameter }) == -1, juce::String (c.name) + ": nothing to touch far from it");
+
+        for (int part = 0; part < angel::numParts (osc); ++part)
+        {
+            ++parts;
+            const auto& info = angel::part (osc, part);
+            const juce::String name = juce::String (c.name) + " " + info.name;
+            auto* up = params.getParameter (info.up);
+            auto* across = info.across != nullptr ? params.getParameter (info.across) : nullptr;
+            report (up != nullptr && (info.across == nullptr || across != nullptr), name + ": its parameters exist");
+            if (up == nullptr)
+                continue;
+
+            const auto at = angel::anchor (osc, part) * c.diameter + juce::Point<float> (c.x, c.y);
+            report (view.angelPartAt (osc, at) == part, name + ": found where it is drawn");
+
+            // switches off, then a drag: both parameters move and the switches come on
+            for (auto* id : info.needs)
+                if (auto* sw = params.getParameter (id ? id : ""))
+                    sw->setValueNotifyingHost (0.0f);
+
+            const float u0 = up->getValue(), a0 = across != nullptr ? across->getValue() : 0.0f;
+            const float du = u0 < 0.6f ? 0.3f : -0.3f, da = a0 < 0.6f ? 0.3f : -0.3f;
+            view.touchAngel (osc, part, du, da);
+            bool switchedOn = true;
+            for (auto* id : info.needs)
+                if (auto* sw = params.getParameter (id ? id : ""))
+                    switchedOn = switchedOn && sw->getValue() >= 0.5f;
+            const bool upMoved = std::abs (up->getValue() - u0) > 0.05f;
+            const bool acrossMoved = across == nullptr || std::abs (across->getValue() - a0) > 0.05f;
+            report (upMoved && acrossMoved && switchedOn,
+                    name + ": a drag moves " + up->getName (30) + (across != nullptr ? " and " + across->getName (30) : juce::String())
+                        + (info.needs[0] != nullptr ? ", and switches on what it needs" : ""));
+
+            // a tap changes something
+            const auto before = snapshot();
+            view.tapAngel (osc, part);
+            report (snapshot() != before, name + ": a tap changes the sound's settings");
+
+            // a double-click puts both back
+            view.resetAngel (osc, part);
+            const bool back = std::abs (up->getValue() - up->getDefaultValue()) < 1.0e-4f
+                           && (across == nullptr || std::abs (across->getValue() - across->getDefaultValue()) < 1.0e-4f);
+            report (back, name + ": a double-click puts it back");
+        }
+    }
+
+    std::cout << parts << " parts on three beings\n";
+    std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILED") << "\n";
+    return failures == 0 ? 0 : 1;
+}
+
 } // namespace
 
 //==============================================================================
@@ -486,6 +572,20 @@ int main (int argc, char** argv)
                 editor.previewDropSample (1, file);
             }
             file.deleteFile();
+        }
+
+        if (state == "touch-check")
+            return touchCheck (editor, host);
+
+        if (state == "touch")
+        {
+            // the tongue's lips opened a little, the ophan's eyes hovered, the seraph's middle wings pressed
+            auto& view = editor.previewView();
+            view.touchAngel (0, 1, 0.12f, 0.1f);
+            view.showAngelPart (0, 1, true);
+            view.showAngelPart (1, 0, false);
+            view.touchAngel (2, 2, 0.15f, 0.0f);
+            view.showAngelPart (2, 2, true);
         }
 
         editor.previewRefresh();

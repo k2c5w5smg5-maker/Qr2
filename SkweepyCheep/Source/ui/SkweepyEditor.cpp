@@ -162,6 +162,7 @@ String SkweepyEditor::previewMeasurements() const
          + " ms; first paint waited " + String (m.firstPaintWaitMs, 1) + " ms";
 }
 
+ui::CelestialView& SkweepyEditor::previewView()                   { return impl->celestial; }
 void SkweepyEditor::previewRefresh()                              { impl->celestial.tick(); }   // the preview's editor is never on screen
 void SkweepyEditor::previewEnterMapMode (int macro)               { impl->celestial.enterMapMode (macro); }
 void SkweepyEditor::previewShowMacroTargets (int macro)           { impl->celestial.showMacroTargets (macro); }

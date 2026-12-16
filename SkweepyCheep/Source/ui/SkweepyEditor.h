@@ -7,6 +7,8 @@
 namespace skweepy
 {
 
+namespace ui { class CelestialView; }
+
 class SkweepyEditor : public juce::AudioProcessorEditor,
                       private juce::Timer
 {
@@ -28,6 +30,7 @@ public:
     void previewDropSample (int osc, const juce::File&); // as if the file had been dropped on an angel's wave window
     void previewOpenSoundPage();                    // as if the SOUND button had been pressed
     juce::String previewMeasurements() const;      // the celestial view's memory and timings
+    ui::CelestialView& previewView();               // the celestial view itself (to touch the angels)
 
 private:
     void timerCallback() override;

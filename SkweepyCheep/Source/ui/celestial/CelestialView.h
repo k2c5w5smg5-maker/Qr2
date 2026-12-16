@@ -24,6 +24,14 @@ public:
     void enterMapMode (int macro);                      // as if the macro's MAP had been pressed (-1: done)
     void showMacroTargets (int macro);                  // as if the macro's count chip had been pressed
 
+    // the beings' parts (see celestial/AngelParts.h): which part is at a point of the view (-1: none), and what a
+    // drag (up and across in fractions of each parameter's range), a tap and a double-click on one do
+    int angelPartAt (int osc, juce::Point<float> point) const;
+    void touchAngel (int osc, int part, float up, float across);
+    void tapAngel (int osc, int part);
+    void resetAngel (int osc, int part);
+    void showAngelPart (int osc, int part, bool pressed);      // light it up as if hovered or pressed (-1: none)
+
     // the sound page (LFO, Growl, Breath & MIDI, the output) over the lower controls
     void setSoundPage (bool visible);
     bool isSoundPageVisible() const;

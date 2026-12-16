@@ -10,6 +10,9 @@
 #include "FactoryPresets.h"
 #include "PluginProcessor.h"
 #include "LoudnessCheck.h"
+#include "ui/Controls.h"
+#include "ui/celestial/AngelParts.h"
+#include "ui/celestial/AngelTouch.h"
 
 using namespace juce;
 using skweepy::SkweepyProcessor;
@@ -922,6 +925,75 @@ int main (int argc, char** argv)
 
     // wind controllers and MPE
     skweepy::checks::controllerChecks<SkweepyProcessor> ([] (SkweepyProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
+
+    {   // the angels' parts: every drag and tap on them is heard (the same code as the editor's mouse, on the real plug-in)
+        namespace angel = skweepy::ui::celestial::angel;
+        const char* beingNames[] = { "Tongue", "Ophan", "Seraph" };
+
+        // a full sound: all three oscillators, a short note, then its tail (delay and reverb ring on)
+        auto render = [] (const std::function<void (SkweepyProcessor&, skweepy::ui::celestial::AngelTouch&)>& play, int being)
+        {
+            SkweepyProcessor p;
+            Player t (p);
+            setParam (p, "osc1On", 1.0f);  setParam (p, "osc1Level", 0.7f);
+            setParam (p, "osc2Wave", 2.0f); setParam (p, "osc2Level", 0.7f);
+            setParam (p, "osc3On", 1.0f);  setParam (p, "osc3Level", 0.6f);
+            skweepy::ui::MacroHub hub (p, p.getParameters());
+            skweepy::ui::UiContext context { p, p.getParameters(), hub };
+            skweepy::ui::celestial::AngelTouch touch (context, being, 360.0f);
+            play (p, touch);
+            t.run (0.1);
+            p.getKeyboardState().noteOn (1, 57, 0.8f);
+            t.run (0.6);
+            p.getKeyboardState().noteOff (1, 57, 0.0f);
+            t.run (0.7);
+            return t.out;
+        };
+
+        // how much a change moved the sound: the difference's level against the sound's, in dB
+        auto change = [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b)
+        {
+            double diff = 0.0, level = 1.0e-20;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < jmin (a.getNumSamples(), b.getNumSamples()); ++i)
+                {
+                    const double x = a.getSample (ch, i), y = b.getSample (ch, i);
+                    diff += (x - y) * (x - y);
+                    level += x * x;
+                }
+            return (float) (10.0 * std::log10 (diff / level + 1.0e-20));
+        };
+
+        const auto none = [] (SkweepyProcessor&, skweepy::ui::celestial::AngelTouch&) {};
+        check (change (render (none, 0), render (none, 0)) < -100.0f, "the same playing renders the same sound (so a change is the touch's)");
+
+        int heard = 0, total = 0;
+        for (int being = 0; being < 3; ++being)
+            for (int part = 0; part < angel::numParts (being); ++part)
+            {
+                const auto& info = angel::part (being, part);
+                const String name = String (beingNames[being]) + " " + info.name;
+                auto upward = [] (SkweepyProcessor& p, const char* id) { return p.getParameters().getParameter (id)->getValue() < 0.6f ? 0.3f : -0.3f; };
+
+                const auto plain = render (none, being);
+                const auto dragged = render ([&] (SkweepyProcessor& p, auto& t) { t.touch (part, upward (p, info.up), 0.0f); }, being);
+                const auto tapped = render ([&] (SkweepyProcessor&, auto& t) { t.tap (part); }, being);
+                const float upDb = change (plain, dragged), tapDb = change (plain, tapped);
+                float acrossDb = -200.0f;
+                if (info.across != nullptr)
+                {
+                    const auto both = render ([&] (SkweepyProcessor& p, auto& t) { t.touch (part, upward (p, info.up), upward (p, info.across)); }, being);
+                    acrossDb = change (dragged, both);
+                }
+
+                const bool ok = upDb > -30.0f && tapDb > -30.0f && (info.across == nullptr || acrossDb > -30.0f);
+                total += 1;
+                heard += ok ? 1 : 0;
+                check (ok, name + ": heard when dragged up (" + String (upDb, 1) + " dB), sideways (" + String (acrossDb, 1)
+                               + " dB) and tapped (" + String (tapDb, 1) + " dB)");
+            }
+        std::cout << "      " << heard << " of " << total << " parts change the sound" << std::endl;
+    }
 
     temp.deleteRecursively();
     {   // the loudness controls

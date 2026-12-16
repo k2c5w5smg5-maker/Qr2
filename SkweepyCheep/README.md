@@ -6,7 +6,8 @@ bite-sensor glide and the lip sensor all work with factory settings and nothing 
 plays from a MIDI keyboard, MPE controllers, the on-screen keyboard (mouse or touch) and the
 computer keys.
 
-- **One face**: an animated tongue and two angels over a sky, with every control on it. The **SOUND** button at the
+- **One face**: an animated tongue and two angels over a sky, with every control on it. The beings play too: drag or
+  tap their eyes, wings, rings, lips and tongue to change the sound (see [Touch the angels](#touch-the-angels)). The **SOUND** button at the
   top right opens the sound page (LFO, Growl, Breath & MIDI, Poly and the output scope); **CLOSE** goes back.
 - **The tongue is a wavetable synth** (oscillator 1): 16 tables (Basic Shapes, Pulse Width, Harmonic Sweep, Vowels,
   Choir, Glass, Hard Sync, Wavefold, Bass Growl, ...) in a large square window. **Position** picks the frame (drag
@@ -41,6 +42,32 @@ computer keys.
 - **Demo tracks** made entirely with Skweepy Cheep (drums are public-domain samples) are in [demo/](demo/).
 
 ![Skweepy Cheep](docs/screenshot.png)
+
+## Touch the angels
+
+The tongue and the two angels are instruments too. Point at a part and it lights up and says what it plays; drag it
+**up and down** for one thing and **sideways** for another (hold Shift for fine moves), **tap** it for its own trick, and
+**double-click** to put both back. Touching a part switches on whatever it needs to be heard (its oscillator, the
+filter, the LFO, the flanger or the delay). While a macro is being mapped, clicking a part maps its up-and-down control.
+
+| Being | Part | Up and down | Sideways | Tap |
+|---|---|---|---|---|
+| The tongue | **Tongue** | wavetable Position | Fine tune | jump through the table |
+| | **Lips** | filter Cutoff | Resonance | next filter type (Vowel sings) |
+| | **Triangle** | Grit | filter Drive | step the grit |
+| | **Rays** (between the triangle and the ring) | LFO sweeping the filter | LFO speed | step the sweep |
+| | **Ring** | Voices (1 to 4) | Spread | one more voice |
+| The ophan (II) | **Eyes** (round the wheel) | vibrato (the mod wheel) | vibrato speed | step the vibrato |
+| | **Golden wheel** | Pitch in semitones | Fine tune | a fifth, an octave up, an octave down |
+| | **Inner wheel** | Growl | Growl ratio | step the growl |
+| | **Light** (the heart) | Level | Spread (its detuned twin) | next wave |
+| The seraph (III) | **Eye** | breath Noise | Level | next wave |
+| | **Upper wings** | Reverb | Spread (its detuned twin) | step the reverb |
+| | **Middle wings** | Flanger depth | Flanger mix | flanger on or off |
+| | **Lower wings** | Delay mix | Delay time | delay on or off |
+| | **Halo** | Pitch in semitones | Fine tune | a fifth, an octave up, an octave down |
+
+![Touching the angels](docs/screens/skweepy-touch.png)
 
 ## Poly and the mod wheel
 

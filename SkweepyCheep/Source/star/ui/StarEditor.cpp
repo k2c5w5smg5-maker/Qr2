@@ -799,7 +799,7 @@ private:
             const auto f = fc.getResult();
             if (! f.existsAsFile()) return;
             const auto res = proc.loadUserWavetable (k, f);
-            if (res.failed()) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpipes", res.getErrorMessage());  return; }
+            if (res.failed()) { proc.loudness.log.showError ("Magpipes", res.getErrorMessage());  return; }
             setParamValue (state, pid::osc (k, "table"), (float) Tables::userIndex());
             pic->repaint();
         });
@@ -1824,7 +1824,7 @@ public:
             if (r == 1)
             {
                 const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
-                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Magpipes", res.getErrorMessage());
+                if (res.failed()) proc.loudness.log.showError ("Magpipes", res.getErrorMessage());
             }
         }), true);
     }

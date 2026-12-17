@@ -388,7 +388,8 @@ void NjProcessor::getStateInformation (MemoryBlock& dest)
 void NjProcessor::setStateInformation (const void* data, int size)
 {
     auto xml = getXmlFromBinary (data, size);
-    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);
     loading.store (true);
     const auto tree = ValueTree::fromXml (*xml);

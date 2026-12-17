@@ -14,6 +14,7 @@
 
 #include <atomic>
 
+#include "ErrorLog.h"
 #include "dsp/Loudness.h"
 
 namespace skweepy
@@ -57,6 +58,7 @@ public:
         limit     = state.getRawParameterValue ("lufs_limit");
         ceiling   = state.getRawParameterValue ("lufs_ceiling");
         jassert (autoLevel && target && speed && boost && trim && limit && ceiling);
+        log.open (p.getName(), &p);
     }
     bool isAttached() const    { return ceiling != nullptr; }
 
@@ -64,6 +66,8 @@ public:
     {
         stage.prepare (sampleRate, channels, maxBlock);
         latencyNow = -1;
+        log.setExpectedBlock (maxBlock);
+        log.info ("prepared: " + juce::String (sampleRate, 0) + " Hz, blocks up to " + juce::String (maxBlock) + " samples, " + juce::String (channels) + " channels");
     }
     void reset()   { stage.reset(); }
 
@@ -71,6 +75,7 @@ public:
     void process (juce::AudioBuffer<float>& buffer)
     {
         if (! isAttached()) return;
+        log.checkAudio (buffer);                     // NaN or infinity from the sound: silenced here and written to the error log
         if (resetPending.exchange (false)) stage.resetReadings();
         const int n = buffer.getNumSamples(), c = std::min (2, buffer.getNumChannels());
         if (c == 0 || n == 0) return;
@@ -98,6 +103,9 @@ public:
         const int want = s.limit ? stage.latency() : 0;
         if (want != latencyNow) { latencyNow = want;  latencyWanted.store (want);  triggerAsyncUpdate(); }
     }
+
+    // Every plug-in carries this stage, so it also carries the plug-in's error log (see ErrorLog.h): proc.loudness.log
+    ErrorLog log;
 
     // ---- for the screen ----
     struct Readings { float momentary, shortTerm, integrated, truePeak, truePeakMax, gain, limiting, inputShortTerm; };

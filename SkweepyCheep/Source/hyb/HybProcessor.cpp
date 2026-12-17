@@ -60,6 +60,7 @@ public:
                 if (analysis == nullptr || analysis->empty())
                 {
                     { const ScopedLock sl (owner.lock); owner.lastError[(size_t) job.slot] = "Nothing in " + sd.name + " could be cut into cycles."; }
+                    owner.loudness.log.error ("sound " + String (job.slot == 0 ? "A" : "B") + ": nothing in \"" + sd.name + "\" could be cut into cycles; the sound before it stays");
                     owner.soundBroadcaster.sendChangeMessage();
                 }
                 else { sd.analysis = std::move (analysis); owner.install (job.slot, std::move (sd), job.markModified); }
@@ -260,6 +261,7 @@ void HybProcessor::requestAnalysis (int slot, Slot&& s)
         if (s.analysis == nullptr || s.analysis->empty())
         {
             { const ScopedLock sl (lock); lastError[(size_t) slot] = "Nothing in " + s.name + " could be cut into cycles."; }
+            loudness.log.error ("sound " + String (slot == 0 ? "A" : "B") + ": nothing in \"" + s.name + "\" could be cut into cycles; the sound before it stays");
             soundBroadcaster.sendChangeMessage();
             return;
         }
@@ -503,7 +505,7 @@ void HybProcessor::setStateInformation (const void* data, int size)
 {
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
-        return;
+        { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     restore (ValueTree::fromXml (*xml));
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);

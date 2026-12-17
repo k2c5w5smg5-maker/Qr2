@@ -476,7 +476,7 @@ private:
             if (r == 1)
             {
                 const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
-                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Lyrebird", res.getErrorMessage());
+                if (res.failed()) proc.loudness.log.showError ("Lyrebird", res.getErrorMessage());
             }
         }), true);
     }

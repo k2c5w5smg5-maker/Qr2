@@ -490,7 +490,7 @@ public:
             sounds[(size_t) k].pick.setButtonText (proc.getSoundName (k) + (proc.isAnalysing (k) ? "   (analysing...)" : ""));
             const auto err = proc.getLastError (k);       // a file analysed in the background that could not be used
             if (err.isNotEmpty() && err != shownError[(size_t) k])
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", err + " The sound before it stays.");
+                proc.loudness.log.showError ("Mockingbird", err + " The sound before it stays.");
             shownError[(size_t) k] = err;
         }
         cycleView.refresh();
@@ -516,7 +516,7 @@ public:
         if (res.failed())
         {
             shownError[(size_t) jlimit (0, 1, slot)] = res.getErrorMessage();
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", res.getErrorMessage());
+            proc.loudness.log.showError ("Mockingbird", res.getErrorMessage());
         }
     }
 
@@ -737,7 +737,7 @@ private:
             if (r == 1)
             {
                 const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
-                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", res.getErrorMessage());
+                if (res.failed()) proc.loudness.log.showError ("Mockingbird", res.getErrorMessage());
             }
         }), true);
     }

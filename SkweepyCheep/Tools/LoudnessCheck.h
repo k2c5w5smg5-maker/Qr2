@@ -8,6 +8,7 @@
 
 #include <functional>
 
+#include "ErrorLogCheck.h"
 #include "LoudnessControl.h"
 
 namespace loudcheck
@@ -154,6 +155,7 @@ void checkLoudness (Rig& r, Check&& check)
     check (real ("lufs_auto") > 0.5f && std::abs (real ("lufs_target") + 20.0f) < 1e-4f && std::abs (real ("lufs_trim") + 2.5f) < 1e-4f && real ("lufs_limit") > 0.5f,
            "a saved project brings them back");
     for (auto* id : ids) if (auto* p = r.state.getParameter (id)) p->setValueNotifyingHost (p->getDefaultValue());
+    logcheck::checkErrorLog (r.p, r.loudness, check, r.sr, r.block);   // the error log lives beside the loudness stage
     r.p.prepareToPlay (r.sr, r.block);
 }
 

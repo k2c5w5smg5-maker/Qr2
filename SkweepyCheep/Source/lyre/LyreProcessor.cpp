@@ -422,7 +422,7 @@ void LyreProcessor::setStateInformation (const void* data, int size)
 {
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
-        return;
+        { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     loadTree (ValueTree::fromXml (*xml));
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);

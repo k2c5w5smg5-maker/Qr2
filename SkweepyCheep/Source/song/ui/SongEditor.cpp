@@ -423,7 +423,7 @@ private:
             auto out = fc.getResult();
             if (out == File()) return;
             if (! writeTo (out.withFileExtension ("mid")))
-                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Songbird", "Could not write " + out.getFullPathName());
+                proc.loudness.log.showError ("Songbird", "Could not write " + out.getFullPathName());
         });
     }
 
@@ -852,7 +852,7 @@ public:
             if (r == 1)
             {
                 const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
-                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Songbird", res.getErrorMessage());
+                if (res.failed()) proc.loudness.log.showError ("Songbird", res.getErrorMessage());
             }
         }), true);
     }

@@ -96,6 +96,17 @@ public:
         trim.getProperties().set ("fromZero", true);
         for (auto* b : { &autoBtn, &limitBtn }) { b->setClickingTogglesState (true);  addAndMakeVisible (*b); }
         addAndMakeVisible (resetBtn);  addAndMakeVisible (closeBtn);  addAndMakeVisible (speed);
+        addAndMakeVisible (logOpenBtn);  addAndMakeVisible (logFolderBtn);
+        logOpenBtn.setTooltip ("Opens this plug-in's error log (a text file) for debugging");
+        logFolderBtn.setTooltip ("Shows the error log in its folder, to send it to someone");
+        logOpenBtn.onClick = [this]
+        {
+            auto& log = control.log;
+            log.flushAudio();
+            if (! log.getFile().existsAsFile()) log.info ("log opened from the loudness panel");
+            if (! log.getFile().startAsProcess()) log.getFile().revealToUser();
+        };
+        logFolderBtn.onClick = [this] { control.log.flushAudio();  control.log.getFile().revealToUser(); };
         speed.addItemList (LoudnessControl::speedNames(), 1);
         resetBtn.onClick = [this] { control.resetReadings(); };
         closeBtn.onClick = [this] { if (onClose) onClose(); };
@@ -116,7 +127,7 @@ public:
     ~LoudnessPanel() override   { setLookAndFeel (nullptr); }
 
     std::function<void()> onClose;
-    static constexpr int panelW = 460, panelH = 330;
+    static constexpr int panelW = 460, panelH = 368;
 
     void paint (juce::Graphics& g) override
     {
@@ -196,6 +207,14 @@ public:
         g.setColour (juce::Colours::white.withAlpha (0.7f));
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
         for (const auto& [text, rect] : labels) g.drawText (text, rect, juce::Justification::centredLeft);
+
+        // the error log: how many problems this session
+        const int e = control.log.errorCount(), w = control.log.warningCount();
+        g.setFont (juce::FontOptions (11.0f));
+        g.setColour (e > 0 ? juce::Colour (0xffff7a6b) : juce::Colours::white.withAlpha (0.55f));
+        g.drawText (e == 0 && w == 0 ? juce::String ("no problems this session")
+                                     : juce::String (e) + (e == 1 ? " error, " : " errors, ") + juce::String (w) + (w == 1 ? " warning" : " warnings"),
+                    logStatus, juce::Justification::centredLeft);
     }
 
     void resized() override
@@ -221,6 +240,10 @@ public:
         limitBtn.setBounds (r4.removeFromLeft (64).reduced (0, 2));  r4.removeFromLeft (10);
         resetBtn.setBounds (r4.removeFromRight (96).reduced (0, 2));  r4.removeFromRight (8);
         ceiling.setBounds (r4);
+        auto r5 = row ("ERROR LOG");
+        logFolderBtn.setBounds (r5.removeFromRight (96).reduced (0, 2));  r5.removeFromRight (8);
+        logOpenBtn.setBounds (r5.removeFromRight (64).reduced (0, 2));  r5.removeFromRight (8);
+        logStatus = r5.toFloat();
     }
 
 private:
@@ -241,6 +264,8 @@ private:
     LoudLook look;
     juce::Slider target, boost, trim, ceiling;
     juce::TextButton autoBtn { "AUTO" }, limitBtn { "ON" }, resetBtn { "RESET" }, closeBtn { juce::String::fromUTF8 ("\xc3\x97") };
+    juce::TextButton logOpenBtn { "OPEN" }, logFolderBtn { "FOLDER" };
+    juce::Rectangle<float> logStatus;
     juce::ComboBox speed;
     std::unique_ptr<SA> aTarget, aBoost, aTrim, aCeiling;
     std::unique_ptr<BA> aAuto, aLimit;

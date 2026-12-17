@@ -399,7 +399,8 @@ void StarProcessor::getStateInformation (MemoryBlock& dest)
 void StarProcessor::setStateInformation (const void* data, int size)
 {
     const auto xml = getXmlFromBinary (data, size);
-    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     readExtras (*xml);
     loading.store (true);
     apvts.replaceState (ValueTree::fromXml (*xml));

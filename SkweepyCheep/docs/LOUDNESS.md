@@ -46,3 +46,5 @@ stop is not pulled back up. When everything is off, the sound passes through bit
   `lufs_target`, `lufs_speed`, `lufs_boost`, `lufs_trim`, `lufs_limit`, `lufs_ceiling`).
 - **Woodpecker** measures and levels its processed output, after the stutters.
 - **Songbird** levels its own guide sound; the MIDI it sends is not affected.
+
+The bottom row of the loudness panel opens the plug-in's error log: see [the error log](ERROR-LOG.md).

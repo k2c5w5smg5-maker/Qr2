@@ -219,6 +219,7 @@ canary yellow on deep blue for Songbird, copper on brown-black for Lyrebird (its
 - [Lyrebird](docs/LYREBIRD.md): the effect rack, with every effect and defect listed.
 - [Nightjar](docs/NIGHTJAR.md): the FM synth, with DX7 import.
 - [Loudness](docs/LOUDNESS.md): the LUFS meter, auto level and limiter in every plug-in.
+- [The error log](docs/ERROR-LOG.md): what every plug-in records for debugging, where the file is, and how to open it.
 
 ## Getting the plug-in
 

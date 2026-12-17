@@ -297,7 +297,7 @@ private:
             if (r == 1)
             {
                 const auto res = proc.saveUserPreset (w->getTextEditorContents ("name"));
-                if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Kiwibird", res.getErrorMessage());
+                if (res.failed()) proc.loudness.log.showError ("Kiwibird", res.getErrorMessage());
             }
         }), true);
     }
@@ -352,7 +352,7 @@ private:
             if (f == File()) return;
             lastFolder = f.getParentDirectory();
             const auto res = proc.loadUserWavetable (k, f);
-            if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Kiwibird", res.getErrorMessage());
+            if (res.failed()) proc.loudness.log.showError ("Kiwibird", res.getErrorMessage());
         });
     }
 

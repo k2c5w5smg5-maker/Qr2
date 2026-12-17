@@ -1109,7 +1109,10 @@ void SkweepyProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     // A project holds the settings: a few kilobytes (older projects could also hold a sampler recording, ignored now).
     if (data == nullptr || sizeInBytes <= 0 || (int64) sizeInBytes > (int64) 512 * 1024 * 1024)
+    {
+        loudness.log.error ("the host gave a saved project state of " + String (sizeInBytes) + " bytes; ignored");
         return;
+    }
 
     ValueTree state;
     try
@@ -1118,10 +1121,14 @@ void SkweepyProcessor::setStateInformation (const void* data, int sizeInBytes)
     }
     catch (const std::exception&)
     {
+        loudness.log.error ("the saved project state is damaged (" + String (sizeInBytes) + " bytes); the settings were left as they were");
         return;                                             // corrupt data can claim absurd sizes
     }
     if (! state.hasType (stateType))
+    {
+        loudness.log.error ("could not read the saved project state (" + String (sizeInBytes) + " bytes): not Skweepy Cheep's data; the settings were left as they were");
         return;
+    }
 
     editorScale.store (jlimit (0.5f, 2.5f, (float) state.getProperty (scaleId, 1.0f)));
     applySound (state.getChildWithName (soundType));

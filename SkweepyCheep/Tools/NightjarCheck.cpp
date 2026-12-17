@@ -11,6 +11,7 @@
 #include <chrono>
 #include <iostream>
 
+#include "ErrorLogCheck.h"
 #include "nj/NjProcessor.h"
 #include "ui/LoudnessPanel.h"
 #include "nj/ui/NjEditor.h"
@@ -654,6 +655,11 @@ int main (int argc, char** argv)
             ne->clickRandom();
             check (p.getCurrentPresetName() != before, "the dice makes a new sound");
         }
+    }
+
+    {   // the error log
+        NjProcessor p;
+        logcheck::checkErrorLog (p, p.loudness, [] (bool ok, const String& what) { check (ok, what); });
     }
 
     temp.deleteRecursively();

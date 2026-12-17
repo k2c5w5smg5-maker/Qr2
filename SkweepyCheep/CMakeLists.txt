@@ -423,6 +423,10 @@ juce_add_console_app(skweepy_lyre_check PRODUCT_NAME "skweepy_lyre_check")
 target_sources(skweepy_lyre_check PRIVATE Tools/LyreCheck.cpp)
 target_link_libraries(skweepy_lyre_check PRIVATE skweepy_lyre_core)
 add_test(NAME LyreCheck COMMAND skweepy_lyre_check)
+if(MSVC)                                                     # symbols, so a crash on Windows prints a readable stack
+    target_compile_options(skweepy_lyre_check PRIVATE /Zi)
+    target_link_options(skweepy_lyre_check PRIVATE /DEBUG)
+endif()
 
 # --- Nightjar: the ninth plug-in (an FM synth with FM8's kind of features: 6 FM operators plus a saturator/noise operator and a
 #     filter operator, an 8x8 FM matrix with feedback, 32 DX7 algorithms and DX7 .syx import, 10 envelopes of up to 16 points with

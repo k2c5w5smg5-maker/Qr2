@@ -194,6 +194,8 @@ namespace
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
+    std::cout << std::unitbuf;                                       // nothing lost if it crashes
+    SystemStats::setApplicationCrashHandler ([] (void*) { std::cout << "CRASH, stack:\n" << SystemStats::getStackBacktrace() << std::endl;  std::_Exit (3); });
     const auto cwd = File::getCurrentWorkingDirectory();
     if (argc == 5 && String (argv[1]) == "--process")
         return processFile (cwd.getChildFile (argv[2]), cwd.getChildFile (argv[3]), cwd.getChildFile (argv[4]));

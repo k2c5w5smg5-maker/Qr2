@@ -88,3 +88,4 @@ The scripts that wrote and mixed them are in `scripts/`, one folder per track; t
 | Four Part Dance v4 | 3:26 | 2026-12-12 |
 | Four Part Dance v5 (808 vs kick EQ; Ableton MIDI in "Ableton MIDI/Four Part Dance v5") | 3:26 | 2026-12-16 |
 | Skweepy Super Mix - from 5-20 extended v5 (808 vs kick EQ on every song; Ableton MIDI in "Ableton MIDI/Skweepy Super Mix v5") | 8:53 | 2026-12-16 |
+| Hijaz Nights (your sung melody; MIDI of it in "Hijaz Nights - your sung melody.mid") | 3:01 | 2026-12-17 |

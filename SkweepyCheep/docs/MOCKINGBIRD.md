@@ -128,6 +128,9 @@ Fade Back to A).
 - **Noisy or unpitched sounds** (breath noise, cymbals, chords) have no single repeating wave. They load in equal slices and the display
   says "no steady pitch"; blending with them works but sounds grainy rather than smooth.
 - **Very short sounds** (under about 6 ms) are refused with a message; the previous sound stays.
+- **Silence or hiss around the note** (a note bounced from a project, with seconds of nothing after it) is left out: only the
+  sounding part is cut into cycles, and a stretch with no pitch of its own keeps the pitch the note had, so it cannot detune the
+  pitch curve.
 - **Only the first 8 seconds** of a recording are used, and recordings above 48 kHz are halved (the cycles do not need more).
 - **Strong vibrato or pitch slides** in a recording are kept as its pitch curve, so set Pitch Amt to 0 % if you want only its tone.
 - Sixteen loud notes at once add up: turn the Volume down for big chords (the output bends over smoothly instead of clipping hard).

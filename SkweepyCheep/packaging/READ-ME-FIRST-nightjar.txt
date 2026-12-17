@@ -1,0 +1,24 @@
+NIGHTJAR  -  VST3 FM synth (six FM operators, a saturator/noise operator and a filter operator in one 8 x 8 matrix;
+             DX7 patches load straight in)
+
+Install on a Mac
+----------------
+1. Double-click "Install Nightjar.command" and type your Mac password when asked.
+
+   If macOS says it can't open the installer (it isn't from the App Store), either:
+   - open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to
+     the message about "Install Nightjar.command", then double-click it again; or
+   - skip the installer: open Terminal and paste these two lines (this folder must be
+     in your Downloads folder; adjust the path if it isn't):
+
+     sudo cp -R ~/Downloads/"Nightjar"/"Nightjar.vst3" /Library/Audio/Plug-Ins/VST3/
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"Nightjar.vst3"
+
+2. Start Ableton Live. Settings (Live 11: Preferences) > Plug-Ins:
+   "Use VST3 Plug-In System Folders" On, then hold Option and click Rescan.
+
+3. Browser > Plug-Ins > VST3 > Skweepy > Nightjar: drag it onto a MIDI track.
+
+DX7 patches: drag a .syx file (a 32-voice bank or a single voice) onto Nightjar, or click DX7.
+
+The full guide is docs/NIGHTJAR.md in the project.

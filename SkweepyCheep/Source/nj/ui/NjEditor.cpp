@@ -395,9 +395,15 @@ public:
         for (Component* c : { (Component*) &title, (Component*) &preset, (Component*) &saveButton, (Component*) &dice, (Component*) &dxButton,
                               (Component*) &voices, (Component*) &outBar, (Component*) &message, (Component*) &pages, (Component*) &keys, (Component*) &loudness })
             addAndMakeVisible (c);
-        keys.setKeyWidth (16.0f);
-        keys.setAvailableRange (24, 108);
-        keys.setLowestVisibleKey (36);
+        keys.setAvailableRange (24, 107);
+        keys.setLowestVisibleKey (24);
+        keys.setColour (MidiKeyboardComponent::whiteNoteColourId, Colour (0xffe6e8ef));
+        keys.setColour (MidiKeyboardComponent::blackNoteColourId, Colour (0xff15161c));
+        keys.setColour (MidiKeyboardComponent::keySeparatorLineColourId, Colour (0xff9a9cab));
+        keys.setColour (MidiKeyboardComponent::keyDownOverlayColourId, Colour (0xffe0a040));
+        keys.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, Colour (0x40e0a040));
+        keys.setColour (MidiKeyboardComponent::textLabelColourId, Colour (0xff50525e));
+        keys.setColour (MidiKeyboardComponent::shadowColourId, Colour (0x30000000));
         pages.onChange = [this] (int i) { showPage (i); };
 
         // ---- EASY ----
@@ -722,6 +728,7 @@ public:
         message.setBounds (16, 54, w - 32, 18);
         pages.setBounds (16, 76, w - 32, 32);
         keys.setBounds (12, baseHeight - 12 - 70, w - 24, 70);
+        keys.setKeyWidth ((float) keys.getWidth() / 49.0f);       // 84 keys (C1 to C8) fill the width: 49 white keys
         body = { 12, 116, w - 24, keys.getY() - 8 - 116 };
         auto b = body.reduced (20, 18);
 
@@ -745,6 +752,7 @@ public:
             for (int c = 0; c < 4; ++c) { corners[c]->setBounds (buttons.removeFromLeft (bw));  buttons.removeFromLeft (6); }
             clearCorners.setBounds (buttons);
             m.removeFromBottom (10);
+            m.removeFromTop (20);                                   // room for the label above the pad
             const int side = jmin (m.getWidth(), m.getHeight());
             morph.setBounds (m.withSizeKeepingCentre (side, side));
         }
@@ -794,7 +802,8 @@ public:
             for (int e = 0; e < numEnvs; ++e)
             {
                 auto s = side;
-                for (auto* c : envSets[(size_t) e]) c->setBounds (s.removeFromTop (s.getHeight() / 4).reduced (10, 4));
+                const int kh = jmin (130, side.getHeight() / 4);        // the same size for every knob
+                for (auto* c : envSets[(size_t) e]) c->setBounds (s.removeFromTop (kh).reduced (10, 4));
             }
         }
         // MOD

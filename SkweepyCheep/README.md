@@ -178,6 +178,19 @@ Read [the Songbird guide](docs/SONGBIRD.md). The downloads are `Songbird-macOS.z
 Read [the Lyrebird guide](docs/LYREBIRD.md) for every effect and defect. The downloads are `Lyrebird-macOS.zip`,
 `Lyrebird-Windows.zip` and `Lyrebird-Linux.tar.gz`.
 
+## Nightjar, the FM synth
+
+**Nightjar** is an FM synth with the features of the big 8-operator FM synths.
+- Six FM operators, a saturator/noise operator and a filter operator, all in one 8 x 8 matrix with feedback on the diagonal.
+- 32 waves, ratios or fixed frequencies, and key and velocity scaling for every operator.
+- Ten 8-point envelopes with loops, two LFOs and a 12-slot mod matrix.
+- A 16-step arpeggiator, morphing between four stored sounds on an X/Y pad, and four Lyrebird effect slots.
+- DX7 import: drop a `.syx` bank or single voice on it, and all 32 DX7 algorithms play.
+- 145 levelled factory presets, an Easy page of eight macros, and the LUFS controls.
+
+Read [the Nightjar guide](docs/NIGHTJAR.md). The downloads are `Nightjar-macOS.zip`, `Nightjar-Windows.zip` and
+`Nightjar-Linux.tar.gz`.
+
 ## Loudness (LUFS) in every plug-in
 
 Every plug-in has the same LUFS pill in its top bar: it shows the short-term loudness and opens a panel with a
@@ -186,10 +199,10 @@ and a true-peak limiter. The settings stay put when you change presets. Read [th
 
 ## The look
 
-All eight plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
+All nine plug-ins have one look, for the night: black glass, soft light, round dials with a lit arc and pill-shaped buttons. Each
 keeps its own colour: gold for Skweepy Cheep (under a night sky), kiwi green for Kiwibird, neon purple with white controls for
 Bittern, amber and blue for Mockingbird, forest green and grains for Woodpecker, a chrome flying saucer in deep space for Magpipes,
-canary yellow on deep blue for Songbird, and copper on brown-black for Lyrebird (its defects glow rust red).
+canary yellow on deep blue for Songbird, copper on brown-black for Lyrebird (its defects glow rust red), and amber on indigo for Nightjar.
 
 ## Guides
 
@@ -202,6 +215,7 @@ canary yellow on deep blue for Songbird, and copper on brown-black for Lyrebird 
 - [Magpipes](docs/MAGPIPES.md): the bass house wavetable synth.
 - [Songbird](docs/SONGBIRD.md): voice to MIDI.
 - [Lyrebird](docs/LYREBIRD.md): the effect rack, with every effect and defect listed.
+- [Nightjar](docs/NIGHTJAR.md): the FM synth, with DX7 import.
 - [Loudness](docs/LOUDNESS.md): the LUFS meter, auto level and limiter in every plug-in.
 
 ## Getting the plug-in

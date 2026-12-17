@@ -1,6 +1,6 @@
 name: Skweepy Cheep
 
-# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker, Magpipes, Songbird and Lyrebird: the VST3 (and a standalone app; Woodpecker and
+# Builds Skweepy Cheep, Kiwibird, Bittern, Mockingbird, Woodpecker, Magpipes, Songbird, Lyrebird and Nightjar: the VST3 (and a standalone app; Woodpecker and
 # Lyrebird are effects and have none) for macOS (universal: Apple silicon + Intel), Windows and Linux, runs the tests, and attaches ready-to-install downloads to the run.
 on:
   push:
@@ -153,6 +153,22 @@ jobs:
           done
           (cd dist && ditto -c -k --keepParent "Magpipes" "../Magpipes-macOS.zip")
 
+          # the FM synth, packaged like Magpipes
+          J="build/Nightjar_artefacts/Release"
+          OUTJ="dist/Nightjar"
+          mkdir -p "$OUTJ"
+          cp -R "$J/VST3/Nightjar.vst3" "$J/Standalone/Nightjar.app" "$OUTJ/"
+          cp SkweepyCheep/packaging/install-mac-nightjar.command "$OUTJ/Install Nightjar.command"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-nightjar.txt "$OUTJ/READ-ME-FIRST.txt"
+          chmod +x "$OUTJ/Install Nightjar.command"
+          for bundle in "$OUTJ"/*.vst3 "$OUTJ"/*.app; do
+            codesign --force --deep --sign - "$bundle"
+            binary="$(find "$bundle/Contents/MacOS" -type f | head -1)"
+            lipo "$binary" -verify_arch arm64 x86_64
+            echo "$bundle: $(lipo -archs "$binary")"
+          done
+          (cd dist && ditto -c -k --keepParent "Nightjar" "../Nightjar-macOS.zip")
+
           # the voice-to-MIDI plug-in and its standalone app (which gives other apps a "Songbird" MIDI port)
           V="build/Songbird_artefacts/Release"
           OUTV="dist/Songbird"
@@ -218,6 +234,12 @@ jobs:
           Copy-Item -Recurse "$g/VST3/Magpipes.vst3" "dist/Magpipes/"
           Copy-Item "$g/Standalone/Magpipes.exe" "dist/Magpipes/"
           Compress-Archive -Path "dist/Magpipes" -DestinationPath "Magpipes-Windows.zip"
+          $j = "build/Nightjar_artefacts/Release"
+          New-Item -ItemType Directory -Force "dist/Nightjar" | Out-Null
+          Copy-Item -Recurse "$j/VST3/Nightjar.vst3" "dist/Nightjar/"
+          Copy-Item "$j/Standalone/Nightjar.exe" "dist/Nightjar/"
+          Copy-Item "SkweepyCheep/packaging/READ-ME-FIRST-nightjar.txt" "dist/Nightjar/READ-ME-FIRST.txt"
+          Compress-Archive -Path "dist/Nightjar" -DestinationPath "Nightjar-Windows.zip"
           $v = "build/Songbird_artefacts/Release"
           New-Item -ItemType Directory -Force "dist/Songbird" | Out-Null
           Copy-Item -Recurse "$v/VST3/Songbird.vst3" "dist/Songbird/"
@@ -258,6 +280,11 @@ jobs:
           mkdir -p "dist/Magpipes"
           cp -R "$G/VST3/Magpipes.vst3" "$G/Standalone/Magpipes" "dist/Magpipes/"
           tar -C dist -czf Magpipes-Linux.tar.gz "Magpipes"
+          J="build/Nightjar_artefacts/Release"
+          mkdir -p "dist/Nightjar"
+          cp -R "$J/VST3/Nightjar.vst3" "$J/Standalone/Nightjar" "dist/Nightjar/"
+          cp SkweepyCheep/packaging/READ-ME-FIRST-nightjar.txt "dist/Nightjar/READ-ME-FIRST.txt"
+          tar -C dist -czf Nightjar-Linux.tar.gz "Nightjar"
           V="build/Songbird_artefacts/Release"
           mkdir -p "dist/Songbird"
           cp -R "$V/VST3/Songbird.vst3" "$V/Standalone/Songbird" "dist/Songbird/"
@@ -284,6 +311,9 @@ jobs:
             build/skweepy_songbird_check_artefacts/Release/skweepy_songbird_check --png checks/songbird-page-$page.png 19 2 $page
           done
           build/skweepy_lyre_check_artefacts/Release/skweepy_lyre_check --png checks/lyrebird-editor.png 82 2 1
+          for page in 0 1 2 3 4 5 6 7; do
+            build/skweepy_nightjar_check_artefacts/Release/skweepy_nightjar_check --png checks/nightjar-page-$page.png 5 2 $page
+          done
 
       # one plain file per platform (no zip inside a zip)
       - uses: actions/upload-artifact@v7
@@ -325,6 +355,13 @@ jobs:
         if: runner.os == 'macOS'
         with:
           path: Magpipes-macOS.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: Nightjar-macOS.zip
           archive: false
           if-no-files-found: error
 
@@ -387,6 +424,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:
+          path: Nightjar-Windows.zip
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
           path: Songbird-Windows.zip
           archive: false
           if-no-files-found: error
@@ -437,6 +481,13 @@ jobs:
         if: runner.os == 'Linux'
         with:
           path: Magpipes-Linux.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          path: Nightjar-Linux.tar.gz
           archive: false
           if-no-files-found: error
 

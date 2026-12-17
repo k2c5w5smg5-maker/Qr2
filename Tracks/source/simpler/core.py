@@ -26,7 +26,7 @@ def sec_end(si): return START[si] + BARS[si] * 4.0
 
 _OC = json.load(open(SP + '/sevens/octaves.json')); _OC.update(json.load(open(SP + '/simple/aud_oct.json')))
 CUSTOM = PAL.get('custom', {})
-def base(pre): return CUSTOM[pre][0] if pre in CUSTOM else pre
+def base(pre): return (CUSTOM[pre][0] or '') if pre in CUSTOM else pre
 def tag(inst): return 'cheep_%d' % inst[1] if inst[0] == 'cheep' else '%s_%s' % (inst[0], str(inst[1]).replace(' ', '_'))
 def octv(inst):
     if tag(inst) not in _OC: raise SystemExit('no octave measurement for %s' % tag(inst))
@@ -329,7 +329,7 @@ for f in os.listdir('scores'): os.remove(os.path.join('scores', f))
 stems = {}
 for kk, notes in sorted(EV.items(), key=lambda kv: (kv[0][3], kv[0][0], str(kv[0][2]))):
     role, tool, pre, si = kk; fn = 's%02d_%s_%s_%s' % (si, role, tool, str(pre).lower().replace(' ', ''))
-    head = ['factory %d' % pre, 'param poly 1'] if tool == 'cheep' else (['preset %s' % CUSTOM[pre][0]] + list(CUSTOM[pre][1]) if pre in CUSTOM else ['preset %s' % pre])
+    head = ['factory %d' % pre, 'param poly 1'] if tool == 'cheep' else (([] if CUSTOM[pre][0] is None else ['preset %s' % CUSTOM[pre][0]]) + list(CUSTOM[pre][1]) if pre in CUSTOM else ['preset %s' % pre])
     lines = ['bpm %g' % BPM] + head + FX_HEAD.get(tool, lambda r: [])(role) + EXTRA.get(kk, [])
     if tool == 'mag' and role in ('keys', 'stab', 'pad'): lines[2:2] = FX_HEAD['magchord'](pre)
     lines += ['note %.4f %.4f %d %d' % n for n in sorted(notes)] + ['length %d' % (BARS[si] * 4 + 14 + (8 if si == NS - 1 else 0))]

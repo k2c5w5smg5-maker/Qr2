@@ -1,7 +1,8 @@
 // Runs Songbird (voice to MIDI) headlessly against made-up voices, horns and beatbox sounds whose notes are known.
 //   skweepy_songbird_check                                         the checks
 //   skweepy_songbird_check --png out.png [preset] [scale] [page]   render the editor while it listens to a short tune
-//   skweepy_songbird_check --render in.wav out.mid [preset name] [out.wav]
+//   skweepy_songbird_check --render in.wav out.mid [preset name] [out.wav] [id=value ...]   (the live tracker, as in a host)
+//   skweepy_songbird_check --file in.m4a out.mid [bpm] [grid beats] [id=value ...]          (a recording turned into MIDI, as Open Recording does)
 //                                                                  turn a recording into a MIDI file (and the built-in sound)
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -13,6 +14,7 @@
 #include <random>
 
 #include "song/SongProcessor.h"
+#include "song/SongFile.h"
 #include "LoudnessCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "song/ui/SongEditor.h"
@@ -183,6 +185,8 @@ namespace
         ed.setSize (roundToInt (SongEditor::baseWidth * scale), roundToInt (SongEditor::baseHeight * scale));
         ed.refreshForTests();
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (ed);
+        if (const char* rec = std::getenv ("SKWEEPY_SHOT_RECORDING"))   // show a recording opened on the page, as Open Recording does
+            ed.openRecordingForTests (File::getCurrentWorkingDirectory().getChildFile (rec), {}, 1);
         const auto img = ed.createComponentSnapshot (ed.getLocalBounds(), true, 1.0f);
         out.deleteFile();
         FileOutputStream os (out);
@@ -192,7 +196,7 @@ namespace
         return 0;
     }
 
-    int renderFile (const File& in, const File& midOut, const String& presetName, const File& wavOut)
+    int renderFile (const File& in, const File& midOut, const String& presetName, const File& wavOut, const StringArray& sets = {})
     {
         AudioFormatManager fm;
         fm.registerBasicFormats();
@@ -206,6 +210,10 @@ namespace
             const auto& f = p.getFactoryPresets();
             for (int i = 0; i < (int) f.size(); ++i) if (f[(size_t) i].name == presetName) p.loadFactoryPreset (i);
         }
+        for (const auto& kv : sets)                       // id=value, in the units the parameter shows (a choice by its index)
+            if (auto* prm = p.apvts.getParameter (kv.upToFirstOccurrenceOf ("=", false, false)))
+                prm->setValueNotifyingHost (prm->convertTo0to1 (kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
+            else { std::cerr << "no parameter " << kv << std::endl;  return 1; }
         // the processor runs at the file's own rate
         const double rate = reader->sampleRate;
         p.prepareToPlay (rate, block);
@@ -262,8 +270,32 @@ int main (int argc, char** argv)
     if (argc >= 3 && String (argv[1]) == "--png")
         return renderPng (cwd.getChildFile (argv[2]), argc >= 4 ? String (argv[3]).getIntValue() : -1, argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f,
                           argc >= 6 ? String (argv[5]).getIntValue() : 0);
+    if (argc >= 4 && String (argv[1]) == "--file")
+    {
+        SongProcessor p;
+        for (int i = 6; i < argc; ++i)
+        {
+            const String kv (argv[i]);
+            if (auto* prm = p.apvts.getParameter (kv.upToFirstOccurrenceOf ("=", false, false)))
+                prm->setValueNotifyingHost (prm->convertTo0to1 (kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
+            else { std::cerr << "no parameter " << kv << std::endl;  return 1; }
+        }
+        double rate = 0;  String err;
+        const auto in = cwd.getChildFile (argv[2]);
+        auto mono = readRecording (in, rate, err);
+        if (mono.empty()) { std::cerr << err << std::endl;  return 1; }
+        auto r = transcribe (mono, rate, p.currentParams());
+        if (! r.ok()) { std::cerr << r.error << std::endl;  return 1; }
+        r.source = in.getFileNameWithoutExtension();
+        const double bpm = argc >= 5 ? String (argv[4]).getDoubleValue() : 120.0, grid = argc >= 6 ? String (argv[5]).getDoubleValue() : 0.0;
+        writeMidiFile (r, cwd.getChildFile (argv[3]), bpm, grid, 1);
+        std::cout << r.notes.size() << " notes from " << String (r.seconds, 1) << " s; sung " << String (r.tuningCents, 0) << " cents from A = 440" << std::endl;
+        for (const auto& n : r.notes) std::cout << String (n.start, 3) << " " << String (n.length, 3) << " " << fileNoteName (n.note) << " " << n.note << " " << n.velocity << std::endl;
+        return 0;
+    }
     if (argc >= 4 && String (argv[1]) == "--render")
-        return renderFile (cwd.getChildFile (argv[2]), cwd.getChildFile (argv[3]), argc >= 5 ? String (argv[4]) : String(), argc >= 6 ? cwd.getChildFile (argv[5]) : File());
+        return renderFile (cwd.getChildFile (argv[2]), cwd.getChildFile (argv[3]), argc >= 5 ? String (argv[4]) : String(), argc >= 6 ? cwd.getChildFile (argv[5]) : File(),
+                          [&] { StringArray a; for (int i = 6; i < argc; ++i) a.add (argv[i]); return a; }());
 
     // ---- the parameters and the setups ----
     {
@@ -567,6 +599,96 @@ int main (int argc, char** argv)
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         const double audio = (double) in.size() / sr;
         check (secs < audio * 0.25, "listening uses " + String (100.0 * secs / audio, 1) + " % of one core");
+    }
+
+    // ---- a recording turned into MIDI (Open Recording / drop a file) ----
+    {
+        // a tune sung 35 cents sharp, with vibrato, a scoop up into one note and a repeated note, saved as WAV and as FLAC
+        const int tune[] = { 60, 62, 63, 63, 67, 65, 63, 62, 60 };
+        std::vector<float> in (4800, 0.0f);
+        Singer s;
+        s.vibrato = 0.25f;
+        for (int i = 0; i < 9; ++i)
+        {
+            if (i == 4) s.sing (in, 64.35f, 0.06, 0.0, 67.35f, true, false);              // the scoop: 60 ms sliding up into the G
+            s.sing (in, (float) tune[i] + 0.35f, i == 8 ? 0.7 : 0.32, i == 2 ? 0.06 : 0.1, -1.0f, i != 4, true);
+        }
+        in.resize (in.size() + 9600, 0.0f);
+        auto dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("songbird_file_check");
+        dir.createDirectory();
+        auto writeAs = [&] (AudioFormat& fmt, const String& name)
+        {
+            auto out = dir.getChildFile (name);  out.deleteFile();
+            AudioBuffer<float> b (1, (int) in.size());
+            for (int i = 0; i < (int) in.size(); ++i) b.setSample (0, i, in[(size_t) i]);
+            std::unique_ptr<AudioFormatWriter> w (fmt.createWriterFor (new FileOutputStream (out), sr, 1, 24, {}, 0));
+            if (w != nullptr) w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return out;
+        };
+        WavAudioFormat wav;  FlacAudioFormat flac;
+        const auto wavFile = writeAs (wav, "tune.wav"), flacFile = writeAs (flac, "tune.flac");
+        SongProcessor p;
+        for (const auto& file : { wavFile, flacFile })
+        {
+            double rate = 0;  String err;
+            auto mono = readRecording (file, rate, err);
+            check (! mono.empty() && std::abs (rate - sr) < 1.0, "a " + file.getFileExtension() + " recording is read (" + String ((double) mono.size() / jmax (1.0, rate), 2) + " s)");
+            auto r = transcribe (mono, rate, p.currentParams());
+            String heard;
+            for (const auto& n : r.notes) heard << n.note << " ";
+            bool same = (int) r.notes.size() == 9;
+            for (int i = 0; same && i < 9; ++i) same = r.notes[(size_t) i].note == tune[i];
+            check (same, "the tune is heard note for note, the repeated note twice and the scoop left out (" + heard.trim() + ")");
+            check (std::abs (r.tuningCents - 35.0f) < 8.0f, "the singer's tuning is found (" + String (r.tuningCents, 1) + " cents sharp)");
+            if (! r.notes.empty())
+                check (std::abs (r.notes[0].start - 0.1) < 0.04 && std::abs (r.notes.back().length - 0.7) < 0.12, "the notes start and end where they were sung");
+        }
+        {   // the key and scale from the Play page: a sung C# in C major comes out as a scale note
+            std::vector<float> one (4800, 0.0f);
+            Singer s2;
+            s2.sing (one, 61.1f, 0.5, 0.2);
+            set (p, "root", 0);  set (p, "scale", 1);
+            double rate = sr;
+            auto r = transcribe (one, rate, p.currentParams());
+            check (r.notes.size() == 1 && (r.notes[0].note == 60 || r.notes[0].note == 62), "the notes are put into the key and scale that are set");
+            set (p, "scale", 0);
+            set (p, "octave", 1);
+            r = transcribe (one, rate, p.currentParams());
+            check (r.notes.size() == 1 && r.notes[0].note == 73, "the octave setting moves them");
+            set (p, "octave", 0);
+        }
+        {   // the MIDI file: at the tempo, on a grid when asked
+            double rate = 0;  String err;
+            const auto mono = readRecording (wavFile, rate, err);
+            auto r = transcribe (mono, rate, p.currentParams());
+            const auto mid = dir.getChildFile ("tune.mid");
+            check (writeMidiFile (r, mid, 90.0, 0.25, 1), "the notes are written as a MIDI file");
+            FileInputStream is (mid);
+            MidiFile mf;
+            const bool read = is.openedOk() && mf.readFrom (is);
+            int ons = 0;  bool onGrid = true;  double bpm = 0;
+            if (read)
+            {
+                const auto* t = mf.getTrack (0);
+                for (int i = 0; i < t->getNumEvents(); ++i)
+                {
+                    const auto& m = t->getEventPointer (i)->message;
+                    if (m.isTempoMetaEvent()) bpm = 60.0 / m.getTempoSecondsPerQuarterNote();
+                    if (m.isNoteOn()) { ++ons;  onGrid = onGrid && std::fmod (m.getTimeStamp(), 240.0) < 0.5; }
+                }
+            }
+            check (read && ons == 9 && ons == (int) r.notes.size() && std::abs (bpm - 90.0) < 0.1 && onGrid, "the MIDI file reads back: " + String (ons) + " notes at 90 BPM on sixteenths");
+        }
+        {   // the editor: a dropped file is taken, read, shown and written out
+            SongEditor ed (p);
+            check (ed.acceptsDroppedFile (wavFile.getFullPathName()) && ed.acceptsDroppedFile ("/x/memo.m4a") && ! ed.acceptsDroppedFile ("/x/notes.txt"),
+                   "Songbird takes recordings dropped on it (M4A voice memos too), not other files");
+            const auto mid = dir.getChildFile ("from_editor.mid");
+            const int n = ed.openRecordingForTests (flacFile, mid, 3);
+            check (n == 9 && ed.recordingShown() && mid.existsAsFile(), "OPEN RECORDING reads it, shows its " + String (n) + " notes and saves the MIDI");
+            check (ed.openRecordingForTests (dir.getChildFile ("missing.wav"), {}, 1) < 0, "a missing file is reported, not crashed on");
+        }
+        dir.deleteRecursively();
     }
 
     // ---- the editor ----

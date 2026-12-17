@@ -72,7 +72,9 @@ public:
     juce::String keyResult() const                            { const juce::ScopedLock sl (lock); return foundKey; }
     static constexpr double keySecondsNeeded = 8.0;
 
-    juce::String midiOutName() const;                        // where the MIDI goes, in words
+    juce::String midiOutName() const;
+    double songTempo() const                                  { return hostBpm.load(); }   // the host's tempo (120 until it says)
+    Params currentParams() const                              { Params q;  binding.read (q);  return q; }   // the settings as they stand now                        // where the MIDI goes, in words
 
     // ---- presets ----
     const std::vector<SongPreset>& getFactoryPresets() const  { return factory; }
@@ -113,6 +115,7 @@ private:
     std::atomic<int> trainRequest { -1 }, clearRequest { -1 }, calibState { 0 }, keyRequest { 0 }, keyStateValue { 0 };
     std::atomic<bool> calibRequest { false }, panicPending { false }, loading { false }, modified { false };
     std::atomic<float> sIn { 0.0f }, keyProgressValue { 0.0f };
+    std::atomic<double> hostBpm { 120.0 };
     juce::CriticalSection lock;
     juce::String presetName { "Init" }, foundKey;
     juce::File userFolder;

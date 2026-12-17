@@ -49,6 +49,9 @@ public:
     juce::StringArray controlledParameters() const;
     void clickTrain (int pad);
     void refreshForTests();
+    int openRecordingForTests (const juce::File& recording, const juce::File& midiOut, int gridId);   // notes found (< 0: failed)
+    bool recordingShown() const;
+    bool acceptsDroppedFile (const juce::String& path) const;
 
     static constexpr int baseWidth = 1240, baseHeight = 820;
 

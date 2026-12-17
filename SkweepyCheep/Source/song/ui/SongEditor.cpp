@@ -1,6 +1,9 @@
 #include "SongEditor.h"
 
+#include <thread>
+
 #include "../SongProcessor.h"
+#include "../SongFile.h"
 #include "../../ui/LoudnessPanel.h"
 
 using namespace juce;
@@ -246,8 +249,201 @@ public:
     Knob number, lo, hi, smooth, curve;
 };
 
+// ---- a recording turned into MIDI: open or drop a voice memo, see its notes, save or drag the MIDI out --------------------------
+class RecordingPanel final : public Component, private Timer
+{
+public:
+    explicit RecordingPanel (SongProcessor& p) : proc (p)
+    {
+        for (auto* b : { &saveMidi, &dragMidi, &again, &close }) addAndMakeVisible (b);
+        saveMidi.setButtonText ("SAVE MIDI...");
+        saveMidi.setTooltip ("Write the notes as a MIDI file");
+        saveMidi.onClick = [this] { askToSave(); };
+        dragMidi.setButtonText ("DRAG MIDI OUT");
+        dragMidi.setTooltip ("Press here and drag onto a track in your DAW");
+        dragMidi.onStateChange = [this] { if (dragMidi.isDown() && ! dragging && result.ok() && ! result.notes.empty()) startDrag(); };
+        again.setButtonText ("LISTEN AGAIN");
+        again.setTooltip ("Read the recording again with the Play page's settings as they are now (key, scale, range, tracking)");
+        again.onClick = [this] { if (file.existsAsFile()) open (file); };
+        close.setButtonText ("CLOSE");
+        close.onClick = [this] { setVisible (false); };
+        addAndMakeVisible (grid);
+        grid.addItemList ({ "As sung", "1/8", "1/16", "1/8 triplets", "1/32" }, 1);
+        grid.setSelectedId (1, dontSendNotification);
+        grid.setTooltip ("Line the notes up to a grid at the tempo (in the MIDI file only)");
+        addAndMakeVisible (tempo);
+        tempo.setSliderStyle (Slider::LinearHorizontal);
+        tempo.setTextBoxStyle (Slider::TextBoxRight, false, 84, 24);
+        tempo.setRange (40.0, 220.0, 0.5);
+        tempo.setNumDecimalPlacesToDisplay (1);
+        tempo.setTextValueSuffix (" BPM");
+        tempo.setValue (proc.songTempo(), dontSendNotification);
+        tempo.setTooltip ("The tempo the MIDI file is written at: the song's tempo when the host gives one");
+    }
+    ~RecordingPanel() override { cancel.store (true);  if (worker.joinable()) worker.join(); }
+
+    // starts listening to a file (on its own thread); the panel shows the progress and then the notes
+    void open (const File& f)
+    {
+        cancel.store (true);
+        if (worker.joinable()) worker.join();
+        cancel.store (false);
+        file = f;  busy = true;  progress.store (0.0f);  result = {};
+        tempo.setValue (proc.songTempo(), dontSendNotification);
+        setVisible (true);
+        const auto params = proc.currentParams();
+        worker = std::thread ([this, f, params]
+        {
+            double rate = 0.0;  String err;
+            auto mono = readRecording (f, rate, err);
+            FileResult r;
+            if (mono.empty()) r.error = err;
+            else r = transcribe (mono, rate, params, &progress, &cancel);
+            r.source = f.getFileNameWithoutExtension();
+            const ScopedLock sl (lock);
+            pending = std::move (r);  hasPending = true;
+        });
+        startTimerHz (20);
+        repaint();
+    }
+    // the same, waiting for the answer (for the check tool)
+    void openAndWait (const File& f)
+    {
+        open (f);
+        if (worker.joinable()) worker.join();
+        timerCallback();
+    }
+    const FileResult& current() const   { return result; }
+    double midiTempo() const            { return tempo.getValue(); }
+    double gridBeats() const
+    {
+        switch (grid.getSelectedId()) { case 2: return 0.5; case 3: return 0.25; case 4: return 1.0 / 3.0; case 5: return 0.125; default: return 0.0; }
+    }
+    void setGridForTests (int id)       { grid.setSelectedId (id, dontSendNotification); }
+    bool writeTo (const File& out) const { return writeMidiFile (result, out, midiTempo(), gridBeats(), proc.currentParams().noteChannel); }
+
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, pal, r, 12.0f);
+        auto inner = r.reduced (14.0f, 10.0f);
+        auto head = inner.removeFromTop (26.0f);
+        g.setColour (pal.title);
+        g.setFont (strong (16.0f));
+        g.drawText ("FROM A RECORDING" + (file != File() ? "  -  " + file.getFileName() : String()), head, Justification::centredLeft);
+        g.setFont (thin (13.0f));
+        g.setColour (pal.label);
+        String info;
+        if (busy) info = "Listening... " + String (roundToInt (progress.load() * 100.0f)) + " %";
+        else if (! result.ok()) info = result.error;
+        else info = String ((int) result.notes.size()) + " notes from " + String (result.seconds, 1) + " s   |   sung " + String (roundToInt (std::abs (result.tuningCents))) + " cents "
+                    + (result.tuningCents >= 0.0f ? "sharp" : "flat") + " of A = 440, corrected   |   key and scale from the Play page";
+        auto infoRow = inner.removeFromTop (20.0f);
+        g.drawText (info, infoRow, Justification::centredLeft);
+        inner.removeFromTop (6.0f);
+        inner.removeFromBottom (44.0f);
+        notesArea = inner;
+        // the notes, as a little piano roll
+        g.setColour (pal.display.brighter (0.05f));
+        g.fillRoundedRectangle (inner, 6.0f);
+        if (! busy && result.ok() && ! result.notes.empty())
+        {
+            int lo = 127, hi = 0;
+            for (const auto& n : result.notes) { lo = jmin (lo, n.note);  hi = jmax (hi, n.note); }
+            lo -= 2;  hi += 2;
+            const double end = jmax (1.0, result.notes.back().start + result.notes.back().length);
+            const float rowH = inner.getHeight() / (float) (hi - lo + 1);
+            for (int k = lo; k <= hi; ++k)
+                if (std::string ("010100101010")[(size_t) (((k % 12) + 12) % 12)] == '1')
+                {
+                    g.setColour (Colours::black.withAlpha (0.18f));
+                    g.fillRect (inner.getX(), inner.getBottom() - (float) (k - lo + 1) * rowH, inner.getWidth(), rowH);
+                }
+            for (const auto& n : result.notes)
+            {
+                const float x = inner.getX() + (float) (n.start / end) * inner.getWidth(), w = jmax (2.0f, (float) (n.length / end) * inner.getWidth());
+                const float y = inner.getBottom() - (float) (n.note - lo + 1) * rowH;
+                g.setColour (pal.accent.withAlpha (0.45f + 0.55f * (float) n.velocity / 127.0f));
+                g.fillRoundedRectangle (x, y + 1.0f, w, jmax (2.0f, rowH - 2.0f), 2.0f);
+            }
+            g.setColour (pal.label);
+            g.setFont (thin (11.0f));
+            g.drawText (fileNoteName (hi - 2), inner.reduced (4.0f).removeFromTop (14.0f), Justification::topLeft);
+            g.drawText (fileNoteName (lo + 2), inner.reduced (4.0f).removeFromBottom (14.0f), Justification::bottomLeft);
+        }
+        else if (busy)
+        {
+            g.setColour (pal.accent.withAlpha (0.7f));
+            g.fillRoundedRectangle (inner.withWidth (inner.getWidth() * progress.load()).withHeight (4.0f).withY (inner.getCentreY() - 2.0f), 2.0f);
+        }
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (14, 10).removeFromBottom (36);
+        close.setBounds (b.removeFromRight (90));  b.removeFromRight (8);
+        again.setBounds (b.removeFromRight (150));  b.removeFromRight (8);
+        dragMidi.setBounds (b.removeFromRight (170));  b.removeFromRight (8);
+        saveMidi.setBounds (b.removeFromRight (140));  b.removeFromRight (16);
+        tempo.setBounds (b.removeFromLeft (250));  b.removeFromLeft (8);
+        grid.setBounds (b.removeFromLeft (150));
+    }
+
+private:
+    void timerCallback() override
+    {
+        bool got = false;
+        {
+            const ScopedLock sl (lock);
+            if (hasPending) { result = std::move (pending);  hasPending = false;  got = true; }
+        }
+        if (got) { busy = false;  stopTimer(); }
+        saveMidi.setEnabled (! busy && result.ok());
+        dragMidi.setEnabled (! busy && result.ok());
+        repaint();
+    }
+    File tempMidi() const
+    {
+        return File::getSpecialLocation (File::tempDirectory).getChildFile ("Songbird").getChildFile (File::createLegalFileName (result.source.isNotEmpty() ? result.source : String ("Recording")) + ".mid");
+    }
+    void startDrag()
+    {
+        auto f = tempMidi();
+        f.getParentDirectory().createDirectory();
+        if (! writeTo (f)) return;
+        dragging = true;
+        DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragging = false; });
+    }
+    void askToSave()
+    {
+        chooser = std::make_unique<FileChooser> ("Save the notes as MIDI", file.getSiblingFile (file.getFileNameWithoutExtension() + ".mid"), "*.mid");
+        chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [this] (const FileChooser& fc)
+        {
+            auto out = fc.getResult();
+            if (out == File()) return;
+            if (! writeTo (out.withFileExtension ("mid")))
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Songbird", "Could not write " + out.getFullPathName());
+        });
+    }
+
+    SongProcessor& proc;
+    TextButton saveMidi, dragMidi, again, close;
+    ComboBox grid;
+    Slider tempo;
+    File file;
+    FileResult result, pending;
+    bool busy = false, hasPending = false, dragging = false;
+    std::atomic<float> progress { 0.0f };
+    std::atomic<bool> cancel { false };
+    std::thread worker;
+    CriticalSection lock;
+    Rectangle<float> notesArea;
+    std::unique_ptr<FileChooser> chooser;
+};
+
 // ---- the window's content (built at 1240 x 820 and scaled) ---------------------------------------------------------------------
-class SongEditor::Content final : public Component
+class SongEditor::Content final : public Component, public FileDragAndDropTarget
 {
 public:
     Content (SongEditor& e, SongProcessor& p) : editor (e), proc (p), roll (p),
@@ -287,8 +483,12 @@ public:
         addAndMakeVisible (preset);
         preset.onStep = [this] (int d) { proc.loadAdjacentPreset (d); };
         preset.onOpen = [this] { presetMenu(); };
-        for (auto* b : { &saveButton, &initButton, &calibrate, &panic, &findKey })
+        for (auto* b : { &saveButton, &initButton, &calibrate, &panic, &findKey, &openRecording })
             addAndMakeVisible (b);
+        openRecording.setButtonText ("OPEN RECORDING...");
+        openRecording.setTooltip ("Turn a recording into MIDI: a voice memo (M4A), WAV, AIFF, FLAC or MP3. You can also drop one anywhere on Songbird");
+        openRecording.onClick = [this] { chooseRecording(); };
+        addChildComponent (recording);
         saveButton.setButtonText ("SAVE");  saveButton.onClick = [this] { askToSave(); };
         initButton.setButtonText ("INIT");  initButton.onClick = [this] { proc.initPatch(); };
         calibrate.setButtonText ("CALIBRATE");
@@ -435,6 +635,8 @@ public:
         panic.setBounds (1088, 18, 128, 32);
         meterArea = { 300, 70, 420, 10 };
         loudness.setBounds (742, 60, 130, 28);              // Songbird's own sound and the dry voice: how loud they come out
+        openRecording.setBounds (888, 58, 328, 32);
+        recording.setBounds (24, 104, 1192, 300);           // over the roll while it is open
         // the roll and the readout
         roll.setBounds (24, 104, 960, 300);
         readout = { 996, 104, 220, 300 };
@@ -574,6 +776,40 @@ public:
         repaint (meterArea.expanded (4, 30));
     }
 
+    // ---- recordings ----
+    bool isInterestedInFileDrag (const StringArray& files) override
+    {
+        for (auto& f : files) if (looksLikeRecording (f)) return true;
+        return false;
+    }
+    void fileDragEnter (const StringArray&, int, int) override  { dropping = true;  repaint(); }
+    void fileDragExit (const StringArray&) override              { dropping = false;  repaint(); }
+    void filesDropped (const StringArray& files, int, int) override
+    {
+        dropping = false;  repaint();
+        for (auto& f : files) if (looksLikeRecording (f)) { recording.open (File (f));  return; }
+    }
+    void paintOverChildren (Graphics& g) override
+    {
+        if (! dropping) return;
+        g.setColour (canaryPalette().accent.withAlpha (0.16f));
+        g.fillRect (getLocalBounds());
+        g.setColour (canaryPalette().accent);
+        g.drawRect (getLocalBounds().reduced (6), 3);
+        g.setFont (strong (28.0f));
+        g.drawText ("Drop to turn it into MIDI", getLocalBounds(), Justification::centred);
+    }
+    void chooseRecording()
+    {
+        StringArray pats;
+        for (auto& e : recordingExtensions()) pats.add ("*." + e);
+        chooser = std::make_unique<FileChooser> ("Open a recording to turn into MIDI", File::getSpecialLocation (File::userMusicDirectory), pats.joinIntoString (";"));
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc)
+        {
+            if (fc.getResult().existsAsFile()) recording.open (fc.getResult());
+        });
+    }
+
     void presetMenu()
     {
         PopupMenu m, user;
@@ -640,7 +876,10 @@ public:
     PitchRoll roll;
     Segmented mode;
     Stepper preset;
-    TextButton saveButton, initButton, calibrate, panic, findKey;
+    TextButton saveButton, initButton, calibrate, panic, findKey, openRecording;
+    RecordingPanel recording { proc };
+    std::unique_ptr<FileChooser> chooser;
+    bool dropping = false;
     OwnedArray<TextButton> tabs;
     OwnedArray<Component> pages;
     Group gKey { "Key" }, gNotes { "Notes" }, gRange { "Range and Input" }, gChords { "Chords" }, gBend { "Pitch Bend" }, gTrig { "Triggers" },
@@ -713,6 +952,16 @@ String SongEditor::shownNote() const                               { return cont
 String SongEditor::shownPad (int pad) const                        { return content->padCards[pad]->stateText(); }
 void SongEditor::clickTrain (int pad)                              { content->padCards[pad]->train.onClick(); }
 void SongEditor::refreshForTests()                                 { content->tick(); }
+int SongEditor::openRecordingForTests (const File& f, const File& midiOut, int gridId)
+{
+    content->recording.setGridForTests (gridId);
+    content->recording.openAndWait (f);
+    if (! content->recording.current().ok()) return -1;
+    if (midiOut != File() && ! content->recording.writeTo (midiOut)) return -2;
+    return (int) content->recording.current().notes.size();
+}
+bool SongEditor::recordingShown() const                            { return content->recording.isVisible(); }
+bool SongEditor::acceptsDroppedFile (const String& path) const     { return content->isInterestedInFileDrag ({ path }); }
 
 int SongEditor::countControls() const
 {

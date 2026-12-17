@@ -88,6 +88,9 @@ void SongProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     const int n = buffer.getNumSamples();
     midi.clear();
     if ((int) mono.size() < n) mono.resize ((size_t) n);
+    if (auto* ph = getPlayHead())                         // the song's tempo, for recordings turned into MIDI
+        if (auto pos = ph->getPosition())
+            if (auto bpm = pos->getBpm(); bpm.hasValue() && *bpm > 20.0) hostBpm.store (*bpm);
 
     // requests from the editor are taken here, between blocks, so the engine is only touched by this thread
     if (panicPending.exchange (false)) engine.flush (0);

@@ -82,6 +82,22 @@ Four controller slots, each with a source, a CC number, a low and high value, sm
 - The MIDI channels for notes and for pads.
 - **PANIC** in the header stops every note.
 
+## From a recording (voice memos)
+
+Songbird can also turn a recording into MIDI: a phone voice memo, a hummed idea, a sung take from your DAW.
+- Press **OPEN RECORDING...** (top right) or drop the file anywhere on Songbird. It reads **M4A** (iPhone Voice Memos), WAV, AIFF,
+  MP3, FLAC and OGG, up to 20 minutes. On Mac every format opens directly. On Windows and Linux, M4A needs
+  [ffmpeg](https://ffmpeg.org) installed (Songbird finds it on the PATH or in Homebrew's folders); the other formats open directly.
+- Songbird finds your notes the same way it does live, using the **Play** page's key and scale, octave, transpose, stickiness,
+  tracking, range and threshold. Set those first (or press **FIND KEY** while singing along) and open the file again to redo it.
+- It works out how far off concert pitch you sang (a phone memo is often a little sharp or flat) and corrects for it. The panel shows
+  how many cents it moved you.
+- Short scoops and fall-offs at the start and end of a note are folded into the note, and a repeated note sung twice stays two notes.
+- The panel shows the notes in a small piano roll. Choose the **tempo** (it starts at your song's tempo) and a **grid**:
+  *As sung* keeps your timing; 1/8, 1/16, 1/8 triplets or 1/32 snap the notes.
+- **SAVE MIDI...** writes a .mid file. **DRAG MIDI OUT** drags the clip straight onto a track in Ableton or any DAW.
+  **LISTEN AGAIN** redoes the notes after you change a setting.
+
 ## Setups
 
 21 ready-made setups in four groups: Pitch, Horn, Chords and Triggers (for example Chord Singer, Beatbox Kit and Beatbox + Bass Hum).

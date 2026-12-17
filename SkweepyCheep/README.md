@@ -157,6 +157,8 @@ spirit of Dubler 2.
   Hum the bass and beatbox the drums at once.
 - **Four controllers** from your voice: loudness, brightness, vowel, pitch or noise, to any CC.
 - A simple **built-in sound** and drum kit, so you hear something with nothing else set up, and 21 ready-made setups.
+- **Voice memos to MIDI**: open or drop a recording (M4A, WAV, MP3, AIFF, FLAC) and get a MIDI clip in your key, tuning
+  corrected, with a tempo and grid; save it or drag it into your DAW.
 - The standalone app makes a **"Songbird" MIDI port** on Mac and Linux, so any track in Ableton can play from your voice.
 
 Read [the Songbird guide](docs/SONGBIRD.md). The downloads are `Songbird-macOS.zip`, `Songbird-Windows.zip` and `Songbird-Linux.tar.gz`.

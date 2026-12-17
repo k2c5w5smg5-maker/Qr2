@@ -349,7 +349,7 @@ target_sources(skweepy_songbird_core INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/song/SongProcessor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/song/ui/SongEditor.cpp)
 target_include_directories(skweepy_songbird_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
-target_compile_definitions(skweepy_songbird_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_compile_definitions(skweepy_songbird_core INTERFACE ${SKWEEPY_DEFINITIONS} JUCE_USE_MP3AUDIOFORMAT=1)
 target_link_libraries(skweepy_songbird_core INTERFACE
     juce::juce_audio_utils
     juce::juce_audio_formats

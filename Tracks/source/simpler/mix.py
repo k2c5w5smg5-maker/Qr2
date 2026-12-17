@@ -88,8 +88,8 @@ drums = kick + snare + ghost + clap + hats + tick + roll + crash + subhit
 print('drums ready', flush=True)
 
 # ---- the synth parts ------------------------------------------------------------------------------------------------------------------------
-TG = {'lead': -16.5, 'pad': -21.5, 'keys': -19.5, 'stab': -20.5, 'colour': -23.5, 'bass': -16.0, 'fx': -22.0}
-PAN = {'pad': 0.0, 'keys': -0.12, 'stab': 0.12, 'colour': 0.25}
+TG = {'perc': -19.0, 'drone': -25.0, 'lead': -16.5, 'pad': -21.5, 'keys': -19.5, 'stab': -20.5, 'colour': -23.5, 'bass': -16.0, 'fx': -22.0}
+PAN = {'perc': 0.08, 'pad': 0.0, 'keys': -0.12, 'stab': 0.12, 'colour': 0.25}
 BUS = {'bass': 'bass', 'lead': 'lead'}
 bus = {k: np.zeros((N, 2)) for k in ('bass', 'lead', 'music')}; parts = {}; grp = {}
 def put(buf, x, a):

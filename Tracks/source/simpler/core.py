@@ -31,11 +31,12 @@ def tag(inst): return 'cheep_%d' % inst[1] if inst[0] == 'cheep' else '%s_%s' % 
 def octv(inst):
     if tag(inst) not in _OC: raise SystemExit('no octave measurement for %s' % tag(inst))
     return _OC[tag(inst)]
-K = lambda n: ('kiwi', n); C = lambda i: ('cheep', i); B = lambda n: ('bass', n); M = lambda n: ('mag', n); H = lambda n: ('hyb', n)
+K = lambda n: ('kiwi', n); C = lambda i: ('cheep', i); B = lambda n: ('bass', n); M = lambda n: ('mag', n); H = lambda n: ('hyb', n); N = lambda n: ('nj', n)
 
-EV, D, EXTRA = {}, {}, {}
+EV, D, EXTRA = {}, {}, {}; ORGANED = set()
 def add(role, inst, t, ln, note, vel, si=None):
     si = sec_of(t) if si is None else si
+    if t < PAL.get('organ_until', -1) and role in PAL.get('organ', {}): inst = PAL['organ'][role]; ORGANED.add((role, inst, si))
     EV.setdefault((role,) + inst + (si,), []).append((round(t - START[si], 4), round(max(ln, .05), 4), int(note) - 12 * octv(inst), int(max(1, min(127, vel)))))
 def d(k, t, g=1.0): D.setdefault(k, []).append((round(t, 4), round(g, 3)))
 def autom(role, inst, si, lines): EXTRA.setdefault((role,) + inst + (si,), []).extend(lines)
@@ -84,6 +85,9 @@ def move(role, inst, si, b0, b1, depth, back=True):
         swell(role, inst, si, b0, b1, 'wt_pos', .45 - .25 * dp, .5 + .3 * dp, back)
     elif tool == 'hyb':
         swell(role, inst, si, b0, b1, 'cyc_mix', .15, .3 + .65 * dp, back); swell(role, inst, si, b0, b1, 'vibrato', .1, .1 + .4 * dp, back)
+    elif tool == 'nj':                                                           # Nightjar: the FM index (brightness), feedback, filter op, a little detune
+        swell(role, inst, si, b0, b1, 'easy_bright', .75 - .3 * dp, 1.0 + .55 * dp, back); swell(role, inst, si, b0, b1, 'easy_fb', 1.0 + .5 * dp, .8, back)
+        swell(role, inst, si, b0, b1, 'easy_filter', -.8 * dp, .6 * dp, back); swell(role, inst, si, b0, b1, 'easy_detune', 0, 1.2 * dp, back)
     elif tool == 'cheep':
         swell(role, inst, si, b0, b1, 'cutoff', 900 + 1500 * (1 - dp), 2500 + 6500 * dp, back)
         autom(role, inst, si, ['cc %.3f 1 %d' % (b, int(20 + 70 * dp * (.5 + .5 * math.sin((b - b0) / max(1, b1 - b0) * math.pi)))) for b in range(int(b0), int(b1), 2)])
@@ -110,7 +114,7 @@ for si, ty in enumerate(TYPE):
     EN.append(min(1.0, BASE_E[ty] + .12 * (SEEN[ty] - 1))); NAMES.append('%s%d' % (ty.rstrip('_'), si + 1))
 
 # ---- the lead: the old melody, one preset per 4-bar phrase -------------------------------------------------------------------------------------
-FAM = [M(n) for n in PAL['fam']]; OTHER = PAL['other']; ROT = []
+FAM = [n if isinstance(n, tuple) else M(n) for n in PAL['fam']]; OTHER = PAL['other']; ROT = []
 def lead_preset(k):
     if k % 3 == 2: return OTHER[(k // 3) % len(OTHER)]
     return FAM[(k - k // 3) % len(FAM)]
@@ -136,7 +140,8 @@ for si, ty in enumerate(TYPE):
 # ---- chords, pad, colour ----------------------------------------------------------------------------------------------------------------------
 COMP = dict(house=dict(A=[(0, 1.5), (2.5, 1.2)], B=[(0, .35), (.75, .35), (1.5, .4), (2.5, .35), (3.25, .5)]),
             funk=dict(A=[(0, .2), (.75, .15), (1.5, .3), (2.25, .15), (2.75, .2), (3.5, .2)], B=[(0, .5), (1.25, .15), (1.75, .2), (2.5, .5), (3.75, .15)]),
-            trap=dict(A=[(0, 3.8)], B=[(0, 1.4), (1.5, 1.0), (2.5, 1.4)]))[PAL['drums']]
+            trap=dict(A=[(0, 3.8)], B=[(0, 1.4), (1.5, 1.0), (2.5, 1.4)]),
+            maqsum=dict(A=[(0, 3.8)], B=[(0, .4), (.5, .3), (1.5, .4), (2, .9), (3, .6)]))[PAL['drums']]
 prev = {}
 def chords_part(role, inst, si, pattern, vel, lo, hi, bars=None):
     for lb in range(BARS[si]) if bars is None else bars:
@@ -164,7 +169,8 @@ BASSPAT = dict(house=[[(0, .4, 0), (.5, .4, 12), (1.5, .4, 0), (2.5, .4, 0), (3,
                       [(.5, .4, 0), (1.5, .4, 0), (1.75, .2, 12), (2.5, .4, 0), (3.5, .4, 0)]],
                funk=[[(0, .45, 0), (.75, .15, 12), (1.5, .3, 7), (2.25, .15, 0), (2.5, .35, 0), (3, .2, 7), (3.25, .15, 12)],
                      [(0, .45, 0), (.75, .15, 12), (1.25, .15, 12), (2.5, .35, 0), (3, .2, 10), (3.5, .3, 7)]],
-               trap=[[(0, 2.4, 0), (2.5, 1.4, 0)], [(0, .7, 0), (.75, 1.6, 0), (2.5, .9, 0), (3.5, .45, 12)]])[PAL['drums']]
+               trap=[[(0, 2.4, 0), (2.5, 1.4, 0)], [(0, .7, 0), (.75, 1.6, 0), (2.5, .9, 0), (3.5, .45, 12)]],
+               maqsum=[[(0, 1.4, 0), (2, .9, 0), (3, .45, 7)], [(0, 1.4, 0), (1.5, .4, 12), (2, .9, 0), (3, .45, 10)]])[PAL['drums']]
 def bass_part(inst, si, vel=104):
     for lb in range(BARS[si]):
         t = START[si] + lb * 4
@@ -175,7 +181,17 @@ def bass_part(inst, si, vel=104):
             add('bass', inst, sw(t + a), l, n, vel + (6 if a % 1 == .5 else 0), si)
 
 # ---- drums (sample names are chosen in the mix) -------------------------------------------------------------------------------------------------
+def darbuka(t, lb, si, ty, nb, g=1.0):
+    dum, tek = PAL['dum'], PAL['tek']; full = ty == 'drop'
+    for x in (0, 2): add('perc', dum, t + x, .5, PAL.get('dum_note', 43), int(112 * g), si)
+    for x in (.5, 1.5, 3): add('perc', tek, t + x, .2, PAL.get('tek_note', 76), int(100 * g), si)
+    if ty in ('verse', 'drop', 'build'):
+        for x in ((2.5, 3.5) if not full else (1.25, 2.5, 3.5, 3.75)): add('perc', tek, t + x, .12, PAL.get('tek_note', 76) - 5, int(62 * g), si)   # the soft ka strokes
+    if lb % 4 == 3 and ty != 'intro':
+        for x in (3.25, 3.5, 3.75): add('perc', tek, t + x, .12, PAL.get('tek_note', 76) - 2, int((70 + 12 * (x - 3)) * g), si)               # a little roll into the next phrase
 def drums_bar(t, lb, si, ty, nb):
+    if PAL['drums'] == 'maqsum' and not (ty == 'build' and lb >= nb - 1) and not (ty == 'intro' and lb < nb // 2) and not (ty == 'outro' and lb >= nb - 2):
+        darbuka(t, lb, si, ty, nb, .7 if ty in ('intro', 'break_', 'outro') else 1.0)
     st = PAL['drums']; last = lb == nb - 1; e = EN[si]
     if ty == 'build' and lb >= nb - 4:                                             # the build: kicks thin out, a roll speeds up, the last beat empty
         step = 1.0 if lb < nb - 2 else (.5 if lb < nb - 1 else .25); x = 0.0
@@ -206,6 +222,13 @@ def drums_bar(t, lb, si, ty, nb):
         for j in range(8 if not full else 16):
             x = j * (.5 if not full else .25); d('hat', sw(t + x), (1.0 if j % (2 if not full else 4) == 0 else .6) * .8)
         if full and lb % 2 == 1: d('ohat', t + 3.5, .8)
+    elif st == 'maqsum':                                                           # trap kick and clap under the darbuka
+        for x in ([0, 2] if lb % 2 == 0 else [0, 2, 2.75]): d('kick', t + x, 1.0 if x == 0 else .85)
+        d('clap', t + 3, .8 if full else .6)
+        if full: d('clap', t + 1, .7); d('snare', t + 3, .8)
+        for j in range(8): d('hat', t + j * .5, .45 if j % 2 == 0 else .3)
+        if full and lb % 2 == 1:
+            for j in range(6): d('hat', t + 3 + j / 6, .25 + .05 * j)
     else:                                                                          # trap: half time
         for x in ([0, 2.5] if lb % 2 == 0 else [0, .75, 2.5]): d('kick', t + x, 1.0 if x == 0 else .85)
         d('snare', t + 2, 1.0); d('clap', t + 2, .5)
@@ -248,7 +271,7 @@ for si, ty in enumerate(TYPE):
     elif ty == 'build':
         bass_part(bass, si, 96); chords_part('keys', P['chordsA'], si, COMP['A'], 86, P['lo'], P['hi'])
         move('keys', P['chordsA'], si, 0, L, 1.0, back=False); move('bass', bass, si, 0, L, .8, back=False)
-        add('fx', P['riser'], t0 + max(0, L - 16), min(16, L) - 1, 60, 100, si); ramp('fx', P['riser'], si, max(0, L - 16), L, 'macro1', 0, 1)
+        add('fx', P['riser'], t0 + max(0, L - 16), min(16, L) - 1, 60, 100, si); ramp('fx', P['riser'], si, max(0, L - 16), L, *(('easy_bright', .3, 2.0) if P['riser'][0] == 'nj' else ('macro1', 0, 1)))
         STOPW.append((t0 + L - 1, t0 + L)); wp(t0 + L - 3, 2, 'Stutter and Stop', 'master')
     elif ty == 'drop':
         bass_part(bass, si); chords_part('stab', P['chordsB'], si, COMP['B'], 92, P['lo'], P['hi'])
@@ -269,6 +292,13 @@ for si, ty in enumerate(TYPE):
     if ty == 'verse' and si + 1 < NS and TYPE[si + 1] == 'drop':                    # a verse straight into a drop gets the stop too
         STOPW.append((t0 + L - 1, t0 + L)); wp(t0 + L - 3, 2, 'Stutter and Stop', 'master')
     if ty in ('verse', 'drop'): wp(t0 + L - 1.5, .5, 'Echo Throw', 'lead')
+for role, inst, si in sorted(ORGANED):                                              # the opening organ breathes too
+    for q in range(0, BARS[si], 4): move(role, inst, si, q * 4, min(BARS[si] * 4.0, q * 4 + 16), .5)
+if PAL.get('drone'):
+    for si, ty in enumerate(TYPE):
+        if ty == 'build': continue
+        for n in PAL.get('drone_notes', (36, 43)): add('drone', PAL['drone'], START[si], BARS[si] * 4.0 - .1, n, 74, si)
+        move('drone', PAL['drone'], si, 0, BARS[si] * 4.0, .6)
 # the last chord, held
 c = CHORDS[-1]; last = NS - 1; tl = END - START[last]
 if TYPE[last] != 'outro':
@@ -292,6 +322,7 @@ for kk in D: D[kk] = sorted(h for h in D[kk] if not any(a <= h[0] < b for a, b i
 FX_HEAD = dict(mag=lambda r: ['param fxZ_type 6', 'param fxZ_mix 0.2'] if r == 'pad' else [],
                magchord=lambda pre: ['param master %.2f' % (float(_MAG.get(base(pre), {}).get('master', 0)) - 9)],
                cheep=lambda r: ['param delayOn 1', 'param delayTime %d' % int(60000 / BPM * .75), 'param delayFeedback 0.25', 'param delayMix 0.12', 'param reverb 0.1'],
+               nj=lambda r: ['param volume -18'] if r in ('pad', 'drone', 'keys', 'stab') else [],
                kiwi=lambda r: ['param chorus_on 1', 'param chorus_mix 0.25', 'param delay_on 1', 'param delay_mix 0.15'])
 os.makedirs('scores', exist_ok=True)
 for f in os.listdir('scores'): os.remove(os.path.join('scores', f))

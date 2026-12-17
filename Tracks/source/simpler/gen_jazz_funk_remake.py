@@ -12,4 +12,10 @@ def _swap(k, secs, inst):
     if secs >= 120: return _H('Singing Organ') if k % 3 == 2 else _ORG[(k - k // 3) % 2]
     return _ORG[0] if inst == _M('Talk Box') else inst
 PAL['lead_swap'] = _swap
+# the first 30 seconds are organ: the chords, the pad and the lead (30 s at 125 BPM = beat 62.5, so up to the phrase starting at beat 48)
+PAL['organ_until'] = 62.5; PAL['organ'] = dict(keys=_K('Drawbar Organ'), stab=_K('Drawbar Organ'), pad=_K('Organ Halo'))
+def _swap2(k, secs, inst):
+    if secs < 30: return _ORG[k % 2]
+    return _swap(k, secs, inst)
+PAL['lead_swap'] = _swap2
 exec(open('../simple/core.py').read())

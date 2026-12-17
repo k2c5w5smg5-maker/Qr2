@@ -423,3 +423,45 @@ juce_add_console_app(skweepy_lyre_check PRODUCT_NAME "skweepy_lyre_check")
 target_sources(skweepy_lyre_check PRIVATE Tools/LyreCheck.cpp)
 target_link_libraries(skweepy_lyre_check PRIVATE skweepy_lyre_core)
 add_test(NAME LyreCheck COMMAND skweepy_lyre_check)
+
+# --- Nightjar: the ninth plug-in (an FM synth with FM8's kind of features: 6 FM operators plus a saturator/noise operator and a
+#     filter operator, an 8x8 FM matrix with feedback, 32 DX7 algorithms and DX7 .syx import, 10 multi-point envelopes, 2 LFOs,
+#     12 mod slots, a 16-step arpeggiator, 4-corner morphing, easy macros, 4 Lyrebird effect slots) ------------------------------
+add_library(skweepy_nightjar_core INTERFACE)
+target_sources(skweepy_nightjar_core INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/nj/NjParameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/nj/NjProcessor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/nj/ui/NjEditor.cpp)
+target_include_directories(skweepy_nightjar_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(skweepy_nightjar_core INTERFACE ${SKWEEPY_DEFINITIONS})
+target_link_libraries(skweepy_nightjar_core INTERFACE
+    juce::juce_audio_utils
+    juce::juce_audio_formats
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if(SKWEEPY_LTO)
+    target_link_libraries(skweepy_nightjar_core INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+juce_add_plugin(Nightjar
+    PRODUCT_NAME "Nightjar"
+    COMPANY_NAME "Skweepy"
+    BUNDLE_ID "audio.skweepy.nightjar"
+    PLUGIN_MANUFACTURER_CODE Skwp
+    PLUGIN_CODE SkNj
+    FORMATS ${SKWEEPY_FORMATS}
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Synth
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(Nightjar PRIVATE Source/StandaloneApp.cpp)
+target_compile_definitions(Nightjar PUBLIC JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+target_link_libraries(Nightjar PRIVATE skweepy_nightjar_core)
+
+juce_add_console_app(skweepy_nightjar_check PRODUCT_NAME "skweepy_nightjar_check")
+target_sources(skweepy_nightjar_check PRIVATE Tools/NightjarCheck.cpp)
+target_link_libraries(skweepy_nightjar_check PRIVATE skweepy_nightjar_core)
+add_test(NAME NightjarCheck COMMAND skweepy_nightjar_check)

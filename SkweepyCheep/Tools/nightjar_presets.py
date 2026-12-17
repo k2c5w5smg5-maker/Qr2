@@ -125,7 +125,7 @@ P("Bowed Glass", "Pads", 5, 0.0, [(1, .6, 1200, 1000, .9, 2000), (4.0, .25, 1500
 P("Dark Drone", "Pads", 1, 0.6, [(.5, .7, 2000, 3000, .9, 3000), (.5, .4, 3000, 4000, .7, 3000), (.25, .5, 2000, 3000, .9, 3000), (.75, .3, 3000, 4000, .6, 3000), (.5, .4, 2000, 3000, .9, 3000), (1.5, .2, 3000, 4000, .5, 3000)],
   {'lfo1_rate': .07, 'mod1_src': 1, 'mod1_dst': 15, 'mod1_amt': .6, 'drift': .4}, [('tape', .3), ('hall', .4)])
 P("Sweep Pad", "Pads", 1, 0.5, [(1, .7, 600, 800, .9, 1200), (1, .5, 600, 800, .9, 1200), (1, .5, 600, 800, .9, 1200), (2, .3, 600, 800, .9, 1200), None, None],
-  {'z_on': 1, 'z_out': 1.0, 'a_out': 0.0, 'm_az': 1.0, 'c_out': 0.0, 'm_cz': 1.0, 'z_type1': 1, 'z_cut1': 600.0, 'z_res1': .45, 'z_env': 3.0,
+  {'z_on': 1, 'z_out': 0.7, 'a_out': 0.0, 'm_az': 0.35, 'c_out': 0.0, 'm_cz': 0.35, 'z_type1': 1, 'z_cut1': 600.0, 'z_res1': .45, 'z_env': 3.0,
    'ez_points': 4, 'ez_sus': 2, 'ez_t1': 2500.0, 'ez_l1': 1.0, 'ez_t2': 3000.0, 'ez_l2': .3, 'ez_t3': 1500.0, 'ez_l3': 0.0, 'unison': 2, 'uni_detune': 18.0}, [('phaser', .3), ('hall', .35)])
 # ---------------- leads ----------------
 P("Sync Lead", "Leads", 1, 0.7, [(1, .8, 5, 400, .8, 150), (2, .7, 5, 300, .6, 150), None, None, None, None],
@@ -189,6 +189,10 @@ for name, cat, s in base:
             OUT.append((name + " Fat", cat, s + ';unison=3;uni_detune=14;uni_spread=.7'))
         else:
             OUT.append((name + " Lo-Fi", cat, s + ';easy_bright=.7;drift=.5;fx4=tape:.6'))
+# level every preset: Tools/nightjar_levels.json holds a trim in dB per preset, measured with skweepy_nightjar_check --levels at the default volume
+import json as _json, os as _os
+_LV = _json.load(open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'nightjar_levels.json')))
+OUT = [(n, c, s + (';volume=%g' % round(-6.0 + _LV[n], 1) if _LV.get(n) else '')) for n, c, s in OUT]
 OUT.sort(key=lambda t: (['Keys','Organ','Bells','Mallets','Bass','Brass','Winds','Strings','Pads','Leads','Plucks','FX','Drums'].index(t[1]), t[0]))
 names = [n for n, _, _ in OUT]
 assert len(names) == len(set(names)), [n for n in names if names.count(n) > 1]

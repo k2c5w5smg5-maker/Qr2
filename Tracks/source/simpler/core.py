@@ -7,7 +7,7 @@ R = random.Random(SEED)
 SP = '/tmp/claude-0/-home-user-Qr2/b075f5d3-1189-50cd-89c9-da236638e3e7/scratchpad'
 SRC = '/home/user/Qr2/SkweepyCheep/Source'
 MAT = json.load(open('%s/simple/%s_material.json' % (SP, NAME)))
-BPM = MAT['bpm']; SWING = MAT.get('swing', .25); SECS = MAT['sections']; NS = len(SECS)
+BPM = PAL.get('bpm', MAT['bpm']); SWING = MAT.get('swing', .25); SECS = MAT['sections']; NS = len(SECS)
 START = [float(s[0]) for s in SECS]; BARS = [int(round(s[1])) for s in SECS]; END = float(MAT['end'])
 CHORDS = MAT['chords']; MEL = MAT['melody']
 assert len(TYPE) == NS, (len(TYPE), NS)
@@ -25,6 +25,8 @@ def sec_of(t): return max(i for i in range(NS) if START[i] <= t + 1e-6)
 def sec_end(si): return START[si] + BARS[si] * 4.0
 
 _OC = json.load(open(SP + '/sevens/octaves.json')); _OC.update(json.load(open(SP + '/simple/aud_oct.json')))
+CUSTOM = PAL.get('custom', {})
+def base(pre): return CUSTOM[pre][0] if pre in CUSTOM else pre
 def tag(inst): return 'cheep_%d' % inst[1] if inst[0] == 'cheep' else '%s_%s' % (inst[0], str(inst[1]).replace(' ', '_'))
 def octv(inst):
     if tag(inst) not in _OC: raise SystemExit('no octave measurement for %s' % tag(inst))
@@ -63,7 +65,11 @@ def move(role, inst, si, b0, b1, depth, back=True):
     """the movement for one stretch of one part, by plug-in: wavetable position, filter, macros, blend"""
     tool, pre = inst; dp = clamp(depth, .1, 1.0)
     if tool == 'mag':
-        p = _MAG.get(pre, {}); pos = float(p.get('o1_pos', .5)); cut = float(p.get('fil_cutoff', 8000))
+        p = dict(_MAG.get(base(pre), {})); p.update({l.split()[1]: l.split()[2] for l in CUSTOM.get(pre, ('', []))[1] if l.startswith('param ')})
+        pos = float(p.get('o1_pos', .5)); cut = float(p.get('fil_cutoff', 8000))
+        for o in range(3, 9):                                                    # every extra oscillator sweeps its own way
+            if 'o%d_pos' % o in p:
+                q = float(p['o%d_pos' % o]); sg = 1 if o % 2 else -1; swell(role, inst, si, b0, b1, 'o%d_pos' % o, clamp(q - .25 * dp * sg), clamp(q + .3 * dp * sg), back)
         swell(role, inst, si, b0, b1, 'o1_pos', clamp(pos - .3 * dp), clamp(pos + .35 * dp), back)
         if 'o2_pos' in p:
             p2 = float(p['o2_pos']); swell(role, inst, si, b0, b1, 'o2_pos', clamp(p2 + .3 * dp), clamp(p2 - .3 * dp), back)
@@ -118,7 +124,9 @@ for si, ty in enumerate(TYPE):
         if ty == 'break_': notes = [m for m in notes if m[1] >= .45]          # in the breaks only the long notes: the tune, sparse
         elif ty == 'verse': notes = [m for m in notes if m[1] >= .45 or abs(m[0] * 2 - round(m[0] * 2)) < 1e-6]   # no 16th fills in the verses
         if len(notes) < 2: continue
-        LEAD_SECS.add(si); inst = lead_preset(k); ROT.append((NAMES[si], ph // 4 + 1, tag(inst))); k += 1
+        LEAD_SECS.add(si); inst = lead_preset(k)
+        if 'lead_swap' in PAL: inst = PAL['lead_swap'](k, a * 60.0 / BPM, inst)
+        ROT.append((NAMES[si], ph // 4 + 1, tag(inst))); k += 1
         for t, l, p, _ in notes:
             while p > PAL.get('lead_hi', 84): p -= 12
             while p < PAL.get('lead_lo', 57): p += 12
@@ -144,9 +152,9 @@ def pad_part(inst, si, vel=78, bars=None):
         v = voice(c[3], c[2], prev.get('pad'), 55, 74); prev['pad'] = v
         for n in v: add('pad', inst, c[0], c[1] * .99, n, vel, si)
         add('pad', inst, c[0], c[1] * .99, place(c[2], 43), vel - 8, si)
-def colour_part(inst, si):
+def colour_part(inst, si, every=False):
     for lb in range(BARS[si]):
-        if (lb // 4) % 2 == 0: continue                                            # every other phrase: it comes and goes
+        if (lb // 4) % 2 == 0 and not every: continue                                            # every other phrase: it comes and goes
         t = START[si] + lb * 4; c = chord_at(t); up = sorted(place(p, 72) for p in c[3])
         for j, bt in enumerate(PAL.get('colour_beats', (0, .75, 1.5, 2.5, 3.25))):
             add('colour', inst, sw(t + bt), .4, up[j % len(up)] + (12 if j == 3 else 0), 80, si)
@@ -214,7 +222,23 @@ for si, ty in enumerate(TYPE):
     t0, nb, L, e = START[si], BARS[si], BARS[si] * 4.0, EN[si]
     for lb in range(nb): drums_bar(t0 + lb * 4, lb, si, ty, nb)
     bass = P['bass'][0] if ty in ('verse', 'build', 'outro') else P['bass'][1]
-    if ty == 'intro':
+    if P.get('flip') and ty in ('intro', 'verse', 'drop', 'break_'):
+        if ty == 'intro':                                                       # the colour sound opens the track instead of the chords
+            pad_part(P['pad'], si, 70); colour_part(P['colour'], si, every=True); move('colour', P['colour'], si, 0, L, .9, back=False); move('pad', P['pad'], si, 0, L, .6)
+        elif ty == 'verse':                                                     # the stab chords and the colour play the verses
+            bass_part(bass, si); chords_part('stab', P['chordsB'], si, COMP['B'], 86, P['lo'], P['hi']); colour_part(P['colour'], si)
+            for q in range(0, nb, 4): move('stab', P['chordsB'], si, q * 4, min(L, q * 4 + 16), .4 + .5 * e); move('bass', bass, si, q * 4, min(L, q * 4 + 16), .4 + .3 * e)
+            for q in range(4, nb, 8): move('colour', P['colour'], si, q * 4, min(L, q * 4 + 16), .7)
+        elif ty == 'drop':                                                      # the keys and a big pad carry the drops
+            bass_part(bass, si); chords_part('keys', P['chordsA'], si, COMP['A'], 94, P['lo'], P['hi']); pad_part(P['pad'], si, 72)
+            add('fx', P['impact'], t0, 4, 60, 100, si); d('crash', t0, 1.0); d('subhit', t0, 1.0)
+            for q in range(0, nb, 4): move('keys', P['chordsA'], si, q * 4, min(L, q * 4 + 16), .5 + .5 * e); move('bass', bass, si, q * 4, min(L, q * 4 + 16), .5 + .4 * e)
+            for q in range(0, nb, 8): move('pad', P['pad'], si, q * 4, min(L, q * 4 + 32), .8)
+            for q in range(8, nb + 1, 8): wp(t0 + q * 4 - 2, 2, 'Half Bar Echo' if (q // 8) % 2 else 'Triplet Roll', 'music' if (q // 8) % 2 else 'lead')
+        else:                                                                   # the break: bass, colour and the lead, no chords at all
+            bass_part(P['bass'][0], si, 92); colour_part(P['colour'], si, every=True); move('colour', P['colour'], si, 0, L, 1.0); move('bass', P['bass'][0], si, 0, L, .9)
+            LYRE.append(('music', t0, t0 + L, P.get('break_lyre', 'Lush Chorus'), .35)); wp(t0 + L - 4, 3, 'Reverb Freeze', 'music')
+    elif ty == 'intro':
         pad_part(P['pad'], si); move('pad', P['pad'], si, 0, L, .5, back=False)
         chords_part('keys', P['chordsA'], si, COMP['A'], 80, P['lo'], P['hi'], bars=range(nb // 2, nb)); move('keys', P['chordsA'], si, L / 2, L, .3, back=False)
     elif ty == 'verse':
@@ -254,9 +278,9 @@ LYRE.append(('music', START[NS // 2], START[NS // 2] + 32, P.get('mid_lyre', 'Du
 
 # clear everything inside the stops
 for kk in list(EV):
-    si = kk[3]; base = START[si]; keep = []
+    si = kk[3]; s0_ = START[si]; keep = []
     for a, l, n, v in EV[kk]:
-        A = base + a
+        A = s0_ + a
         if any(s0 <= A < s1 for s0, s1 in STOPW): continue
         cut = [s0 - A for s0, s1 in STOPW if A < s0 < A + l]
         keep.append((a, round(min([l] + cut), 4), n, v))
@@ -266,7 +290,7 @@ for kk in D: D[kk] = sorted(h for h in D[kk] if not any(a <= h[0] < b for a, b i
 
 # ---- write the scores -------------------------------------------------------------------------------------------------------------------------
 FX_HEAD = dict(mag=lambda r: ['param fxZ_type 6', 'param fxZ_mix 0.2'] if r == 'pad' else [],
-               magchord=lambda pre: ['param master %.2f' % (float(_MAG.get(pre, {}).get('master', 0)) - 9)],
+               magchord=lambda pre: ['param master %.2f' % (float(_MAG.get(base(pre), {}).get('master', 0)) - 9)],
                cheep=lambda r: ['param delayOn 1', 'param delayTime %d' % int(60000 / BPM * .75), 'param delayFeedback 0.25', 'param delayMix 0.12', 'param reverb 0.1'],
                kiwi=lambda r: ['param chorus_on 1', 'param chorus_mix 0.25', 'param delay_on 1', 'param delay_mix 0.15'])
 os.makedirs('scores', exist_ok=True)
@@ -274,7 +298,7 @@ for f in os.listdir('scores'): os.remove(os.path.join('scores', f))
 stems = {}
 for kk, notes in sorted(EV.items(), key=lambda kv: (kv[0][3], kv[0][0], str(kv[0][2]))):
     role, tool, pre, si = kk; fn = 's%02d_%s_%s_%s' % (si, role, tool, str(pre).lower().replace(' ', ''))
-    head = ['factory %d' % pre, 'param poly 1'] if tool == 'cheep' else ['preset %s' % pre]
+    head = ['factory %d' % pre, 'param poly 1'] if tool == 'cheep' else (['preset %s' % CUSTOM[pre][0]] + list(CUSTOM[pre][1]) if pre in CUSTOM else ['preset %s' % pre])
     lines = ['bpm %g' % BPM] + head + FX_HEAD.get(tool, lambda r: [])(role) + EXTRA.get(kk, [])
     if tool == 'mag' and role in ('keys', 'stab', 'pad'): lines[2:2] = FX_HEAD['magchord'](pre)
     lines += ['note %.4f %.4f %d %d' % n for n in sorted(notes)] + ['length %d' % (BARS[si] * 4 + 14 + (8 if si == NS - 1 else 0))]

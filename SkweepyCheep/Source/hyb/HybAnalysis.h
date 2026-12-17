@@ -139,16 +139,40 @@ inline std::shared_ptr<Analysis> analyse (const float* input, int numInput, doub
     a.sampleRate = sr;
     if (input == nullptr || numInput < 64 || sr < 4000.0) return out;
 
-    // ---- tidy: no DC, peak at 1, the silence before and after cut off
+    // ---- tidy: the silence before and after cut off, no DC, peak at 1
     std::vector<float> x (input, input + std::min (numInput, (int) (sr * (maxSeconds + 1.0))));
+    for (float& v : x) if (! std::isfinite (v)) v = 0.0f;
+    const float quiet = 0.003f;                                                   // -50 dB
+    // Where the sound is: found by how much the wave MOVES in each 3 ms, not by how far it is from zero. (A lopsided wave
+    // has a mean of its own; taking the whole file's mean off first would lift the silence around the note away from zero
+    // and it would be kept as sound: minutes of nothing, cut into cycles.)
+    {
+        const size_t block = (size_t) std::max (16, (int) (sr * 0.003));
+        std::vector<float> swing;
+        float widest = 0.0f;
+        for (size_t i = 0; i < x.size(); i += block)
+        {
+            const size_t to = std::min (x.size(), i + block);
+            float lo = x[i], hi = x[i];
+            for (size_t k = i; k < to; ++k) { lo = std::min (lo, x[k]); hi = std::max (hi, x[k]); }
+            swing.push_back (hi - lo);
+            widest = std::max (widest, hi - lo);
+        }
+        if (widest < 2.0e-5f) return out;
+        size_t b0 = 0, b1 = swing.size();
+        while (b0 < b1 && swing[b0] < quiet * widest) ++b0;
+        while (b1 > b0 && swing[b1 - 1] < quiet * widest) --b1;
+        const size_t from = b0 * block, to = std::min (x.size(), b1 * block);
+        x = std::vector<float> (x.begin() + (long) from, x.begin() + (long) to);
+    }
+    if (x.empty()) return out;
     double mean = 0.0;
     for (float v : x) mean += v;
     mean /= (double) x.size();
     float peak = 0.0f;
-    for (float& v : x) { v -= (float) mean; if (! std::isfinite (v)) v = 0.0f; peak = std::max (peak, std::abs (v)); }
+    for (float& v : x) { v -= (float) mean; peak = std::max (peak, std::abs (v)); }
     if (peak < 1.0e-5f) return out;
     for (float& v : x) v /= peak;
-    const float quiet = 0.003f;                                                   // -50 dB
     size_t first = 0, last = x.size();
     while (first < x.size() && std::abs (x[first]) < quiet) ++first;
     while (last > first && std::abs (x[last - 1]) < quiet) --last;
@@ -254,7 +278,7 @@ inline std::shared_ptr<Analysis> analyse (const float* input, int numInput, doub
         {
             const int T = (int) guess, lo = (int) (guess * 0.92), hi = (int) (guess * 1.08) + 1, p0 = (int) p;
             if (p0 + hi + T + 2 >= n) break;
-            double bestScore = -2.0; int bestTau = T;
+            double bestScore = -2.0, worstScore = 2.0; int bestTau = T;
             std::vector<double> score ((size_t) (hi - lo + 1));
             for (int tau = lo; tau <= hi; ++tau)
             {
@@ -263,9 +287,13 @@ inline std::shared_ptr<Analysis> analyse (const float* input, int numInput, doub
                 const double s = xy / std::sqrt (xx * yy);
                 score[(size_t) (tau - lo)] = s;
                 if (s > bestScore) { bestScore = s; bestTau = tau; }
+                worstScore = std::min (worstScore, s);
             }
-            period = bestTau;
-            if (bestTau > lo && bestTau < hi)
+            // where the wave does not repeat (noise, a breath, near-silence) no length matches better than another: the
+            // tracked pitch stands, so such a stretch cannot bend the pitch curve to the edge of the search
+            const bool repeats = bestScore > 0.5 && bestScore - worstScore > 0.01;
+            period = repeats ? (double) bestTau : guess;
+            if (repeats && bestTau > lo && bestTau < hi)
             {
                 const double s0 = score[(size_t) (bestTau - lo - 1)], s1 = score[(size_t) (bestTau - lo)], s2 = score[(size_t) (bestTau - lo + 1)], den = s0 - 2.0 * s1 + s2;
                 if (std::abs (den) > 1.0e-12) period += 0.5 * (s0 - s2) / den;
@@ -331,7 +359,14 @@ inline std::shared_ptr<Analysis> analyse (const float* input, int numInput, doub
         for (size_t i = 1; i + 1 < copy.size(); ++i)
             a.pitch[i] = 0.25f * copy[i - 1] + 0.5f * copy[i] + 0.25f * copy[i + 1];
     }
-    a.basePitch = detail::median (a.pitch);
+    // the middle pitch: of the cycles that can be heard (a long quiet tail must not decide it)
+    {
+        float top = 0.0f;
+        for (float r : rawRms) top = std::max (top, r);
+        std::vector<float> heard;
+        for (size_t i = 0; i < a.pitch.size(); ++i) if (rawRms[i] >= 0.1f * top) heard.push_back (a.pitch[i]);
+        a.basePitch = detail::median (heard.empty() ? a.pitch : heard);
+    }
     if (! a.pitched) for (float& v : a.pitch) v = a.basePitch;
 
     a.cycles.build (name, framesOut);

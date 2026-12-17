@@ -296,6 +296,32 @@ int main()
         check (hi->pitched && std::abs (hi->basePitch / 523.25f - 1.0f) < 0.005f, "a C5 at 48 kHz is found at 523 Hz");
         const auto played = reanalyse (play (hi.get(), hi.get(), p, 57, 1.0, 0.9));
         check (std::abs (played->basePitch / 220.0f - 1.0f) < 0.01f, "... and plays at the key's pitch, not the recording's");
+        // a lopsided wave (a pulse: its mean is not zero) with seconds of digital silence after it, as a note bounced
+        // from a project is. The silence is not sound: it must not be cut into cycles or move the middle pitch.
+        std::vector<float> bounced (44100 * 6, 0.0f);
+        for (int i = 0; i < 110250; ++i)
+        {
+            const double ph = std::fmod (220.0 * i / 44100.0, 1.0);
+            const float edge = std::min (1.0f, std::min (i, 110249 - i) / 441.0f);
+            double v = 0.0;
+            for (int h = 1; h <= 12; ++h) v += std::cos (6.2831853 * h * ph) / 12.0;
+            bounced[(size_t) i] = edge * (float) (0.25 + 0.6 * v);
+        }
+        const auto bn = analyse (bounced.data(), (int) bounced.size(), 44100.0, "bounced");
+        check (bn->pitched && std::abs (bn->basePitch / 220.0f - 1.0f) < 0.005f && bn->duration < 2.6f,
+               "a note with silence after it: only the note is cut into cycles, its middle pitch is the note's (220 Hz)");
+        Params q; q.advanced = true; q.pitchMix = 1.0f; q.cycMix = 1.0f; q.ampMix = 1.0f;
+        const auto inTune = reanalyse (play (s[organ].get(), bn.get(), q, 57, 1.2, 1.1));
+        check (std::abs (1200.0f * std::log2 (inTune->basePitch / 220.0f)) < 8.0f, "... and with its pitch curve on, a key still plays in tune");
+        // the same note with a quiet hiss after it (too loud to be dropped as silence): the hiss has no pitch of its own,
+        // so the pitch curve stays where the note left it
+        uint32_t hs = 7;
+        for (size_t i = 110250; i < bounced.size(); ++i) { hs = hs * 1664525u + 1013904223u; bounced[i] = 0.006f * ((float) ((hs >> 8) & 0xffff) / 32768.0f - 1.0f); }
+        const auto hissy = analyse (bounced.data(), (int) bounced.size(), 44100.0, "hissy");
+        float farthest = 0.0f;
+        for (float hz : hissy->pitch) farthest = std::max (farthest, std::abs (1200.0f * std::log2 (hz / 220.0f)));
+        check (std::abs (hissy->basePitch / 220.0f - 1.0f) < 0.005f && farthest < 30.0f,
+               "a note with hiss after it: the hiss does not bend the pitch curve or move the middle pitch");
     }
 
     std::printf (failures == 0 ? "\nALL PASSED\n" : "\n%d FAILED\n", failures);

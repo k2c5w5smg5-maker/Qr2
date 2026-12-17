@@ -4,8 +4,9 @@
 //   a_..f_   the six FM operators          x_  the saturator / noise operator     z_  the filter operator
 //   ea_..ez_ each operator's envelope      ep_ pitch envelope                     em_ mod envelope
 //   m_ab     the matrix: how much A modulates B (m_aa: A's feedback)
-//   lfo1_ lfo2_  mod1_..mod12_  arp_  easy_ (easy macros: bright, feedback, attack ...)  voice and master  fx1_..fx4_ (Lyrebird units)
+//   lfo1_ lfo2_  mod1_..mod12_  arp_  easy_ (easy macros: bright, feedback, attack ...)  voice and master  fx1_..fx8_ (Lyrebird units)
 //   morph_on, morph_x, morph_y   lufs_...
+//   then what came later: envelope points 8-15 and each envelope's _sync, the key-level curves a_kc1..z_kc7, arp steps 17-32, fx5_..fx8_
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -36,6 +37,7 @@ juce::String opPrefix (int op);                                   // "a" ... "f"
 juce::String envPrefix (int env);                                 // "ea" ... "ef", "ex", "ez", "ep", "em"
 juce::String matrixId (int from, int to);                         // "m_ab"
 juce::String fxKnobId (int slot, int knob);                       // "fx1_a"
+juce::String keyCurveId (int op, int point);                      // "a_kc1": operator A's key curve at C1
 juce::String valueText (const ParamDef&, float);
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();

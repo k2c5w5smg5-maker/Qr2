@@ -1,6 +1,7 @@
 // Nightjar: the plug-in (VST3 / AU instrument). An FM synth in the spirit of the big 8-operator FM synths: six FM operators,
 // a saturator / noise operator (X) and a filter operator (Z), all in one 8 x 8 matrix; multi-point envelopes; two LFOs and a
-// 12-slot mod matrix; an arpeggiator; morphing between four stored sounds; four effect slots; and DX7 patch import.
+// 12-slot mod matrix; a 32-step arpeggiator; morphing between four stored sounds; eight effect slots; DX7 patch import;
+// MIDI learn for any knob; a mutate and per-section randomiser; and a scope / spectrum tap of the output.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -13,13 +14,14 @@
 #include "NjEngine.h"
 #include "NjParameters.h"
 #include "NjPresets.h"
+#include "NjScope.h"
 
 namespace skweepy::nj
 {
 
 struct NjPreset { juce::String name, category;  ValueList values; };
 
-class NjProcessor final : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener
+class NjProcessor final : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener, private juce::Timer
 {
 public:
     NjProcessor();
@@ -86,6 +88,31 @@ public:
 
     // a sound made by chance (the same number always makes the same one)
     void randomise (juce::int64 seed);
+    // one section by chance, the rest left alone; or every knob nudged by up to `amount` (0..1) of its travel.
+    // Both finish with makePlayable: a carrier that reaches the output, envelopes that open, nothing that mutes the voice.
+    enum Section { secOperators, secMatrix, secEnvelopes, secFilters, secModulation, secEffects, numSections };
+    static juce::StringArray sectionNames();
+    void randomiseSection (int section, juce::int64 seed);
+    void mutate (float amount, juce::int64 seed);
+
+    // ---- MIDI learn: a controller (CC 0-127) moves a parameter. All of it lock-free: the audio thread reads the map, writes a
+    // learnt CC into it, and leaves each CC's newest value for the message thread to hand to the host (serviceMidi, on a timer).
+    void startMidiLearn (int paramIndex);                         // the next CC that arrives is mapped to it; -1 stops waiting
+    int midiLearnTarget() const                                   { return learnTarget.load(); }
+    void forgetMidi (int paramIndex);                             // every CC mapped to it
+    void mapCc (int cc, int paramIndex);                          // -1 unmaps
+    int ccForParam (int paramIndex) const;                        // -1 if none
+    int paramForCc (int cc) const                                 { return juce::isPositiveAndBelow (cc, 128) ? ccMap[(size_t) cc].load() : -1; }
+    int takeLearnt()                                              { return learnt.exchange (-1); }   // the CC just learnt, once; -1 if none
+    void serviceMidi();                                           // the message thread: passes CC moves on to the parameters
+
+    // ---- envelope points: a new point at a time (ms from the start), or one taken out; the sustain and loop points move along ----
+    bool insertEnvPoint (int env, float atMs, float level);       // false when the envelope already has all 16
+    bool removeEnvPoint (int env, int point);                     // not point 0, and never fewer than 2
+
+    // ---- the output, for the scope and the spectrum ----
+    const OutputTap& outputTap() const                            { return tap; }
+
     // a key played from the editor's keyboard or the check tool
     juce::MidiKeyboardState keyboard;
 
@@ -93,6 +120,9 @@ public:
 
 private:
     void parameterChanged (const juce::String& id, float) override;
+    void timerCallback() override                                 { serviceMidi(); }
+    void commit (const Values& v);                                // sets every parameter that differs from v
+    static void makePlayable (Values& v, juce::Random& r);
     void setParam (int index, float real);
     void blend (Values& v, float x, float y) const;
 
@@ -116,6 +146,11 @@ private:
     bool testTransport = false, testPlaying = false;
     double testBpm = 120.0, testPpq = 0.0;
     int morphOnIndex = -1, morphXIndex = -1, morphYIndex = -1;
+    std::vector<juce::RangedAudioParameter*> params;              // by table index
+    std::array<std::atomic<int>, 128> ccMap;                      // CC -> parameter index, -1 none
+    std::array<std::atomic<float>, 128> ccPending;                // the newest 0..1 value of each mapped CC not yet passed on; -1 none
+    std::atomic<int> learnTarget { -1 }, learnt { -1 };
+    OutputTap tap;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NjProcessor)
 };

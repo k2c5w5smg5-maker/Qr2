@@ -1,10 +1,12 @@
 // Nightjar: the editor. A bar on top (preset, save, random, DX7 import, loudness), eight pages under it, and a keyboard along the bottom.
-//   EASY      the eight macros and the morph pad (four stored sounds at its corners)
+//   EASY      the eight macros, the morph pad (four stored sounds at its corners), the scope / spectrum, and chance (mutate, or one
+//             section made again)
 //   MATRIX    the 8 x 8 FM matrix: who modulates whom, feedback on the diagonal, and what each operator sends to the output
-//   OPERATORS one operator at a time: wave, ratio or fixed frequency, levels, key and velocity scaling; X and Z have their own
-//   ENVELOPES each operator's envelope, the pitch envelope and the mod envelope, drawn: drag the points
-//   MOD       two LFOs and twelve modulation slots          ARP     the arpeggiator and its 16-step pattern
-//   EFFECTS   four of Lyrebird's effects                     VOICE   polyphony, unison, glide, drift, tuning and volume
+//   OPERATORS one operator at a time: wave, ratio or fixed frequency, levels, key and velocity scaling and the key curve; X and Z have their own
+//   ENVELOPES each operator's envelope, the pitch envelope and the mod envelope, drawn: drag the points, double-click to add or take out
+//   MOD       two LFOs and twelve modulation slots          ARP     the arpeggiator and its 32-step pattern
+//   EFFECTS   eight of Lyrebird's effects                    VOICE   polyphony, unison, glide, drift, tuning and volume
+// A right-click on any knob or slider offers MIDI Learn and Forget MIDI.
 // The nightjar's colours: a moonlit indigo night, pale silver controls, an amber glow like its eye in a torch beam.
 #pragma once
 
@@ -56,6 +58,11 @@ public:
     juce::String shownMessage() const;                     // the last line written in the bar (DX7 import results)
     int countControls() const;
     void refreshForTests();
+    void clickMutate (float amount);
+    void clickSection (int section);                        // NjProcessor::Section
+    bool offersMidiLearn (const juce::String& paramId);     // a knob or slider for it answers a right-click
+    void chooseFromLearnMenu (const juce::String& paramId, int choice);   // 1 MIDI Learn (or stop), 2 Forget MIDI
+    bool outputViewHasData() const;
 
     static constexpr int baseWidth = 1200, baseHeight = 780;
 

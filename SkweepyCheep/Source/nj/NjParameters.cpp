@@ -10,6 +10,7 @@ String opPrefix (int op)                 { return String (opName (op)).toLowerCa
 String envPrefix (int env)               { return env < numOps ? "e" + opPrefix (env) : (env == envPitch ? String ("ep") : String ("em")); }
 String matrixId (int from, int to)       { return "m_" + opPrefix (from) + opPrefix (to); }
 String fxKnobId (int slot, int knob)     { return "fx" + String (slot + 1) + "_" + String::charToString ((juce_wchar) ('a' + knob)); }
+String keyCurveId (int op, int point)    { return opPrefix (op) + "_kc" + String (point + 1); }
 
 namespace
 {
@@ -92,23 +93,27 @@ std::vector<ParamDef> build()
                   [a, b] (Settings& s, float v) { s.mat[(size_t) a][(size_t) b] = v; });
 
     // ---- envelopes ----
+    auto envName = [] (int e)  { return (e < numOps ? "Op " + String (opName (e)) : e == envPitch ? String ("Pitch") : String ("Mod")) + " Env "; };
+    auto envDefault = [] (int e) { return e == envPitch ? Settings().pitchEnv : EnvSettings(); };
+    auto envPoint = [&] (int e, int i)
+    {
+        const String p = envPrefix (e), n = envName (e);
+        const EnvSettings def = envDefault (e);
+        if (i > 0)
+        {
+            real (p + "_t" + String (i), n + "Time " + String (i), 0.0f, 20000.0f, def.time[(size_t) i], "ms", [e, i] (Settings& s, float v) { envOf (s, e).time[(size_t) i] = v; }, 300.0f);
+            real (p + "_c" + String (i), n + "Curve " + String (i), -1.0f, 1.0f, 0.0f, "", [e, i] (Settings& s, float v) { envOf (s, e).curve[(size_t) i] = v; });
+        }
+        real (p + "_l" + String (i), n + "Level " + String (i), e == envPitch ? -1.0f : 0.0f, 1.0f, def.level[(size_t) i], "", [e, i] (Settings& s, float v) { envOf (s, e).level[(size_t) i] = v; });
+    };
     for (int e = 0; e < numEnvs; ++e)
     {
-        const String p = envPrefix (e), n = (e < numOps ? "Op " + String (opName (e)) : e == envPitch ? String ("Pitch") : String ("Mod")) + " Env ";
-        const bool bipolar = e == envPitch;
-        const EnvSettings def = e == envPitch ? Settings().pitchEnv : EnvSettings();
+        const String p = envPrefix (e), n = envName (e);
+        const EnvSettings def = envDefault (e);
         integer (p + "_points", n + "Points", 2, envPoints, def.points, "", [e] (Settings& s, float v) { envOf (s, e).points = (int) std::lround (v); });
         integer (p + "_sus", n + "Sustain Point", 0, envPoints - 1, def.sustain, "", [e] (Settings& s, float v) { envOf (s, e).sustain = (int) std::lround (v); });
         integer (p + "_loop", n + "Loop Start", -1, envPoints - 1, -1, "", [e] (Settings& s, float v) { envOf (s, e).loopStart = (int) std::lround (v); });
-        for (int i = 0; i < envPoints; ++i)
-        {
-            if (i > 0)
-            {
-                real (p + "_t" + String (i), n + "Time " + String (i), 0.0f, 20000.0f, def.time[(size_t) i], "ms", [e, i] (Settings& s, float v) { envOf (s, e).time[(size_t) i] = v; }, 300.0f);
-                real (p + "_c" + String (i), n + "Curve " + String (i), -1.0f, 1.0f, 0.0f, "", [e, i] (Settings& s, float v) { envOf (s, e).curve[(size_t) i] = v; });
-            }
-            real (p + "_l" + String (i), n + "Level " + String (i), bipolar ? -1.0f : 0.0f, 1.0f, def.level[(size_t) i], "", [e, i] (Settings& s, float v) { envOf (s, e).level[(size_t) i] = v; });
-        }
+        for (int i = 0; i < envPointsV1; ++i) envPoint (e, i);       // points 8 to 15 come at the end of the table
     }
     real ("ep_range", "Pitch Env Range", 0.0f, 48.0f, 12.0f, "st", [] (Settings& s, float v) { s.pitchEnvRange = v; });
 
@@ -145,14 +150,15 @@ std::vector<ParamDef> build()
     integer ("arp_steps", "Arp Steps", 1, arpSteps, 16, "", [] (Settings& s, float v) { s.arp.steps = (int) std::lround (v); });
     real ("arp_gate", "Arp Gate", 0.05f, 1.0f, 0.6f, "", [] (Settings& s, float v) { s.arp.gate = v; });
     real ("arp_swing", "Arp Swing", 0.0f, 0.75f, 0.0f, "", [] (Settings& s, float v) { s.arp.swing = v; });
-    for (int i = 0; i < arpSteps; ++i)
+    auto arpStep = [&] (int i)
     {
         const String p = "arp_s" + String (i + 1), n = "Arp Step " + String (i + 1) + " ";
         toggle (p + "_on", n + "On", true, [i] (Settings& s, float v) { s.arp.stepOn[(size_t) i] = v > 0.5f; });
         real (p + "_vel", n + "Velocity", 0.0f, 1.0f, 1.0f, "", [i] (Settings& s, float v) { s.arp.stepVel[(size_t) i] = v; });
         integer (p + "_tr", n + "Transpose", -24, 24, 0, "st", [i] (Settings& s, float v) { s.arp.stepTrans[(size_t) i] = (int) std::lround (v); });
         toggle (p + "_tie", n + "Tie", false, [i] (Settings& s, float v) { s.arp.stepTie[(size_t) i] = v > 0.5f; });
-    }
+    };
+    for (int i = 0; i < arpStepsV1; ++i) arpStep (i);               // steps 17 to 32 come at the end
     // ---- the easy page ----
     real ("easy_bright", "Brightness", 0.0f, 2.0f, 1.0f, "x", [] (Settings& s, float v) { s.easy.bright = v; });
     real ("easy_fb", "Feedback Amount", 0.0f, 2.0f, 1.0f, "x", [] (Settings& s, float v) { s.easy.feedback = v; });
@@ -175,10 +181,10 @@ std::vector<ParamDef> build()
     real ("velcurve", "Velocity Curve", -1.0f, 1.0f, 0.0f, "", [] (Settings& s, float v) { s.velCurve = v; });
     integer ("transpose", "Transpose", -48, 48, 0, "st", [] (Settings& s, float v) { s.transpose = (int) std::lround (v); });
     real ("volume", "Volume", -36.0f, 6.0f, -6.0f, "dB", [] (Settings& s, float v) { s.volumeDb = v; });
-    // ---- effects: four of Lyrebird's units ----
+    // ---- effects: eight of Lyrebird's units ----
     toggle ("fx_on", "Effects On", true, [] (Settings& s, float v) { s.fxOn = v > 0.5f; });
     StringArray types;  for (int t = 0; t < lyre::numTypes; ++t) types.add (lyre::unitInfo (t).name);
-    for (int f = 0; f < numFx; ++f)
+    auto fxSlot = [&] (int f)
     {
         const String p = "fx" + String (f + 1), n = "Effect " + String (f + 1) + " ";
         choice (p + "_type", n + "Type", types, 0, [f, I] (Settings& s, float v) { s.fx[(size_t) f].type = I (v); });
@@ -190,7 +196,8 @@ std::vector<ParamDef> build()
             real (fxKnobId (f, k), n + "Knob " + String::charToString ((juce_wchar) ('A' + k)), 0.0f, 1.0f, 0.5f, "", [f, k] (Settings& s, float v) { s.fx[(size_t) f].knob[(size_t) k] = v; });
             d.back().morphs = false;
         }
-    }
+    };
+    for (int f = 0; f < numFxV1; ++f) fxSlot (f);                   // slots 5 to 8 come at the end
     // ---- morph ----
     toggle ("morph_on", "Morph On", false, [] (Settings&, float) {});
     d.back().morphs = false;
@@ -198,6 +205,22 @@ std::vector<ParamDef> build()
     d.back().morphs = false;
     real ("morph_y", "Morph Y", 0.0f, 1.0f, 0.0f, "", [] (Settings&, float) {});
     d.back().morphs = false;
+
+    // ---- added later, at the end so that everything above keeps its place (morph corners saved by older versions still line up) ----
+    for (int e = 0; e < numEnvs; ++e)
+    {
+        for (int i = envPointsV1; i < envPoints; ++i) envPoint (e, i);
+        toggle (envPrefix (e) + "_sync", envName (e) + "Tempo Sync", false, [e] (Settings& s, float v) { envOf (s, e).sync = v > 0.5f; });
+    }
+    for (int k = 0; k < numOps; ++k)                                 // the key-level curves
+    {
+        auto O = [k] (Settings& s) -> OpSettings& { return s.op[(size_t) k]; };
+        for (int i = 0; i < numKeyPoints; ++i)
+            real (keyCurveId (k, i), "Op " + String (opName (k)) + " Key Curve " + MidiMessage::getMidiNoteName (keyCurveKeys[(size_t) i], true, true, 3),
+                  keyCurveLo, keyCurveHi, 0.0f, "dB", [O, i] (Settings& s, float v) { O (s).keyCurve[(size_t) i] = v; });
+    }
+    for (int i = arpStepsV1; i < arpSteps; ++i) arpStep (i);
+    for (int f = numFxV1; f < numFx; ++f) fxSlot (f);
     return d;
 }
 

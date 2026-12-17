@@ -173,6 +173,7 @@ public:
     explicit EnvView (NjProcessor& p) : proc (p)
     {
         setTooltip ("Drag a point: left and right for its time, up and down for its level. Drag the middle of a line up or down to curve it. "
+                    "Double-click an empty spot to add a point there (up to 16); double-click a point to take it out. "
                     "The ring marks the sustain point; the dashed line, the loop.");
     }
     void setEnv (int e)                                    { env = e;  repaint(); }
@@ -219,7 +220,21 @@ public:
         }
         g.setColour (pal.label.withAlpha (0.7f));
         g.setFont (thin (12.0f));
-        g.drawText (String (totalMs() >= 1000.0f ? String (totalMs() / 1000.0f, 2) + " s" : String (roundToInt (totalMs())) + " ms"), area.removeFromBottom (14).toNearestInt(), Justification::bottomRight);
+        const String total = totalMs() >= 1000.0f ? String (totalMs() / 1000.0f, 2) + " s" : String (roundToInt (totalMs())) + " ms";
+        g.drawText (String (np) + " points" + dot() + total + (val ("_sync") > 0.5f ? dot() + "TEMPO SYNC: AS AT 120 BPM" : String()),
+                    area.removeFromBottom (14).toNearestInt(), Justification::bottomRight);
+    }
+    void mouseDoubleClick (const MouseEvent& e) override
+    {
+        mouseUp (e);
+        if (const int i = nearest (e.position); i > 0) proc.removeEnvPoint (env, i);
+        else if (i < 0)
+        {
+            const auto area = plot();
+            const float lo = bipolar() ? -1.0f : 0.0f;
+            proc.insertEnvPoint (env, jmax (0.0f, (e.position.x - area.getX()) * msPerPixel()), jlimit (lo, 1.0f, lo + (1.0f - lo) * (area.getBottom() - e.position.y) / area.getHeight()));
+        }
+        repaint();
     }
     void mouseMove (const MouseEvent& e) override          { const int h = nearest (e.position);  if (h != hover) { hover = h;  repaint(); } }
     void mouseExit (const MouseEvent&) override             { hover = -1;  repaint(); }
@@ -339,6 +354,187 @@ private:
     std::unique_ptr<Drag> dx, dy;
 };
 
+// ---- an operator's key-level curve: a level in dB at seven keys, drawn and dragged -------------------------------------------------------
+class KeyCurveView final : public Component, public SettableTooltipClient
+{
+public:
+    explicit KeyCurveView (NjProcessor& p) : proc (p)
+    {
+        setTooltip ("The key curve: how much louder or softer the operator is across the keyboard, in dB, on top of the key scaling. "
+                    "Drag a point up or down (shift: finer); double-click it back to 0 dB. The faint line is the curve with the key scaling added.");
+    }
+    void setOp (int k)                                     { op = k;  repaint(); }
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        drawScreen (g, pal, getLocalBounds().toFloat(), 8.0f);
+        const auto a = plot();
+        g.setFont (thin (10.0f));
+        for (float db : { -24.0f, -12.0f, 0.0f, 6.0f })
+        {
+            g.setColour (std::abs (db) < 0.01f ? pal.displayGrid.withMultipliedAlpha (2.5f) : pal.displayGrid);
+            g.drawHorizontalLine ((int) yOf (db), a.getX(), a.getRight());
+            g.setColour (pal.label.withAlpha (0.5f));
+            g.drawText (String ((int) db), Rectangle<float> (a.getX() - 30.0f, yOf (db) - 6.0f, 26.0f, 12.0f), Justification::centredRight);
+        }
+        // the key scaling below and above the break key, plus the curve: what a note at each key really gets
+        if (op < numFm)
+        {
+            const String p = opPrefix (op);
+            const float kl = paramValue (proc.apvts, p + "_ksl"), kr = paramValue (proc.apvts, p + "_ksr"), brk = paramValue (proc.apvts, p + "_kbreak");
+            Path total;
+            for (int key = keyCurveKeys.front(); key <= keyCurveKeys.back(); ++key)
+            {
+                const float oct = ((float) key - brk) / 12.0f;
+                const float db = (oct < 0 ? -oct * kl : oct * kr) * 12.0f + curveAt ((float) key);
+                const Point<float> pt (xOfKey ((float) key), yOf (jlimit (keyCurveLo, keyCurveHi, db)));
+                if (key == keyCurveKeys.front()) total.startNewSubPath (pt); else total.lineTo (pt);
+            }
+            g.setColour (pal.line.withAlpha (0.3f));
+            g.strokePath (total, PathStrokeType (1.2f));
+        }
+        Path p;
+        for (int i = 0; i < numKeyPoints; ++i) { const auto pt = pointPos (i);  if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt); }
+        drawStroke (g, pal, p, pal.accent, 2.0f);
+        for (int i = 0; i < numKeyPoints; ++i)
+        {
+            const auto pt = pointPos (i);
+            g.setColour (i == hover ? pal.accent : pal.title);
+            g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre (pt));
+            g.setColour (pal.label.withAlpha (0.6f));
+            g.drawText (MidiMessage::getMidiNoteName (keyCurveKeys[(size_t) i], true, true, 3), Rectangle<float> (pt.x - 16.0f, a.getBottom() + 1.0f, 32.0f, 12.0f), Justification::centred);
+        }
+        g.setColour (pal.label.withAlpha (0.7f));
+        g.drawText ("KEY CURVE", a.toNearestInt().removeFromTop (12), Justification::topLeft);
+    }
+    void mouseMove (const MouseEvent& e) override          { const int h = nearest (e.position.x);  if (h != hover) { hover = h;  repaint(); } }
+    void mouseExit (const MouseEvent&) override             { hover = -1;  repaint(); }
+    void mouseDown (const MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) return;
+        point = nearest (e.position.x);
+        drag = std::make_unique<Drag> (proc.apvts, keyCurveId (op, point));
+        startDb = curveAt ((float) keyCurveKeys[(size_t) point]);
+        startY = e.position.y;
+    }
+    void mouseDrag (const MouseEvent& e) override
+    {
+        if (drag == nullptr) return;
+        const float perPixel = (keyCurveHi - keyCurveLo) / plot().getHeight() * (e.mods.isShiftDown() ? 0.2f : 1.0f);
+        drag->set (jlimit (keyCurveLo, keyCurveHi, startDb + (startY - e.position.y) * perPixel));
+        repaint();
+    }
+    void mouseUp (const MouseEvent&) override               { drag.reset(); }
+    void mouseDoubleClick (const MouseEvent& e) override    { drag.reset();  setParamValue (proc.apvts, keyCurveId (op, nearest (e.position.x)), 0.0f);  repaint(); }
+private:
+    Rectangle<float> plot() const                           { return getLocalBounds().toFloat().withTrimmedLeft (34.0f).withTrimmedRight (12.0f).withTrimmedTop (8.0f).withTrimmedBottom (16.0f); }
+    float yOf (float db) const                              { const auto a = plot();  return a.getBottom() - (db - keyCurveLo) / (keyCurveHi - keyCurveLo) * a.getHeight(); }
+    float xOfKey (float key) const                          { const auto a = plot();  return a.getX() + (key - keyCurveKeys.front()) / (float) (keyCurveKeys.back() - keyCurveKeys.front()) * a.getWidth(); }
+    float curveAt (float key) const
+    {
+        std::array<float, numKeyPoints> c {};
+        for (int i = 0; i < numKeyPoints; ++i) c[(size_t) i] = paramValue (proc.apvts, keyCurveId (op, i));
+        return keyCurveDb (c, key);
+    }
+    Point<float> pointPos (int i) const                     { return { xOfKey ((float) keyCurveKeys[(size_t) i]), yOf (paramValue (proc.apvts, keyCurveId (op, i))) }; }
+    int nearest (float x) const
+    {
+        int best = 0;
+        for (int i = 1; i < numKeyPoints; ++i) if (std::abs (pointPos (i).x - x) < std::abs (pointPos (best).x - x)) best = i;
+        return best;
+    }
+    NjProcessor& proc;
+    int op = 0, hover = -1, point = 0;
+    float startDb = 0.0f, startY = 0.0f;
+    std::unique_ptr<Drag> drag;
+};
+
+// ---- the output: a scope, or its spectrum (click to switch) -------------------------------------------------------------------------------
+class OutputView final : public Component, public SettableTooltipClient
+{
+public:
+    explicit OutputView (NjProcessor& p) : proc (p)
+    {
+        setTooltip ("What comes out: click to switch between the scope and the spectrum");
+        smoothed.assign (fftSize / 2, -120.0f);
+    }
+    bool spectrum = true;
+    bool hasData() const                                    { return got > 0; }
+    void refresh()                                          // the editor's timer
+    {
+        const uint32_t now = proc.outputTap().count();
+        if (now == lastCount && got > 0) { decay();  return; }
+        lastCount = now;
+        got = proc.outputTap().latest (samples.data(), fftSize);
+        spectrumDb (samples.data(), fftSize, bins);
+        for (size_t k = 0; k < bins.size(); ++k) smoothed[k] = jmax (bins[k], smoothed[k] - 2.5f);
+        repaint();
+    }
+    void mouseUp (const MouseEvent& e) override             { if (! e.mods.isPopupMenu() && e.mouseWasClicked()) { spectrum = ! spectrum;  proc.apvts.state.setProperty ("display", spectrum ? 1 : 0, nullptr);  repaint(); } }
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        drawScreen (g, pal, getLocalBounds().toFloat(), 8.0f);
+        const auto a = getLocalBounds().toFloat().reduced (10.0f, 8.0f).withTrimmedBottom (10.0f);
+        g.setFont (thin (10.0f));
+        g.setColour (pal.label.withAlpha (0.7f));
+        g.drawText (spectrum ? "SPECTRUM" : "SCOPE", a.toNearestInt().removeFromTop (12), Justification::topLeft);
+        Path p;
+        if (spectrum)
+        {
+            const double rate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+            const float lo = 30.0f, hi = 20000.0f, floorDb = -96.0f;
+            auto xOf = [&] (float hz) { return a.getX() + std::log (hz / lo) / std::log (hi / lo) * a.getWidth(); };
+            auto yOf = [&] (float db) { return a.getBottom() - jlimit (0.0f, 1.0f, (db - floorDb) / -floorDb) * a.getHeight(); };
+            g.setColour (pal.displayGrid);
+            for (float hz : { 100.0f, 1000.0f, 10000.0f })
+            {
+                g.drawVerticalLine ((int) xOf (hz), a.getY(), a.getBottom());
+                g.drawText (hz >= 1000.0f ? String ((int) (hz / 1000.0f)) + "k" : String ((int) hz), Rectangle<float> (xOf (hz) + 2.0f, a.getBottom(), 30.0f, 10.0f), Justification::centredLeft);
+            }
+            for (float db : { -24.0f, -48.0f, -72.0f }) g.drawHorizontalLine ((int) yOf (db), a.getX(), a.getRight());
+            bool started = false;
+            for (int px = 0; px < (int) a.getWidth(); px += 2)       // the loudest bin under each pair of pixels
+            {
+                const float f0 = lo * std::pow (hi / lo, (float) px / a.getWidth()), f1 = lo * std::pow (hi / lo, (float) (px + 2) / a.getWidth());
+                const int k0 = jlimit (1, (int) smoothed.size() - 1, (int) (f0 * fftSize / rate)), k1 = jlimit (k0, (int) smoothed.size() - 1, (int) (f1 * fftSize / rate));
+                float db = floorDb;
+                for (int k = k0; k <= k1; ++k) db = jmax (db, smoothed[(size_t) k]);
+                const Point<float> pt (a.getX() + (float) px, yOf (db));
+                if (! started) { p.startNewSubPath (pt);  started = true; } else p.lineTo (pt);
+            }
+            Path fill (p);
+            fill.lineTo (a.getRight(), a.getBottom());  fill.lineTo (a.getX(), a.getBottom());  fill.closeSubPath();
+            g.setColour (pal.fill);
+            g.fillPath (fill);
+        }
+        else
+        {
+            g.setColour (pal.displayGrid);
+            g.drawHorizontalLine ((int) a.getCentreY(), a.getX(), a.getRight());
+            int start = fftSize / 2;                                 // a rising zero crossing, so a steady note stands still
+            for (int i = fftSize / 2; i > 1; --i) if (samples[(size_t) i - 1] <= 0.0f && samples[(size_t) i] > 0.0f) { start = i;  break; }
+            const int shown = jmin (fftSize - start, 1024);
+            float peak = 0.05f;
+            for (int i = 0; i < shown; ++i) peak = jmax (peak, std::abs (samples[(size_t) (start + i)]));
+            for (int i = 0; i < shown; ++i)
+            {
+                const Point<float> pt (a.getX() + a.getWidth() * (float) i / (float) jmax (1, shown - 1), a.getCentreY() - samples[(size_t) (start + i)] / peak * a.getHeight() * 0.45f);
+                if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+            }
+        }
+        drawStroke (g, pal, p, pal.line, 1.4f);
+    }
+private:
+    static constexpr int fftSize = 2048;
+    void decay()                                            { bool any = false;  for (auto& v : smoothed) if (v > -120.0f) { v -= 2.5f;  any = true; }  if (any) repaint(); }
+    NjProcessor& proc;
+    std::array<float, fftSize> samples {};
+    std::vector<float> bins, smoothed;
+    uint32_t lastCount = 0;
+    int got = 0;
+};
+
 // the menu of Lyrebird's units for an effect slot
 PopupMenu fxMenu (int current)
 {
@@ -375,7 +571,7 @@ public:
     Content (NjEditor& ed, NjProcessor& p)
         : editor (ed), proc (p), grainTile (sleek::makeGrain()),
           pages (pageNames()), opTabs ({ "A", "B", "C", "D", "E", "F", "X", "Z" }), envTabs ({ "A", "B", "C", "D", "E", "F", "X", "Z", "PITCH", "MOD" }),
-          matrix (p), envView (p), morph (p), keys (p.keyboard, MidiKeyboardComponent::horizontalKeyboard),
+          matrix (p), envView (p), morph (p), keyCurve (p), output (p), keys (p.keyboard, MidiKeyboardComponent::horizontalKeyboard),
           loudness (*this, p.loudness, palOf (ed).accent.brighter (0.4f))
     {
         auto& st = p.apvts;
@@ -432,6 +628,30 @@ public:
         clearCorners.onClick = [this] { proc.clearCorners();  morph.repaint(); };
         easy.push_back (&clearCorners);
         addChildComponent (clearCorners);
+        output.spectrum = (int) proc.apvts.state.getProperty ("display", 1) != 0;
+        easy.push_back (&output);
+        addChildComponent (output);
+        // chance: the whole sound nudged by an amount, or one section made again
+        mutateButton.setButtonText ("MUTATE");
+        mutateButton.setTooltip ("Nudge every knob of the sound by up to the amount beside it (it stays playable)");
+        mutateButton.onClick = [this] { mutate(); };
+        mutateAmount.setSliderStyle (Slider::LinearHorizontal);
+        mutateAmount.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        mutateAmount.setRange (0.0, 1.0);
+        mutateAmount.setValue ((double) proc.apvts.state.getProperty ("mutate", 0.25), dontSendNotification);
+        mutateAmount.setDoubleClickReturnValue (true, 0.25);
+        mutateAmount.setTooltip ("How far MUTATE goes: a touch to a lot");
+        mutateAmount.onValueChange = [this] { proc.apvts.state.setProperty ("mutate", mutateAmount.getValue(), nullptr);  repaint (chanceArea); };
+        for (Component* c : { (Component*) &mutateButton, (Component*) &mutateAmount }) { easy.push_back (c);  addChildComponent (c); }
+        const auto sections = NjProcessor::sectionNames();
+        for (int i = 0; i < sections.size(); ++i)
+        {
+            auto* b = sectionButtons.add (new TextButton (sections[i].toUpperCase()));
+            b->setTooltip ("Make the " + sections[i].toLowerCase() + " again by chance, and leave the rest of the sound alone");
+            b->onClick = [this, i] { randomiseSection (i); };
+            easy.push_back (b);
+            addChildComponent (b);
+        }
 
         // ---- MATRIX ----
         matrixPage.push_back (&matrix);
@@ -508,6 +728,8 @@ public:
             on->setTooltip ("Switches this operator on and off");
             set.push_back (own (std::move (on)));
         }
+        opPage.push_back (&keyCurve);
+        addChildComponent (keyCurve);
 
         // ---- ENVELOPES ----
         addChildComponent (envTabs);
@@ -519,7 +741,7 @@ public:
         {
             auto& set = envSets[(size_t) e];
             const String p = envPrefix (e);
-            for (auto [id, name, tip] : { std::tuple { "_points", "points", "How many points: 2 to 8" }, { "_sus", "sustain at", "The point it holds while the key is down" },
+            for (auto [id, name, tip] : { std::tuple { "_points", "points", "How many points: 2 to 16" }, { "_sus", "sustain at", "The point it holds while the key is down" },
                                           { "_loop", "loop from", "Off, or the point it loops back to while held" } })
             {
                 auto knob = std::make_unique<Knob> (st, p + id, name);
@@ -527,6 +749,9 @@ public:
                 set.push_back (own (std::move (knob)));
             }
             if (e == envPitch) set.push_back (own (std::make_unique<Knob> (st, "ep_range", "range")));
+            auto sync = std::make_unique<ParamButton> (st, p + "_sync", "TIME: MS", "TEMPO SYNC");
+            sync->setTooltip ("Tempo sync: the times follow the host's tempo, as if written at 120 BPM (twice as long at 60 BPM)");
+            set.push_back (own (std::move (sync)));
         }
 
         // ---- MOD ----
@@ -548,6 +773,7 @@ public:
             modPage.push_back (own (std::make_unique<Choice> (st, p + "_dst", "")));
             auto amt = std::make_unique<LineSlider> (st, p + "_amt", "amount");
             amt->labelWidth = 0;
+            learnIds[amt.get()] = p + "_amt";
             modPage.push_back (own (std::move (amt)));
         }
 
@@ -564,6 +790,7 @@ public:
             auto& col = steps[(size_t) i];
             col.on = own (std::make_unique<ParamButton> (st, p + "_on", String (i + 1), String (i + 1)));
             col.vel = own (std::make_unique<LineSlider> (st, p + "_vel", "", true));
+            learnIds[col.vel] = p + "_vel";
             col.tr = own (std::make_unique<Knob> (st, p + "_tr", ""));
             col.tie = own (std::make_unique<ParamButton> (st, p + "_tie", "-", "TIE"));
             for (Component* c : std::initializer_list<Component*> { col.on, col.vel, col.tr, col.tie }) arpPage.push_back (c);
@@ -609,6 +836,7 @@ public:
             voicePage.push_back (own (std::move (knob)));
         }
 
+        addMouseListener (&learnClicks, true);                      // a right-click on any knob or slider: MIDI learn
         showPage (jlimit (0, pageNames().size() - 1, (int) proc.apvts.state.getProperty ("page", 0)));
         selectOp (jlimit (0, numOps - 1, (int) proc.apvts.state.getProperty ("op", 0)));
         selectEnv (0);
@@ -629,7 +857,7 @@ public:
         resized();
         repaint();
     }
-    void selectOp (int k)                                  { op = k;  opTabs.choose (k);  showPageKeepSelections(); }
+    void selectOp (int k)                                  { op = k;  opTabs.choose (k);  keyCurve.setOp (k);  showPageKeepSelections(); }
     void selectEnv (int e)                                 { env = e;  envTabs.choose (e);  envView.setEnv (e);  showPageKeepSelections(); }
     void showPageKeepSelections()
     {
@@ -651,8 +879,93 @@ public:
         {
             const int s = proc.arpStep();
             if (s != shownStep) { shownStep = s;  repaint(); }
+            const int count = roundToInt (paramValue (proc.apvts, "arp_steps"));   // the steps past the count are dimmed
+            for (int i = 0; i < arpSteps; ++i)
+                for (Component* c : std::initializer_list<Component*> { steps[(size_t) i].on, steps[(size_t) i].vel, steps[(size_t) i].tr, steps[(size_t) i].tie })
+                    c->setAlpha (i < count ? 1.0f : 0.35f);
         }
         if (page == 6) refreshFx (false);
+        if (page == 0) output.refresh();
+        if (page == 2) keyCurve.repaint();
+        if (const int cc = proc.takeLearnt(); cc >= 0)
+            if (const int index = proc.paramForCc (cc); index >= 0) say ("MIDI: CC " + String (cc) + " now moves " + paramDefs()[(size_t) index].name);
+    }
+
+    // ---- MIDI learn: right-click a knob or a slider ----
+    String learnIdFor (Component* c) const
+    {
+        for (; c != nullptr && c != this; c = c->getParentComponent())
+        {
+            if (auto* k = dynamic_cast<Knob*> (c)) return paramIndex (k->paramId()) >= 0 ? k->paramId() : String();
+            if (auto it = learnIds.find (c); it != learnIds.end()) return it->second;
+        }
+        return {};
+    }
+    void learnMenu (const String& id)
+    {
+        const int index = paramIndex (id);
+        if (index < 0) return;
+        const int cc = proc.ccForParam (index);
+        const bool waiting = proc.midiLearnTarget() == index;
+        PopupMenu m;
+        m.addSectionHeader (paramDefs()[(size_t) index].name + (cc >= 0 ? "  (CC " + String (cc) + ")" : String()));
+        m.addItem (1, waiting ? "Stop waiting for a controller" : "MIDI Learn");
+        m.addItem (2, cc >= 0 ? "Forget MIDI (CC " + String (cc) + ")" : "Forget MIDI", cc >= 0);
+        m.showMenuAsync (PopupMenu::Options(), [this, id] (int r) { learnChoice (id, r); });
+    }
+    void learnChoice (const String& id, int choice)       // 1: learn (or stop waiting), 2: forget
+    {
+        const int index = paramIndex (id);
+        if (index < 0) return;
+        const auto& name = paramDefs()[(size_t) index].name;
+        if (choice == 1 && proc.midiLearnTarget() == index) { proc.startMidiLearn (-1);  say ("MIDI learn stopped"); }
+        else if (choice == 1) { proc.startMidiLearn (index);  say ("MIDI learn: move a controller (a knob or fader on your keyboard) for " + name); }
+        else if (choice == 2) { proc.forgetMidi (index);  say (name + " no longer follows MIDI"); }
+    }
+    struct LearnClicks final : public MouseListener
+    {
+        explicit LearnClicks (Content& c) : owner (c) {}
+        void mouseDown (const MouseEvent& e) override
+        {
+            if (! e.mods.isPopupMenu()) return;
+            const auto id = owner.learnIdFor (e.originalComponent);
+            if (id.isEmpty()) return;
+            restoreId = id;  restoreValue = paramValue (owner.proc.apvts, id);   // the slider took the right-click as the start of a drag
+            owner.learnMenu (id);
+        }
+        void mouseUp (const MouseEvent& e) override
+        {
+            if (! e.mods.isPopupMenu() || restoreId.isEmpty()) return;
+            if (std::abs (paramValue (owner.proc.apvts, restoreId) - restoreValue) > 1.0e-6f) setParamValue (owner.proc.apvts, restoreId, restoreValue);
+            restoreId = {};
+        }
+        Content& owner;
+        String restoreId;
+        float restoreValue = 0.0f;
+    };
+
+    // ---- chance ----
+    void mutate()
+    {
+        proc.mutate ((float) mutateAmount.getValue(), ++randomCount * 104729 + (int64) Time::getMillisecondCounter());
+        say ("Mutated by " + String (roundToInt (mutateAmount.getValue() * 100.0)) + " %");
+    }
+    void randomiseSection (int i)
+    {
+        proc.randomiseSection (i, ++randomCount * 7919 + (int64) Time::getMillisecondCounter());
+        say ("New by chance: " + NjProcessor::sectionNames()[i].toLowerCase());
+    }
+    bool outputHasData() const                             { return output.hasData(); }
+    void setMutateAmount (float a)                         { mutateAmount.setValue (a, sendNotificationSync); }
+    bool offersMidiLearn (const String& id)
+    {
+        std::function<bool (Component&)> walk = [&] (Component& c)
+        {
+            if (&c != this && learnIdFor (&c) == id) return true;
+            for (auto* child : c.getChildren()) if (walk (*child)) return true;
+            return false;
+        };
+        return walk (*this);
     }
 
     void random()                                          { proc.randomise (++randomCount * 7919 + (int64) Time::getMillisecondCounter()); }
@@ -680,6 +993,7 @@ public:
         {
             label (easyArea.translated (0, -2), "THE EASY PAGE" + dot() + "EVERY OPERATOR AT ONCE");
             label (morphArea.translated (0, -2), "MORPH" + dot() + "FOUR SOUNDS, ONE PAD");
+            label (chanceArea.translated (0, -2), "CHANCE" + dot() + "MUTATE " + String (roundToInt (mutateAmount.getValue() * 100.0)) + " %" + dot() + "OR MAKE ONE SECTION AGAIN");
         }
         if (page == 2)
         {
@@ -708,7 +1022,7 @@ public:
                 g.setColour (Colours::black.withAlpha (0.3f));
                 g.fillRoundedRectangle (fxRows[(size_t) f].toFloat(), 10.0f);
                 g.setColour (pal.label.withAlpha (0.6f));
-                g.drawText ("EFFECT " + String (f + 1), fxRows[(size_t) f].reduced (14, 6).withHeight (14), Justification::centredLeft);
+                g.drawText ("EFFECT " + String (f + 1), fxRows[(size_t) f].reduced (12, 6).withHeight (28), Justification::centredLeft);
             }
     }
 
@@ -738,12 +1052,23 @@ public:
         morphArea = b.withTrimmedTop (16);
         {
             auto r = easyArea;
-            const int kw = r.getWidth() / 4, kh = 120;
+            const int kw = r.getWidth() / 4, kh = 112;
             for (int i = 0; i < 9; ++i)
             {
-                auto cell = i < 8 ? Rectangle<int> (r.getX() + (i % 4) * kw, r.getY() + (i / 4) * kh, kw, kh) : Rectangle<int> (r.getX(), r.getY() + 2 * kh + 10, kw, kh);
+                auto cell = i < 8 ? Rectangle<int> (r.getX() + (i % 4) * kw, r.getY() + (i / 4) * kh, kw, kh) : Rectangle<int> (r.getX(), r.getY() + 2 * kh + 6, kw, kh);
                 easy[(size_t) i]->setBounds (cell.reduced (14, 6));
             }
+            // the scope / spectrum beside the volume knob, and chance under them
+            chanceArea = r.withTop (r.getBottom() - 88);
+            output.setBounds (Rectangle<int> (r.getX() + kw, r.getY() + 2 * kh + 8, r.getWidth() - kw, chanceArea.getY() - 22 - (r.getY() + 2 * kh + 8)).reduced (8, 0));
+            auto ch = chanceArea.withTrimmedTop (18);
+            auto row1 = ch.removeFromTop (32);
+            mutateButton.setBounds (row1.removeFromLeft (110));
+            row1.removeFromLeft (10);
+            mutateAmount.setBounds (row1.removeFromLeft (jmin (240, row1.getWidth())));
+            ch.removeFromTop (6);
+            const int ns = sectionButtons.size(), sw = (ch.getWidth() - 4 * (ns - 1)) / ns;
+            for (int i = 0; i < ns; ++i) sectionButtons[i]->setBounds (ch.getX() + i * (sw + 4), ch.getY(), i == ns - 1 ? ch.getRight() - (ch.getX() + i * (sw + 4)) : sw, 32);
             auto m = morphArea;
             auto buttons = m.removeFromBottom (34);
             morphOn->setBounds (buttons.removeFromLeft (120));
@@ -791,6 +1116,9 @@ public:
                 for (auto* c : set)
                     if (dynamic_cast<ParamButton*> (c) != nullptr) { c->setBounds (bx + 16, r.getBottom() - 40, 130, 36);  bx += 146; }
             }
+            // the key curve: right of the buttons, under the knobs
+            const int kh = jmin (130, r.getHeight() / 3);
+            keyCurve.setBounds (Rectangle<int> (r.getX() + r.getWidth() / 3, r.getY() + 2 * kh + 6, r.getWidth() * 2 / 3 - 16, r.getHeight() - 2 * kh - 6));
         }
         // ENVELOPES
         {
@@ -802,8 +1130,9 @@ public:
             for (int e = 0; e < numEnvs; ++e)
             {
                 auto s = side;
-                const int kh = jmin (130, side.getHeight() / 4);        // the same size for every knob
-                for (auto* c : envSets[(size_t) e]) c->setBounds (s.removeFromTop (kh).reduced (10, 4));
+                const int kh = jmin (130, (side.getHeight() - 44) / 4);  // the same size for every knob, and room for the sync switch
+                for (auto* c : envSets[(size_t) e])
+                    c->setBounds (dynamic_cast<ParamButton*> (c) != nullptr ? s.removeFromTop (44).reduced (6, 5) : s.removeFromTop (kh).reduced (10, 4));
             }
         }
         // MOD
@@ -855,40 +1184,41 @@ public:
             arpPage[3]->setBounds (t.removeFromLeft (150).withSizeKeepingCentre (150, 54));
             t.removeFromLeft (12);
             for (int i = 4; i < 8; ++i) arpPage[(size_t) i]->setBounds (t.removeFromLeft (110).reduced (8, 0));
-            r.removeFromTop (30);
+            r.removeFromTop (24);
             stepArea = r;
-            const int cw = r.getWidth() / arpSteps;
+            const int perRow = arpSteps / 2, cw = r.getWidth() / perRow, rh = r.getHeight() / 2;   // two rows of sixteen
             for (int i = 0; i < arpSteps; ++i)
             {
-                auto col = Rectangle<int> (r.getX() + i * cw, r.getY(), cw, r.getHeight()).reduced (4, 0);
-                steps[(size_t) i].on->setBounds (col.removeFromTop (30));
-                col.removeFromTop (6);
-                steps[(size_t) i].tie->setBounds (col.removeFromBottom (26));
-                col.removeFromBottom (4);
-                steps[(size_t) i].tr->setBounds (col.removeFromBottom (56));
-                steps[(size_t) i].vel->setBounds (col.reduced (cw / 4 - 2, 2));
+                auto col = Rectangle<int> (r.getX() + (i % perRow) * cw, r.getY() + (i / perRow) * rh, cw, rh - 10).reduced (4, 0);
+                steps[(size_t) i].on->setBounds (col.removeFromTop (26));
+                col.removeFromTop (4);
+                steps[(size_t) i].tie->setBounds (col.removeFromBottom (22));
+                col.removeFromBottom (2);
+                steps[(size_t) i].tr->setBounds (col.removeFromBottom (46));
+                steps[(size_t) i].vel->setBounds (col.reduced (cw / 4 - 2, 0));
             }
         }
         // EFFECTS
         {
             auto r = body.reduced (20, 18);
             fxPage[0]->setBounds (r.removeFromTop (34).removeFromLeft (160));
-            r.removeFromTop (10);
-            const int rh = r.getHeight() / numFx;
+            r.removeFromTop (8);
+            const int rows = numFx / 2, rh = r.getHeight() / rows, cw = (r.getWidth() - 12) / 2;   // two columns of four, in the order they play
             for (int f = 0; f < numFx; ++f)
             {
-                auto row = Rectangle<int> (r.getX(), r.getY() + f * rh, r.getWidth(), rh).reduced (0, 4);
+                auto row = Rectangle<int> (r.getX() + (f / rows) * (cw + 12), r.getY() + (f % rows) * rh, cw, rh).reduced (0, 3);
                 fxRows[(size_t) f] = row;
-                auto in = row.reduced (14, 8).withTrimmedTop (14);
+                auto in = row.reduced (12, 6);
                 auto& s = fx[(size_t) f];
-                s.type->setBounds (in.removeFromLeft (220).withSizeKeepingCentre (220, 32));
-                in.removeFromLeft (10);
-                s.on->setBounds (in.removeFromLeft (64).withSizeKeepingCentre (64, 30));
-                in.removeFromLeft (10);
-                s.mix->setBounds (in.removeFromLeft (90));
-                in.removeFromLeft (10);
-                const int kw = in.getWidth() / lyre::numKnobs;
-                for (int k = 0; k < lyre::numKnobs; ++k) s.knob[(size_t) k]->setBounds (in.removeFromLeft (kw).reduced (6, 0));
+                auto top = in.removeFromTop (28);
+                top.removeFromLeft (76);                                 // the slot's name
+                s.type->setBounds (top.removeFromLeft (200));
+                top.removeFromLeft (8);
+                s.on->setBounds (top.removeFromLeft (56));
+                in.removeFromTop (4);
+                const int kw = in.getWidth() / (lyre::numKnobs + 1);
+                s.mix->setBounds (in.removeFromLeft (kw).reduced (4, 0));
+                for (int k = 0; k < lyre::numKnobs; ++k) s.knob[(size_t) k]->setBounds (in.removeFromLeft (kw).reduced (4, 0));
             }
         }
         // VOICE
@@ -1064,6 +1394,13 @@ private:
     MatrixView matrix;
     EnvView envView;
     MorphPad morph;
+    KeyCurveView keyCurve;
+    OutputView output;
+    TextButton mutateButton;
+    Slider mutateAmount;
+    OwnedArray<TextButton> sectionButtons;
+    std::map<const Component*, String> learnIds;               // sliders that are not Knobs, and their parameters
+    LearnClicks learnClicks { *this };
     MidiKeyboardComponent keys;
     std::unique_ptr<ParamButton> morphOn;
     OwnedArray<TextButton> corners;
@@ -1077,7 +1414,7 @@ private:
     struct FxSlot { std::unique_ptr<TextButton> type;  ParamButton* on = nullptr;  Knob* mix = nullptr;  std::array<Knob*, lyre::numKnobs> knob {};  int shown = -2; };
     std::array<FxSlot, numFx> fx;
     std::array<Rectangle<int>, numFx> fxRows;
-    Rectangle<int> body, easyArea, morphArea, opInfo, lfoArea, slotArea, stepArea;
+    Rectangle<int> body, easyArea, morphArea, chanceArea, opInfo, lfoArea, slotArea, stepArea;
     std::unique_ptr<FileChooser> chooser;
     String lastMessage;
     int page = 0, op = 0, env = 0, shownStep = -1;
@@ -1138,6 +1475,11 @@ String NjEditor::shownPresetName() const               { return content->presetT
 String NjEditor::shownMessage() const                  { return content->messageText(); }
 int NjEditor::countControls() const                    { return content->countControls(); }
 void NjEditor::refreshForTests()                       { content->tick(); }
+void NjEditor::clickMutate (float amount)              { content->setMutateAmount (amount);  content->mutate(); }
+void NjEditor::clickSection (int section)              { content->randomiseSection (jlimit (0, NjProcessor::numSections - 1, section)); }
+bool NjEditor::offersMidiLearn (const String& id)      { return content->offersMidiLearn (id); }
+void NjEditor::chooseFromLearnMenu (const String& id, int choice)   { content->learnChoice (id, choice); }
+bool NjEditor::outputViewHasData() const               { return content->outputHasData(); }
 void NjEditor::timerCallback()                         { content->tick(); }
 void NjEditor::changeListenerCallback (ChangeBroadcaster*)   { content->tick();  content->repaint(); }
 

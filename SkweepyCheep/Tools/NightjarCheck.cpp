@@ -1,5 +1,6 @@
-// Runs Nightjar headlessly: parameters, presets, the matrix, the X and Z operators, envelopes, DX7 import, morph, arp,
-// effects, state and user presets, and the editor.
+// Runs Nightjar headlessly: parameters, presets, the matrix, the X and Z operators, envelopes (16 points, tempo sync), key curves,
+// DX7 import, morph, the 32-step arp, eight effect slots, MIDI learn, mutate and per-section randomising, the output tap and spectrum,
+// state and user presets, and the editor.
 //   skweepy_nightjar_check                                  the checks
 //   skweepy_nightjar_check --png out.png [preset] [scale] [page]   render the editor to an image
 //   skweepy_nightjar_check --render score.txt out.wav               play a score through the plug-in
@@ -635,6 +636,226 @@ int main (int argc, char** argv)
         check (sounding >= 18, "random sounds make sound (" + String (sounding) + " of 20)");
     }
 
+    {   // envelopes with more than eight points, and adding and taking out points
+        NjProcessor p;
+        p.initPatch();
+        check (paramIndex ("ea_t15") >= 0 && paramIndex ("em_l15") >= 0 && paramIndex ("ep_c15") >= 0, "every envelope has points up to 15");
+        // quiet through points 1-8, loud from point 9: only an envelope that really runs past 8 points gets loud
+        setParam (p, "ea_points", 12.0f);  setParam (p, "ea_sus", 11.0f);
+        for (int i = 1; i < 12; ++i) { setParam (p, "ea_t" + String (i), 40.0f);  setParam (p, "ea_l" + String (i), i <= 8 ? 0.05f : 1.0f); }
+        auto b = hold (p, 60, 0.8);
+        const float early = b.getRMSLevel (0, 2400, 9600), late = b.getRMSLevel (0, 28800, 9600);
+        std::cout << "      12-point envelope: rms at points 1-6 " << early << ", at points 9-11 " << late << std::endl;
+        check (late > early * 8.0f && late > 0.05f, "a 12-point envelope plays through its points past the eighth");
+        const float t3 = getParam (p, "ea_t3"), t4 = getParam (p, "ea_t4"), l4 = getParam (p, "ea_l4");
+        const bool added = p.insertEnvPoint (0, 100.0f, 0.5f);       // between points 2 (80 ms) and 3 (120 ms)
+        check (added && roundToInt (getParam (p, "ea_points")) == 13 && std::abs (getParam (p, "ea_l3") - 0.5f) < 0.01f
+               && std::abs (getParam (p, "ea_t3") - 20.0f) < 0.5f && std::abs (getParam (p, "ea_t4") - (t3 - 20.0f)) < 0.5f
+               && std::abs (getParam (p, "ea_l5") - l4) < 0.01f && roundToInt (getParam (p, "ea_sus")) == 12, "a point is added in the right place, and the later points keep their times");
+        check (p.removeEnvPoint (0, 3) && roundToInt (getParam (p, "ea_points")) == 12 && std::abs (getParam (p, "ea_t3") - t3) < 0.5f
+               && std::abs (getParam (p, "ea_t4") - t4) < 0.5f && roundToInt (getParam (p, "ea_sus")) == 11, "taking the point out again puts the envelope back");
+        for (int i = 4; i < 16; ++i) p.insertEnvPoint (0, 5000.0f + 100.0f * (float) i, 0.2f);
+        check (roundToInt (getParam (p, "ea_points")) == 16 && ! p.insertEnvPoint (0, 9000.0f, 0.2f), "an envelope takes 16 points and no more");
+    }
+
+    {   // tempo sync: an envelope's times as if written at 120 BPM
+        auto rampLevel = [] (bool sync, double bpm)
+        {
+            NjProcessor p;
+            p.initPatch();
+            setParam (p, "ea_points", 2.0f);  setParam (p, "ea_sus", 1.0f);  setParam (p, "ea_l0", 0.0f);  setParam (p, "ea_t1", 1000.0f);  setParam (p, "ea_l1", 1.0f);
+            setParam (p, "ea_sync", sync ? 1.0f : 0.0f);
+            p.setTransportForTests (bpm, true, 0.0);
+            auto b = hold (p, 60, 0.5);
+            return b.getRMSLevel (0, 19200, 2400);                   // around 425 ms into a 1 s rise
+        };
+        const float free = rampLevel (false, 60.0), at60 = rampLevel (true, 60.0), at120 = rampLevel (true, 120.0), at240 = rampLevel (true, 240.0);
+        std::cout << "      a 1 s attack at 425 ms: free " << free << ", synced at 60 BPM " << at60 << ", 120 BPM " << at120 << ", 240 BPM " << at240 << std::endl;
+        check (std::abs (at120 / free - 1.0f) < 0.02f, "a synced envelope at 120 BPM keeps its written times");
+        check (std::abs (free / at60 - 2.0f) < 0.2f && std::abs (at240 / free - 2.0f) < 0.2f, "a synced envelope takes twice as long at 60 BPM, half as long at 240");
+    }
+
+    {   // key curves: a level in dB at each of seven keys, on top of the key scaling
+        NjProcessor p;
+        p.initPatch();
+        const float r60 = rmsOf (hold (p, 60, 0.4), 4800), r72 = rmsOf (hold (p, 72, 0.4), 4800);
+        setParam (p, keyCurveId (0, 3), -12.0f);                     // key 60 down 12 dB
+        const float c60 = rmsOf (hold (p, 60, 0.4), 4800), c66 = rmsOf (hold (p, 66, 0.4), 4800), c72 = rmsOf (hold (p, 72, 0.4), 4800);
+        const float r66 = r60 * 0.5f + r72 * 0.5f;
+        std::cout << "      key curve -12 dB at key 60: key 60 " << Decibels::gainToDecibels (c60 / r60) << " dB, key 66 " << Decibels::gainToDecibels (c66 / r66)
+                  << " dB, key 72 " << Decibels::gainToDecibels (c72 / r72) << " dB" << std::endl;
+        check (std::abs (Decibels::gainToDecibels (c60 / r60) + 12.0f) < 0.5f, "the key curve takes 12 dB off at its point");
+        check (std::abs (Decibels::gainToDecibels (c66 / r66) + 6.0f) < 1.0f && std::abs (c72 / r72 - 1.0f) < 0.02f, "between the points it slopes, and the next point is untouched");
+        check (paramIndex (keyCurveId (5, 6)) >= 0 && paramIndex (keyCurveId (opZ, 0)) >= 0, "every operator has its key curve");
+    }
+
+    {   // the arpeggiator's 32 steps
+        NjProcessor p;
+        p.initPatch();
+        setParam (p, "ea_t3", 20.0f);
+        setParam (p, "arp_on", 1.0f);  setParam (p, "arp_steps", 32.0f);  setParam (p, "arp_div", 10.0f);  setParam (p, "arp_gate", 0.5f);   // sixteenths: 2 s per 16 steps at 120
+        for (int i = 1; i <= 16; ++i) setParam (p, "arp_s" + String (i) + "_on", 0.0f);
+        setParam (p, "arp_s24_tr", 12.0f);
+        p.setTransportForTests (120.0, true, 0.0);
+        Player t (p);
+        t.on (60);
+        int highest = -1;
+        for (int k = 0; k < 90; ++k) { t.run (0.05);  highest = jmax (highest, p.arpStep()); }
+        const float first = t.out.getRMSLevel (0, 0, roundToInt (1.9 * sr)), second = t.out.getRMSLevel (0, roundToInt (2.05 * sr), roundToInt (1.8 * sr));
+        std::cout << "      arp, steps 1-16 off: rms " << first << ", steps 17-32 " << second << ", highest step " << highest + 1 << std::endl;
+        check (highest == 31 && first < 1.0e-4f && second > 0.01f, "the arpeggiator plays 32 steps, each with its own switch");
+        check (paramIndex ("arp_s32_tie") >= 0 && paramIndex ("arp_s32_vel") >= 0 && paramIndex ("arp_s32_tr") >= 0, "every step of the 32 has on, velocity, transpose and tie");
+    }
+
+    {   // eight effect slots: a delay in the last one
+        NjProcessor p;
+        p.initPatch();
+        Player dry (p);
+        dry.on (60);  dry.run (0.2);  dry.off (60);  dry.run (1.0);
+        setParam (p, "fx8_type", (float) skweepy::lyre::typeFromId ("delay"));  setParam (p, "fx8_on", 1.0f);  setParam (p, "fx8_mix", 0.6f);
+        Player wet (p);
+        wet.on (60);  wet.run (0.2);  wet.off (60);  wet.run (1.0);
+        std::cout << "      tail after release: dry " << dry.rms (0.5) << ", delay in slot 8 " << wet.rms (0.5) << std::endl;
+        check (numFx == 8 && paramIndex ("fx8_f") >= 0 && wet.rms (0.5) > dry.rms (0.5) * 10.0f + 1.0e-4f, "eight effect slots, and the eighth one plays");
+    }
+
+    {   // MIDI learn: the next CC takes the parameter; it moves it at once, the parameter follows, and the map is saved
+        NjProcessor p;
+        p.initPatch();
+        const int out = paramIndex ("a_out");
+        p.startMidiLearn (out);
+        check (p.midiLearnTarget() == out, "MIDI learn waits for a controller");
+        Player t (p);
+        t.cc (21, 127);  t.run (0.05);
+        check (p.paramForCc (21) == out && p.ccForParam (out) == 21 && p.takeLearnt() == 21 && p.midiLearnTarget() == -1, "the next CC is mapped to the parameter");
+        t.clear();
+        t.cc (21, 0);  t.on (60);  t.run (0.2);
+        const float silent = t.rms (0.15);
+        p.serviceMidi();
+        const float afterService = getParam (p, "a_out");
+        t.clear();
+        t.cc (21, 127);  t.run (0.2);
+        p.serviceMidi();
+        std::cout << "      CC 21 on A's output: at 0, rms " << silent << " (parameter " << afterService << "); at 127, rms " << t.rms (0.15) << " (parameter " << getParam (p, "a_out") << ")" << std::endl;
+        check (silent < 1.0e-4f && afterService < 0.001f, "a mapped CC moves its parameter in the same block, and the parameter follows");
+        check (t.rms (0.15) > 0.02f && getParam (p, "a_out") > 0.999f, "and back up again");
+        p.mapCc (74, paramIndex ("z_cut1"));
+        MemoryBlock state;
+        p.getStateInformation (state);
+        NjProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        check (q.paramForCc (21) == out && q.paramForCc (74) == paramIndex ("z_cut1") && q.paramForCc (1) == -1, "the MIDI map is saved with the song");
+        q.forgetMidi (out);
+        check (q.paramForCc (21) == -1 && q.paramForCc (74) >= 0, "Forget MIDI drops only that parameter's CC");
+        p.startMidiLearn (paramIndex ("z_cut1"));                    // learning takes the parameter away from the CC that had it
+        Player u (p);
+        u.cc (75, 10);  u.run (0.02);
+        check (p.paramForCc (75) == paramIndex ("z_cut1") && p.paramForCc (74) == -1, "a parameter answers to one CC at a time");
+    }
+
+    {   // older saved songs: a morph corner from before the new parameters still loads
+        NjProcessor p;
+        p.initPatch();
+        p.storeCorner (0);
+        MemoryBlock state;
+        p.getStateInformation (state);
+        auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto corner = StringArray::fromTokens (xml->getStringAttribute ("corner0"), ",", "");
+        corner.removeRange (paramIndex ("ea_t8"), corner.size());   // just the parameters the first version had
+        xml->setAttribute ("corner0", corner.joinIntoString (","));
+        MemoryBlock old;
+        AudioProcessor::copyXmlToBinary (*xml, old);
+        NjProcessor q;
+        q.setStateInformation (old.getData(), (int) old.getSize());
+        check (q.cornerStored (0), "a morph corner saved before the new parameters still loads");
+    }
+
+    {   // mutate and per-section randomising: only that section changes, and it still plays at a sane level
+        NjProcessor p;
+        int playable = 0, tries = 0;
+        StringArray bad;
+        auto tryIt = [&] (const String& what)
+        {
+            float pk = 0.0f;  bool fin = true;
+            const float r = playRiff (p, pk, fin);
+            ++tries;
+            if (fin && r > 0.003f && pk < 3.0f) ++playable;
+            else bad.add (what + " (rms " + String (r, 4) + ", peak " + String (pk, 2) + ")");
+        };
+        for (int preset : { -1, 4, 50, 90, 128 })
+        {
+            const String name = preset < 0 ? String ("Init") : p.getFactoryPresets()[(size_t) preset].name;
+            for (int sec = 0; sec < NjProcessor::numSections; ++sec)
+                for (int seed = 1; seed <= 2; ++seed)
+                {
+                    if (preset < 0) p.initPatch(); else p.loadFactoryPreset (preset);
+                    p.randomiseSection (sec, seed * 31 + sec);
+                    tryIt (name + " / " + NjProcessor::sectionNames()[sec] + " " + String (seed));
+                }
+            for (float amount : { 0.2f, 0.6f, 1.0f })
+                for (int seed = 1; seed <= 2; ++seed)
+                {
+                    if (preset < 0) p.initPatch(); else p.loadFactoryPreset (preset);
+                    p.mutate (amount, seed * 17);
+                    tryIt (name + " / mutate " + String (amount, 1) + " " + String (seed));
+                }
+        }
+        if (bad.size() > 0) std::cout << "      " << bad.joinIntoString (", ") << std::endl;
+        check (playable == tries, "every section randomised and every mutation still plays at a sane level (" + String (playable) + " of " + String (tries) + ")");
+
+        // a section leaves the rest alone
+        auto snapshot = [&p] { Values v;  for (const auto& d : paramDefs()) v.push_back (getParam (p, d.id));  return v; };
+        auto changed = [] (const Values& a, const Values& b, const String& prefix)
+        {
+            int n = 0;
+            for (size_t i = 0; i < a.size(); ++i) if (paramDefs()[i].id.startsWith (prefix) && std::abs (a[i] - b[i]) > 1.0e-5f) ++n;
+            return n;
+        };
+        p.loadFactoryPreset (4);
+        auto before = snapshot();
+        p.randomiseSection (NjProcessor::secEffects, 5);
+        auto after = snapshot();
+        check (changed (before, after, "fx") > 0 && changed (before, after, "m_") == 0 && changed (before, after, "lfo") == 0 && changed (before, after, "eb_") == 0,
+               "randomising the effects changes the effects and nothing else");
+        before = after;
+        p.randomiseSection (NjProcessor::secMatrix, 6);
+        after = snapshot();
+        check (changed (before, after, "m_") > 0 && changed (before, after, "fx") == 0 && changed (before, after, "lfo") == 0 && changed (before, after, "mod") == 0,
+               "randomising the matrix leaves the effects and modulation alone");
+        before = after;
+        p.randomiseSection (NjProcessor::secModulation, 7);
+        after = snapshot();
+        check (changed (before, after, "mod") > 0 && changed (before, after, "m_") == 0 && changed (before, after, "fx") == 0 && changed (before, after, "z_") == 0,
+               "randomising the modulation leaves the matrix, filters and effects alone");
+        p.loadFactoryPreset (50);
+        float pk = 0.0f;  bool fin = true;
+        const float base = playRiff (p, pk, fin);
+        before = snapshot();
+        p.mutate (0.2f, 3);
+        after = snapshot();
+        const float mutated = playRiff (p, pk, fin);
+        int moved = 0;  for (size_t i = 0; i < before.size(); ++i) if (std::abs (before[i] - after[i]) > 1.0e-5f) ++moved;
+        std::cout << "      mutate 20 %: " << moved << " parameters moved, level " << Decibels::gainToDecibels (mutated / base) << " dB" << std::endl;
+        check (moved > 20 && std::abs (Decibels::gainToDecibels (mutated / base)) < 12.0f, "a small mutation moves many knobs a little and keeps the level near");
+    }
+
+    {   // the output tap and the spectrum
+        NjProcessor p;
+        p.initPatch();
+        check (p.outputTap().count() == 0, "the output tap starts empty");
+        hold (p, 69, 0.3);
+        std::vector<float> x (4096);
+        const int got = p.outputTap().latest (x.data(), 4096);
+        std::vector<float> db;
+        spectrumDb (x.data(), 4096, db);
+        size_t peak = 1;
+        for (size_t k = 1; k < db.size(); ++k) if (db[k] > db[peak]) peak = k;
+        const double hz = (double) peak * sr / 4096.0;
+        std::cout << "      output tap: " << p.outputTap().count() << " samples written; spectrum peak at " << hz << " Hz, " << db[peak] << " dB" << std::endl;
+        check (got == 4096 && p.outputTap().count() >= 14000, "the output tap fills as the plug-in plays");
+        check (std::abs (hz - 440.0) < 15.0 && db[peak] > -40.0f && db[peak] < 3.0f, "the spectrum of A4 peaks at 440 Hz");
+    }
+
     {   // the editor
         NjProcessor p;
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
@@ -654,6 +875,22 @@ int main (int argc, char** argv)
             const auto before = p.getCurrentPresetName();
             ne->clickRandom();
             check (p.getCurrentPresetName() != before, "the dice makes a new sound");
+            p.loadFactoryPreset (5);
+            const float ratio = getParam (p, "b_ratio");
+            ne->clickSection (NjProcessor::secEffects);
+            check (std::abs (getParam (p, "b_ratio") - ratio) < 1.0e-6f && p.isModified(), "the EFFECTS chance button changes the sound but not the operators");
+            ne->clickMutate (0.5f);
+            check (p.isModified(), "MUTATE changes the sound");
+            check (ne->offersMidiLearn ("a_ratio") && ne->offersMidiLearn ("mod3_amt") && ne->offersMidiLearn ("arp_s30_vel") && ne->offersMidiLearn ("fx8_mix")
+                   , "knobs and sliders answer a right-click with MIDI learn");
+            ne->chooseFromLearnMenu ("b_ratio", 1);
+            check (p.midiLearnTarget() == paramIndex ("b_ratio"), "MIDI Learn from the menu waits for a controller");
+            ne->chooseFromLearnMenu ("b_ratio", 1);
+            check (p.midiLearnTarget() == -1, "choosing it again stops waiting");
+            ne->showPage (0);
+            hold (p, 60, 0.2);
+            ne->refreshForTests();
+            check (ne->outputViewHasData(), "the scope / spectrum shows the output");
         }
     }
 

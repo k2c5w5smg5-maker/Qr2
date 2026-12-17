@@ -425,8 +425,9 @@ target_link_libraries(skweepy_lyre_check PRIVATE skweepy_lyre_core)
 add_test(NAME LyreCheck COMMAND skweepy_lyre_check)
 
 # --- Nightjar: the ninth plug-in (an FM synth with FM8's kind of features: 6 FM operators plus a saturator/noise operator and a
-#     filter operator, an 8x8 FM matrix with feedback, 32 DX7 algorithms and DX7 .syx import, 10 multi-point envelopes, 2 LFOs,
-#     12 mod slots, a 16-step arpeggiator, 4-corner morphing, easy macros, 4 Lyrebird effect slots) ------------------------------
+#     filter operator, an 8x8 FM matrix with feedback, 32 DX7 algorithms and DX7 .syx import, 10 envelopes of up to 16 points with
+#     tempo sync, key-level curves, 2 LFOs, 12 mod slots, a 32-step arpeggiator, 4-corner morphing, easy macros, 8 Lyrebird effect
+#     slots, MIDI learn, mutate / per-section randomise, a scope and spectrum) ---------------------------------------------------
 add_library(skweepy_nightjar_core INTERFACE)
 target_sources(skweepy_nightjar_core INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/nj/NjParameters.cpp

@@ -2,7 +2,9 @@
 //   Six FM operators A-F (32 waveforms each, ratio or fixed frequency, their own multi-point envelope, key and velocity scaling),
 //   operator X (a saturator with a noise source), operator Z (two multimode filters), all wired by an 8 x 8 matrix in which any
 //   operator can modulate any other or itself; a pitch envelope, a modulation envelope, two LFOs, a 12-slot modulation matrix,
-//   an arpeggiator with a 16-step pattern, unison, glide, analog drift, the easy macros, and four effect slots (Lyrebird's units).
+//   an arpeggiator with a 32-step pattern, unison, glide, analog drift, the easy macros, and eight effect slots (Lyrebird's units).
+//   Envelopes have up to 16 points and can follow the host's tempo; each operator has a drawn key-level curve as well as the
+//   DX7-style break-point scaling.
 // Plain C++, no JUCE; nothing allocated while playing.
 #pragma once
 
@@ -17,9 +19,27 @@
 namespace skweepy::nj
 {
 constexpr int numOps = 8, numFm = 6, opX = 6, opZ = 7;
-constexpr int envPoints = 8, numEnvs = numOps + 2, envPitch = numOps, envMod = numOps + 1;
-constexpr int numLfos = 2, numModSlots = 12, arpSteps = 16, numFx = 4, maxVoices = 32, numWaves = 32, tableSize = 2048;
+constexpr int envPoints = 16, envPointsV1 = 8, numEnvs = numOps + 2, envPitch = numOps, envMod = numOps + 1;
+constexpr int numLfos = 2, numModSlots = 12, arpSteps = 32, arpStepsV1 = 16, numFx = 8, numFxV1 = 4, maxVoices = 32, numWaves = 32, tableSize = 2048;
 constexpr float pi = 3.14159265358979f, twoPi = 6.28318530717959f;
+// (the V1 counts are what the first version had: its parameters keep their places in the table, the rest come at the end)
+
+// the key-level curve: a level offset in dB at each of these keys (24 to 96: C0 to C6 as the keyboard names them, middle C is C3),
+// straight lines between, flat beyond the ends
+constexpr int numKeyPoints = 7;
+constexpr std::array<int, numKeyPoints> keyCurveKeys { 24, 36, 48, 60, 72, 84, 96 };
+constexpr float keyCurveLo = -30.0f, keyCurveHi = 12.0f;
+inline float keyCurveDb (const std::array<float, numKeyPoints>& c, float note)
+{
+    if (note <= (float) keyCurveKeys[0]) return c[0];
+    for (int i = 1; i < numKeyPoints; ++i)
+        if (note < (float) keyCurveKeys[(size_t) i])
+        {
+            const float x = (note - (float) keyCurveKeys[(size_t) i - 1]) / (float) (keyCurveKeys[(size_t) i] - keyCurveKeys[(size_t) i - 1]);
+            return c[(size_t) i - 1] + (c[(size_t) i] - c[(size_t) i - 1]) * x;
+        }
+    return c[numKeyPoints - 1];
+}
 
 inline const char* opName (int i)   { static const char* n[] = { "A", "B", "C", "D", "E", "F", "X", "Z" };  return n[std::clamp (i, 0, numOps - 1)]; }
 
@@ -118,12 +138,13 @@ struct Waves
 // ---- settings --------------------------------------------------------------------------------------------------------------------------
 struct EnvSettings
 {
-    int points = 4;                                     // 2..8 points; point 0 is where the envelope starts
+    int points = 4;                                     // 2..16 points; point 0 is where the envelope starts
     int sustain = 2;                                    // the point it holds on while the key is down
     int loopStart = -1;                                 // -1: no loop; else it loops from the sustain point back to here while held
-    std::array<float, envPoints> time { 0, 5, 300, 300, 400, 400, 400, 400 };     // ms to reach each point (time[0] is unused)
-    std::array<float, envPoints> level { 0, 1, 0.7f, 0, 0, 0, 0, 0 };
+    std::array<float, envPoints> time { 0, 5, 300, 300, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400 };   // ms to reach each point (time[0] is unused)
+    std::array<float, envPoints> level { 0, 1, 0.7f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     std::array<float, envPoints> curve {};              // -1..1: 0 straight, + fast then slow, - slow then fast
+    bool sync = false;                                  // the times follow the host's tempo: as written at 120 BPM
 };
 
 struct OpSettings
@@ -136,6 +157,7 @@ struct OpSettings
     float out = 0.0f;                                   // the level it sends to the output
     float pan = 0.0f, velSens = 0.5f, keyScaleL = 0.0f, keyScaleR = 0.0f;  int keyBreak = 60;
     float rateScale = 0.0f;                             // envelope times shorten for higher notes
+    std::array<float, numKeyPoints> keyCurve {};        // dB at each of keyCurveKeys, on top of the break-point scaling
     EnvSettings env;
 };
 
@@ -201,7 +223,7 @@ struct Settings
     {
         for (auto& o : op) { o.on = false;  o.out = 0.0f; }
         op[0].on = true;  op[0].out = 1.0f;
-        pitchEnv.points = 2;  pitchEnv.sustain = 1;  pitchEnv.level = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        pitchEnv.points = 2;  pitchEnv.sustain = 1;  pitchEnv.level.fill (0.0f);
         modEnv.points = 4;  modEnv.sustain = 2;
         x.noise = 0.0f;
     }
@@ -347,6 +369,7 @@ public:
         if (s.arp.on) runArp (n, s, tr);
         else if (! arpNotes.empty() || arpPlaying != -1) { releaseArp (s);  arpNotes.clear(); }
         perfNow = perf;
+        bpmNow = std::max (20.0, tr.bpm);
         globalMorph (n, s, perf, tr);
         for (auto& v : voices) if (v.active) renderVoice (v, L, R, n, s, tr);
         const float g = std::pow (10.0f, s.volumeDb / 20.0f) * 0.35f;
@@ -357,7 +380,8 @@ public:
         level = std::max (pk, level * 0.92f);
     }
 
-    int activeVoices() const { int c = 0;  for (auto& v : voices) c += v.active ? 1 : 0;  return c; }
+    void setTempo (double bpm)  { bpmNow = std::max (20.0, bpm); }     // before the block's notes start: a synced envelope needs it at once
+        int activeVoices() const { int c = 0;  for (auto& v : voices) c += v.active ? 1 : 0;  return c; }
     float outputLevel() const { return level; }
     float morphModX() const  { return morphX; }
     float morphModY() const  { return morphY; }
@@ -383,6 +407,10 @@ private:
     std::array<float, numLfos> gLfoPhase {};
     uint32_t rng = 22222;
     Perf perfNow;
+    double bpmNow = 120.0;
+
+    // a synced envelope's times are written at 120 BPM: at 60 BPM they take twice as long
+    float tempoScale (const EnvSettings& e) const      { return e.sync ? (float) (120.0 / bpmNow) : 1.0f; }
 
     float rand01() { rng = rng * 1664525u + 1013904223u;  return (float) (rng >> 8) * (1.0f / 16777216.0f); }
 
@@ -432,7 +460,7 @@ private:
         {
             const EnvSettings& e = envOf (s, k);
             const float rs = k < numOps ? std::pow (2.0f, -(v.note - 60) / 12.0f * s.op[(size_t) k].rateScale) : 1.0f;
-            v.env[(size_t) k].begin (e, sr, rs, s.easy.attack);
+            v.env[(size_t) k].begin (e, sr, rs, s.easy.attack * tempoScale (e));
         }
         for (int l = 0; l < numLfos; ++l) if (s.lfo[(size_t) l].retrig) { v.lfoPhase[(size_t) l] = 0;  v.lfoAge[(size_t) l] = 0; }
     }
@@ -460,7 +488,7 @@ private:
     }
     void releaseVoice (Voice& v, const Settings& s)
     {
-        for (int k = 0; k < numEnvs; ++k) v.env[(size_t) k].release (envOf (s, k), sr, s.easy.release);
+        for (int k = 0; k < numEnvs; ++k) v.env[(size_t) k].release (envOf (s, k), sr, s.easy.release * tempoScale (envOf (s, k)));
     }
     Voice& freeVoice (const Settings& s)
     {
@@ -642,7 +670,7 @@ private:
             if (! o.on) continue;
             float g = 1.0f - o.velSens * (1.0f - velC);
             const float oct = (v.note - o.keyBreak) / 12.0f;
-            g *= std::pow (10.0f, (oct < 0 ? -oct * o.keyScaleL : oct * o.keyScaleR) * 12.0f / 20.0f);
+            g *= std::pow (10.0f, ((oct < 0 ? -oct * o.keyScaleL : oct * o.keyScaleR) * 12.0f + keyCurveDb (o.keyCurve, (float) v.note)) / 20.0f);
             float modL = 0;
             if (k < numFm) modL = dst[(size_t) (dstOpA + k)];
             else if (k == opX) modL = dst[dstX];
@@ -689,14 +717,15 @@ private:
         }
 
         const auto& W = Waves::get();
-        const float decS = s.easy.decay, relS = s.easy.release;
+        std::array<float, numEnvs> decS {}, relS {};
+        for (int k = 0; k < numEnvs; ++k) { const float t = tempoScale (envOf (s, k));  decS[(size_t) k] = s.easy.decay * t;  relS[(size_t) k] = s.easy.release * t; }
         bool anyCarrierSounding = false;
         for (int i = 0; i < n; ++i)
         {
             std::array<float, numOps> e {};
             for (int k = 0; k < numEnvs; ++k)
             {
-                const float lv = v.env[(size_t) k].next (envOf (s, k), sr, decS, relS);
+                const float lv = v.env[(size_t) k].next (envOf (s, k), sr, decS[(size_t) k], relS[(size_t) k]);
                 if (k < numOps) e[(size_t) k] = lv;
             }
             for (int k = 0; k < numFm; ++k)

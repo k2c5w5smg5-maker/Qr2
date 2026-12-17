@@ -13,6 +13,7 @@
 #include "BassKickRoom.h"
 #include "BassParameters.h"
 #include "BassEngines.h"
+#include "BassLegacy.h"
 #include "BassPresets.h"
 
 namespace skweepy::bass
@@ -82,7 +83,7 @@ public:
     void setLibraryShape (int env, int libraryIndex)           { setShape (env, libraryShape (libraryIndex), libraryIndex); }
 
     // ---- the engines ----
-    void applyEngine (int recipeIndex);                        // 1..n: resets the three synths under the hood and sets that engine
+    void applyEngine (int recipeIndex);                        // 1..n: resets the synth under the hood and sets that engine
     void syncEngine();                                         // applies the engine if the Engine parameter was changed (by the editor or the host)
     void markCustom();                                         // something under the hood was changed by hand: the engine reads "Custom"
 

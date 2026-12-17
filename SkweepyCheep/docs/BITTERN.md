@@ -40,7 +40,7 @@ Along the top:
 - **DRAG NOTE** (see [Dragging a note out](#dragging-a-note-out)).
 
 Under that:
-- The page buttons: **OSCILLATOR** and **FILTERS**. **ADVANCED** opens four more: **ANALOG**, **WAVETABLE**, **FM** and **PLAY**.
+- The page buttons: **OSCILLATOR** and **FILTERS**. **ADVANCED** opens two more: **WAVETABLE** and **PLAY**.
 - The **MODIFIERS** strip.
 
 A keyboard runs along the bottom. Hold the mouse over any control for a line about what it does; a knob shows its value while the
@@ -80,7 +80,9 @@ Four knobs reshape all twelve envelopes at once. The display shows the result fi
 **CORE**
 - **The engine.** There are 32: Sub Sine, Round Saw, Square Hollow, Reese, Acid, Growl, Talker, FM Thump, FM Metal, Glass Table, Vowel,
   Fold, Digital Grit, Organ Sub, Pluck, 808, Donk, Wobble Core, Stack, Noise Bass, Pulse Table, Harmonic, Tilt, Choir, Odd Even,
-  Phase Grit, Resonant, Stairs, FM Growl, FM Bell, Pulse Wide and Saw Stack. Each one sets up the three synths under the hood.
+  Phase Grit, Resonant, Stairs, FM Growl, FM Bell, Pulse Wide and Saw Stack. Each one sets up the wavetable synth under the hood
+  (its table, position, voices, filter and distortion). The ones named after analog or FM sounds use the nearest wavetables:
+  Basic Shapes and Pulse Width for the analog shapes, Digital FM, Glass and Bass Growl for the FM ones.
   If you change something under the hood yourself, the engine reads **Custom**.
 - **The seed.** Seed 000 is the engine as it is. Every other number (up to 999) is one fixed variation of it. The die picks one at
   random; a click on the number goes back to 000.
@@ -103,7 +105,7 @@ Four knobs reshape all twelve envelopes at once. The display shows the result fi
 **The four core envelopes**
 - **CORE GAIN:** the level of the sound.
 - **CORE MUTATE:** moves the seed over the note, so the tone changes smoothly from one variation to the next.
-- **COLOUR:** the engine's own tone control (the analog shape, the wavetable position or the FM depth).
+- **COLOUR:** the engine's own tone control (the wavetable position).
 - **BOTTOM:** the level of the sub.
 
 ## The Filters page
@@ -131,28 +133,20 @@ The band filter is a low-pass on everything above the lows. The lows always pass
 
 ## Advanced: under the hood
 
-**ADVANCED** opens the three synths every engine is made of. Each has its own page:
+Bittern is a **wavetable** bass synth. **ADVANCED** opens the synth every engine is made of, on the **WAVETABLE** page: Kiwibird's
+16 wavetables, up to 4 detuned voices, a position envelope and a sine sub.
 
-| Page | Synth | What it is |
-|---|---|---|
-| **ANALOG** | a virtual-analog bass | One oscillator morphs sine > triangle > saw > square. There is a second oscillator, a sub (sine or square, one or two octaves down) and noise. |
-| **WAVETABLE** | a wavetable bass | Kiwibird's 16 wavetables, up to 4 detuned voices, a position envelope and a sine sub. |
-| **FM** | an FM bass | Three sine operators in four algorithms, a depth envelope, feedback and a sine sub. |
-
-Each page has three columns:
+The page has three columns:
 - **Left:** a picture of one cycle of the wave, the synth's own controls, *Level and Tuning* (with the synth's **ON** switch) and the
   *Amp Envelope*.
 - **Middle:** the filter, with its large square editor.
 - **Right:** the LFO, the ring modulator, the distortion and the flanger.
 
-More than one synth can be on at once, for a layered bass.
-
 The **PLAY** page holds:
-- **The three synths:** each one's ON switch and level.
 - **Dynamics:** what the level follows (*Auto*, *Breath* or *Velocity*), where breath comes from, the breath curve and the velocity
   sensitivity.
 - **Pitch:** the octave of the whole instrument, the bend range, the mod-wheel vibrato and the glide.
-- **Wobble:** four knobs (rate, filter, morph, grit) that move all three synths in time with the song. The engines leave them at
+- **Wobble:** four knobs (rate, filter, morph, grit) that move the synth in time with the song. The engines leave them at
   zero, because the envelopes do the moving; the Classic presets use them.
 - **Envelopes and output:** SYNC, the band resonance, the impact colour and output, the width and the gain.
 
@@ -187,13 +181,8 @@ The knobs under the square:
 
 ### Wave Sweep: the filter envelope sweeps the wave
 
-Each synth's **Wave Sweep** knob routes the filter envelope into the wave itself, so the wave changes along with the filter.
-
-| Synth | What the filter envelope sweeps |
-|---|---|
-| Analog | the oscillator's shape: sine > triangle > saw > square, and the pulse width |
-| Wavetable | the wavetable position, through the frames |
-| FM | the operators' depth (the FM index), so the tone gets brighter and more metallic |
+The **Wave Sweep** knob routes the filter envelope into the wave itself: the wavetable position moves through the frames along
+with the filter.
 
 How it behaves:
 - Positive values sweep forwards as the envelope rises; negative values sweep backwards.
@@ -222,7 +211,11 @@ ring mod > filter > amp > distortion > flanger
   - Drive, Tone (a low-pass after it) and Mix.
 - **Flanger**: stereo, with rate, depth, feedback and mix.
 
-A soft limiter on the output keeps three synths at full tilt under 0 dBFS.
+A soft limiter on the output keeps the synth at full tilt under 0 dBFS.
+
+Projects and presets made when Bittern had three synths (analog, wavetable and FM) still open: their analog or FM settings are
+turned into the nearest wavetable sound (the shape becomes a Basic Shapes or Pulse Width position, a second detuned oscillator becomes
+detuned voices, an FM depth becomes a position on the Digital FM, Glass or Bass Growl table). They are close, not identical.
 
 ## Playing it from a wind controller
 
@@ -258,7 +251,7 @@ submenu:
 | **Stab** | 18 | single hits: Donk Hit, Hoover Stab, Rave Stab, Brass Hit, Choir Stab |
 | **Sequence** | 18 | gates, pumps and stutters in time with the song: Trance Gate, Pump Bass, Ratchet, Morse, Sidechain Reese |
 | **FX** | 14 | dives, risers and zaps: Laser Drop, Air Raid, Siren, Power Down, Tape Stop Bass |
-| **Classic** | 32 | the presets from before the envelopes (Big Wobble, Moog Low, DX Bass and the rest). They sound as they did. |
+| **Classic** | 32 | the presets from before the envelopes (Big Wobble, Moog Low, DX Bass and the rest). Those made on the analog or FM synth now play on the nearest wavetable. |
 
 Each preset is an engine, a set of envelope moves at a rate, a seed and a level. Change the engine and the movement stays; change a
 rate and the engine stays. The checks make sure no two presets sound alike.

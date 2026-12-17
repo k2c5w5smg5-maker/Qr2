@@ -67,57 +67,27 @@ Layout createLayout()
     {
         const String n = String (engineName (k)) + " ";
         auto id = [k] (const char* w) { return bid (k, w); };
-        addB (l, id ("on"), n + "On", k == analog);
-        addF (l, id ("level"), n + "Level", unit, 0.8f, percent);
+        addF (l, id ("level"), n + "Level", unit, 0.6f, percent);
         addI (l, id ("oct"), n + "Octave", -2, 2, 0);
         addI (l, id ("semi"), n + "Semitones", -12, 12, 0);
         addF (l, id ("fine"), n + "Fine", NormalisableRange<float> (-100.0f, 100.0f), 0.0f, cents);
         addF (l, id ("sweep"), n + "Wave Sweep", bipolarUnit, 0.0f, signedPercent);
-        addF (l, id ("sub"), n + "Sub", unit, k == analog ? 0.65f : 0.3f, percent);
+        addF (l, id ("sub"), n + "Sub", unit, 0.65f, percent);
 
-        if (k == analog)
-        {
-            addF (l, id ("shape"), n + "Shape", unit, 0.66f, plain);
-            addC (l, id ("w2"), n + "Osc 2 Wave", analogWaveNames(), 0);
-            addF (l, id ("pw"), n + "Pulse Width", NormalisableRange<float> (0.05f, 0.95f), 0.5f, percent);
-            addF (l, id ("mix2"), n + "Osc 2 Level", unit, 0.5f, percent);
-            addI (l, id ("semi2"), n + "Osc 2 Semitones", -24, 24, 0);
-            addF (l, id ("det2"), n + "Osc 2 Detune", NormalisableRange<float> (0.0f, 50.0f), 12.0f, cents);
-            addC (l, id ("subwave"), n + "Sub Wave", subWaveNames(), 0);
-            addC (l, id ("suboct"), n + "Sub Octave", subOctaveNames(), 0);
-            addF (l, id ("noise"), n + "Noise", unit, 0.0f, percent);
-        }
-        else if (k == wavetable)
-        {
-            addC (l, id ("table"), n + "Table", wt::Library::names(), 14);
-            addF (l, id ("pos"), n + "Position", unit, 0.2f, percent);
-            addF (l, id ("posenv"), n + "Position Envelope", bipolarUnit, 0.3f, signedPercent);
-            addF (l, id ("posatt"), n + "Position Attack", skewed (0.5f, 3000.0f, 80.0f), 2.0f, millis);
-            addF (l, id ("posdec"), n + "Position Decay", skewed (5.0f, 5000.0f, 400.0f), 350.0f, millis);
-            addI (l, id ("voices"), n + "Voices", 1, 4, 1);
-            addF (l, id ("detune"), n + "Detune", unit, 0.2f, percent);
-        }
-        else
-        {
-            addC (l, id ("algo"), n + "Algorithm", algorithmNames(), 0);
-            addC (l, id ("cratio"), n + "Carrier Ratio", carrierNames(), 1);
-            addF (l, id ("r1"), n + "Op 1 Ratio", NormalisableRange<float> (0.5f, 16.0f, 0.5f), 1.0f, times);
-            addF (l, id ("r2"), n + "Op 2 Ratio", NormalisableRange<float> (0.5f, 16.0f, 0.5f), 2.0f, times);
-            addF (l, id ("i1"), n + "Op 1 Depth", unit, 0.4f, percent);
-            addF (l, id ("i2"), n + "Op 2 Depth", unit, 0.0f, percent);
-            addF (l, id ("fb"), n + "Feedback", unit, 0.0f, percent);
-            addF (l, id ("ienv"), n + "Depth Envelope", unit, 0.5f, percent);
-            addF (l, id ("ia"), n + "Depth Attack", skewed (0.5f, 3000.0f, 80.0f), 1.0f, millis);
-            addF (l, id ("id"), n + "Depth Decay", skewed (5.0f, 5000.0f, 400.0f), 250.0f, millis);
-            addF (l, id ("is"), n + "Depth Sustain", unit, 0.3f, percent);
-            addF (l, id ("ir"), n + "Depth Release", skewed (5.0f, 5000.0f, 400.0f), 200.0f, millis);
-        }
+        // the oscillator. Untouched, it is two saws a little apart with a sub under them
+        addC (l, id ("table"), n + "Table", wt::Library::names(), 0);
+        addF (l, id ("pos"), n + "Position", unit, 0.66f, percent);
+        addF (l, id ("posenv"), n + "Position Envelope", bipolarUnit, 0.0f, signedPercent);
+        addF (l, id ("posatt"), n + "Position Attack", skewed (0.5f, 3000.0f, 80.0f), 2.0f, millis);
+        addF (l, id ("posdec"), n + "Position Decay", skewed (5.0f, 5000.0f, 400.0f), 350.0f, millis);
+        addI (l, id ("voices"), n + "Voices", 1, 4, 2);
+        addF (l, id ("detune"), n + "Detune", unit, 0.15f, percent);
 
         // the filter: twelve types, edited on the big square
         addC (l, id ("ftype"), n + "Filter Type", filterTypeNames(), 0);
-        addF (l, id ("cut"), n + "Cutoff", skewed (20.0f, 20000.0f, 800.0f), k == fm ? 2500.0f : k == analog ? 1400.0f : 700.0f, hertz);
+        addF (l, id ("cut"), n + "Cutoff", skewed (20.0f, 20000.0f, 800.0f), 1400.0f, hertz);
         addF (l, id ("res"), n + "Resonance", unit, 0.25f, percent);
-        addF (l, id ("drive"), n + "Filter Drive", unit, k == analog ? 0.35f : 0.15f, percent);
+        addF (l, id ("drive"), n + "Filter Drive", unit, 0.35f, percent);
         addF (l, id ("fenv"), n + "Filter Envelope", bipolarUnit, 0.35f, signedPercent);
         addF (l, id ("key"), n + "Key Tracking", unit, 0.3f, percent);
         addF (l, id ("fbreath"), n + "Breath to Filter", unit, 0.4f, percent);
@@ -236,7 +206,7 @@ StringArray performanceParameterIds()
 Binding::A Binding::get (const String& id)
 {
     auto* a = apvts.getRawParameterValue (id);
-    return a;                                     // nullptr for a parameter that synth doesn't have
+    return a;
 }
 
 Binding::Binding (AudioProcessorValueTreeState& s) : apvts (s)
@@ -245,7 +215,7 @@ Binding::Binding (AudioProcessorValueTreeState& s) : apvts (s)
     {
         auto& x = e[(size_t) k];
         auto g = [&] (const char* w) { return get (bid (k, w)); };
-        x.on = g ("on"); x.level = g ("level"); x.oct = g ("oct"); x.semi = g ("semi"); x.fine = g ("fine"); x.sweep = g ("sweep"); x.sub = g ("sub");
+        x.level = g ("level"); x.oct = g ("oct"); x.semi = g ("semi"); x.fine = g ("fine"); x.sweep = g ("sweep"); x.sub = g ("sub");
         x.ftype = g ("ftype"); x.cut = g ("cut"); x.res = g ("res"); x.drive = g ("drive"); x.fenv = g ("fenv"); x.key = g ("key"); x.fbreath = g ("fbreath");
         x.fa = g ("fa"); x.fd = g ("fd"); x.fs = g ("fs"); x.fr = g ("fr"); x.aa = g ("aa"); x.ad = g ("ad"); x.as = g ("as"); x.ar = g ("ar");
         x.lshape = g ("lshape"); x.lrate = g ("lrate"); x.lsync = g ("lsync"); x.lretrig = g ("lretrig");
@@ -253,11 +223,7 @@ Binding::Binding (AudioProcessorValueTreeState& s) : apvts (s)
         x.ron = g ("ron"); x.rmode = g ("rmode"); x.rratio = g ("rratio"); x.rhz = g ("rhz"); x.rmix = g ("rmix");
         x.don = g ("don"); x.dtype = g ("dtype"); x.ddrive = g ("ddrive"); x.dtone = g ("dtone"); x.dmix = g ("dmix");
         x.flon = g ("flon"); x.flrate = g ("flrate"); x.fldepth = g ("fldepth"); x.flfb = g ("flfb"); x.flmix = g ("flmix");
-        x.shape = g ("shape"); x.w2 = g ("w2"); x.pw = g ("pw"); x.mix2 = g ("mix2"); x.semi2 = g ("semi2"); x.det2 = g ("det2");
-        x.subwave = g ("subwave"); x.suboct = g ("suboct"); x.noise = g ("noise");
         x.table = g ("table"); x.pos = g ("pos"); x.posenv = g ("posenv"); x.posatt = g ("posatt"); x.posdec = g ("posdec"); x.voices = g ("voices"); x.detune = g ("detune");
-        x.algo = g ("algo"); x.cratio = g ("cratio"); x.r1 = g ("r1"); x.r2 = g ("r2"); x.i1 = g ("i1"); x.i2 = g ("i2"); x.fb = g ("fb");
-        x.ienv = g ("ienv"); x.ia = g ("ia"); x.id = g ("id"); x.is = g ("is"); x.ir = g ("ir");
     }
     master = get ("master"); octave = get ("octave"); glide = get ("glide"); gmode = get ("gmode"); dyn = get ("dyn"); curve = get ("curve");
     breathSrc = get ("breath_src"); bendRng = get ("bend"); modvib = get ("modvib");
@@ -283,7 +249,7 @@ void Binding::read (Params& p) const
     {
         const auto& x = e[(size_t) k];
         auto& q = p.engine[(size_t) k];
-        q.on = v (x.on) > 0.5f;  q.level = v (x.level);  q.octave = (float) i (x.oct);  q.semis = (float) i (x.semi);  q.cents = v (x.fine);
+        q.level = v (x.level);  q.octave = (float) i (x.oct);  q.semis = (float) i (x.semi);  q.cents = v (x.fine);
         q.waveSweep = v (x.sweep);  q.sub = v (x.sub);
         q.filter = { i (x.ftype), v (x.cut, 800.0f), v (x.res), v (x.drive), v (x.fenv), v (x.key), v (x.fbreath), v (x.fa), v (x.fd), v (x.fs), v (x.fr) };
         q.amp = { v (x.aa), v (x.ad), v (x.as), v (x.ar) };
@@ -292,13 +258,8 @@ void Binding::read (Params& p) const
         q.ring = { v (x.ron) > 0.5f, i (x.rmode) == 1, v (x.rratio, 2.0f), v (x.rhz, 220.0f), v (x.rmix) };
         q.dist = { v (x.don) > 0.5f, i (x.dtype), v (x.ddrive), v (x.dtone, 7000.0f), v (x.dmix, 1.0f) };
         q.flanger = { v (x.flon) > 0.5f, v (x.flrate, 0.25f), v (x.fldepth), v (x.flfb), v (x.flmix) };
-        q.shape = v (x.shape, 0.66f);  q.wave2 = i (x.w2);  q.pulseWidth = v (x.pw, 0.5f);  q.mix2 = v (x.mix2);  q.semis2 = (float) i (x.semi2);  q.detune2 = v (x.det2);
-        q.subSquare = i (x.subwave) == 1;  q.subOctave = i (x.suboct) + 1;  q.noise = v (x.noise);
         q.table = i (x.table);  q.position = v (x.pos);  q.posEnv = v (x.posenv);  q.posAtt = v (x.posatt, 2.0f);  q.posDec = v (x.posdec, 300.0f);
         q.voices = i (x.voices, 1);  q.detune = v (x.detune);
-        q.algorithm = i (x.algo);  q.carrierRatio = carrierRatio (i (x.cratio, 1));  q.ratio1 = v (x.r1, 1.0f);  q.ratio2 = v (x.r2, 2.0f);
-        q.index1 = v (x.i1);  q.index2 = v (x.i2);  q.feedback = v (x.fb);
-        q.indexEnv = v (x.ienv);  q.idxAtt = v (x.ia, 1.0f);  q.idxDec = v (x.id, 250.0f);  q.idxSus = v (x.is);  q.idxRel = v (x.ir, 200.0f);
     }
     p.master = val (master);  p.octave = (int) std::lround (val (octave));  p.glideMs = val (glide);
     p.glideMode = (GlideMode) (int) std::lround (val (gmode));  p.dynamics = (Dynamics) (int) std::lround (val (dyn));

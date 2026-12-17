@@ -732,15 +732,14 @@ private:
 };
 
 // ====================================================================================================================================
-// One cycle of a synth's wave as it is set (dim), and where the filter envelope's Wave Sweep takes it at the envelope's top (bright).
-// For FM the depth envelope is taken as fully open.
+// One cycle of the synth's wave as it is set (dim), and where the filter envelope's Wave Sweep takes it at the envelope's top (bright).
 class WaveView final : public Component, public Ticking, public SettableTooltipClient
 {
 public:
     WaveView (APVTS& s, int synth) : state (s), k (synth)
     {
         setTooltip ("The wave (dim) and where the filter envelope's Wave Sweep takes it (bright)");
-        for (const char* id : { "shape", "pw", "sweep", "table", "pos", "algo", "cratio", "r1", "r2", "i1", "i2", "fb" })
+        for (const char* id : { "sweep", "table", "pos" })
             if (auto* p = state.getParameter (bid (k, id))) watched.push_back (p);
     }
     void tick() override
@@ -770,44 +769,8 @@ private:
     float v (const char* id) const                         { return state.getParameter (bid (k, id)) != nullptr ? paramValue (state, bid (k, id)) : 0.0f; }
     float sample (float t, float timbre) const
     {
-        const float pi2 = MathConstants<float>::twoPi;
-        if (k == analog)
-        {
-            const float pw = jlimit (0.05f, 0.95f, v ("pw") + 0.3f * timbre);
-            const float sp = jlimit (0.0f, 1.0f, v ("shape") + timbre) * 3.0f;
-            const int seg = std::min (2, (int) sp);
-            const float fr = sp - (float) seg;
-            auto w = [&] (int i)
-            {
-                if (i == 0) return std::sin (pi2 * t);
-                if (i == 1) return t < 0.25f ? 4.0f * t : t < 0.75f ? 2.0f - 4.0f * t : 4.0f * t - 4.0f;
-                if (i == 2) return 2.0f * t - 1.0f;
-                return (t < pw ? 1.0f : -1.0f) + 2.0f * pw - 1.0f;
-            };
-            return w (seg) * (1.0f - fr) + (seg < 3 ? w (seg + 1) : 0.0f) * fr;
-        }
-        if (k == wavetable)
-        {
-            const auto& table = wt::Library::get().table ((int) std::lround (v ("table")));
-            return table.read (table.pick (jlimit (0.0f, 1.0f, v ("pos") + timbre)), wt::toPhase ((double) t), 0);
-        }
-        const float shape = std::max (0.0f, 1.0f + timbre);                   // FM, with the depth envelope fully open
-        const float i1 = v ("i1") * 8.0f * shape, i2 = v ("i2") * 8.0f * shape;
-        const float r1 = v ("r1"), r2 = v ("r2"), rc = carrierRatio ((int) std::lround (v ("cratio")));
-        const float fb = v ("fb") * 1.5f;
-        const float m2 = std::sin (pi2 * t * r2 + fb * std::sin (pi2 * t * r2));
-        switch ((int) std::lround (v ("algo")))
-        {
-            case 0:  return std::sin (pi2 * t * rc + i1 * std::sin (pi2 * t * r1 + i2 * m2));
-            case 1:  return std::sin (pi2 * t * rc + i1 * std::sin (pi2 * t * r1) + i2 * m2);
-            case 2:  return 0.7f * (std::sin (pi2 * t * rc + i1 * std::sin (pi2 * t * r1)) + m2 * v ("i2"));
-            default:
-            {
-                const float m1 = std::sin (pi2 * t * r1 + fb * std::sin (pi2 * t * r1));
-                const float c0 = std::sin (pi2 * t * rc + i1 * m1);
-                return std::sin (pi2 * t * rc + i1 * m1 + i2 * 0.5f * c0);
-            }
-        }
+        const auto& table = wt::Library::get().table ((int) std::lround (v ("table")));
+        return table.read (table.pick (jlimit (0.0f, 1.0f, v ("pos") + timbre)), wt::toPhase ((double) t), 0);
     }
     void drawCycle (Graphics& g, float timbre, Colour c, float thickness)
     {

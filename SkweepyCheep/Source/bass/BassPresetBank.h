@@ -7,10 +7,9 @@ namespace skweepy::bass::presets
 
 inline void bank (std::vector<BassPreset>& v)
 {
-    constexpr int A = analog, W = wavetable, F = fm;
     constexpr int PI = envPitchImpact, PD = envPitchDrop, GN = envGain, MU = envMutate, CO = envColour,
                   FI = envFilterImpact, FB = envFilterBody, HI = envHighImpact, LI = envLowImpact;
-    (void) A;  (void) W;  (void) F;  (void) PD;  (void) MU;
+    (void) PD;  (void) MU;
     // ---- Bass ----
     v.push_back (PB ("Deep Ground", "Sub Sine", "Bass").env (PI, 19.0f, 18, 90.0f).env (FI, 0.51f, 2, 4.0f).env (FB, 0.31f, 1, 1.0f).env (LI, 0.4f, 19, 4.0f).env (CO, 0.3f, 1, 2.0f).g ("width", 0.21f).g ("seed", 631.0f).g ("master", 0.627f).done());
     v.push_back (PB ("Warm Saw", "Round Saw", "Bass").env (PI, 19.0f, 18, 90.0f).env (FI, 0.46f, 2, 4.0f).env (FB, 0.37f, 1, 1.0f).env (LI, 0.42f, 19, 4.0f).env (CO, 0.28f, 1, 2.0f).g ("width", 0.18f).g ("seed", 324.0f).g ("master", 0.627f).done());
@@ -27,7 +26,7 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Tilt Sweep", "Tilt", "Bass").env (GN, 0.95f, 5, 1.0f).env (FB, 0.56f, 5, 1.0f).env (CO, 0.34f, 6, 1.0f).g ("width", 0.17f).g ("seed", 778.0f).g ("master", 1.169f).done());
     v.push_back (PB ("Night Drive", "Saw Stack", "Bass").env (GN, 0.87f, 5, 4.0f, true).env (FB, 0.29f, 5, 4.0f, true).g ("seed", 22.0f).g ("master", 1.45f).done());
     v.push_back (PB ("Upright Sub", "FM Thump", "Bass").env (GN, 1.0f, 4, 2.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.55f, 2, 8.0f).env (FI, 0.46f, 2, 8.0f).g ("width", 0.23f).g ("seed", 859.0f).g ("master", 0.541f).done());
-    v.push_back (PB ("Motown Round", "Square Hollow", "Bass").env (GN, 1.0f, 2, 2.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.5f, 2, 8.0f).env (FI, 0.48f, 2, 8.0f).g ("width", 0.19f).g ("seed", 617.0f).g ("master", 1.195f).done());
+    v.push_back (PB ("Motown Round", "Square Hollow", "Bass").env (GN, 1.0f, 2, 2.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.5f, 2, 8.0f).env (FI, 0.48f, 2, 8.0f).g ("width", 0.19f).g ("seed", 617.0f).g ("master", 0.84f).done());
     v.push_back (PB ("Fat Pulse", "Pulse Table", "Bass").env (PI, 12.0f, 18, 50.0f).env (FI, 0.38f, 2, 4.0f).env (FB, 0.39f, 1, 1.0f).env (LI, 0.46f, 19, 4.0f).env (CO, 0.19f, 1, 2.0f).g ("seed", 566.0f).g ("master", 0.54f).done());
     v.push_back (PB ("Grind Low", "Phase Grit", "Bass").env (CO, 0.34f, 5, 1.0f).env (LI, 0.49f, 19, 4.0f).env (FB, 0.17f, 7, 0.5f, true).g ("width", 0.21f).g ("seed", 788.0f).g ("master", 0.481f).done());
     v.push_back (PB ("Organ Push", "Organ Sub", "Bass").env (GN, 0.91f, 5, 4.0f, true).env (FB, 0.32f, 5, 4.0f, true).g ("master", 0.963f).done());
@@ -36,31 +35,31 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Steel Floor", "FM Bell", "Bass").env (PI, 19.0f, 18, 50.0f).env (FI, 0.37f, 2, 4.0f).env (FB, 0.36f, 1, 1.0f).env (LI, 0.45f, 19, 4.0f).env (CO, 0.3f, 1, 2.0f).g ("width", 0.18f).g ("seed", 519.0f).g ("master", 0.528f).done());
     // ---- 808 + Sub ----
     v.push_back (PB ("Boom Sub", "808", "808 + Sub").env (PI, 14.0f, 18, 45.0f).env (LI, 0.43f, 19, 4.0f).env (HI, 0.42f, 2, 8.0f).g ("glide", 180.0f).g ("glide_fall", 180.0f).g ("gmode", 1.0f).g ("seed", 700.0f).g ("master", 0.528f).done());
-    v.push_back (PB ("Long Tail 808", "808", "808 + Sub").env (PI, 14.0f, 18, 45.0f).env (LI, 0.43f, 19, 4.0f).env (HI, 0.44f, 2, 8.0f).g ("glide", 100.0f).g ("glide_fall", 100.0f).g ("gmode", 1.0f).g ("seed", 260.0f).s (A, "ad", 4000.0f).g ("master", 0.381f).done());
-    v.push_back (PB ("Punch Sub", "Sub Sine", "808 + Sub").env (PI, 24.0f, 18, 140.0f).env (LI, 0.52f, 19, 4.0f).env (CO, 0.4f, 2, 4.0f).g ("master", 0.663f).done());
+    v.push_back (PB ("Long Tail 808", "808", "808 + Sub").env (PI, 14.0f, 18, 45.0f).env (LI, 0.43f, 19, 4.0f).env (HI, 0.44f, 2, 8.0f).g ("glide", 100.0f).g ("glide_fall", 100.0f).g ("gmode", 1.0f).g ("seed", 260.0f).w ("ad", 4000.0f).g ("master", 0.381f).done());
+    v.push_back (PB ("Punch Sub", "808", "808 + Sub").env (PI, 24.0f, 18, 140.0f).env (LI, 0.52f, 19, 4.0f).env (CO, 0.4f, 2, 4.0f).g ("master", 0.663f).done());
     v.push_back (PB ("Trap Glide", "808", "808 + Sub").env (PI, 12.0f, 18, 35.0f).env (LI, 0.46f, 19, 4.0f).env (HI, 0.46f, 2, 8.0f).g ("glide", 180.0f).g ("glide_fall", 180.0f).g ("gmode", 1.0f).g ("glide", 220.0f).g ("glide_fall", 220.0f).g ("master", 0.424f).done());
     v.push_back (PB ("Drill Slide", "808", "808 + Sub").env (PI, 14.0f, 18, 60.0f).env (LI, 0.44f, 19, 4.0f).env (HI, 0.44f, 2, 8.0f).g ("glide", 100.0f).g ("glide_fall", 100.0f).g ("gmode", 1.0f).g ("seed", 847.0f).g ("glide", 260.0f).g ("glide_fall", 260.0f).g ("gmode", 2.0f).g ("master", 0.453f).done());
     v.push_back (PB ("Distant Boom", "Sub Sine", "808 + Sub").env (GN, 0.85f, 5, 2.0f).env (FB, 0.54f, 5, 2.0f).env (CO, 0.45f, 6, 2.0f).g ("seed", 530.0f).g ("master", 1.45f).done());
     v.push_back (PB ("Clean Sub", "Sub Sine", "808 + Sub").env (CO, 0.29f, 5, 1.0f).env (LI, 0.48f, 19, 4.0f).env (FB, 0.23f, 7, 0.5f, true).g ("seed", 970.0f).g ("master", 0.607f).done());
     v.push_back (PB ("Knock 808", "808", "808 + Sub").env (PI, 30.0f, 18, 110.0f).env (LI, 0.51f, 19, 4.0f).env (CO, 0.36f, 2, 4.0f).g ("seed", 215.0f).g ("master", 0.469f).done());
-    v.push_back (PB ("Hard Knock", "808", "808 + Sub").env (PI, 36.0f, 18, 80.0f).env (LI, 0.55f, 19, 4.0f).env (CO, 0.22f, 2, 4.0f).g ("seed", 129.0f).s (A, "ddrive", 0.55f).g ("master", 0.362f).done());
+    v.push_back (PB ("Hard Knock", "808", "808 + Sub").env (PI, 36.0f, 18, 80.0f).env (LI, 0.55f, 19, 4.0f).env (CO, 0.22f, 2, 4.0f).g ("seed", 129.0f).w ("ddrive", 0.55f).g ("master", 0.362f).done());
     v.push_back (PB ("Sine Thump", "Sub Sine", "808 + Sub").env (GN, 1.0f, 1, 2.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.51f, 2, 8.0f).env (FI, 0.39f, 2, 8.0f).g ("master", 1.144f).done());
     v.push_back (PB ("Zap Sub", "Sub Sine", "808 + Sub").env (PI, 36.0f, 18, 110.0f).env (LI, 0.56f, 19, 4.0f).env (CO, 0.3f, 2, 4.0f).g ("seed", 559.0f).g ("pi_abs", 1.0f).g ("master", 0.744f).done());
     v.push_back (PB ("Bouncy 808", "808", "808 + Sub").env (FB, 0.54f, 17, 2.0f, true).env (CO, 0.42f, 17, 2.0f, true).env (LI, 0.23f, 19, 4.0f).g ("seed", 92.0f).g ("master", 0.402f).done());
-    v.push_back (PB ("Fat 808", "808", "808 + Sub").env (PI, 10.0f, 18, 60.0f).env (LI, 0.4f, 19, 4.0f).env (HI, 0.39f, 2, 8.0f).g ("glide", 140.0f).g ("glide_fall", 140.0f).g ("gmode", 1.0f).g ("seed", 715.0f).s (A, "ddrive", 0.5f).s (A, "drive", 0.7f).g ("master", 0.359f).done());
+    v.push_back (PB ("Fat 808", "808", "808 + Sub").env (PI, 10.0f, 18, 60.0f).env (LI, 0.4f, 19, 4.0f).env (HI, 0.39f, 2, 8.0f).g ("glide", 140.0f).g ("glide_fall", 140.0f).g ("gmode", 1.0f).g ("seed", 715.0f).w ("ddrive", 0.5f).w ("drive", 0.7f).g ("master", 0.359f).done());
     v.push_back (PB ("Sub Swell", "Sub Sine", "808 + Sub").env (GN, 0.91f, 5, 2.0f).env (FB, 0.45f, 5, 2.0f).env (CO, 0.44f, 6, 2.0f).g ("seed", 78.0f).g ("master", 1.45f).done());
     v.push_back (PB ("Square Sub", "Square Hollow", "808 + Sub").env (PI, 30.0f, 18, 80.0f).env (LI, 0.58f, 19, 4.0f).env (CO, 0.22f, 2, 4.0f).g ("seed", 183.0f).g ("master", 0.722f).done());
     v.push_back (PB ("Low Hum", "Organ Sub", "808 + Sub").env (CO, 0.23f, 5, 1.0f).env (LI, 0.48f, 19, 4.0f).env (FB, 0.26f, 7, 0.5f, true).g ("master", 0.516f).done());
     v.push_back (PB ("Pressure Drop", "Sub Sine", "808 + Sub").env (PD, 36.0f, 6, 2500.0f).env (FB, 0.56f, 3, 1.0f).env (LI, 0.35f, 19, 4.0f).g ("seed", 272.0f).g ("master", 0.757f).done());
     v.push_back (PB ("Kick Sub", "Sub Sine", "808 + Sub").env (GN, 1.0f, 1, 4.0f).env (PI, 12.0f, 18, 40.0f).env (HI, 0.59f, 2, 8.0f).env (FI, 0.42f, 2, 8.0f).g ("ev_pi_amt", 36.0f).g ("ev_pi_dur", 60.0f).g ("master", 1.45f).done());
-    v.push_back (PB ("Rumble", "Noise Bass", "808 + Sub").env (CO, 0.36f, 5, 1.0f).env (LI, 0.31f, 19, 4.0f).env (FB, 0.16f, 7, 0.5f, true).g ("seed", 202.0f).s (A, "cut", 320.0f).g ("master", 0.474f).done());
+    v.push_back (PB ("Rumble", "Noise Bass", "808 + Sub").env (CO, 0.36f, 5, 1.0f).env (LI, 0.31f, 19, 4.0f).env (FB, 0.16f, 7, 0.5f, true).g ("seed", 202.0f).w ("cut", 320.0f).g ("master", 0.474f).done());
     v.push_back (PB ("Click Sub", "FM Thump", "808 + Sub").env (PI, 24.0f, 18, 80.0f).env (LI, 0.45f, 19, 4.0f).env (CO, 0.2f, 2, 4.0f).g ("seed", 456.0f).g ("master", 0.482f).done());
     v.push_back (PB ("Sub Pump", "Sub Sine", "808 + Sub").env (GN, 0.87f, 5, 4.0f, true).env (FB, 0.22f, 5, 4.0f, true).g ("seed", 448.0f).g ("master", 1.216f).done());
     v.push_back (PB ("Glide Sine", "Sub Sine", "808 + Sub").env (PI, 14.0f, 18, 45.0f).env (LI, 0.48f, 19, 4.0f).env (HI, 0.49f, 2, 8.0f).g ("glide", 140.0f).g ("glide_fall", 140.0f).g ("gmode", 1.0f).g ("seed", 60.0f).g ("glide", 300.0f).g ("glide_fall", 300.0f).g ("master", 0.802f).done());
     // ---- Reese ----
     v.push_back (PB ("Classic Reese", "Reese", "Reese").env (MU, 0.48f, 21, 1.0f, true).env (FB, 0.47f, 8, 1.0f, true).g ("width", 0.55f).g ("seed", 411.0f).g ("master", 0.611f).done());
     v.push_back (PB ("Wide Reese", "Reese", "Reese").env (CO, 0.28f, 5, 1.0f).env (LI, 0.47f, 19, 4.0f).env (FB, 0.28f, 7, 0.5f, true).g ("width", 0.3f).g ("width", 0.85f).g ("master", 0.544f).done());
-    v.push_back (PB ("Dark Reese", "Reese", "Reese").env (CO, 0.33f, 5, 1.0f).env (LI, 0.5f, 19, 4.0f).env (FB, 0.2f, 7, 0.5f, true).g ("width", 0.15f).g ("seed", 583.0f).s (A, "cut", 900.0f).g ("master", 0.577f).done());
+    v.push_back (PB ("Dark Reese", "Reese", "Reese").env (CO, 0.33f, 5, 1.0f).env (LI, 0.5f, 19, 4.0f).env (FB, 0.2f, 7, 0.5f, true).g ("width", 0.15f).g ("seed", 583.0f).w ("cut", 900.0f).g ("master", 0.577f).done());
     v.push_back (PB ("Phase Reese", "Phase Grit", "Reese").env (MU, 0.53f, 21, 1.0f, true).env (FB, 0.51f, 8, 1.0f, true).g ("width", 0.53f).g ("master", 0.427f).done());
     v.push_back (PB ("Moving Reese", "Reese", "Reese").env (FB, 0.62f, 12, 0.5f, true).env (CO, 0.26f, 12, 0.5f, true).env (LI, 0.31f, 19, 4.0f).g ("seed", 634.0f).g ("master", 0.718f).done());
     v.push_back (PB ("Torn Reese", "Reese", "Reese").env (MU, 0.43f, 21, 2.0f, true).env (FB, 0.53f, 8, 1.0f, true).g ("width", 0.5f).g ("seed", 986.0f).g ("master", 0.602f).done());
@@ -77,7 +76,7 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Rolling Reese", "Reese", "Reese").env (FB, 0.51f, 17, 1.0f, true).env (CO, 0.36f, 17, 1.0f, true).env (LI, 0.36f, 19, 4.0f).g ("width", 0.41f).g ("seed", 316.0f).g ("master", 0.393f).done());
     v.push_back (PB ("Reese Pump", "Reese", "Reese").env (GN, 0.91f, 5, 4.0f, true).env (FB, 0.21f, 5, 4.0f, true).g ("seed", 61.0f).g ("master", 1.45f).done());
     v.push_back (PB ("Dirty Reese", "Saw Stack", "Reese").env (CO, 0.58f, 10, 1.0f, true).env (MU, 0.44f, 21, 1.0f, true).env (FB, 0.33f, 13, 0.5f, true).g ("mod_depth", 4.76f).g ("mod_offset", 0.05f).g ("width", 0.3f).g ("seed", 84.0f).g ("master", 0.654f).done());
-    v.push_back (PB ("Detuned Low", "Round Saw", "Reese").env (MU, 0.52f, 21, 1.0f, true).env (FB, 0.38f, 8, 1.0f, true).g ("width", 0.42f).g ("seed", 630.0f).s (A, "mix2", 0.6f).s (A, "det2", 18.0f).g ("master", 0.556f).done());
+    v.push_back (PB ("Detuned Low", "Round Saw", "Reese").env (MU, 0.52f, 21, 1.0f, true).env (FB, 0.38f, 8, 1.0f, true).g ("width", 0.42f).g ("seed", 630.0f).w ("voices", 2.0f).w ("detune", 0.225f).g ("master", 0.556f).done());
     v.push_back (PB ("Reese Fold", "Fold", "Reese").env (MU, 0.55f, 21, 1.0f, true).env (FB, 0.38f, 8, 1.0f, true).g ("width", 0.65f).g ("seed", 655.0f).g ("master", 0.578f).done());
     v.push_back (PB ("Odd Reese", "Odd Even", "Reese").env (MU, 0.49f, 21, 1.0f, true).env (FB, 0.38f, 8, 1.0f, true).g ("width", 0.59f).g ("seed", 406.0f).g ("master", 0.948f).done());
     // ---- Wobble ----
@@ -131,7 +130,7 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Howler", "Resonant", "Growl").env (CO, 0.82f, 7, 2.0f, true).env (FB, 0.49f, 7, 2.0f, true).env (MU, 0.12f, 6, 1.0f).g ("seed", 389.0f).g ("master", 1.008f).done());
     v.push_back (PB ("Mangle", "Fold", "Growl").env (CO, 0.56f, 10, 2.0f, true).env (MU, 0.38f, 21, 2.0f, true).env (FB, 0.47f, 13, 1.0f, true).g ("mod_depth", 4.09f).g ("mod_offset", 0.3f).g ("width", 0.59f).g ("seed", 758.0f).g ("master", 0.566f).done());
     // ---- Riddim ----
-    v.push_back (PB ("Riddim One", "Square Hollow", "Riddim").env (GN, 0.93f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.66f, 2, 8.0f, true).env (CO, 0.58f, 20, 2.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.48f, 19, 8.0f, true).g ("seed", 330.0f).g ("master", 0.78f).done());
+    v.push_back (PB ("Riddim One", "Square Hollow", "Riddim").env (GN, 0.93f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.66f, 2, 8.0f, true).env (CO, 0.58f, 20, 2.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.48f, 19, 8.0f, true).g ("seed", 330.0f).g ("master", 0.55f).done());
     v.push_back (PB ("Riddim Two", "Pulse Wide", "Riddim").env (GN, 0.85f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.66f, 2, 8.0f, true).env (CO, 0.41f, 20, 2.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.42f, 19, 8.0f, true).g ("seed", 213.0f).g ("master", 0.666f).done());
     v.push_back (PB ("Riddim Three", "Tilt", "Riddim").env (GN, 0.95f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.64f, 2, 8.0f, true).env (CO, 0.42f, 20, 2.0f, true).env (PI, 7.0f, 18, 30.0f).env (LI, 0.33f, 19, 8.0f, true).g ("master", 0.894f).done());
     v.push_back (PB ("Hollow Riddim", "Square Hollow", "Riddim").env (GN, 0.9f, 14, 4.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.67f, 2, 16.0f, true).env (CO, 0.44f, 20, 4.0f, true).env (PI, 12.0f, 18, 30.0f).env (LI, 0.43f, 19, 16.0f, true).g ("master", 0.829f).done());
@@ -148,7 +147,7 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Grit Riddim", "Phase Grit", "Riddim").env (GN, 0.92f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.51f, 2, 8.0f, true).env (CO, 0.41f, 20, 2.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.42f, 19, 8.0f, true).g ("width", 0.15f).g ("seed", 689.0f).g ("master", 0.48f).done());
     v.push_back (PB ("Robot Riddim", "Digital Grit", "Riddim").env (GN, 0.93f, 14, 4.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.61f, 2, 16.0f, true).env (CO, 0.57f, 20, 4.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.42f, 19, 16.0f, true).g ("width", 0.15f).g ("master", 0.787f).done());
     v.push_back (PB ("Wonky Riddim", "Wobble Core", "Riddim").env (GN, 0.93f, 14, 3.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.51f, 2, 12.0f, true).env (CO, 0.48f, 20, 3.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.38f, 19, 12.0f, true).g ("seed", 934.0f).g ("master", 0.594f).done());
-    v.push_back (PB ("Dub Riddim", "Square Hollow", "Riddim").env (GN, 0.85f, 14, 1.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.67f, 2, 4.0f, true).env (CO, 0.41f, 20, 1.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.48f, 19, 4.0f, true).g ("width", 0.16f).g ("seed", 96.0f).s (A, "cut", 500.0f).g ("master", 0.61f).done());
+    v.push_back (PB ("Dub Riddim", "Square Hollow", "Riddim").env (GN, 0.85f, 14, 1.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.67f, 2, 4.0f, true).env (CO, 0.41f, 20, 1.0f, true).env (PI, 5.0f, 18, 30.0f).env (LI, 0.48f, 19, 4.0f, true).g ("width", 0.16f).g ("seed", 96.0f).w ("cut", 500.0f).g ("master", 0.61f).done());
     v.push_back (PB ("Resonant Riddim", "Resonant", "Riddim").env (GN, 0.91f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.63f, 2, 8.0f, true).env (CO, 0.56f, 20, 2.0f, true).env (PI, 7.0f, 18, 30.0f).env (LI, 0.33f, 19, 8.0f, true).g ("width", 0.18f).g ("seed", 957.0f).g ("master", 1.436f).done());
     v.push_back (PB ("Harmonic Riddim", "Harmonic", "Riddim").env (GN, 0.87f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.57f, 2, 8.0f, true).env (CO, 0.45f, 20, 2.0f, true).env (PI, 7.0f, 18, 30.0f).env (LI, 0.32f, 19, 8.0f, true).g ("width", 0.15f).g ("seed", 629.0f).g ("master", 1.41f).done());
     v.push_back (PB ("Glass Riddim", "Glass Table", "Riddim").env (GN, 0.96f, 14, 2.0f, true).fade (GN, 1.0f, 25.0f).env (FB, 0.7f, 2, 8.0f, true).env (CO, 0.43f, 20, 2.0f, true).env (PI, 12.0f, 18, 30.0f).env (LI, 0.35f, 19, 8.0f, true).g ("seed", 347.0f).g ("master", 0.708f).done());
@@ -190,7 +189,7 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Robot Voice", "Talker", "Talk").env (CO, 0.63f, 10, 2.0f, true).env (MU, 0.43f, 21, 2.0f, true).env (FB, 0.44f, 13, 1.0f, true).g ("mod_depth", 4.71f).g ("mod_offset", 0.18f).g ("width", 0.32f).g ("master", 0.532f).done());
     v.push_back (PB ("Throat Sing", "Choir", "Talk").env (CO, 0.4f, 5, 1.0f).env (LI, 0.39f, 19, 4.0f).env (FB, 0.25f, 7, 0.5f, true).g ("seed", 92.0f).g ("master", 0.694f).done());
     v.push_back (PB ("Say Yeah", "Talker", "Talk").env (GN, 1.0f, 4, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.4f, 2, 8.0f).env (FI, 0.32f, 2, 8.0f).g ("master", 0.811f).done());
-    v.push_back (PB ("Talk Box", "Vowel", "Talk").env (CO, 0.89f, 7, 4.0f, true).env (FB, 0.39f, 7, 4.0f, true).env (MU, 0.29f, 6, 1.0f).g ("width", 0.16f).g ("seed", 520.0f).s (A, "res", 0.6f).g ("master", 0.922f).done());
+    v.push_back (PB ("Talk Box", "Vowel", "Talk").env (CO, 0.89f, 7, 4.0f, true).env (FB, 0.39f, 7, 4.0f, true).env (MU, 0.29f, 6, 1.0f).g ("width", 0.16f).g ("seed", 520.0f).w ("res", 0.6f).g ("master", 0.922f).done());
     v.push_back (PB ("Vowel Steps", "Vowel", "Talk").env (CO, 0.58f, 16, 1.0f, true).env (FB, 0.44f, 16, 1.0f, true).g ("width", 0.2f).g ("seed", 985.0f).g ("master", 1.316f).done());
     v.push_back (PB ("Gossip", "Talker", "Talk").env (GN, 1.0f, 14, 8.0f, true).fade (GN, 1.0f, 30.0f).env (CO, 0.43f, 15, 1.0f, true).env (HI, 0.46f, 2, 32.0f, true).g ("width", 0.27f).g ("seed", 368.0f).g ("master", 0.798f).done());
     v.push_back (PB ("Formant Rise", "Vowel", "Talk").env (PD, -12.0f, 6, 400.0f).env (FB, 0.49f, 5, 1.0f).env (CO, 0.6f, 6, 1.0f).g ("width", 0.24f).g ("master", 1.043f).done());
@@ -199,10 +198,10 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Howl", "Vowel", "Talk").env (CO, 0.74f, 7, 1.0f, true).env (FB, 0.43f, 7, 1.0f, true).env (MU, 0.21f, 6, 1.0f).g ("width", 0.17f).g ("seed", 609.0f).g ("master", 0.83f).done());
     // ---- Pluck ----
     v.push_back (PB ("Funk Pluck", "Pluck", "Pluck").env (GN, 1.0f, 4, 4.0f).env (FI, 0.52f, 2, 8.0f).env (HI, 0.42f, 2, 8.0f).env (CO, 0.28f, 1, 4.0f).g ("seed", 263.0f).g ("master", 0.948f).done());
-    v.push_back (PB ("Glass Pick", "Glass Table", "Pluck").env (GN, 1.0f, 4, 4.0f).env (FI, 0.51f, 2, 8.0f).env (HI, 0.48f, 2, 8.0f).env (CO, 0.32f, 1, 4.0f).g ("seed", 644.0f).g ("master", 1.126f).done());
+    v.push_back (PB ("Glass Pick", "Glass Table", "Pluck").env (GN, 1.0f, 4, 4.0f).env (FI, 0.51f, 2, 8.0f).env (HI, 0.48f, 2, 8.0f).env (CO, 0.32f, 1, 4.0f).g ("seed", 644.0f).g ("master", 0.8f).done());
     v.push_back (PB ("Bell Bass", "FM Bell", "Pluck").env (GN, 1.0f, 4, 2.0f).env (FI, 0.42f, 2, 4.0f).env (HI, 0.32f, 2, 4.0f).env (CO, 0.25f, 1, 2.0f).g ("width", 0.16f).g ("seed", 678.0f).g ("master", 0.698f).done());
     v.push_back (PB ("Rubber Pluck", "Round Saw", "Pluck").env (GN, 1.0f, 4, 4.0f).env (FI, 0.47f, 2, 8.0f).env (HI, 0.5f, 2, 8.0f).env (CO, 0.21f, 1, 4.0f).g ("seed", 803.0f).g ("master", 0.777f).done());
-    v.push_back (PB ("Muted Pluck", "Square Hollow", "Pluck").env (GN, 1.0f, 4, 8.0f).env (FI, 0.49f, 2, 16.0f).env (HI, 0.31f, 2, 16.0f).env (CO, 0.35f, 1, 8.0f).g ("seed", 410.0f).g ("master", 1.321f).done());
+    v.push_back (PB ("Muted Pluck", "Square Hollow", "Pluck").env (GN, 1.0f, 4, 8.0f).env (FI, 0.49f, 2, 16.0f).env (HI, 0.31f, 2, 16.0f).env (CO, 0.35f, 1, 8.0f).g ("seed", 410.0f).g ("master", 1.0f).done());
     v.push_back (PB ("Harp Low", "Harmonic", "Pluck").env (GN, 1.0f, 4, 2.0f).env (FI, 0.51f, 2, 4.0f).env (HI, 0.36f, 2, 4.0f).env (CO, 0.39f, 1, 2.0f).g ("seed", 596.0f).g ("master", 1.45f).done());
     v.push_back (PB ("Stair Pluck", "Stairs", "Pluck").env (GN, 1.0f, 4, 4.0f).env (FI, 0.54f, 2, 8.0f).env (HI, 0.36f, 2, 8.0f).env (CO, 0.21f, 1, 4.0f).g ("master", 1.313f).done());
     v.push_back (PB ("Organ Pop", "Organ Sub", "Pluck").env (GN, 1.0f, 4, 8.0f).env (FI, 0.51f, 2, 16.0f).env (HI, 0.49f, 2, 16.0f).env (CO, 0.24f, 1, 8.0f).g ("master", 1.131f).done());
@@ -224,8 +223,8 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Rave Stab", "Stack", "Stab").env (GN, 1.0f, 1, 4.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.55f, 2, 8.0f).env (FI, 0.38f, 2, 8.0f).g ("width", 0.2f).g ("master", 1.126f).done());
     v.push_back (PB ("Metal Stab", "FM Metal", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.53f, 2, 8.0f).env (FI, 0.46f, 2, 8.0f).g ("width", 0.22f).g ("seed", 409.0f).g ("master", 0.837f).done());
     v.push_back (PB ("Bit Stab", "Stairs", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 12.0f, 18, 40.0f).env (HI, 0.49f, 2, 8.0f).env (FI, 0.31f, 2, 8.0f).g ("master", 1.159f).done());
-    v.push_back (PB ("Square Stab", "Square Hollow", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.52f, 2, 8.0f).env (FI, 0.42f, 2, 8.0f).g ("width", 0.23f).g ("master", 1.231f).done());
-    v.push_back (PB ("Brass Hit", "Saw Stack", "Stab").env (GN, 1.0f, 4, 2.0f).env (PI, 12.0f, 18, 40.0f).env (HI, 0.42f, 2, 8.0f).env (FI, 0.47f, 2, 8.0f).g ("width", 0.28f).g ("seed", 27.0f).g ("master", 1.45f).done());
+    v.push_back (PB ("Square Stab", "Square Hollow", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.52f, 2, 8.0f).env (FI, 0.42f, 2, 8.0f).g ("width", 0.23f).g ("master", 0.86f).done());
+    v.push_back (PB ("Brass Hit", "Saw Stack", "Stab").env (GN, 1.0f, 4, 2.0f).env (PI, 12.0f, 18, 40.0f).env (HI, 0.42f, 2, 8.0f).env (FI, 0.47f, 2, 8.0f).g ("width", 0.28f).g ("seed", 27.0f).g ("master", 1.1f).done());
     v.push_back (PB ("Choir Stab", "Choir", "Stab").env (GN, 1.0f, 4, 2.0f).env (PI, 12.0f, 18, 40.0f).env (HI, 0.46f, 2, 8.0f).env (FI, 0.35f, 2, 8.0f).g ("seed", 270.0f).g ("master", 1.213f).done());
     v.push_back (PB ("Glass Stab", "Glass Table", "Stab").env (GN, 1.0f, 2, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.45f, 2, 8.0f).env (FI, 0.4f, 2, 8.0f).g ("seed", 861.0f).g ("master", 1.246f).done());
     v.push_back (PB ("Fold Stab", "Fold", "Stab").env (GN, 1.0f, 2, 2.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.6f, 2, 8.0f).env (FI, 0.5f, 2, 8.0f).g ("width", 0.22f).g ("seed", 303.0f).g ("master", 0.794f).done());
@@ -234,9 +233,9 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Grit Stab", "Phase Grit", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.42f, 2, 8.0f).env (FI, 0.33f, 2, 8.0f).g ("width", 0.3f).g ("seed", 997.0f).g ("master", 0.656f).done());
     v.push_back (PB ("Tilt Stab", "Tilt", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 7.0f, 18, 40.0f).env (HI, 0.54f, 2, 8.0f).env (FI, 0.36f, 2, 8.0f).g ("width", 0.27f).g ("seed", 300.0f).g ("master", 1.23f).done());
     v.push_back (PB ("FM Bark", "FM Growl", "Stab").env (GN, 1.0f, 2, 2.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.42f, 2, 8.0f).env (FI, 0.42f, 2, 8.0f).g ("width", 0.16f).g ("seed", 355.0f).g ("master", 0.673f).done());
-    v.push_back (PB ("Pulse Stab", "Pulse Wide", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.56f, 2, 8.0f).env (FI, 0.46f, 2, 8.0f).g ("seed", 787.0f).g ("master", 1.45f).done());
+    v.push_back (PB ("Pulse Stab", "Pulse Wide", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.56f, 2, 8.0f).env (FI, 0.46f, 2, 8.0f).g ("seed", 787.0f).g ("master", 1.0f).done());
     v.push_back (PB ("Organ Stab", "Organ Sub", "Stab").env (GN, 1.0f, 1, 4.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.58f, 2, 8.0f).env (FI, 0.39f, 2, 8.0f).g ("seed", 638.0f).g ("master", 1.324f).done());
-    v.push_back (PB ("Acid Stab", "Acid", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.44f, 2, 8.0f).env (FI, 0.49f, 2, 8.0f).g ("width", 0.25f).g ("seed", 517.0f).g ("master", 0.624f).done());
+    v.push_back (PB ("Acid Stab", "Acid", "Stab").env (GN, 1.0f, 4, 4.0f).env (PI, 5.0f, 18, 40.0f).env (HI, 0.44f, 2, 8.0f).env (FI, 0.49f, 2, 8.0f).g ("width", 0.25f).g ("seed", 517.0f).g ("master", 0.95f).done());
     // ---- Sequence ----
     v.push_back (PB ("Gated Saw", "Saw Stack", "Sequence").env (GN, 1.0f, 14, 4.0f, true).fade (GN, 2.0f, 25.0f).env (FB, 0.35f, 2, 16.0f, true).g ("width", 0.2f).g ("master", 0.941f).done());
     v.push_back (PB ("Trance Gate", "Round Saw", "Sequence").env (GN, 1.0f, 14, 4.0f, true).fade (GN, 2.0f, 25.0f).env (FB, 0.21f, 2, 16.0f, true).g ("width", 0.28f).g ("seed", 124.0f).g ("master", 0.906f).done());
@@ -258,7 +257,7 @@ inline void bank (std::vector<BassPreset>& v)
     v.push_back (PB ("Organ Gate", "Organ Sub", "Sequence").env (GN, 1.0f, 14, 4.0f, true).fade (GN, 2.0f, 25.0f).env (FB, 0.32f, 2, 16.0f, true).g ("seed", 292.0f).g ("master", 0.627f).done());
     // ---- FX ----
     v.push_back (PB ("Laser Drop", "Sub Sine", "FX").env (PD, 12.0f, 6, 1500.0f).env (FB, 0.43f, 3, 1.0f).env (LI, 0.49f, 19, 4.0f).g ("width", 0.3f).g ("seed", 260.0f).g ("master", 0.636f).done());
-    v.push_back (PB ("Air Raid", "FM Metal", "FX").env (PD, -12.0f, 6, 800.0f).env (FB, 0.3f, 5, 1.0f).env (CO, 0.5f, 6, 1.0f).g ("width", 0.21f).g ("seed", 355.0f).g ("master", 1.054f).done());
+    v.push_back (PB ("Air Raid", "FM Metal", "FX").env (PD, -12.0f, 6, 800.0f).env (FB, 0.3f, 5, 1.0f).env (CO, 0.5f, 6, 1.0f).g ("width", 0.21f).g ("seed", 355.0f).g ("master", 0.65f).done());
     v.push_back (PB ("Siren", "Vowel", "FX").env (PD, -12.0f, 6, 1500.0f).env (FB, 0.47f, 5, 1.0f).env (CO, 0.5f, 6, 1.0f).g ("width", 0.34f).g ("master", 1.02f).done());
     v.push_back (PB ("Bomb Fall", "Square Hollow", "FX").env (PD, 24.0f, 6, 2500.0f).env (FB, 0.49f, 3, 1.0f).env (LI, 0.33f, 19, 4.0f).g ("width", 0.16f).g ("seed", 645.0f).g ("master", 0.793f).done());
     v.push_back (PB ("Riser Bass", "Saw Stack", "FX").env (PD, -12.0f, 6, 800.0f).env (FB, 0.34f, 5, 1.0f).env (CO, 0.44f, 6, 1.0f).g ("width", 0.32f).g ("master", 0.727f).done());

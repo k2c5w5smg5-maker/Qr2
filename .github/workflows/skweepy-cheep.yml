@@ -299,7 +299,7 @@ jobs:
           build/skweepy_snapshot_artefacts/Release/skweepy_snapshot checks/editor-bassist.png 2 0
           build/skweepy_plugin_check_artefacts/Release/skweepy_plugin_check checks
           build/skweepy_wt_check_artefacts/Release/skweepy_wt_check --png checks/wavetable-editor.png 0 2
-          for page in 0 1 2; do
+          for page in 0 1 2 3; do
             build/skweepy_bass_check_artefacts/Release/skweepy_bass_check --png checks/bittern-page-$page.png 0 2 $page
           done
           build/skweepy_hyb_check_artefacts/Release/skweepy_hyb_check --png checks/mockingbird-editor.png 2 2

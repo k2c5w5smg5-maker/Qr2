@@ -301,7 +301,7 @@ void BassProcessor::applyEngine (int recipeIndex)
     const bool wasLoading = loading.exchange (true);
     for (auto* p : getParameters())
         if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p))
-            if (withId->paramID.startsWith ("an_") || withId->paramID.startsWith ("wt_") || withId->paramID.startsWith ("fm_"))
+            if (withId->paramID.startsWith ("wt_"))
                 p->setValueNotifyingHost (p->getDefaultValue());
     for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })       // the envelopes do the moving now
         if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (0.0f);
@@ -416,7 +416,30 @@ void BassProcessor::loadTree (const ValueTree& tree)
     loading.store (true);
     const bool hasWobble = tree.getChildWithProperty ("id", "wob_filter").isValid();
     const bool hasLayer = tree.getChildWithProperty ("id", "ev_gain_amt").isValid();
+    // saved when there were three synths under the hood: what was playing becomes the nearest thing on the wavetable synth
+    auto find = [&tree] (const String& id, float& value)
+    {
+        const auto child = tree.getChildWithProperty ("id", id);
+        if (! child.isValid()) return false;
+        value = (float) (double) child.getProperty ("value");
+        return true;
+    };
+    const bool old = legacy::isOld (find);
+    const auto converted = old ? legacy::toWavetable (find) : legacy::Values();
     apvts.replaceState (tree);
+    for (const auto& [id, value] : converted)
+        if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+    if (old)                                           // the two synths that are gone leave nothing behind in what is saved next
+        for (int i = apvts.state.getNumChildren(); --i >= 0;)
+        {
+            const auto id = apvts.state.getChild (i).getProperty ("id").toString();
+            if (id.startsWith ("an_") || id.startsWith ("fm_") || id == "wt_on") apvts.state.removeChild (i, nullptr);
+        }
+    if (old)                                           // the pages were Oscillator, Filters, Analog, Wavetable, FM, Play
+    {
+        const int was = getUiValue ("page", 0);
+        setUiValue ("page", was >= 5 ? 3 : was >= 2 ? 2 : was);
+    }
     if (! hasWobble)                                   // saved before the wobble existed: it stays off
         for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
             if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);

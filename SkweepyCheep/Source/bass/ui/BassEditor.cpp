@@ -34,7 +34,7 @@ namespace
             : Panel ("CORE"), proc (p), engine (make<Stepper>()), seed (make<Stepper>()), dice (make<SignButton> (SignButton::die)),
               width (make<LineSlider> (p.apvts, "width", "width")), view (make<CoreView> (p))
         {
-            engine.setTooltip ("The engine: the kind of bass this is. Each one sets up the three synths under the hood (ADVANCED shows them).");
+            engine.setTooltip ("The engine: the kind of bass this is. Each one sets up the wavetable synth under the hood (ADVANCED shows it).");
             engine.onStep = [this] (int d) { stepEngine (d); };
             engine.onOpen = [this]
             {
@@ -296,7 +296,7 @@ namespace
         std::vector<EnvModule*> grid;
     };
 
-    // ---- under the hood: one of the three synths -----------------------------------------------------------------------------------
+    // ---- under the hood: the wavetable synth --------------------------------------------------------------------------------------
     class SynthPage final : public Sheet
     {
     public:
@@ -306,20 +306,12 @@ namespace
             auto edited = [&p] { p.markCustom(); };
             auto section = [&] (const String& name, int cols) -> Section& { auto& s = make<Section> (p, name, cols);  s.onEdit = edited;  return s; };
 
-            auto& osc = section (k == analog ? "OSCILLATORS" : k == wavetable ? "WAVETABLE" : "OPERATORS", 6);
+            auto& osc = section ("WAVETABLE", 6);
             osc.setTop (osc.make<WaveView> (p.apvts, k), 84);
-            if (k == analog)
-                osc.add (id ("shape"), "shape").add (id ("pw"), "pulse width").add (id ("w2"), "osc 2 wave").add (id ("mix2"), "osc 2 level").add (id ("semi2"), "osc 2 semi")
-                   .add (id ("det2"), "osc 2 detune").add (id ("sub"), "sub").add (id ("subwave"), "sub wave").add (id ("suboct"), "sub octave").add (id ("noise"), "noise").add (id ("sweep"), "wave sweep");
-            else if (k == wavetable)
-                osc.add (id ("table"), "table", 3).add (id ("pos"), "position").add (id ("voices"), "voices").add (id ("detune"), "detune")
-                   .add (id ("posenv"), "pos envelope").add (id ("posatt"), "pos attack").add (id ("posdec"), "pos decay").add (id ("sub"), "sub").add (id ("sweep"), "wave sweep");
-            else
-                osc.add (id ("algo"), "algorithm", 3).add (id ("cratio"), "carrier", 2).add (id ("fb"), "feedback").add (id ("r1"), "op 1 ratio").add (id ("i1"), "op 1 depth")
-                   .add (id ("r2"), "op 2 ratio").add (id ("i2"), "op 2 depth").add (id ("sub"), "sub").add (id ("sweep"), "wave sweep")
-                   .add (id ("ienv"), "depth env").add (id ("ia"), "attack").add (id ("id"), "decay").add (id ("is"), "sustain").add (id ("ir"), "release");
+            osc.add (id ("table"), "table", 3).add (id ("pos"), "position").add (id ("voices"), "voices").add (id ("detune"), "detune")
+               .add (id ("posenv"), "pos envelope").add (id ("posatt"), "pos attack").add (id ("posdec"), "pos decay").add (id ("sub"), "sub").add (id ("sweep"), "wave sweep");
             auto& level = section ("LEVEL AND TUNING", 6);
-            level.add (id ("on"), "ON").add (id ("level"), "level").add (id ("oct"), "octave").add (id ("semi"), "semitones").add (id ("fine"), "fine");
+            level.add (id ("level"), "level").add (id ("oct"), "octave").add (id ("semi"), "semitones").add (id ("fine"), "fine");
             auto& amp = section ("AMP ENVELOPE", 6);
             amp.add (id ("aa"), "attack").add (id ("ad"), "decay").add (id ("as"), "sustain").add (id ("ar"), "release");
             left = { &osc, &level, &amp };
@@ -370,8 +362,6 @@ namespace
         explicit PlayPage (BassProcessor& p)
         {
             auto section = [&] (const String& name, int cols) -> Section& { auto& s = make<Section> (p, name, cols, 86);  sections.push_back (&s);  return s; };
-            section ("THE THREE SYNTHS", 6).add ("an_on", "ANALOG").add ("an_level", "analog level").add ("wt_on", "WAVETABLE").add ("wt_level", "wavetable level")
-                                           .add ("fm_on", "FM").add ("fm_level", "fm level");
             section ("DYNAMICS", 6).add ("dyn", "follows").add ("breath_src", "breath from").add ("curve", "breath curve").add ("vel_sens", "velocity");
             section ("PITCH", 6).add ("octave", "octave").add ("bend", "bend range").add ("modvib", "mod vibrato").add ("gmode", "glide").add ("glide_mix", "glide mix");
             section ("WOBBLE", 6).add ("wob_rate", "rate").add ("wob_filter", "filter").add ("wob_morph", "morph").add ("wob_grit", "grit");
@@ -418,11 +408,11 @@ public:
         addAndMakeVisible (kickRoom);
         pages[pageOscillator] = std::make_unique<OscPage> (p, modules);
         pages[pageFilters] = std::make_unique<FiltersPage> (p, modules);
-        for (int k = 0; k < numEngines; ++k) pages[(size_t) (pageAnalog + k)] = std::make_unique<SynthPage> (p, k);
+        pages[pageWavetable] = std::make_unique<SynthPage> (p, wavetable);
         pages[pagePlay] = std::make_unique<PlayPage> (p);
         for (auto& pg : pages) addChildComponent (*pg);
 
-        static const char* tabNames[numPages] { "OSCILLATOR", "FILTERS", "ANALOG", "WAVETABLE", "FM", "PLAY" };
+        static const char* tabNames[numPages] { "OSCILLATOR", "FILTERS", "WAVETABLE", "PLAY" };
         for (int i = 0; i < numPages; ++i)
         {
             tabs[(size_t) i].setButtonText (tabNames[i]);
@@ -432,7 +422,7 @@ public:
         tabs[pageOscillator].setTooltip ("The core, the two pitch envelopes, the glide and the four core envelopes");
         tabs[pageFilters].setTooltip ("The crossover and the six envelopes that work on the three bands");
         advancedButton.setButtonText ("ADVANCED");
-        advancedButton.setTooltip ("Under the hood: the three synths every engine is made of (Analog, Wavetable, FM) and the playing controls");
+        advancedButton.setTooltip ("Under the hood: the wavetable synth every engine is made of, and the playing controls");
         advancedButton.onClick = [this] { editor.setAdvanced (! editor.isAdvanced()); };
         preset.arrowWidth = 30;
         preset.setTooltip ("Choose a preset");
@@ -472,7 +462,7 @@ public:
         for (int i = 0; i < numPages; ++i)
         {
             pages[(size_t) i]->setVisible (i == page);
-            tabs[(size_t) i].setVisible (i < pageAnalog || advanced);
+            tabs[(size_t) i].setVisible (i < pageWavetable || advanced);
             tabs[(size_t) i].setToggleState (i == page, dontSendNotification);
         }
         advancedButton.setToggleState (advanced, dontSendNotification);
@@ -537,9 +527,7 @@ public:
         x += 10;
         place (advancedButton, 108);
         x += 10;
-        place (tabs[pageAnalog], 88);
         place (tabs[pageWavetable], 108);
-        place (tabs[pageFm], 54);
         place (tabs[pagePlay], 64);
 
         modArea = { w - 12 - 506, 66, 506, 72 };
@@ -663,7 +651,7 @@ void BassEditor::resized()
 void BassEditor::showPage (int index)
 {
     page = jlimit (0, (int) numPages - 1, index);
-    if (page >= pageAnalog) advanced = true;
+    if (page >= pageWavetable) advanced = true;
     proc.setUiValue ("page", page);
     proc.setUiValue ("advanced", advanced ? 1 : 0);
     content->show (page, advanced);
@@ -672,7 +660,7 @@ void BassEditor::showPage (int index)
 void BassEditor::setAdvanced (bool on)
 {
     advanced = on;
-    showPage (! on && page >= pageAnalog ? (int) pageOscillator : page);     // closing the hood: back to the first page
+    showPage (! on && page >= pageWavetable ? (int) pageOscillator : page);     // closing the hood: back to the first page
 }
 
 void BassEditor::drawOnEnvelope (int env, const std::vector<Point<float>>& points)

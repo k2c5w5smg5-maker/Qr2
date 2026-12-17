@@ -1,11 +1,9 @@
 // Bittern: a monophonic bass synth for wind controllers (NuRAD, EWI) and keyboards.
-// One voice, three bass synths that can play alone or layered, each on its own screen:
-//   analog     two PolyBLEP oscillators, a sub and noise
-//   wavetable  Kiwibird's wavetables (band-limited, morphing), up to four detuned copies and a sub
-//   FM         three sine operators in four algorithms, an index envelope, feedback and a sub
-// Every synth has its own filter, filter and amp envelopes, and its own effects: an LFO, a ring modulator, a distortion
-// and a stereo flanger. Breath (from the shared MidiRouter) can play the volume and open the filters.
-// The filter envelope can also sweep each synth's wave (Wave Sweep): the analog shape, the wavetable position, the FM index.
+// One voice, one wavetable synth: Kiwibird's wavetables (band-limited, morphing), up to four detuned copies and a sine sub.
+// It has a filter, filter and amp envelopes, and its effects: an LFO, a ring modulator, a distortion and a stereo flanger.
+// Breath (from the shared MidiRouter) can play the volume and open the filter.
+// The filter envelope can also sweep the wave (Wave Sweep): it moves the wavetable position.
+// (It used to have an analog and an FM synth beside the wavetable one; BassLegacy.h turns their sounds into wavetable ones.)
 // Framework-free; everything here runs on the audio thread.
 #pragma once
 
@@ -23,13 +21,14 @@
 namespace skweepy::bass
 {
 
-inline constexpr int numEngines = 3;
-enum EngineKind { analog = 0, wavetable, fm };
+// the synth under the hood. There is one; it keeps its place in an array and its "wt_" parameter names from when there were three
+inline constexpr int numEngines = 1;
+enum EngineKind { wavetable = 0 };
+inline constexpr int mutationKind = 1;       // what a seed does was worked out per synth: the wavetable synth was number 1
 enum class Dynamics { automatic = 0, breath, velocity };
 enum class GlideMode { off = 0, always, legato };
 enum class LfoShape { sine = 0, triangle, sawUp, sawDown, square, sampleHold, smoothRandom };
 enum class DistType { tube = 0, hardClip, fold, crush };
-enum class AnalogWave { saw = 0, square, triangle, sine };
 
 inline constexpr float pi = 3.14159265358979f;
 inline float clamp01 (float v)                   { return std::max (0.0f, std::min (1.0f, v)); }
@@ -53,7 +52,7 @@ struct LfoP
     bool retrigger = true;
     float toPitch = 0.0f;                // semitones
     float toCutoff = 0.0f;               // 0..1: up to +-4 octaves
-    float toTimbre = 0.0f;               // 0..1: pulse width / table position / FM index
+    float toTimbre = 0.0f;               // 0..1: the table position
     float toAmp = 0.0f;                  // 0..1: tremolo depth
 };
 struct RingP   { bool on = false; bool fixed = false; float ratio = 2.0f, hz = 220.0f, mix = 0.5f; };
@@ -62,20 +61,14 @@ struct FlangerP{ bool on = false; float rate = 0.3f, depth = 0.6f, feedback = 0.
 
 struct EngineP
 {
-    bool on = false;  float level = 0.8f;
+    float level = 0.8f;
     float octave = 0.0f, semis = 0.0f, cents = 0.0f;
     FilterP filter;  AmpP amp;  LfoP lfo;  RingP ring;  DistP dist;  FlangerP flanger;
     float waveSweep = 0.0f;              // -1..1: how far the filter envelope sweeps the wave
 
-    // analog
-    float shape = 0.66f;  int wave2 = 1;  float pulseWidth = 0.5f,     // shape: oscillator 1 morphs sine > triangle > saw > square
-                                         mix2 = 0.0f, semis2 = 0.0f, detune2 = 7.0f;
-    float sub = 0.4f;  bool subSquare = false;  int subOctave = 1;  float noise = 0.0f;
+    float sub = 0.4f;                    // a sine an octave down
     // wavetable
     int table = 0;  float position = 0.0f, posEnv = 0.0f, posAtt = 1.0f, posDec = 300.0f;  int voices = 1;  float detune = 0.2f;
-    // FM
-    int algorithm = 0;  float carrierRatio = 1.0f, ratio1 = 1.0f, ratio2 = 2.0f, index1 = 0.4f, index2 = 0.0f, feedback = 0.0f;
-    float indexEnv = 0.5f, idxAtt = 1.0f, idxDec = 250.0f, idxSus = 0.3f, idxRel = 200.0f;
 };
 
 struct Params
@@ -87,18 +80,18 @@ struct Params
     Dynamics dynamics = Dynamics::automatic;
     float breathCurve = 1.0f;            // > 1: more breath needed for the same level
     float modToVibrato = 0.4f;           // mod wheel / lip sensor: up to this many semitones of 5.5 Hz vibrato
-    // the wobble: one tempo-locked swing for all three synths. It starts at its top (open) on the first note of a phrase.
+    // the wobble: one tempo-locked swing. It starts at its top (open) on the first note of a phrase.
     double wobCyclesPerBeat = 2.0;
     float wobFilter = 0.0f;              // 0..1: how far it closes the filter (up to 5.5 octaves)
-    float wobMorph = 0.0f;               // 0..1: how far it swings the wave (shape / table position / FM depth)
+    float wobMorph = 0.0f;               // 0..1: how far it swings the wave (the table position)
     float wobGrit = 0.0f;                // 0..1: how hard the wave is folded over at the top of the swing
 
-    // ---- the performance layer: twelve drawn envelopes play the three synths as one instrument.
+    // ---- the performance layer: twelve drawn envelopes play the synth.
     // Everything here is neutral by default, so a patch made before this layer existed sounds exactly as it did.
     std::array<EnvP, numEnvs> env;       // EnvP::seconds: the pitch envelopes in seconds; the others in bars (sync) or seconds
     bool envSync = true;                 // the ten shaping envelopes run in bars at the host tempo
     Modifiers mods;                      // reshape all twelve at once
-    float seed = 0.0f;                   // 0 = the synths exactly as set; every other number is one variation of them
+    float seed = 0.0f;                   // 0 = the synth exactly as set; every other number is one variation of them
     float width = 0.0f;                  // 0..1: spreads the highs left and right (the mono sum does not change)
     bool pitchAbsolute = false;          // pitch impact: start from one fixed pitch, whatever note is played
     bool pitchHold = false;              // the pitch envelopes last a set time (hold) instead of as long as the note (gate)
@@ -111,112 +104,32 @@ struct Params
     float xHighRatio = 12.0f, xLowRatio = 2.5f;      // ... or as a multiple of the note
     float xMix = 0.5f;                   // 0 = follows the note, 1 = fixed
     float bandRes = 0.2f;                // resonance of the band filter
-    float impactColour = 0.5f;           // how far the impact envelopes also push the synths' tone
+    float impactColour = 0.5f;           // how far the impact envelopes also push the synth's tone
     float impactOut = 1.0f;              // 0..2: how loud the impact envelopes hit
     float velSens = 1.0f;                // 0 = every note as loud as the next, 1 = follows the keys
     bool bandsActive() const             { for (int e = envFilterImpact; e <= envLowBody; ++e) if (env[(size_t) e].amount > 0.0f) return true;  return width > 0.0f; }
 };
 
-// what a seed does to one synth's settings
-inline void applyMutation (EngineP& q, int kind, float seed)
+// what a seed does to the synth's settings
+inline void applyMutation (EngineP& q, float seed)
 {
     if (seed <= 0.0f) return;
     float m[numMutations];
-    mutationVector (seed, kind, m);
+    mutationVector (seed, mutationKind, m);
     auto c01 = [] (float v) { return std::max (0.0f, std::min (1.0f, v)); };
     auto c11 = [] (float v) { return std::max (-1.0f, std::min (1.0f, v)); };
-    q.filter.cutoff = std::max (30.0f, std::min (18000.0f, q.filter.cutoff * std::exp2 (1.2f * m[0])));
+    q.filter.cutoff = std::max (30.0f, std::min (18000.0f, q.filter.cutoff * std::exp2 (1.6f * m[0])));
     q.filter.resonance = std::max (0.0f, std::min (0.92f, q.filter.resonance + 0.18f * m[1]));
     q.filter.drive = c01 (q.filter.drive + 0.15f * m[2]);
     q.filter.envAmount = c11 (q.filter.envAmount + 0.3f * m[3]);
     q.waveSweep = c11 (q.waveSweep + 0.35f * m[4]);
     q.level = c01 (q.level * (1.0f + 0.2f * m[5]));
-    if (kind == 0)
-    {
-        q.shape = c01 (q.shape + 0.3f * m[6]);
-        q.pulseWidth = std::max (0.08f, std::min (0.92f, q.pulseWidth + 0.25f * m[7]));
-        q.mix2 = c01 (q.mix2 + 0.4f * m[8]);
-        q.detune2 = std::max (0.0f, std::min (50.0f, q.detune2 + 12.0f * m[9]));
-    }
-    else if (kind == 1)
-    {
-        q.position = c01 (q.position + 0.35f * m[6]);
-        q.posEnv = c11 (q.posEnv + 0.35f * m[7]);
-        q.detune = c01 (q.detune + 0.25f * m[8]);
-    }
-    else
-    {
-        q.index1 = c01 (q.index1 + 0.35f * m[6]);
-        q.index2 = c01 (q.index2 + 0.35f * m[7]);
-        q.feedback = c01 (q.feedback + 0.3f * m[8]);
-        q.indexEnv = c01 (q.indexEnv + 0.3f * m[9]);
-    }
+    q.position = c01 (q.position + 0.45f * m[6]);
+    q.posEnv = c11 (q.posEnv + 0.35f * m[7]);
+    q.detune = c01 (q.detune + 0.25f * m[8]);
 }
 
 // ---- building blocks -------------------------------------------------------------------------------------------------------
-inline float polyBlep (float t, float dt)
-{
-    if (t < dt)        { t /= dt;  return t + t - t * t - 1.0f; }
-    if (t > 1.0f - dt) { t = (t - 1.0f) / dt;  return t * t + t + t + 1.0f; }
-    return 0.0f;
-}
-
-struct AnalogOsc
-{
-    double phase = 0.0;  float triState = 0.0f;
-    float tick (int wave, double inc, float pw)
-    {
-        const float t = (float) phase, dt = (float) inc;
-        float y;
-        switch ((AnalogWave) wave)
-        {
-            case AnalogWave::saw:    y = 2.0f * t - 1.0f - polyBlep (t, dt); break;
-            case AnalogWave::square:
-            {
-                float t2 = t + (1.0f - pw);  if (t2 >= 1.0f) t2 -= 1.0f;
-                y = (t < pw ? 1.0f : -1.0f) + polyBlep (t, dt) - polyBlep (t2, dt);
-                y += 2.0f * pw - 1.0f;                              // no DC whatever the width
-                break;
-            }
-            case AnalogWave::triangle:
-            {
-                float sq = (t < 0.5f ? 1.0f : -1.0f) + polyBlep (t, dt);
-                float t2 = t + 0.5f;  if (t2 >= 1.0f) t2 -= 1.0f;
-                sq -= polyBlep (t2, dt);
-                triState = triState * 0.9995f + sq * 4.0f * dt;     // a band-limited square, integrated
-                y = triState;
-                break;
-            }
-            case AnalogWave::sine:
-            default:                 y = std::sin (2.0f * pi * t); break;
-        }
-        phase += inc;  if (phase >= 1.0) phase -= 1.0;
-        return y;
-    }
-    // shape 0..1 morphs sine > triangle > saw > square (neighbouring shapes crossfade); the triangle runs all the time so it stays settled
-    float morph (double inc, float shape, float pw)
-    {
-        const float t = (float) phase, dt = (float) inc;
-        float sq = (t < 0.5f ? 1.0f : -1.0f) + polyBlep (t, dt);
-        float th = t + 0.5f;  if (th >= 1.0f) th -= 1.0f;
-        sq -= polyBlep (th, dt);
-        triState = triState * 0.9995f + sq * 4.0f * dt;
-        const float sp = std::max (0.0f, std::min (1.0f, shape)) * 3.0f;
-        const int seg = std::min (2, (int) sp);  const float fr = sp - (float) seg;
-        auto wave = [&] (int w) -> float
-        {
-            if (w == 0) return std::sin (2.0f * pi * t);
-            if (w == 1) return triState;
-            if (w == 2) return 2.0f * t - 1.0f - polyBlep (t, dt);
-            float t2 = t + (1.0f - pw);  if (t2 >= 1.0f) t2 -= 1.0f;
-            return (t < pw ? 1.0f : -1.0f) + polyBlep (t, dt) - polyBlep (t2, dt) + 2.0f * pw - 1.0f;
-        };
-        const float y = fr < 1.0e-4f ? wave (seg) : wave (seg) * (1.0f - fr) + wave (seg + 1) * fr;
-        phase += inc;  if (phase >= 1.0) phase -= 1.0;
-        return y;
-    }
-};
-
 class Lfo
 {
 public:
@@ -394,7 +307,7 @@ public:
         (void) wt::Library::get();                                       // build the wavetables now, not on the audio thread later
         for (auto& e : eng)
         {
-            e.filterEnv.setSampleRate (sr);  e.ampEnv.setSampleRate (sr);  e.idxEnv.setSampleRate (sr);
+            e.filterEnv.setSampleRate (sr);  e.ampEnv.setSampleRate (sr);
             e.filter.setSampleRate (sr);  e.filter.reset();  e.flanger.prepare (sr);
         }
         widthBuf.assign ((size_t) widthSize, 0.0f);
@@ -405,7 +318,7 @@ public:
     {
         for (auto& e : eng)
         {
-            e.filterEnv.reset();  e.ampEnv.reset();  e.idxEnv.reset();  e.filter.reset();
+            e.filterEnv.reset();  e.ampEnv.reset();  e.filter.reset();
             e.posEnv = 0.0f;  e.dcIn = e.dcOut = 0.0f;
         }
         gate = false;  breath = 0.0f;  breathSmooth = 0.0f;  dyn = 0.0f;  wobPhase = 0.0;  wobNow = 1.0f;
@@ -438,7 +351,7 @@ public:
             const bool wasSilent = ! anyActive();
             for (auto& e : eng)
             {
-                e.ampEnv.noteOn();  e.filterEnv.noteOn();  e.idxEnv.noteOn();  e.posEnv = 0.0f;  e.posStage = 0;
+                e.ampEnv.noteOn();  e.filterEnv.noteOn();  e.posEnv = 0.0f;  e.posStage = 0;
                 if (e.p().lfo.retrigger) e.lfo.restart();
             }
             if (wasSilent) dyn = usesBreath ? std::min (dyn, curve (breath)) : velocity;
@@ -451,7 +364,7 @@ public:
     void noteOff()
     {
         gate = false;
-        for (auto& e : eng) { e.ampEnv.noteOff();  e.filterEnv.noteOff();  e.idxEnv.noteOff(); }
+        for (auto& e : eng) { e.ampEnv.noteOff();  e.filterEnv.noteOff(); }
     }
     void keyDown (int, float)  {}                          // one voice: the melodic line (noteOn / noteOff) plays it
     void keyUp (int)           {}
@@ -531,7 +444,7 @@ public:
             float l = 0.0f, r = 0.0f;
             for (auto& e : eng)
             {
-                if (! e.p().on || ! e.ampEnv.isActive()) { if (! e.p().on) e.ampEnv.reset();  continue; }
+                if (! e.ampEnv.isActive()) continue;
                 float el, er;
                 e.tick (basePitch, open, dyn, wobNow, colour, subGain, el, er);
                 l += el;  r += er;
@@ -553,15 +466,13 @@ public:
 private:
     struct Engine
     {
-        int kind = 0;
         const Params* all = nullptr;
         EngineP eff;                                              // this synth's settings as played: as set, plus what the seed does to them
         const EngineP& p() const            { return eff; }
 
-        AnalogOsc o1, o2, subOsc;
         std::array<uint32_t, 4> wtPhase { 0u, 0x40000000u, 0x80000000u, 0xc0000000u };
-        double fmPh[3] = { 0.0, 0.0, 0.0 };  float fmPrev1 = 0.0f, fmPrev2 = 0.0f, carPrev = 0.0f;
-        Adsr filterEnv, ampEnv, idxEnv;
+        double subPhase = 0.0;
+        Adsr filterEnv, ampEnv;
         BassFilter filter;
         Lfo lfo;  float lfoValue = 0.0f, lastCutoff = -1.0f;
         double ringPh = 0.0;
@@ -570,7 +481,6 @@ private:
         float posEnv = 0.0f;  int posStage = 0;  float posAttC = 1.0f, posDecC = 1.0f;
         double lfoInc = 0.0;  float toneCoef = 1.0f, sr = 44100.0f;
         float dcIn = 0.0f, dcOut = 0.0f, gritLow = 0.0f, gritCoef = 0.02f;
-        uint32_t noiseSeed = 22222u;
 
         void configure (double rate, double bpm)
         {
@@ -578,7 +488,6 @@ private:
             const auto& q = p();
             filterEnv.set (q.filter.att, q.filter.dec, q.filter.sus, q.filter.rel);
             ampEnv.set (q.amp.att, q.amp.dec, q.amp.sus, q.amp.rel);
-            idxEnv.set (q.idxAtt, q.idxDec, q.idxSus, q.idxRel);
             filter.setCharacter (q.filter.resonance, q.filter.drive);
             lfoInc = (q.lfo.syncBeats > 0.0 ? bpm / 60.0 / q.lfo.syncBeats : (double) q.lfo.rate) / rate;
             toneCoef = 1.0f - std::exp (-2.0f * pi * q.dist.tone / sr);
@@ -599,75 +508,24 @@ private:
                                   + 0.6f * all->wobMorph * (2.0f * wob - 1.0f)          // and so does the wobble,
                                   + colour;                                             // and the colour envelope
 
-            // ---- the oscillators
-            float x = 0.0f;
-            if (kind == analog)
+            // ---- the oscillator. Position: its own attack-decay envelope plus the LFO, the sweep, the wobble and the colour
+            if (posStage == 0) { posEnv += posAttC;  if (posEnv >= 1.0f) { posEnv = 1.0f;  posStage = 1; } }
+            else posEnv += (0.0f - posEnv) * posDecC;
+            const auto& t = wt::Library::get().table (q.table);
+            const auto pick = t.pick (q.position + q.posEnv * posEnv + timbreMod);
+            const int n = std::max (1, std::min (4, q.voices));
+            float sum = 0.0f;
+            for (int v = 0; v < n; ++v)
             {
-                const float pw = std::max (0.04f, std::min (0.96f, q.pulseWidth + 0.3f * timbreMod));
-                x = o1.morph (inc, q.shape + timbreMod, pw) * (1.0f - 0.5f * q.mix2);
-                if (q.mix2 > 0.0f)
-                    x += o2.tick (q.wave2, std::min (0.45, inc * (double) semisToRatio (q.semis2 + 0.01f * q.detune2)), pw) * q.mix2;
-                x += subOsc.tick (q.subSquare ? (int) AnalogWave::square : (int) AnalogWave::sine, inc / (double) (1 << q.subOctave), 0.5f) * q.sub * subGain;
-                if (q.noise > 0.0f) { noiseSeed = noiseSeed * 1664525u + 1013904223u;  x += ((float) (noiseSeed >> 8) / 8388608.0f - 1.0f) * q.noise * 0.5f; }
-                x *= 0.55f;
+                const float spread = n == 1 ? 0.0f : ((float) v / (float) (n - 1) - 0.5f) * 2.0f;
+                const double vinc = std::min (0.45, inc * (double) semisToRatio (spread * q.detune * 0.4f));
+                sum += t.read (pick, wtPhase[(size_t) v], wt::Table::mipFor ((float) vinc));
+                wtPhase[(size_t) v] += wt::toPhase (vinc);
             }
-            else if (kind == wavetable)
-            {
-                // position: its own attack-decay envelope plus the LFO
-                if (posStage == 0) { posEnv += posAttC;  if (posEnv >= 1.0f) { posEnv = 1.0f;  posStage = 1; } }
-                else posEnv += (0.0f - posEnv) * posDecC;
-                const auto& t = wt::Library::get().table (q.table);
-                const auto pick = t.pick (q.position + q.posEnv * posEnv + timbreMod);
-                const int n = std::max (1, std::min (4, q.voices));
-                float sum = 0.0f;
-                for (int v = 0; v < n; ++v)
-                {
-                    const float spread = n == 1 ? 0.0f : ((float) v / (float) (n - 1) - 0.5f) * 2.0f;
-                    const double vinc = std::min (0.45, inc * (double) semisToRatio (spread * q.detune * 0.4f));
-                    sum += t.read (pick, wtPhase[(size_t) v], wt::Table::mipFor ((float) vinc));
-                    wtPhase[(size_t) v] += wt::toPhase (vinc);
-                }
-                x = sum / std::sqrt ((float) n);
-                x += subOsc.tick ((int) AnalogWave::sine, inc * 0.5, 0.5f) * q.sub * subGain;
-                x *= 0.75f;
-            }
-            else
-            {
-                // FM: three sine operators. Index in radians, shaped by its own envelope and the LFO.
-                const float ie = idxEnv.tick();
-                const float shape = std::max (0.0f, 1.0f - q.indexEnv + q.indexEnv * ie + timbreMod);
-                const float i1 = q.index1 * 8.0f * shape, i2 = q.index2 * 8.0f * shape;
-                const double inc1 = inc * q.ratio1, inc2 = inc * q.ratio2, incC = inc * q.carrierRatio;
-                const float fb = q.feedback * 1.5f;
-                float m1, m2, car;
-                switch (q.algorithm)
-                {
-                    case 0:  // stack: 2 -> 1 -> carrier
-                        m2 = std::sin (2.0f * pi * (float) fmPh[2] + fb * fmPrev2);
-                        m1 = std::sin (2.0f * pi * (float) fmPh[1] + i2 * m2);
-                        car = std::sin (2.0f * pi * (float) fmPh[0] + i1 * m1);
-                        break;
-                    case 1:  // pair: 1 and 2 both into the carrier
-                        m2 = std::sin (2.0f * pi * (float) fmPh[2] + fb * fmPrev2);
-                        m1 = std::sin (2.0f * pi * (float) fmPh[1]);
-                        car = std::sin (2.0f * pi * (float) fmPh[0] + i1 * m1 + i2 * m2);
-                        break;
-                    case 2:  // twin: 1 -> carrier, and operator 2 as a second carrier (an octave or a fifth on top)
-                        m2 = std::sin (2.0f * pi * (float) fmPh[2] + fb * fmPrev2) * q.index2;
-                        m1 = std::sin (2.0f * pi * (float) fmPh[1]);
-                        car = std::sin (2.0f * pi * (float) fmPh[0] + i1 * m1) + m2;
-                        break;
-                    case 3:  // growl: 1 -> carrier, the carrier feeding back into itself through 2's depth
-                    default:
-                        m2 = 0.0f;
-                        m1 = std::sin (2.0f * pi * (float) fmPh[1] + fb * fmPrev1);
-                        car = std::sin (2.0f * pi * (float) fmPh[0] + i1 * m1 + i2 * carPrev);
-                        break;
-                }
-                fmPrev1 = 0.5f * (fmPrev1 + m1);  fmPrev2 = 0.5f * (fmPrev2 + m2);  carPrev = 0.5f * (carPrev + car);
-                for (int k = 0; k < 3; ++k) { fmPh[k] += (k == 0 ? incC : k == 1 ? inc1 : inc2);  fmPh[k] -= std::floor (fmPh[k]); }
-                x = car * 0.6f + subOsc.tick ((int) AnalogWave::sine, inc * 0.5, 0.5f) * q.sub * subGain * 0.6f;
-            }
+            float x = sum / std::sqrt ((float) n);
+            x += std::sin (2.0f * pi * (float) subPhase) * q.sub * subGain;                 // the sub: a sine an octave down
+            subPhase += inc * 0.5;  if (subPhase >= 1.0) subPhase -= 1.0;
+            x *= 0.75f;
 
             // ---- ring modulator (before the filter, so the filter can tame it)
             if (q.ring.on)
@@ -707,13 +565,13 @@ private:
         }
     };
 
-    // the synths' settings as played: as set, plus the seed
+    // the synth's settings as played: as set, plus the seed
     void refreshEngines()
     {
-        for (auto& e : eng)
+        for (size_t k = 0; k < eng.size(); ++k)
         {
-            e.eff = p.engine[(size_t) e.kind];
-            applyMutation (e.eff, e.kind, seedNow);
+            eng[k].eff = p.engine[k];
+            applyMutation (eng[k].eff, seedNow);
         }
     }
 
@@ -775,7 +633,7 @@ private:
         bandA1 = 1.0f / (1.0f + g * (g + bandK));  bandA2 = g * bandA1;  bandA3 = g * bandA2;
     }
 
-    // the bands: the lows, the middle and the highs of the three synths together, each with its own level; the lows stay in the centre
+    // the bands: the lows, the middle and the highs, each with its own level; the lows stay in the centre
     void processBands (float& l, float& r)
     {
         const float m = 0.5f * (l + r), s = 0.5f * (l - r);
@@ -817,7 +675,7 @@ private:
     std::array<Engine, numEngines> eng = [this]
     {
         std::array<Engine, numEngines> a;
-        for (int k = 0; k < numEngines; ++k) { a[(size_t) k].kind = k;  a[(size_t) k].all = &p; }
+        for (int k = 0; k < numEngines; ++k) a[(size_t) k].all = &p;
         return a;
     }();
     double sr = 44100.0, hostBpm = 120.0, samplesSinceBreath = 1.0e9, vibPhase = 0.0, wobPhase = 0.0;

@@ -24,7 +24,7 @@ enum EnvId
     envPitchDrop,         // the pitch falling away over the note
     envGain,              // the level of the synths, before the bands
     envMutate,            // moves the seed: the tone changes over the note
-    envColour,            // the synths' own tone control (shape / table position / FM depth)
+    envColour,            // the synth's own tone control (the table position)
     envBottom,            // the level of the sub oscillators
     envFilterImpact,      // opens the band filter at the start
     envFilterBody,        // the band filter over the note

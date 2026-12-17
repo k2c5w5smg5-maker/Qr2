@@ -1,6 +1,6 @@
 // Bittern: the editor. Two pages to play with - OSCILLATOR (the core, the pitch envelopes, glide, and the four core envelopes) and
 // FILTERS (the crossover and the six band envelopes) - under one strip of modifiers that reshape every envelope at once. ADVANCED
-// opens the three synths under the hood (Analog, Wavetable, FM) and the playing controls. Neon purple, white controls, black trim;
+// opens the wavetable synth under the hood and the playing controls. Neon purple, white controls, black trim;
 // One look: flat and technical, in the night colours. Laid out at one size and scaled as a whole.
 #pragma once
 
@@ -25,7 +25,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    enum Page { pageOscillator = 0, pageFilters, pageAnalog, pageWavetable, pageFm, pagePlay, numPages };
+    enum Page { pageOscillator = 0, pageFilters, pageWavetable, pagePlay, numPages };
     void showPage (int index);                     // a page under the hood switches Advanced on
     int getPage() const                            { return page; }
     void setAdvanced (bool);

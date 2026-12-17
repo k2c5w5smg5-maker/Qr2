@@ -207,6 +207,7 @@ namespace
 
     int renderScore (const File& scoreFile, const File& outFile)
     {
+        if (! scoreFile.existsAsFile()) { std::cerr << "no score file " << scoreFile.getFullPathName() << std::endl;  return 1; }
         constexpr double rate = 44100.0;
         constexpr int blockSize = 256;
         SkweepyProcessor p;

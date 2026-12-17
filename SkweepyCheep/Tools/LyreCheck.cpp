@@ -109,6 +109,7 @@ namespace
 
     int processFile (const File& inFile, const File& scoreFile, const File& outFile)
     {
+        if (! scoreFile.existsAsFile()) { std::cerr << "no score file " << scoreFile.getFullPathName() << std::endl;  return 1; }
         AudioFormatManager formats;
         formats.registerBasicFormats();
         std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (inFile));

@@ -2,6 +2,7 @@
 
 Woodpecker is an effect: put it after a synth, a drum bus or a whole mix. It grabs a short piece of whatever is playing and repeats
 it in time with the song. It is built along the lines of a beat repeater with two large knobs and a rack of small effects.
+The same repeater is built into Bittern, on its STUTTER page (see [the Bittern guide](BITTERN.md#the-stutter-page)).
 
 ![The Woodpecker window](screens/woodpecker.png)
 

@@ -385,6 +385,198 @@ namespace
         std::vector<Section*> sections;
     };
 
+    // ---- the STUTTER page: Woodpecker's beat repeater, after the synth ---------------------------------------------------------------
+    // The picture: one refresh, left to right. Each block is one repeat (the first, outlined, is the live sound); blocks step up or
+    // down with PITCH, narrow with ROLL, are cut short by GATE, and die away under the TAPE STOP. The line is where it is now.
+    class StutterView final : public Component, public Ticking, public SettableTooltipClient
+    {
+    public:
+        explicit StutterView (BassProcessor& p) : proc (p)
+        {
+            reader.attach (p.apvts);
+            setTooltip ("One refresh, left to right: each block is one repeat. The first (outlined) is the live sound, the rest are the copy.");
+        }
+        void tick() override
+        {
+            const auto st = proc.getStatus();
+            stut::Params q;  reader.read (q);
+            const String now = stateText (st, q);
+            const float at = st.stutEngaged ? st.stutCycle : -1.0f;
+            if (differs (at, cursor, 0.002f) || now != shown || differs (st.bpm, bpm, 0.01f) || ! same (q)) { cursor = at;  shown = now;  bpm = st.bpm;  last = q;  repaint(); }
+        }
+        void paint (Graphics& g) override
+        {
+            const auto& pal = palOf (*this);
+            const auto full = getLocalBounds().toFloat();
+            drawScreen (g, pal, full, 9.0f);
+            stut::Params q;  reader.read (q);                                       // as it is now (also before the first tick)
+            const auto st = proc.getStatus();
+            shown = stateText (st, q);
+            auto area = full.reduced (16.0f, 10.0f);
+            auto head = area.removeFromTop (20.0f);
+            auto foot = area.removeFromBottom (20.0f);
+            g.setFont (flat::caps (11.0f, 0.1f));
+            g.setColour (q.on ? pal.line : pal.label.withAlpha (0.5f));
+            g.drawText (shown, head, Justification::centredLeft);
+            g.setColour (pal.label.withAlpha (0.8f));
+            g.drawText (String (stut::stutterName (q.stutterDiv)) + " EVERY " + String (stut::refreshName (q.refreshDiv)).toUpperCase() + (q.trigger == 1 ? "  /  EACH NOTE" : "  /  ON THE BEAT"),
+                        head, Justification::centredRight);
+            // a grid: one line a beat
+            const double spb = 60.0 / jmax (20.0, (double) st.bpm), cycle = stut::refreshBars (q.refreshDiv) * 4.0 * spb, base = stut::stutterBars (q.stutterDiv) * 4.0 * spb;
+            auto xAt = [&] (double t) { return area.getX() + (float) (t / cycle) * area.getWidth(); };
+            g.setColour (pal.displayGrid);
+            for (double b = spb; b < cycle - 1.0e-6; b += spb) g.drawVerticalLine (roundToInt (xAt (b)), area.getY(), area.getBottom());
+            const float alpha = q.on ? 1.0f : 0.35f;
+            const float mid = area.getCentreY(), span = area.getHeight() * 0.5f;
+            const float pitchRange = jmax (12.0f, std::abs (q.pitch));
+            double t = 0.0;  int k = 0;
+            while (t < cycle - 1.0e-6 && k < 512)
+            {
+                const double len = stut::repeatLength (q, base, cycle, t, k, 0.0015, cycle);
+                const double end = jmin (cycle, t + len);
+                const float u = (float) (t / cycle);
+                const float semis = k == 0 ? 0.0f : q.pitch * u;                       // the repeats climb (or fall) across the refresh
+                const float yOff = -semis / pitchRange * span * 0.45f;
+                float h = span * (k == 0 ? 0.8f : 0.8f * (0.35f + 0.65f * q.depth));
+                if (q.stop > 0.002f)                                                        // under the tape stop the blocks die away
+                {
+                    const float c = (float) ((t + 0.5 * (jmin (cycle, t + len) - t)) / cycle);
+                    h *= 1.0f - 0.85f * jlimit (0.0f, 1.0f, (c - (1.0f - q.stop)) / q.stop);
+                }
+                const float x0 = xAt (t) + 1.0f, x1 = jmax (x0 + 1.0f, xAt (t + (end - t) * (1.0 - (k == 0 ? 0.0 : 0.85 * q.amt[(size_t) stut::modGate] * (q.modOn[(size_t) stut::modGate] ? 1.0 : 0.0))))) - 1.0f;
+                Rectangle<float> block (x0, mid + yOff - h * 0.5f, x1 - x0, h);
+                if (k == 0) { g.setColour (pal.line.withAlpha (0.9f * alpha));  g.drawRoundedRectangle (block, 2.5f, 1.4f); }
+                else
+                {
+                    g.setColour (pal.accent.withAlpha ((0.45f + 0.45f * (1.0f - u * 0.5f)) * alpha));
+                    g.fillRoundedRectangle (block, 2.5f);
+                    if (q.reverse > 0.01f)                                                // a backwards mark, as strong as the chance
+                    {
+                        g.setColour (Colours::white.withAlpha (jlimit (0.15f, 0.9f, q.reverse) * alpha));
+                        const float cx = block.getCentreX(), cy = block.getCentreY(), a = jmin (5.0f, block.getWidth() * 0.3f);
+                        Path arrow;  arrow.addTriangle (cx - a, cy, cx + a, cy - a, cx + a, cy + a);
+                        if (a > 1.5f) g.fillPath (arrow);
+                    }
+                }
+                t = end;  ++k;
+            }
+            if (q.stop > 0.002f)                                                          // the tape stop: the last part slows to a halt
+            {
+                const float x0 = xAt (cycle * (1.0 - q.stop)), x1 = area.getRight();
+                g.setColour (pal.line.withAlpha (0.6f * alpha));                          // the speed falling to a halt
+                g.drawLine (x0, area.getY() + 6.0f, x1, mid, 1.2f);
+                g.drawVerticalLine (roundToInt (x0), area.getY(), area.getBottom());
+            }
+            if (cursor >= 0.0f)
+            {
+                g.setColour (Colours::white);
+                g.fillRect (area.getX() + cursor * area.getWidth() - 0.75f, area.getY(), 1.5f, area.getHeight());
+            }
+            g.setColour (pal.label.withAlpha (0.65f));
+            g.setFont (flat::caps (10.0f, 0.08f));
+            String moves;
+            if (std::abs (q.roll) > 0.01f)  moves << (q.roll > 0.0f ? "ROLL FASTER  " : "ROLL SLOWER  ");
+            if (std::abs (q.pitch) > 0.05f) moves << "PITCH " << (q.pitch > 0.0f ? "+" : "") << String (q.pitch, 1) << "  ";
+            if (q.reverse > 0.01f) moves << "REVERSE " << roundToInt (q.reverse * 100.0f) << "%  ";
+            if (q.stop > 0.01f) moves << "TAPE STOP  ";
+            if (q.swing > 0.01f) moves << "SWING  ";
+            if (q.freeze) moves << "FROZEN";
+            g.drawText (moves.isEmpty() ? String ("PLAIN REPEATS") : moves.trim(), foot, Justification::centredLeft);
+            drawScreenEdge (g, pal, full, 9.0f);
+        }
+    private:
+        static String stateText (const BassProcessor::Status& st, const stut::Params& q)
+        {
+            if (! q.on) return "OFF";
+            if (q.freeze) return "FROZEN";
+            if (! st.stutEngaged) return q.trigger == 1 ? "WAITING FOR A NOTE" : "READY";
+            return st.stutLive ? "LIVE" : "REPEAT " + String (st.stutIndex + 1);
+        }
+        bool same (const stut::Params& q) const
+        {
+            return q.on == last.on && q.trigger == last.trigger && q.stutterDiv == last.stutterDiv && q.refreshDiv == last.refreshDiv && q.freeze == last.freeze
+                && ! differs (q.depth, last.depth) && ! differs (q.swing, last.swing) && ! differs (q.roll, last.roll) && ! differs (q.pitch, last.pitch)
+                && ! differs (q.reverse, last.reverse) && ! differs (q.stop, last.stop) && ! differs (q.amt[(size_t) stut::modGate], last.amt[(size_t) stut::modGate]);
+        }
+        BassProcessor& proc;
+        Stutter::Reader reader;
+        stut::Params last;
+        String shown { "OFF" };
+        float cursor = -1.0f, bpm = 120.0f;
+    };
+
+    class StutterPage final : public Sheet
+    {
+    public:
+        explicit StutterPage (BassProcessor& p)
+            : main (make<Panel> ("STUTTER")), picture (make<Panel> ("PATTERN")), moves (make<Panel> ("MOVES")), sound (make<Panel> ("SOUND"))
+        {
+            on = &main.make<ParamButton> (p.apvts, "stut_on", "OFF", "ON");
+            on->setTooltip ("Switches the stutter on and off, without a click. Off, it does nothing at all to the sound.");
+            freeze = &main.make<ParamButton> (p.apvts, "stut_freeze", "FREEZE");
+            freeze->setTooltip ("Stops grabbing: the piece it holds repeats until you let go");
+            followWord = &main.make<Word> ("follows");
+            follow = &main.make<Segmented> (p.apvts, "stut_follow", StringArray { "BEAT", "NOTE" });
+            follow->setTooltip ("BEAT: the repeats lock to the song's bars. NOTE: they start again with every note, and only while it is held.");
+            length = &main.make<Knob> (p.apvts, "stut_len", "stutter");
+            length->setTooltip ("How long the repeated piece is: 1/64 up to 1 bar, at the song's tempo");
+            refresh = &main.make<Knob> (p.apvts, "stut_refresh", "refresh");
+            refresh->setTooltip ("How often a new piece is grabbed: 1/16 up to 4 bars");
+            view = &picture.make<StutterView> (p);
+            auto add = [&] (Panel& panel, std::vector<Knob*>& list, const char* id, const char* name, const char* tip)
+            { auto& k = panel.make<Knob> (p.apvts, id, name);  k.setTooltip (tip);  list.push_back (&k); };
+            add (moves, moveKnobs, "stut_roll", "roll", "Right: the repeats get faster across each refresh (each step halves them). Left: slower.");
+            add (moves, moveKnobs, "stut_pitch", "pitch", "The repeats climb or fall, a step at a time, to this many semitones by the end of each refresh");
+            add (moves, moveKnobs, "stut_reverse", "reverse", "The chance that a repeat plays backwards");
+            add (moves, moveKnobs, "stut_stop", "tape stop", "The last part of each refresh slows to a halt, like a tape machine switched off");
+            add (sound, soundKnobs, "stut_depth", "depth", "How much of each repeat is the copy against the live bass");
+            add (sound, soundKnobs, "stut_swing", "swing", "Makes every second repeat late");
+            add (sound, soundKnobs, "stut_gate", "gate", "Cuts the end off every repeat: further right, shorter and choppier");
+            add (sound, soundKnobs, "stut_mix", "mix", "The stuttered bass against the plain bass");
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            const int gap = 8;
+            auto top = r.removeFromTop (r.getHeight() * 3 / 5);
+            main.setBounds (top.removeFromLeft (340));
+            top.removeFromLeft (gap);
+            picture.setBounds (top);
+            r.removeFromTop (gap);
+            moves.setBounds (r.removeFromLeft ((r.getWidth() - gap) / 2));
+            r.removeFromLeft (gap);
+            sound.setBounds (r);
+
+            auto b = main.body();
+            auto row = b.removeFromTop (32);
+            on->setBounds (row.removeFromLeft (row.getWidth() / 2 - 4));
+            row.removeFromLeft (8);
+            freeze->setBounds (row);
+            b.removeFromTop (12);
+            row = b.removeFromTop (30);
+            followWord->setBounds (row.removeFromLeft (70));
+            follow->setBounds (row);
+            b.removeFromTop (14);
+            b = b.withSizeKeepingCentre (b.getWidth(), jmin (b.getHeight(), 150));
+            length->setBounds (b.removeFromLeft (b.getWidth() / 2).reduced (12, 0));
+            refresh->setBounds (b.reduced (12, 0));
+
+            view->setBounds (picture.body());
+            for (auto [panel, list] : { std::pair<Panel*, std::vector<Knob*>*> { &moves, &moveKnobs }, { &sound, &soundKnobs } })
+            {
+                auto k = panel->body();
+                k = k.withSizeKeepingCentre (k.getWidth(), jmin (k.getHeight(), 110));
+                const int w = k.getWidth() / (int) list->size();
+                for (auto* knob : *list) knob->setBounds (k.removeFromLeft (w).reduced (14, 0));
+            }
+        }
+    private:
+        Panel& main;  Panel& picture;  Panel& moves;  Panel& sound;
+        ParamButton* on = nullptr;  ParamButton* freeze = nullptr;  Word* followWord = nullptr;  Segmented* follow = nullptr;
+        Knob* length = nullptr;  Knob* refresh = nullptr;  StutterView* view = nullptr;
+        std::vector<Knob*> moveKnobs, soundKnobs;
+    };
+
     int countIn (const Component& c)
     {
         int n = 0;
@@ -410,9 +602,10 @@ public:
         pages[pageFilters] = std::make_unique<FiltersPage> (p, modules);
         pages[pageWavetable] = std::make_unique<SynthPage> (p, wavetable);
         pages[pagePlay] = std::make_unique<PlayPage> (p);
+        pages[pageStutter] = std::make_unique<StutterPage> (p);
         for (auto& pg : pages) addChildComponent (*pg);
 
-        static const char* tabNames[numPages] { "OSCILLATOR", "FILTERS", "WAVETABLE", "PLAY" };
+        static const char* tabNames[numPages] { "OSCILLATOR", "FILTERS", "WAVETABLE", "PLAY", "STUTTER" };
         for (int i = 0; i < numPages; ++i)
         {
             tabs[(size_t) i].setButtonText (tabNames[i]);
@@ -421,6 +614,7 @@ public:
         }
         tabs[pageOscillator].setTooltip ("The core, the two pitch envelopes, the glide and the four core envelopes");
         tabs[pageFilters].setTooltip ("The crossover and the six envelopes that work on the three bands");
+        tabs[pageStutter].setTooltip ("Woodpecker's stutter, built in: repeats a piece of the bass in time with the song");
         advancedButton.setButtonText ("ADVANCED");
         advancedButton.setTooltip ("Under the hood: the wavetable synth every engine is made of, and the playing controls");
         advancedButton.onClick = [this] { editor.setAdvanced (! editor.isAdvanced()); };
@@ -462,7 +656,7 @@ public:
         for (int i = 0; i < numPages; ++i)
         {
             pages[(size_t) i]->setVisible (i == page);
-            tabs[(size_t) i].setVisible (i < pageWavetable || advanced);
+            tabs[(size_t) i].setVisible (! isHoodPage (i) || advanced);
             tabs[(size_t) i].setToggleState (i == page, dontSendNotification);
         }
         advancedButton.setToggleState (advanced, dontSendNotification);
@@ -524,6 +718,7 @@ public:
         auto place = [&x] (Button& b, int width) { b.setBounds (x, 88, width, 34);  x += width + 5; };
         place (tabs[pageOscillator], 128);
         place (tabs[pageFilters], 96);
+        place (tabs[pageStutter], 100);
         x += 10;
         place (advancedButton, 108);
         x += 10;
@@ -651,7 +846,7 @@ void BassEditor::resized()
 void BassEditor::showPage (int index)
 {
     page = jlimit (0, (int) numPages - 1, index);
-    if (page >= pageWavetable) advanced = true;
+    if (isHoodPage (page)) advanced = true;
     proc.setUiValue ("page", page);
     proc.setUiValue ("advanced", advanced ? 1 : 0);
     content->show (page, advanced);
@@ -660,7 +855,7 @@ void BassEditor::showPage (int index)
 void BassEditor::setAdvanced (bool on)
 {
     advanced = on;
-    showPage (! on && page >= pageWavetable ? (int) pageOscillator : page);     // closing the hood: back to the first page
+    showPage (! on && isHoodPage (page) ? (int) pageOscillator : page);     // closing the hood: back to the first page
 }
 
 void BassEditor::drawOnEnvelope (int env, const std::vector<Point<float>>& points)

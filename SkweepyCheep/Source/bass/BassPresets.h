@@ -145,6 +145,27 @@ namespace presets
         v.push_back (PB ("Digital Stutter", "Digital Grit", "Wobble").env (GN, 1.0f, 11, 1.0f, true).fade (GN, 1.0f, 30.0f).env (CO, 0.5f, 16, 1.0f, true).done());
         v.push_back (PB ("Sub Pressure", "Sub Sine", "808 + Sub").env (CO, 0.4f, 5, 1.0f).env (LI, 0.5f, 19, 4.0f).g ("seed", 12.0f).done());
         bank (v);
+        // ---- the Stutter group: Woodpecker's beat repeater, built in after the synth ------------------------------------------------
+        // length: 0 1/64, 1 1/32T, 2 1/32, 3 1/16T, 4 1/16, 5 1/8T, 6 1/16D, 7 1/8, 8 1/4T, 9 1/8D, 10 1/4, 11 1/2, 12 1 bar
+        // refresh: 0 1/16, 1 1/8, 2 1/4, 3 1/2, 4 1 bar, 5 2 bars, 6 4 bars;  follow: 0 the beat, 1 every note
+        auto st = [] (PB b, int len, int refresh, std::initializer_list<std::pair<const char*, float>> more = {})
+        {
+            b.g ("stut_on", 1.0f).g ("stut_len", (float) len).g ("stut_refresh", (float) refresh);
+            for (const auto& [id, value] : more) b.g (id, value);
+            return b.done();
+        };
+        v.push_back (st (PB ("Stutter Sub", "Sub Sine", "Stutter").env (PI, 12.0f, 18, 60.0f).env (LI, 0.5f, 19, 4.0f), 4, 3, { { "stut_gate", 0.35f } }));
+        v.push_back (st (PB ("Roll Up", "Reese", "Stutter").env (MU, 0.4f, 21, 2.0f, true).g ("width", 0.4f), 7, 4, { { "stut_roll", 0.85f } }));
+        v.push_back (st (PB ("Pitch Climb", "Growl", "Stutter").env (CO, 0.5f, 7, 4.0f, true).g ("master", 0.56f), 4, 4, { { "stut_pitch", 12.0f } }));
+        v.push_back (st (PB ("Tape Brake", "Round Saw", "Stutter").env (FI, 0.45f, 2, 4.0f).env (FB, 0.35f, 1, 1.0f).g ("master", 0.62f), 7, 4, { { "stut_stop", 0.5f } }));
+        v.push_back (st (PB ("Backspin", "Talker", "Stutter").env (CO, 0.8f, 6, 2.0f).env (FB, 0.4f, 5, 2.0f).g ("master", 0.6f), 7, 3, { { "stut_reverse", 0.6f } }));
+        v.push_back (st (PB ("Note Chop", "Acid", "Stutter").env (FI, 0.5f, 2, 8.0f).g ("glide", 60.0f).g ("master", 0.66f), 2, 2, { { "stut_follow", 1.0f }, { "stut_gate", 0.5f } }));
+        v.push_back (st (PB ("Triplet Stutter", "Wobble Core", "Stutter").env (FB, 0.6f, 12, 1.0f, true).env (LI, 0.3f, 19, 4.0f).g ("master", 0.7f), 3, 3));
+        v.push_back (st (PB ("Swing Stab", "Donk", "Stutter").env (GN, 1.0f, 4, 2.0f).env (HI, 0.5f, 2, 8.0f), 4, 2, { { "stut_swing", 0.7f } }));
+        v.push_back (st (PB ("Ratchet Dive", "FM Growl", "Stutter").env (PD, -7.0f, 3, 1200.0f).env (CO, 0.4f, 3, 1.0f).g ("master", 0.6f), 10, 4, { { "stut_roll", 1.0f }, { "stut_pitch", -12.0f } }));
+        v.push_back (st (PB ("Half Repeat", "808", "Stutter").env (PI, 10.0f, 18, 45.0f).env (LI, 0.4f, 19, 4.0f), 7, 4, { { "stut_roll", -0.6f }, { "stut_depth", 0.75f } }));
+        v.push_back (st (PB ("Glitch Grit", "Digital Grit", "Stutter").env (CO, 0.5f, 21, 2.0f, true).g ("master", 0.6f), 2, 1, { { "stut_reverse", 0.35f }, { "stut_gate", 0.4f } }));
+        v.push_back (st (PB ("Riddim Repeat", "Square Hollow", "Stutter").env (FB, 0.5f, 22, 2.0f, true), 9, 3, { { "stut_follow", 1.0f }, { "stut_gate", 0.6f }, { "stut_swing", 0.3f } }));
         return v;
     }
 }

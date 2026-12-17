@@ -31,6 +31,7 @@ BassProcessor::BassProcessor()
 {
     loudness.attach (*this, apvts);
     kickRoom.attach (apvts);
+    stutReader.attach (apvts);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             if (! skweepy::LoudnessControl::isOwnId (r->getParameterID()) && ! KickRoom::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
@@ -63,6 +64,8 @@ void BassProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
     loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
     kickRoom.prepare (sampleRate);
+    stutter.prepare (sampleRate);
+    stutTail = 0;
     sideScratch.setSize (2, std::max (samplesPerBlock, 512));
 }
 
@@ -71,6 +74,8 @@ void BassProcessor::reset()
     engine.reset();
     router.reset();
     kickRoom.reset();
+    stutter.reset();
+    stutTail = 0;
 }
 
 void BassProcessor::handleMidi (const MidiMessage& m)
@@ -79,6 +84,9 @@ void BassProcessor::handleMidi (const MidiMessage& m)
     const int size = m.getRawDataSize();
     if (size < 1 || raw[0] < 0x80 || raw[0] >= 0xF0) return;          // channel messages only
     router.handleMessage (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, engine);
+    if (m.isNoteOn()) stutter.noteOn (m.getNoteNumber());                  // (the stutter's NOTE mode starts again with every note)
+    else if (m.isNoteOff()) stutter.noteOff (m.getNoteNumber());
+    else if (m.isAllNotesOff() || m.isAllSoundOff()) stutter.allNotesOff();
 }
 
 void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -103,12 +111,24 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     routerSettings.breathSource = (BreathSource) binding.breathSource();
     routerSettings.bendRange = binding.bendRange();
     double ppq = 0.0;  bool playing = false;
-    if (auto* head = getPlayHead())
+    if (testTransport) { engine.setTempo (testBpm);  lastBpm.store (testBpm, std::memory_order_relaxed);  ppq = testPpq;  playing = testPlaying; }
+    else if (auto* head = getPlayHead())
         if (const auto pos = head->getPosition())
         {
             if (const auto b = pos->getBpm()) { engine.setTempo (*b);  lastBpm.store (*b, std::memory_order_relaxed); }
             if (const auto q = pos->getPpqPosition()) { ppq = *q;  playing = pos->getIsPlaying(); }
         }
+    // the stutter runs while it is on, and for a moment after, to fade out; switched off it is not run at all (nothing changes)
+    const bool stutOn = stutReader.isOn();
+    stutReader.read (stutParams);
+    stutter.setParams (stutParams);
+    if (stutOn && stutTail <= 0) stutter.reset();                        // switched on: a fresh start
+    if (stutOn) stutTail = (int) (0.05 * getSampleRate()) + numSamples;
+    const bool stutRun = stutOn || stutTail > 0;
+    if (stutRun)
+    {
+        stutter.setTransport (lastBpm.load (std::memory_order_relaxed), playing, ppq);
+    }
     kickRoom.setTransport (lastBpm.load (std::memory_order_relaxed), ppq, playing);
     router.applySettings (routerSettings, engine);
 
@@ -124,6 +144,7 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         {
             router.flush (engine);
             engine.render (left + position, right + position, at - position);
+            if (stutRun) stutter.process (left + position, right + position, at - position);
             router.advance (at - position);
             position = at;
         }
@@ -133,9 +154,17 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     if (position < numSamples)
     {
         engine.render (left + position, right + position, numSamples - position);
+        if (stutRun) stutter.process (left + position, right + position, numSamples - position);
         router.advance (numSamples - position);
     }
     midi.clear();
+    if (! stutOn) stutTail = std::max (0, stutTail - numSamples);
+    {
+        const auto st = stutter.status();
+        sStutCycle.store (st.cycle, std::memory_order_relaxed);  sStutRepeat.store (st.repeat, std::memory_order_relaxed);
+        sStutIndex.store (st.repeatIndex, std::memory_order_relaxed);  sStutEngaged.store (stutRun && st.engaged, std::memory_order_relaxed);
+        sStutLive.store (st.live, std::memory_order_relaxed);
+    }
 
     sLevel.store (engine.currentLevel(), std::memory_order_relaxed);
     sBreath.store (engine.breathLevel(), std::memory_order_relaxed);
@@ -176,6 +205,9 @@ BassProcessor::Status BassProcessor::getStatus() const
         s.envPos[(size_t) e] = sEnvPos[(size_t) e].load (std::memory_order_relaxed);
         s.envValue[(size_t) e] = sEnvValue[(size_t) e].load (std::memory_order_relaxed);
     }
+    s.stutCycle = sStutCycle.load (std::memory_order_relaxed);  s.stutRepeat = sStutRepeat.load (std::memory_order_relaxed);
+    s.stutIndex = sStutIndex.load (std::memory_order_relaxed);  s.stutEngaged = sStutEngaged.load (std::memory_order_relaxed);
+    s.stutLive = sStutLive.load (std::memory_order_relaxed);  s.bpm = (float) lastBpm.load (std::memory_order_relaxed);
     s.seed = sSeed.load (std::memory_order_relaxed);  s.lowHz = sLowHz.load (std::memory_order_relaxed);  s.highHz = sHighHz.load (std::memory_order_relaxed);
     return s;
 }
@@ -345,12 +377,25 @@ File BassProcessor::exportLastNote (double seconds)
     AudioBuffer<float> out (2, maxSamples);
     out.clear();
     synth->noteOn (note, 0.8f, false);
+    std::unique_ptr<stut::StutEngine> rep;                     // the stutter, when it is on, as it plays
+    if (stutReader.isOn())
+    {
+        rep = std::make_unique<stut::StutEngine>();
+        stut::Params sp;
+        stutReader.read (sp);
+        rep->prepare (rate);
+        rep->setParams (sp);
+        rep->reset();
+        rep->setTransport (bpm, false, 0.0);
+        rep->noteOn (note);
+    }
     int done = 0;  bool released = false;
     while (done < maxSamples)
     {
-        if (! released && done >= heldSamples) { synth->noteOff();  released = true; }
+        if (! released && done >= heldSamples) { synth->noteOff();  if (rep != nullptr) rep->noteOff (note);  released = true; }
         const int n = jmin (block, maxSamples - done);
         synth->render (out.getWritePointer (0) + done, out.getWritePointer (1) + done, n);
+        if (rep != nullptr) rep->process (out.getWritePointer (0) + done, out.getWritePointer (1) + done, n);
         done += n;
         if (released && ! synth->anyActive()) break;
     }
@@ -440,6 +485,9 @@ void BassProcessor::loadTree (const ValueTree& tree)
         const int was = getUiValue ("page", 0);
         setUiValue ("page", was >= 5 ? 3 : was >= 2 ? 2 : was);
     }
+    if (! tree.getChildWithProperty ("id", "stut_on").isValid())          // saved before the stutter existed: it stays off
+        for (auto* prm : getParameters())
+            if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm); w != nullptr && Stutter::isOwnId (w->paramID)) prm->setValueNotifyingHost (prm->getDefaultValue());
     if (! hasWobble)                                   // saved before the wobble existed: it stays off
         for (const char* id : { "wob_filter", "wob_morph", "wob_grit" })
             if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);

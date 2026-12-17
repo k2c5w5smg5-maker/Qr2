@@ -1,7 +1,7 @@
 # Bittern
 
 Bittern is Skweepy's **monophonic bass synth**. It is built for drops: one note at a time, with twelve envelopes you draw by hand that
-move its pitch, level, tone and three frequency bands in time with the song. It plays from a keyboard, a piano roll or a wind controller
+move its pitch, level, tone and three frequency bands in time with the song, and Woodpecker's stutter built in. It plays from a keyboard, a piano roll or a wind controller
 (NuRAD, EWI). It comes as a VST3 and a standalone app, for macOS, Windows and Linux.
 
 - [Installing](#installing)
@@ -10,6 +10,7 @@ move its pitch, level, tone and three frequency bands in time with the song. It 
 - [Modifiers](#modifiers)
 - [The Oscillator page](#the-oscillator-page)
 - [The Filters page](#the-filters-page)
+- [The Stutter page](#the-stutter-page)
 - [Advanced: under the hood](#advanced-under-the-hood)
 - [Playing it from a wind controller](#playing-it-from-a-wind-controller)
 - [Presets](#presets)
@@ -40,7 +41,7 @@ Along the top:
 - **DRAG NOTE** (see [Dragging a note out](#dragging-a-note-out)).
 
 Under that:
-- The page buttons: **OSCILLATOR** and **FILTERS**. **ADVANCED** opens two more: **WAVETABLE** and **PLAY**.
+- The page buttons: **OSCILLATOR**, **FILTERS** and **STUTTER**. **ADVANCED** opens two more: **WAVETABLE** and **PLAY**.
 - The **MODIFIERS** strip.
 
 A keyboard runs along the bottom. Hold the mouse over any control for a line about what it does; a knob shows its value while the
@@ -130,6 +131,45 @@ Four knobs reshape all twelve envelopes at once. The display shows the result fi
 | **LOW** | a thump of lows | the level of the lows |
 
 The band filter is a low-pass on everything above the lows. The lows always pass, so the bottom stays solid however far it closes.
+
+## The Stutter page
+
+![The Stutter page](screens/bittern-stutter.png)
+
+Woodpecker's stutter is built into Bittern, after the synth and before the Kick Room. It grabs a short piece of the bass and
+repeats it in time with the song. It starts off, and switched off it does nothing at all to the sound, so older projects and presets
+sound as they did. It belongs to the sound: presets set it, and **Init** leaves it off.
+
+**STUTTER**
+- **ON** switches it on and off, without a click.
+- **FREEZE** stops grabbing: the piece it holds repeats until you let go.
+- **follows:** **BEAT** locks the repeats to the song's bars (with no host playing, they run from when the stutter starts).
+  **NOTE** starts them again with every note, and only while the note is held.
+- **stutter:** how long the repeated piece is, 1/64 up to 1 bar, with triplets and dotted lengths.
+- **refresh:** how often a new piece is grabbed, 1/16 up to 4 bars.
+
+With stutter at 1/16 and refresh at 1/2, you hear the first 1/16 of every half bar eight times over. The first pass is the live
+bass; the passes after it are the copy.
+
+**PATTERN** shows one refresh, left to right. Each block is one repeat; the first, outlined, is the live sound. Blocks step up or
+down with **pitch**, get narrower with **roll**, are cut short by **gate**, carry a backwards mark with **reverse**, and die away
+under the **tape stop**. The white line is where it is now. The text at the top says what it is doing: OFF, READY, WAITING FOR A
+NOTE, LIVE, REPEAT 3 or FROZEN.
+
+**MOVES** change the repeats over the course of one refresh:
+- **roll:** to the right the repeats get faster (each step halves them); to the left, slower.
+- **pitch:** the repeats climb or fall, a step at a time, to this many semitones by the end (up to 24 either way).
+- **reverse:** the chance that a repeat plays backwards.
+- **tape stop:** the last part of each refresh slows to a halt, like a tape machine switched off.
+
+**SOUND**
+- **depth:** how much of each repeat is the copy.
+- **swing:** makes every second repeat late.
+- **gate:** cuts the end off every repeat; further right, shorter and choppier.
+- **mix:** the stuttered bass against the plain bass.
+
+The **Stutter** preset group uses it (see [Presets](#presets)). Woodpecker itself, the effect plug-in, has the same repeater with
+24 effects on top: see [the Woodpecker guide](WOODPECKER.md).
 
 ## Advanced: under the hood
 
@@ -234,7 +274,7 @@ With an MPE controller such as a LinnStrument, Bittern plays the newest note, wi
 
 ## Presets
 
-Bittern opens on **Low Rider**. There are 300 factory presets in thirteen groups. The name opens the list, and each group is its own
+Bittern opens on **Low Rider**. There are 312 factory presets in fourteen groups. The name opens the list, and each group is its own
 submenu:
 
 | Group | Presets | What they are |
@@ -251,6 +291,7 @@ submenu:
 | **Stab** | 18 | single hits: Donk Hit, Hoover Stab, Rave Stab, Brass Hit, Choir Stab |
 | **Sequence** | 18 | gates, pumps and stutters in time with the song: Trance Gate, Pump Bass, Ratchet, Morse, Sidechain Reese |
 | **FX** | 14 | dives, risers and zaps: Laser Drop, Air Raid, Siren, Power Down, Tape Stop Bass |
+| **Stutter** | 12 | the built-in stutter: Stutter Sub, Roll Up, Pitch Climb, Tape Brake, Backspin, Note Chop, Ratchet Dive |
 | **Classic** | 32 | the presets from before the envelopes (Big Wobble, Moog Low, DX Bass and the rest). Those made on the analog or FM synth now play on the nearest wavetable. |
 
 Each preset is an engine, a set of envelope moves at a rate, a seed and a level. Change the engine and the movement stays; change a
@@ -286,13 +327,16 @@ A project or preset saved before the envelopes existed loads with every envelope
   with how they played before;
 - each of the twelve envelopes does its job, with attack, release, loop, sync, drift and the modifiers;
 - the seed repeats, the 32 engines play at a similar level, and the three bands add back to the whole;
-- all 300 presets have their own names and settings, and no two sound alike: each preset's spectrum over time, width and
+- all 312 presets have their own names and settings, and no two sound alike: each preset's spectrum over time, width and
   movement (wobbles, gates, rolls) is compared with every other preset's;
 - breath, legato and last-note priority work;
 - project state, drawn shapes and user presets save and load;
-- the editor draws all six pages in the night look, and drawing, warping, the library and the loop markers work.
+- the editor draws every page in the night look, and drawing, warping, the library and the loop markers work.
 - the Kick Room's EQ cuts as its curve says, the duck follows a sidechain kick or the beat, it hears where the kick punches,
   a full duck of the lows leaves the top alone, and its settings stay put across presets and save with the project.
+- the stutter: off, it changes not one sample; on, a piece is grabbed and repeats, a new one is grabbed at the next refresh, the
+  repeats lock to the host's bars or start with each note, roll, tape stop and gate each change them, switching it off mid-note does
+  not click, it saves with the project, and a project saved before it existed opens with it off.
 
 `skweepy_bass_check --render score.txt out.wav` plays a score. It uses the same format as Kiwibird's.
 

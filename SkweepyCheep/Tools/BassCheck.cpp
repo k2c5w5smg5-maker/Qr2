@@ -644,6 +644,141 @@ namespace
         }
     }
 
+
+    // ---- the stutter: Woodpecker's beat repeater, built in after the synth ----
+    void stutterChecks()
+    {
+        std::cout << "---- the stutter" << std::endl;
+        auto setP = [] (BassProcessor& p, const char* id, float v) { auto* q = p.apvts.getParameter (id);  q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        // how different two stretches of the left channel are: 0 the same, 1 as different as the sound is loud
+        auto apart = [] (const AudioBuffer<float>& b, double a0, double b0, double len)
+        {
+            const int n = (int) (len * sr), ia = (int) (a0 * sr), ib = (int) (b0 * sr);
+            double d = 0.0, e = 0.0;
+            for (int i = 0; i < n; ++i) { const double x = b.getSample (0, ia + i), y = b.getSample (0, ib + i);  d += (x - y) * (x - y);  e += x * x; }
+            return std::sqrt (d / std::max (1.0e-12, e));
+        };
+        auto dive = [] (BassProcessor& p) { p.initPatch();  setEnv (p, envPitchDrop, 24.0f, 6, 1500.0f);  setParam (p, "master", 0.5f); };   // the pitch never stands still
+
+        {   // the parameters, and off by default: then not one sample changes
+            BassProcessor p;
+            const StringArray ids { "stut_on", "stut_follow", "stut_len", "stut_refresh", "stut_depth", "stut_swing", "stut_roll", "stut_pitch", "stut_reverse",
+                                    "stut_stop", "stut_gate", "stut_freeze", "stut_mix" };
+            bool all = true;  for (const auto& id : ids) all = all && p.apvts.getParameter (id) != nullptr;
+            p.initPatch();
+            check (all && getParam (p, "stut_on") < 0.5f, "the stutter's thirteen controls are parameters, and Init leaves it off");
+            int firstStut = -1, lastOther = -1;
+            const auto prms = p.getParameters();
+            for (int i = 0; i < prms.size(); ++i)
+                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prms[i]))
+                {
+                    if (Stutter::isOwnId (w->paramID)) { if (firstStut < 0) firstStut = i; }
+                    else lastOther = i;
+                }
+            check (firstStut > lastOther, "the stutter's parameters come after every older one (automation in old projects still points at the right knob)");
+            BassProcessor a, b;
+            a.loadFactoryPreset (a.getPresetOrder().front());  b.loadFactoryPreset (b.getPresetOrder().front());
+            const auto plain = playNote (a, 40, 0.8, 0.3);
+            setP (b, "stut_len", 2.0f);  setP (b, "stut_roll", 0.7f);  setP (b, "stut_gate", 0.5f);  setP (b, "stut_mix", 0.3f);
+            const auto touched = playNote (b, 40, 0.8, 0.3);
+            bool same = plain.getNumSamples() == touched.getNumSamples();
+            for (int c = 0; c < 2 && same; ++c) for (int i = 0; i < plain.getNumSamples() && same; ++i) same = plain.getSample (c, i) == touched.getSample (c, i);
+            check (same, "switched off, the stutter changes not one sample, whatever its knobs say");
+        }
+        {   // on: 1/16 repeats every 1/2 bar at 120 BPM (no host playing: it runs from when it starts)
+            BassProcessor p;  dive (p);
+            const auto plain = playNote (p, 45, 1.2, 0.1);
+            setP (p, "stut_on", 1.0f);  setP (p, "stut_len", 4.0f);  setP (p, "stut_refresh", 3.0f);
+            const auto rep = playNote (p, 45, 1.2, 0.1);
+            const double len = 0.125;                                              // a sixteenth at 120 BPM
+            const double withRep = jmax (apart (rep, len + 0.01, 2 * len + 0.01, len - 0.02), apart (rep, len + 0.01, 3 * len + 0.01, len - 0.02));
+            const double without = apart (plain, len + 0.01, 2 * len + 0.01, len - 0.02);
+            const double fresh = apart (rep, 0.01, 1.0 + 0.01, len - 0.02);       // the next half bar grabs a new piece
+            std::cout << "      sixteenths apart: " << String (withRep, 3) << " stuttered, " << String (without, 3) << " plain; a new grab at the next half bar: " << String (fresh, 3) << std::endl;
+            check (withRep < 0.05 && without > 0.3 && fresh > 0.3, "on: a sixteenth is grabbed and repeats, and the next half bar grabs a new one");
+            float pk = rep.getMagnitude (0, rep.getNumSamples());
+            bool finite = true;  for (int i = 0; i < rep.getNumSamples(); ++i) finite = finite && std::isfinite (rep.getSample (0, i));
+            check (finite && pk < 1.0f, "the repeats stay clean and under full scale");
+        }
+        {   // locked to the host's bars: playing from beat 2, a new piece is grabbed on beat 3 (the half bar)
+            BassProcessor p;  dive (p);
+            setP (p, "stut_on", 1.0f);  setP (p, "stut_len", 4.0f);  setP (p, "stut_refresh", 3.0f);
+            p.setPlayConfigDetails (0, 2, sr, block);  p.prepareToPlay (sr, block);  p.reset();
+            const double startBeat = 1.0, spb = 0.5;
+            const int total = (int) (1.5 * sr);
+            AudioBuffer<float> out (2, total);
+            for (int pos = 0; pos < total; pos += block)
+            {
+                const int n = jmin (block, total - pos);
+                p.setTransportForTests (120.0, true, startBeat + pos / sr / spb);
+                MidiBuffer midi;  if (pos == 0) midi.addEvent (MidiMessage::noteOn (1, 45, (uint8) 100), 0);
+                AudioBuffer<float> b (2, n);  b.clear();
+                p.processBlock (b, midi);
+                out.copyFrom (0, pos, b, 0, 0, n);  out.copyFrom (1, pos, b, 1, 0, n);
+            }
+            const double grab = (2.0 - startBeat) * spb, len = 0.125;              // beat 3 is 0.5 s in
+            const double held = apart (out, grab + 0.01, grab + len + 0.01, len - 0.02), across = apart (out, grab - len + 0.01, grab + 0.01, len - 0.02);
+            std::cout << "      with the host playing: " << String (held, 3) << " after the half bar, " << String (across, 3) << " across it" << std::endl;
+            check (held < 0.05 && across > 0.3, "with the host playing, the repeats lock to its bars");
+        }
+        {   // NOTE: the repeats start with every note, and only while it is held
+            BassProcessor p;  dive (p);
+            setP (p, "stut_on", 1.0f);  setP (p, "stut_follow", 1.0f);  setP (p, "stut_len", 4.0f);  setP (p, "stut_refresh", 4.0f);
+            Player t (p);  p.reset();
+            t.run (0.3);  t.on (45);  t.run (0.9);  t.off (45);  t.run (0.2);
+            const double at = 0.3, len = 0.125;
+            const double held = apart (t.out, at + len + 0.01, at + 2 * len + 0.01, len - 0.02);
+            std::cout << "      following the note: " << String (held, 3) << std::endl;
+            check (held < 0.05, "NOTE: the repeats start with the note");
+        }
+        {   // the moves: roll makes the repeats shorter, tape stop slows the end down, the gate cuts each repeat short
+            BassProcessor p;  dive (p);
+            setP (p, "stut_on", 1.0f);  setP (p, "stut_len", 7.0f);  setP (p, "stut_refresh", 4.0f);
+            auto runFor = [&] (float roll, float gate, float stop) { setP (p, "stut_roll", roll);  setP (p, "stut_gate", gate);  setP (p, "stut_stop", stop);  return playNote (p, 45, 2.1, 0.0); };
+            const auto plainRep = runFor (0.0f, 0.0f, 0.0f), rolled = runFor (1.0f, 0.0f, 0.0f), gated = runFor (0.0f, 0.8f, 0.0f), stopped = runFor (0.0f, 0.0f, 0.5f);
+            auto diff = [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b, double from, double to)
+            { double d = 0.0, e = 0.0;  for (int i = (int) (from * sr); i < (int) (to * sr); ++i) { const double x = a.getSample (0, i), y = b.getSample (0, i);  d += (x - y) * (x - y);  e += x * x; }  return std::sqrt (d / std::max (1.0e-12, e)); };
+            auto level = [] (const AudioBuffer<float>& a, double from, double to) { return a.getRMSLevel (0, (int) (from * sr), (int) ((to - from) * sr)); };
+            const double r = diff (plainRep, rolled, 1.3, 1.9), s = diff (plainRep, stopped, 1.2, 1.95);
+            const float gateCut = level (gated, 0.25, 1.9) / jmax (1.0e-6f, level (plainRep, 0.25, 1.9));
+            std::cout << "      roll changes the second half by " << String (r, 2) << ", tape stop the last quarter by " << String (s, 2) << ", the gate leaves " << String (gateCut, 2) << " of the level" << std::endl;
+            check (r > 0.3 && s > 0.3 && gateCut < 0.8f, "roll, tape stop and gate each change the repeats");
+        }
+        {   // switching it off fades out without a click
+            BassProcessor p;  dive (p);
+            setP (p, "stut_on", 1.0f);  setP (p, "stut_len", 4.0f);
+            Player t (p);  p.reset();
+            t.on (45);  t.run (0.4);  setP (p, "stut_on", 0.0f);  t.run (0.4);
+            float jump = 0.0f;  for (int i = 1; i < t.out.getNumSamples(); ++i) jump = jmax (jump, std::abs (t.out.getSample (0, i) - t.out.getSample (0, i - 1)));
+            float slope = 0.0f;  { const auto ref = playNote (p, 45, 0.8, 0.0);  for (int i = 1; i < ref.getNumSamples(); ++i) slope = jmax (slope, std::abs (ref.getSample (0, i) - ref.getSample (0, i - 1))); }
+            std::cout << "      the biggest step from one sample to the next: " << String (jump, 3) << " (the plain bass: " << String (slope, 3) << ")" << std::endl;
+            check (jump < slope * 2.0f + 0.02f, "switching it off mid-note fades out without a click");
+        }
+        {   // the Stutter presets, older projects and the dragged note
+            BassProcessor p;
+            int n = 0;  bool allOn = true;
+            for (size_t i = 0; i < p.getFactoryPresets().size(); ++i)
+                if (p.getFactoryPresets()[i].tag == "Stutter")
+                {
+                    ++n;  p.loadFactoryPreset ((int) i);  allOn = allOn && getParam (p, "stut_on") > 0.5f;
+                }
+            check (n == 12 && allOn, "twelve Stutter presets, each with the stutter on");
+            p.loadFactoryPreset (p.getPresetOrder().front());
+            MemoryBlock state;  p.getStateInformation (state);
+            auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+            for (int i = xml->getNumChildElements(); --i >= 0;)
+                if (xml->getChildElement (i)->getStringAttribute ("id").startsWith ("stut_")) xml->removeChildElement (xml->getChildElement (i), true);
+            MemoryBlock old;  AudioProcessor::copyXmlToBinary (*xml, old);
+            BassProcessor q;  setP (q, "stut_on", 1.0f);  setP (q, "stut_pitch", 7.0f);
+            q.setStateInformation (old.getData(), (int) old.getSize());
+            check (getParam (q, "stut_on") < 0.5f && std::abs (getParam (q, "stut_pitch")) < 0.01f, "a project saved before the stutter existed opens with it off");
+            BassProcessor r;  setP (r, "stut_on", 1.0f);  setP (r, "stut_len", 6.0f);  setP (r, "stut_freeze", 1.0f);
+            MemoryBlock mb;  r.getStateInformation (mb);
+            BassProcessor s2;  s2.setStateInformation (mb.getData(), (int) mb.getSize());
+            check (getParam (s2, "stut_on") > 0.5f && (int) getParam (s2, "stut_len") == 6 && getParam (s2, "stut_freeze") > 0.5f, "the stutter saves and opens with the project");
+        }
+    }
+
     void layerChecks (const File& temp)
     {
         std::cout << "---- the performance layer" << std::endl;
@@ -655,7 +790,7 @@ namespace
             const auto ids = p.getParameters();
             int firstNew = -1, lastOld = -1;
             for (int i = 0; i < ids.size(); ++i)
-                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]); w != nullptr && ! skweepy::LoudnessControl::isOwnId (w->paramID) && ! KickRoom::isOwnId (w->paramID))   // the player's loudness and kick room settings come last of all
+                if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (ids[i]); w != nullptr && ! skweepy::LoudnessControl::isOwnId (w->paramID) && ! KickRoom::isOwnId (w->paramID) && ! Stutter::isOwnId (w->paramID))   // the loudness, the kick room and the stutter came later still
                 {
                     if (performanceParameterIds().contains (w->paramID)) { if (firstNew < 0) firstNew = i; }
                     else lastOld = i;
@@ -1363,7 +1498,7 @@ int main (int argc, char** argv)
             for (const char* w : { "lshape", "ron", "don", "flon", "sweep" }) fx = fx && p.apvts.getParameter (bid (k, w)) != nullptr;
         check (fx && p.apvts.getParameter ("an_on") == nullptr && p.apvts.getParameter ("fm_on") == nullptr && p.apvts.getParameter ("wt_on") == nullptr,
                "the synth has its LFO, ring mod, distortion, flanger and Wave Sweep; the analog and FM synths are gone");
-        check (p.getFactoryPresets().size() == 300, "300 factory presets");
+        check (p.getFactoryPresets().size() == 312, "312 factory presets");
         {
             StringArray names;  bool sameSettings = false;
             const auto& fp = p.getFactoryPresets();
@@ -1665,6 +1800,7 @@ int main (int argc, char** argv)
 
     layerChecks (temp);
     kickRoomChecks();
+    stutterChecks();
 
     // wind controllers and MPE
     skweepy::checks::controllerChecks<BassProcessor> ([] (BassProcessor& cp) { cp.initPatch(); }, [] (bool ok, const String& what) { check (ok, what); }, false, 0.5f);

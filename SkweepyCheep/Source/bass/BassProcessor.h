@@ -11,6 +11,7 @@
 #include "../midi/MidiRouter.h"
 #include "BassEngine.h"
 #include "BassKickRoom.h"
+#include "BassStutter.h"
 #include "BassParameters.h"
 #include "BassEngines.h"
 #include "BassLegacy.h"
@@ -58,6 +59,8 @@ public:
         std::array<float, numEngines> lfo {}, cutoff {};
         std::array<float, numEnvs> envPos {}, envValue {};     // where each envelope is along its shape (-1: silent), and its effect now
         float seed = 0.0f, lowHz = 150.0f, highHz = 1200.0f;
+        // the stutter: how far through the refresh and the repeat it is, which repeat, and whether it is repeating now
+        float stutCycle = 0.0f, stutRepeat = 0.0f, bpm = 120.0f;  int stutIndex = 0;  bool stutEngaged = false, stutLive = true;
     };
     Status getStatus() const;
 
@@ -97,6 +100,8 @@ public:
 
     // for the check tool: the engine, played directly
     BassEngine& getEngineForTests()                            { return engine; }
+    stut::StutEngine& getStutterForTests()                     { return stutter; }
+    void setTransportForTests (double bpm, bool playing, double ppq)   { testTransport = true;  testBpm = bpm;  testPlaying = playing;  testPpq = ppq; }
 
 private:
     void parameterChanged (const juce::String& id, float) override
@@ -114,6 +119,10 @@ private:
     void handleMidi (const juce::MidiMessage&);
 
     BassEngine engine;
+    stut::StutEngine stutter;              // Woodpecker's beat repeater, after the synth
+    stut::Params stutParams;
+    Stutter::Reader stutReader;
+    int stutTail = 0;                      // samples left to let the stutter fade out after it is switched off
     MidiRouterT<BassEngine> router;
     MidiRouterT<BassEngine>::Settings routerSettings;
     Params params;
@@ -135,6 +144,11 @@ private:
     std::atomic<int> lastNote { 36 };
     std::atomic<double> lastBpm { 120.0 };
     std::atomic<bool> enginePending { false };
+    std::atomic<float> sStutCycle { 0.0f }, sStutRepeat { 0.0f };
+    std::atomic<int> sStutIndex { 0 };
+    std::atomic<bool> sStutEngaged { false }, sStutLive { true };
+    bool testTransport = false, testPlaying = false;
+    double testBpm = 120.0, testPpq = 0.0;
 
     // the drawn shapes: kept here, handed to the engine at the start of a block
     std::array<Shape, numEnvs> shapes {};

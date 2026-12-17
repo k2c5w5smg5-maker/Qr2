@@ -1,5 +1,6 @@
 #include "BassParameters.h"
 #include "BassKickRoom.h"
+#include "BassStutter.h"
 #include "../LoudnessControl.h"
 #include "BassEngines.h"
 
@@ -187,6 +188,7 @@ Layout createLayout()
     addB (l, "ev_sync", "Envelope Sync", true);
     skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
     KickRoom::addParameters (l);                      // kr_...: room for the kick (the 808-vs-kick EQ and the kick duck), also the player's
+    Stutter::addParameters (l);                       // stut_...: Woodpecker's stutter, built in after the synth (new parameters go last)
     return l;
 }
 

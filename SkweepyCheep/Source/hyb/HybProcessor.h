@@ -59,9 +59,14 @@ public:
     juce::String getSoundName (int slot) const;
     int getBuiltInIndex (int slot) const;                                     // -1: a loaded recording
     juce::ChangeBroadcaster& getSoundBroadcaster()                            { return soundBroadcaster; }
+    // A loaded file or recording is analysed on a background thread; the old sound keeps playing until the new one is ready.
+    bool isAnalysing (int slot) const;
+    bool waitForAnalysis (int timeoutMs);                                     // true once nothing is waiting (for tests and offline use)
+    juce::String getLastError (int slot) const;                               // why the last load into this slot failed, or empty
+    void setSynchronousAnalysis (bool s)                                      { synchronous = s; }
     static juce::String fileWildcard()                                        { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"; }
 
-    struct Status { float level = 0.0f, positionA = -1.0f, positionB = -1.0f; };
+    struct Status { float level = 0.0f, positionA = -1.0f, positionB = -1.0f, timbre = -1.0f, movement = -1.0f, cycles = -1.0f; };   // timbre/movement: the newest note's blend, -1 none
     Status getStatus() const;
 
     // ---- presets
@@ -91,7 +96,11 @@ private:
 
     void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
     void applyValues (const HybPreset*, const juce::String& name);
-    void install (int slot, Slot&&);
+    void install (int slot, Slot&&, bool markModified);
+    void requestAnalysis (int slot, Slot&&);
+    void purgeRetired();
+    class Worker;
+    friend class Worker;
     juce::ValueTree fullState() const;
     void restore (const juce::ValueTree&);
 
@@ -101,8 +110,16 @@ private:
     Binding binding;
     std::vector<HybPreset> factory;
     std::array<Slot, 2> slots;                          // guarded by lock (message thread) ...
-    juce::SpinLock audioLock;                           // ... and the analyses the audio thread is reading, by this
-    std::array<std::shared_ptr<Analysis>, 2> live;
+    // The audio thread reads the sounds through these plain pointers, with no lock. A replaced sound is kept in `retired`
+    // until every block that could have seen it has finished (blocksDone has passed the stamp taken when it was swapped).
+    std::array<std::atomic<const Analysis*>, 2> livePtr { nullptr, nullptr };
+    struct Retired { std::shared_ptr<Analysis> analysis; juce::uint64 stamp; };
+    std::vector<Retired> retired;                       // guarded by lock
+    std::atomic<juce::uint64> blocksStarted { 0 }, blocksDone { 0 };
+    std::array<std::atomic<int>, 2> serial { 0, 0 };    // the newest request per slot; older analyses are thrown away
+    std::array<juce::String, 2> lastError;              // guarded by lock
+    std::atomic<bool> synchronous { false };
+    std::unique_ptr<Worker> worker;
     juce::AudioFormatManager formats;
 
     juce::String presetName { "Init" };
@@ -111,7 +128,7 @@ private:
     juce::ChangeBroadcaster presetBroadcaster, soundBroadcaster;
     juce::File userFolder;
     std::vector<float> monoScratch;
-    std::atomic<float> sLevel { 0.0f }, sPosA { -1.0f }, sPosB { -1.0f };
+    std::atomic<float> sLevel { 0.0f }, sPosA { -1.0f }, sPosB { -1.0f }, sTimbre { -1.0f }, sMove { -1.0f }, sCyc { -1.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HybProcessor)
 };

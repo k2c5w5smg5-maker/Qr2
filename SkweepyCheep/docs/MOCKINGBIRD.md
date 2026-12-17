@@ -1,7 +1,8 @@
 # Mockingbird
 
-Mockingbird makes one sound out of two. It takes each sound apart into four things and lets you choose, part by part, which sound each
-one comes from.
+Mockingbird makes one sound out of two. It takes each sound apart into four things, then **Blend** moves every note from sound A to
+sound B: with one slider, over the length of the note, by how hard you play, across the keyboard, or by hand on an XY pad.
+**Advanced** lets you choose, part by part, which sound each one comes from.
 
 ![The Mockingbird window](screens/mockingbird.png)
 
@@ -20,9 +21,30 @@ When a sound goes into slot A or B, Mockingbird works on the recording itself (t
 The two sounds are morphed, not layered. Every cycle of each sound is measured as a set of harmonics, and the note you hear is one new
 wave whose harmonics lie between the two sounds' harmonics, played with a pitch curve and an amp curve that lie between theirs.
 
-## Making a hybrid
+## Blend
 
-The **Hybrid** panel has one row for each part. Each row slides from A to B; the A and B buttons jump to either end.
+The **Blend** panel is where a hybrid is usually made.
+
+- **Blend:** one slider from A to B for every part at once (cycles, pitch curve, amp curve, attack). The A and B buttons jump to the ends.
+- **Over Time:** each note travels while it is held. **Amount** is how far (to the right towards B, to the left back towards A),
+  **Time** how long the trip takes (20 ms to 20 s), **Curve** its shape (early: moves fast then settles; late: waits, then moves).
+- **Velocity:** harder notes start further towards B (a negative amount: towards A).
+- **Note Range:** from the **Low** note to the **High** note the blend moves by **Amount**, so low notes can be A and high notes B.
+- **XY pad:** left to right moves the **timbre** (the cycles and the attack) from A to B; bottom to top moves the **movement** (the pitch
+  curve and the amp curve). It is two automatable parameters, XY Pad X and XY Pad Y. The ring shows where the newest note actually is
+  after all the moves. Double-click to go back to A.
+- **Moves reach:** Cycles, Pitch, Amp and Attack switch which parts the moves (time, velocity, note range and the XY pad) change. With
+  Cycles off, for example, a note keeps its waveform while its pitch and loudness shape travel from A to B.
+
+All of these add up for each note on its own, so a chord can have every note at a different place between A and B. Changes are smoothed
+(about 12 ms), so moving any of them while a note plays does not click.
+
+**Advanced** switches the Blend slider off and uses the per-part rows below instead. The moves still apply on top.
+
+## Advanced: one blend per part
+
+The **Advanced** panel has one row for each part. Each row slides from A to B; the A and B buttons jump to either end. It is greyed out
+until Advanced is on. Projects and presets saved before Blend existed open with Advanced on, so they sound as they did.
 
 - **Cycles:** whose waveform is played.
 - **Pitch curve:** whose glides and vibrato the note follows.
@@ -59,7 +81,7 @@ The display beside the rows shows the cycle being played.
 - **Fade In, Release, Glide, Mono, Bend, Vibrato** (the mod wheel's vibrato depth).
 - **Breath:** on Auto, breath from a wind controller sets the level as soon as it is seen. Off ignores it.
 
-It plays eight notes at once. Mono plays one, and held notes slide without a new attack.
+It plays sixteen notes at once. Mono plays one, and held notes slide without a new attack.
 
 ## Wind controllers and MPE
 
@@ -80,8 +102,35 @@ Click **Load file...** on a sound, or drop an audio file on it (WAV, AIFF, FLAC,
 - Chords, drum loops and noise have no single repeating wave. Mockingbird still loads them, in equal slices, and the display says
   "no steady pitch".
 - A loaded recording is saved inside your project and inside your presets, so they open on another computer.
+- A file is analysed **in the background**: the sound button says "analysing..." and the old sound keeps playing until the new one is
+  ready, so loading never makes the audio stutter. (When a project opens, its sounds are analysed straight away, so an offline bounce
+  starts with the right sound.)
+- If nothing in a file can be cut into cycles (silence, a single click), Mockingbird says so and keeps the sound you had.
 
-Six sounds are built in: Pluck, Bowed, Flute, Voice, Brass and Organ. There are 14 factory presets.
+Six sounds are built in: Pluck, Bowed, Flute, Voice, Brass and Organ. There are 20 factory presets: 14 per-part hybrids (Advanced) and
+6 Blend presets (Voice Becomes Brass, Touch Pluck to Bow, Flute Low Brass High, Organ Breathes Voice, Timbre Here Motion There,
+Fade Back to A).
+
+## Things to try
+
+| Sounds | Try | What you should hear |
+|---|---|---|
+| Your voice (A) + a synth (B) | Over Time, Amount 100 %, Time 2 s | Every note starts as your "ah" and turns into the synth |
+| Guitar (A) + flute (B) | Velocity 100 % | Soft notes pluck like the guitar, hard notes breathe like the flute |
+| Bass (A) + bell (B) | Note Range 100 %, Low C2, High C5 | The bottom of the keyboard is the bass, the top the bell |
+| Any two | XY pad: drag right, then up | Right: the waveform changes, the movement stays. Up: the vibrato and swell change, the tone stays |
+| Bowed (A) + Voice (B) | Over Time 100 %, Moves reach: Cycles off | The bow's tone keeps playing while the vibrato and swell become the singer's |
+| Any two | Blend 0 % to 100 % while holding a chord | One smooth change, no clicks or zipper noise |
+| Any preset | Hold 16 notes | All sound; the window shows no dropouts |
+
+## Limits
+
+- **Noisy or unpitched sounds** (breath noise, cymbals, chords) have no single repeating wave. They load in equal slices and the display
+  says "no steady pitch"; blending with them works but sounds grainy rather than smooth.
+- **Very short sounds** (under about 6 ms) are refused with a message; the previous sound stays.
+- **Only the first 8 seconds** of a recording are used, and recordings above 48 kHz are halved (the cycles do not need more).
+- **Strong vibrato or pitch slides** in a recording are kept as its pitch curve, so set Pitch Amt to 0 % if you want only its tone.
+- Sixteen loud notes at once add up: turn the Volume down for big chords (the output bends over smoothly instead of clipping hard).
 
 ## Install
 

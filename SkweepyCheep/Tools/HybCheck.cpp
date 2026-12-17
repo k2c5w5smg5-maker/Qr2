@@ -66,6 +66,8 @@ namespace
         auto* prm = p.apvts.getParameter (id);
         jassert (prm != nullptr);
         prm->setValueNotifyingHost (prm->convertTo0to1 (real));
+        // the per-part mixes only count in Advanced mode (Blend off: one blend for every part)
+        if (id.endsWith ("_mix")) if (auto* adv = p.apvts.getParameter ("blend_adv")) adv->setValueNotifyingHost (1.0f);
     }
     float getParam (HybProcessor& p, const String& id)
     {
@@ -95,6 +97,7 @@ namespace
         if (! scoreFile.existsAsFile()) { std::cerr << "no score file " << scoreFile.getFullPathName() << std::endl;  return 1; }
         static constexpr double rate = 44100.0;
         HybProcessor p;
+        p.setSynchronousAnalysis (true);                 // offline: the sounds are needed at once
         ScorePlayHead head;
         p.setPlayHead (&head);
         p.setPlayConfigDetails (0, 2, rate, block);
@@ -319,7 +322,11 @@ int main (int argc, char** argv)
         std::cout << "      " << count << " parameters (and the 7 loudness settings), " << p.getFactoryPresets().size() << " factory presets" << std::endl;
         bool four = true;
         for (const char* id : { "cyc_mix", "pitch_mix", "amp_mix", "atk_mix", "cyc_mode" }) four = four && p.apvts.getParameter (id) != nullptr;
-        check (count == 20 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
+        check (count == 35 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
+        bool blendIds = true;
+        for (const char* id : { "blend", "blend_adv", "xy_x", "xy_y", "time_amt", "time_len", "time_curve", "vel_amt", "key_amt", "key_lo", "key_hi", "mod_cyc", "mod_pitch", "mod_amp", "mod_atk" })
+            blendIds = blendIds && p.apvts.getParameter (id) != nullptr;
+        check (blendIds && getParam (p, "blend_adv") < 0.5f, "Blend: one A-to-B blend, Advanced per part, XY pad, over time, velocity and note range (Advanced off at first)");
         check (p.getName() == "Mockingbird" && p.acceptsMidi() && ! p.producesMidi(), "a MIDI-in synth called Mockingbird");
         bool sounds = true;
         for (int k = 0; k < 2; ++k)
@@ -432,6 +439,30 @@ int main (int argc, char** argv)
             w->writeFromAudioSampleBuffer (b, 0, n);
         }
         HybProcessor p;
+        {   // a file is analysed in the background while the old sound keeps playing
+            HybProcessor bg;  Player tb (bg);
+            tb.on (57);  tb.run (0.2);
+            const auto before = bg.getAnalysis (0);
+            const auto r0 = bg.loadFile (0, file);
+            const bool waiting = bg.isAnalysing (0) || bg.getAnalysis (0) != before;   // (it may already be done on a fast machine)
+            float quietest = 1.0f;
+            for (int i = 0; i < 40 && ! bg.waitForAnalysis (0); ++i) { tb.run (0.01); quietest = jmin (quietest, tb.rms (0.01)); }
+            const bool done = bg.waitForAnalysis (10000);
+            check (r0.wasOk() && waiting && done && bg.getSoundName (0) == "saw note" && bg.getAnalysis (0) != before && bg.getAnalysis (0)->pitched && ! bg.isAnalysing (0),
+                   "a dropped file is analysed in the background and swapped in when ready");
+            check (quietest > 0.01f || bg.getAnalysis (0) != before, "the old sound keeps playing (no dropout) while the new one is analysed");
+            const auto noise = temp.getChildFile ("silence-ish.wav");
+            {
+                AudioBuffer<float> b (1, 22050);  b.clear();  b.setSample (0, 100, 0.5f);
+                WavAudioFormat wav;  auto st = std::make_unique<FileOutputStream> (noise);
+                std::unique_ptr<AudioFormatWriter> w (wav.createWriterFor (st.get(), 44100.0, 1u, 16, StringPairArray(), 0));  st.release();
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            }
+            const auto kept = bg.getAnalysis (0);
+            bg.loadFile (0, noise);  bg.waitForAnalysis (10000);
+            check (bg.getAnalysis (0) == kept && bg.getSoundName (0) == "saw note", "a file with nothing to cut into cycles is refused gracefully and the sound stays");
+        }
+        p.setSynchronousAnalysis (true);
         const auto res = p.loadFile (0, file);
         const auto a = p.getAnalysis (0);
         std::cout << "      loaded \"" << p.getSoundName (0) << "\": " << String (a->basePitch, 1) << " Hz, " << a->numCycles() << " cycles, attack " << roundToInt (a->attackSeconds * 1000.0f) << " ms" << std::endl;
@@ -439,6 +470,14 @@ int main (int argc, char** argv)
         Player t (p);  t.on (69);  t.run (0.5);
         check (std::abs (pitchOf (t, 0.2) / 440.0f - 1.0f) < 0.02f && t.rms (0.2) > 0.02f, "and plays in tune from the keyboard (A4 = 440 Hz)");
         check (p.loadFile (1, temp.getChildFile ("missing.wav")).failed() && p.getBuiltInIndex (1) >= 0, "a file that cannot be read is refused and the sound stays");
+        {   // a project saved before Blend: it blended each part on its own, and still does
+            HybProcessor old;  setParam (old, "pitch_mix", 1.0f);
+            auto st = old.apvts.copyState();
+            for (int i = st.getNumChildren(); --i >= 0;) if (st.getChild (i).getProperty ("id").toString() == "blend_adv") st.removeChild (i, nullptr);
+            MemoryBlock mb;  if (auto xml = st.createXml()) AudioProcessor::copyXmlToBinary (*xml, mb);
+            HybProcessor q2;  q2.setStateInformation (mb.getData(), (int) mb.getSize());
+            check (getParam (q2, "blend_adv") > 0.5f && std::abs (getParam (q2, "pitch_mix") - 1.0f) < 1.0e-4f, "a project saved before Blend opens in Advanced mode and sounds as it did");
+        }
 
         setParam (p, "cyc_mix", 0.37f);
         MemoryBlock state;  p.getStateInformation (state);
@@ -535,6 +574,122 @@ int main (int argc, char** argv)
         for (int n = 0; n < 8; ++n) t.on (40 + n * 5);
         for (int i = 0; i < 20; ++i) { setParam (p, "cyc_mix", (float) i / 19.0f);  t.run (0.05); }
         check (t.finite() && t.peak() < 1.0f, "eight morphing notes with the mix moving stay clean");
+    }
+
+    {   // Blend: the main slider, its moves (time, velocity, note range, XY), smoothing and CPU
+        // How a note sounds is judged by the shape of its first 12 harmonics (levels in dB relative to the loudest):
+        // curves and attack are off so only the cycles differ.
+        auto shapeOf = [] (const AudioBuffer<float>& out, double f0, double from, double len)
+        {
+            std::vector<double> lv;
+            const int a = roundToInt (from * sr), n = roundToInt (len * sr);
+            for (int k = 1; k <= 12; ++k)
+            {
+                double re = 0.0, im = 0.0;
+                for (int i = 0; i < n && a + i < out.getNumSamples(); ++i)
+                {
+                    const double w = 0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / (n - 1)), ph = MathConstants<double>::twoPi * f0 * k * i / sr;
+                    re += w * out.getSample (0, a + i) * std::cos (ph);  im += w * out.getSample (0, a + i) * std::sin (ph);
+                }
+                lv.push_back (std::sqrt (re * re + im * im) + 1.0e-9);
+            }
+            const double top = *std::max_element (lv.begin(), lv.end());
+            for (auto& v : lv) v = jmax (-60.0, 20.0 * std::log10 (v / top));
+            return lv;
+        };
+        auto dist = [] (const std::vector<double>& x, const std::vector<double>& y) { double d = 0.0; for (size_t k = 0; k < x.size(); ++k) d += std::abs (x[k] - y[k]); return d / (double) x.size(); };
+        auto fresh = [] (std::unique_ptr<HybProcessor>& p)
+        {
+            p = std::make_unique<HybProcessor>();  p->setBuiltIn (0, 2);  p->setBuiltIn (1, 4);      // flute (A) and brass (B)
+            for (const char* id : { "pitch_amt", "amp_amt", "atk_level" }) setParam (*p, id, 0.0f);
+            setParam (*p, "cyc_mode", 3.0f);  setParam (*p, "fade_in", 2.0f);
+        };
+        auto note = [] (HybProcessor& p, int n, int vel, double held)
+        {
+            Player t (p);  p.reset();  t.on (n, vel);  t.run (held);  return t.out;
+        };
+        const double f57 = 220.0;
+        std::unique_ptr<HybProcessor> p;
+        fresh (p);  const auto shA = shapeOf (note (*p, 57, 100, 0.8), f57, 0.4, 0.3);
+        setParam (*p, "blend", 1.0f);  const auto shB = shapeOf (note (*p, 57, 100, 0.8), f57, 0.4, 0.3);
+        setParam (*p, "blend", 0.5f);  const auto shH = shapeOf (note (*p, 57, 100, 0.8), f57, 0.4, 0.3);
+        const double ab = dist (shA, shB);
+        std::cout << "      flute vs brass: " << String (ab, 1) << " dB apart; Blend 50% is " << String (dist (shH, shA), 1) << " from A and " << String (dist (shH, shB), 1) << " from B" << std::endl;
+        check (ab > 3.0 && dist (shH, shA) > 0.25 * ab && dist (shH, shB) > 0.25 * ab, "the Blend slider moves every part from A to B; half-way sounds like neither");
+
+        fresh (p);  setParam (*p, "time_amt", 1.0f);  setParam (*p, "time_len", 1000.0f);
+        {
+            const auto out = note (*p, 57, 100, 1.6);
+            const auto early = shapeOf (out, f57, 0.05, 0.15), late = shapeOf (out, f57, 1.3, 0.25);
+            std::cout << "      over time: start " << String (dist (early, shA), 1) << " dB from A, end " << String (dist (late, shB), 1) << " dB from B" << std::endl;
+            check (dist (early, shA) < 0.4 * ab && dist (late, shB) < 0.4 * ab, "Blend over Time: each note starts as A and becomes B");
+        }
+        setParam (*p, "time_amt", 0.0f);  setParam (*p, "vel_amt", 1.0f);
+        {
+            const auto soft = shapeOf (note (*p, 57, 12, 0.8), f57, 0.4, 0.3), hard = shapeOf (note (*p, 57, 127, 0.8), f57, 0.4, 0.3);
+            check (dist (soft, shA) < 0.4 * ab && dist (hard, shB) < 0.4 * ab, "Blend over Velocity: soft notes are A, hard notes are B");
+        }
+        setParam (*p, "vel_amt", 0.0f);  setParam (*p, "key_amt", 1.0f);  setParam (*p, "key_lo", 48.0f);  setParam (*p, "key_hi", 72.0f);
+        {
+            const auto lo = shapeOf (note (*p, 45, 100, 0.8), 110.0, 0.4, 0.3), hi = shapeOf (note (*p, 72, 100, 0.8), 523.25, 0.4, 0.3);
+            setParam (*p, "key_amt", 0.0f);
+            const auto loA = shapeOf (note (*p, 45, 100, 0.8), 110.0, 0.4, 0.3);
+            setParam (*p, "blend", 1.0f);  const auto hiB = shapeOf (note (*p, 72, 100, 0.8), 523.25, 0.4, 0.3);
+            setParam (*p, "blend", 0.0f);  const auto hiA = shapeOf (note (*p, 72, 100, 0.8), 523.25, 0.4, 0.3);
+            check (dist (lo, loA) < 1.0 && dist (hi, hiB) < dist (hi, hiA), "Blend over Note Range: low notes are A, high notes are B");
+        }
+        fresh (p);  setParam (*p, "xy_x", 1.0f);
+        {
+            const auto x = shapeOf (note (*p, 57, 100, 0.8), f57, 0.4, 0.3);
+            setParam (*p, "xy_x", 0.0f);  setParam (*p, "xy_y", 1.0f);
+            const auto y = shapeOf (note (*p, 57, 100, 0.8), f57, 0.4, 0.3);
+            check (dist (x, shB) < 0.3 * ab && dist (y, shA) < 0.3 * ab, "XY pad: X moves the timbre (cycles, attack) to B, Y the movement (pitch and amp curves)");
+        }
+        fresh (p);  setParam (*p, "time_amt", 1.0f);  setParam (*p, "time_len", 500.0f);  setParam (*p, "mod_cyc", 0.0f);
+        {
+            const auto late = shapeOf (note (*p, 57, 100, 1.2), f57, 0.9, 0.25);
+            check (dist (late, shA) < 0.3 * ab, "the target switches: with Cycles off the moves leave the waveform alone");
+        }
+        fresh (p);
+        {   // jumping the Blend slider while a note is held: no click (the biggest sample step stays near the steady sound's)
+            Player t (*p);  t.on (57);  t.run (0.5);
+            auto steadyStep = [&t] (double from)
+            {
+                float m = 0.0f;
+                for (int i = roundToInt (from * sr) + 1; i < t.out.getNumSamples(); ++i) m = jmax (m, std::abs (t.out.getSample (0, i) - t.out.getSample (0, i - 1)));
+                return m;
+            };
+            const float stepA = steadyStep (0.3);
+            const int at = t.out.getNumSamples();
+            setParam (*p, "blend", 1.0f);  t.run (0.3);
+            float jump = 0.0f;
+            for (int i = at + 1; i < at + roundToInt (0.06 * sr); ++i) jump = jmax (jump, std::abs (t.out.getSample (0, i) - t.out.getSample (0, i - 1)));
+            const float stepB = steadyStep (0.65);
+            std::cout << "      biggest step: A " << String (stepA, 3) << ", B " << String (stepB, 3) << ", during the jump " << String (jump, 3) << std::endl;
+            check (t.finite() && jump < 1.3f * jmax (stepA, stepB), "moving Blend is smoothed: no zipper or click");
+        }
+        fresh (p);  setParam (*p, "time_amt", 1.0f);  setParam (*p, "time_len", 1500.0f);  setParam (*p, "vel_amt", 0.4f);
+        setParam (*p, "master", 0.12f);                  // sixteen notes at once: the volume down, as a player would
+        {   // 16 voices morphing at once (every voice building a new wave all the time): how fast compared with real time
+            Player t (*p);
+            for (int n = 0; n < 16; ++n) t.on (36 + n * 3, 60 + n * 4);
+            const auto t0 = Time::getMillisecondCounterHiRes();
+            t.run (2.0);
+            const double ms = Time::getMillisecondCounterHiRes() - t0, load = ms / 2000.0;
+            std::cout << "      16 morphing voices: " << String (load * 100.0, 1) << " % of one core (real time = 100 %), peak " << String (t.peak(), 3) << (t.finite() ? "" : " NOT FINITE") << std::endl;
+            check (t.finite() && t.peak() < 1.0f && load < 0.5, "16 voices blending at once stay clean and well inside real time");
+        }
+        {   // presets
+            HybProcessor q;  bool ok = true;
+            for (int i = 0; i < (int) q.getFactoryPresets().size(); ++i)
+            {
+                q.loadFactoryPreset (i);
+                const auto out = playNote (q, 57, 0.8, 0.3);
+                const float r = rmsOf (out, 0.1, 0.8), pk = out.getMagnitude (0, out.getNumSamples());
+                if (! (r > 0.01f && pk < 1.0f)) { ok = false; std::cout << "      preset " << q.getFactoryPresets()[(size_t) i].name << ": rms " << r << " peak " << pk << std::endl; }
+            }
+            check (ok, "every factory preset (the per-part ones and the new Blend ones) plays cleanly");
+        }
     }
 
     // wind controllers and MPE

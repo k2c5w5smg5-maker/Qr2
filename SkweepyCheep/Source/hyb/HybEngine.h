@@ -27,7 +27,18 @@ enum LoopMode  { loopOff = 0, loopForward, loopPingPong, numLoopModes };
 
 struct Params
 {
-    float cycMix = 0.0f, pitchMix = 0.0f, ampMix = 0.0f, atkMix = 0.0f;   // 0 = all from A, 1 = all from B
+    float cycMix = 0.0f, pitchMix = 0.0f, ampMix = 0.0f, atkMix = 0.0f;   // 0 = all from A, 1 = all from B (used when advanced is on)
+    // ---- Blend: where each note sits between A and B
+    float blend = 0.0f;             // the main blend: every part follows it when advanced is off
+    bool  advanced = false;         // on: each part has its own amount (cycMix, pitchMix, ampMix, atkMix)
+    float xyX = 0.0f, xyY = 0.0f;   // the XY pad: X pushes the timbre (cycles, attack) toward B, Y the movement (pitch and amp curves)
+    float timeAmt = 0.0f;           // Blend over Time: how far the blend travels across the note (-1..1)
+    float timeMs = 1000.0f;         //   ... and how long it takes
+    float timeCurve = 0.0f;         //   ... its shape: below 0 it moves early, above 0 late
+    float velAmt = 0.0f;            // Blend over Velocity: a full-velocity note moves this far (-1..1)
+    float keyAmt = 0.0f;            // Blend over Note Range: from keyLo (no move) to keyHi (this far)
+    int   keyLo = 36, keyHi = 96;
+    bool  modCyc = true, modPitch = true, modAmp = true, modAtk = true;   // which parts the time / velocity / key moves reach
     int   cycMode = cycleBlend;
     float pitchAmount = 1.0f;       // 0 = a dead-steady pitch, 1 = the curve as recorded, 2 = twice as wide
     float ampAmount = 1.0f;         // 0 = flat loudness, 1 = the curve as recorded
@@ -45,7 +56,8 @@ struct Params
 class Engine
 {
 public:
-    static constexpr int numVoices = 8, controlRate = 16;
+    struct Blends { float c, p, a, t; };            // where a note's cycles, pitch curve, amp curve and attack sit between A (0) and B (1)
+    static constexpr int numVoices = 16, controlRate = 16;
 
     void prepare (double sampleRate)
     {
@@ -59,7 +71,9 @@ public:
     // The sounds stay owned by the caller, who must keep them alive while they are set here. Either may be null.
     void setSounds (const Analysis* soundA, const Analysis* soundB)
     {
-        if (soundA != a || soundB != b) for (auto& v : voices) v.active = false;
+        if (soundA == rawA && soundB == rawB) return;
+        rawA = soundA; rawB = soundB;
+        for (auto& v : voices) v.active = false;
         a = soundA != nullptr && ! soundA->empty() ? soundA : nullptr;
         b = soundB != nullptr && ! soundB->empty() ? soundB : nullptr;
     }
@@ -121,6 +135,8 @@ public:
         const Analysis* sa = a != nullptr ? a : b;                       // one sound missing: the other stands in for it
         const Analysis* sb = b != nullptr ? b : a;
         shownA = shownB = -1.0f;
+        shown = { -1.0f, -1.0f, -1.0f, -1.0f };
+        if (gainSm < 0.0f) gainSm = params.gain;
         if (sa != nullptr)
         {
             const bool useBreath = breathAllowed && breathSeen;
@@ -131,13 +147,15 @@ public:
                 if (! v.active) continue;
                 renderVoice (v, *sa, *sb, left, numSamples, useBreath, breathStep);
                 ++v.age;
-                if (v.active && v.age < newest) { newest = v.age; shownA = v.shownA; shownB = v.shownB; }
+                if (v.active && v.age < newest) { newest = v.age; shownA = v.shownA; shownB = v.shownB; shown = { v.bc, v.bp, v.ba, v.bt }; }
             }
             if (useBreath) for (int i = 0; i < numSamples; ++i) breathSm += (breath - breathSm) * breathStep;
         }
+        const float gainStep = 1.0f - std::exp (-1.0f / (0.01f * (float) sr));
         for (int i = 0; i < numSamples; ++i)
         {
-            const float s = left[i] * params.gain;
+            gainSm += (params.gain - gainSm) * gainStep;               // the volume glides: no steps when it is moved
+            const float s = left[i] * gainSm;
             left[i] = right[i] = s;
             peak = std::max (peak, std::abs (s));
         }
@@ -161,11 +179,31 @@ private:
         float amp = 0.0f, inc = 0.0f;        // smoothed between control ticks
         float altAcc = 0.0f;  bool useB = false, prevB = false;
         float shownA = -1.0f, shownB = -1.0f;
+        float bc = 0.0f, bp = 0.0f, ba = 0.0f, bt = 0.0f;   // this note's blends (cycles, pitch, amp, attack), smoothed
         int tick = 0;
         int morphAge = 0, morphNewest = 0;  bool morphReady = false;     // Morph: two waves, the older fading into the newer
         // held between control ticks
         wt::Table::Pick pa, pb;  int mip = 0;  float ampTarget = 0.0f, incTarget = 0.0f, ampStep = 0.0f, incStep = 0.0f;
     };
+
+    // where this note's four parts sit between A and B right now: the base amounts, the time / velocity / key moves and the XY pad
+    Blends blendTargets (const Voice& v) const
+    {
+        const Params& p = params;
+        auto clamp01 = [] (float x) { return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; };
+        float timeMove = 0.0f;
+        if (std::abs (p.timeAmt) > 1.0e-4f)
+        {
+            const float x = p.timeMs > 1.0f ? clamp01 ((float) (v.seconds * 1000.0) / p.timeMs) : 1.0f;
+            timeMove = p.timeAmt * std::pow (x, std::pow (4.0f, p.timeCurve));        // curve 0: straight; -1: fast then slow; +1: slow then fast
+        }
+        const float span = (float) std::max (1, p.keyHi - p.keyLo);
+        const float move = timeMove + p.velAmt * v.velocity + p.keyAmt * clamp01 ((float) (v.note - p.keyLo) / span);
+        const float c = p.advanced ? p.cycMix : p.blend, pi = p.advanced ? p.pitchMix : p.blend;
+        const float am = p.advanced ? p.ampMix : p.blend, at = p.advanced ? p.atkMix : p.blend;
+        return { clamp01 (c + (p.modCyc ? move : 0.0f) + p.xyX), clamp01 (pi + (p.modPitch ? move : 0.0f) + p.xyY),
+                 clamp01 (am + (p.modAmp ? move : 0.0f) + p.xyY), clamp01 (at + (p.modAtk ? move : 0.0f) + p.xyX) };
+    }
 
     void start (Voice& v, int note, float velocity)
     {
@@ -176,6 +214,8 @@ private:
         v.note = note;  v.targetNote = (float) note;  v.curNote = params.mono && params.glideMs > 0.5f ? carry : (float) note;
         v.velocity = velocity;
         v.env = 1.0f;
+        const Blends bl = blendTargets (v);                              // a new note starts exactly where its blend is
+        v.bc = bl.c;  v.bp = bl.p;  v.ba = bl.a;  v.bt = bl.t;
         const Analysis* sa = a != nullptr ? a : b;
         const Analysis* sb = b != nullptr ? b : a;
         if (sa == nullptr) { v.active = false; return; }
@@ -183,7 +223,7 @@ private:
         {
             const float hz = 440.0f * std::pow (2.0f, ((float) note - 69.0f) / 12.0f);
             const float ra = std::pow (hz / sa->basePitch, params.attackTrack), rb = std::pow (hz / sb->basePitch, params.attackTrack);
-            const float m = params.atkMix;
+            const float m = v.bt;
             v.bodyStart = (1.0f - m) * (sa->attackSeconds / ra) + m * (sb->attackSeconds / rb);
             v.bodyFade = std::max (0.003f, (1.0f - m) * (sa->attackOverlap / ra) + m * (sb->attackOverlap / rb));
         }
@@ -272,7 +312,7 @@ private:
         const float releaseStep = std::exp (-1.0f / (std::max (1.0f, p.releaseMs) * 0.001f * (float) sr * 0.33f));
         const float glide = p.mono && p.glideMs > 0.5f ? 1.0f - std::exp (-(float) controlRate / (p.glideMs * 0.001f * (float) sr * 0.33f)) : 1.0f;
         const double dt = 1.0 / sr;
-        const float cm = p.cycMix;
+        const float blendStep = 1.0f - std::exp (-(float) controlRate / (0.012f * (float) sr));   // the blends glide over about 12 ms
         const bool attackOn = p.attackLevel > 0.001f;
         float breathLocal = breathSm;
         for (int i = 0; i < numSamples; ++i)
@@ -280,6 +320,11 @@ private:
             if (v.tick == 0)                                               // ---- control tick
             {
                 v.curNote += (v.targetNote - v.curNote) * glide;
+                {
+                    const Blends bl = blendTargets (v);
+                    v.bc += (bl.c - v.bc) * blendStep;  v.bp += (bl.p - v.bp) * blendStep;
+                    v.ba += (bl.a - v.ba) * blendStep;  v.bt += (bl.t - v.bt) * blendStep;
+                }
                 if (v.seconds >= v.bodyStart)
                 {
                     advance (v.ha, sa, dt * controlRate * p.speed, p);
@@ -288,7 +333,7 @@ private:
                 const At xa = lookup (sa, v.ha.t), xb = lookup (sb, v.hb.t);
                 v.shownA = xa.pos01;  v.shownB = xb.pos01;
                 v.pa = sa.cycles.pick (xa.pos01);  v.pb = sb.cycles.pick (xb.pos01);
-                const float cents = p.pitchAmount * (xa.cents + (xb.cents - xa.cents) * p.pitchMix);
+                const float cents = p.pitchAmount * (xa.cents + (xb.cents - xa.cents) * v.bp);
                 const float vib = p.vibrato * mod * (float) std::sin (vibPhase + 6.283185307179586 * 5.5 * v.seconds);
                 const size_t ch = noteChan[(size_t) (v.note & 127)];
                 v.press += ((perNote ? chanPress[ch] : 1.0f) - v.press) * 0.25f;
@@ -296,11 +341,14 @@ private:
                 const float semis = chanBend[ch] + v.curNote - 69.0f + bend * p.bendRange + vib + cents / 100.0f;
                 v.incTarget = std::min (0.45f, 440.0f * std::pow (2.0f, semis / 12.0f) / (float) sr);
                 v.mip = wt::Table::mipFor (v.incTarget);
-                if (p.cycMode == cycleMorph && ! morphWave[0].empty() && (! v.morphReady || v.morphAge >= morphEvery))
-                    buildMorph (v, sa, sb, cm);
-                float curve = xa.amp + (xb.amp - xa.amp) * p.ampMix;
+                if (p.cycMode == cycleMorph && v.bc > 0.0005f && v.bc < 0.9995f)
+                {
+                    if (! morphWave[0].empty() && (! v.morphReady || v.morphAge >= morphEvery)) buildMorph (v, sa, sb, v.bc);
+                }
+                else v.morphReady = false;                                 // at either end the cycles are read straight from the table
+                float curve = xa.amp + (xb.amp - xa.amp) * v.ba;
                 curve = 1.0f + p.ampAmount * (curve - 1.0f);
-                if (p.loopMode == loopOff && (v.ha.ended || v.hb.ended) && ((v.ha.ended && p.ampMix < 0.5f) || (v.hb.ended && p.ampMix >= 0.5f))) v.gate = false;
+                if (p.loopMode == loopOff && (v.ha.ended || v.hb.ended) && ((v.ha.ended && v.ba < 0.5f) || (v.hb.ended && v.ba >= 0.5f))) v.gate = false;
                 const float bodyIn = smooth ((float) (v.seconds - v.bodyStart) / v.bodyFade);
                 const float fade = p.fadeInMs > 0.5f ? smooth ((float) v.seconds / (p.fadeInMs * 0.001f)) : 1.0f;
                 v.ampTarget = curve * bodyIn * fade;
@@ -310,6 +358,7 @@ private:
             }
             v.tick = (v.tick + 1) % controlRate;
             v.amp += v.ampStep;  v.inc += v.incStep;
+            const float cm = v.bc;
 
             // ---- the cycle
             const uint32_t before = v.phase;
@@ -333,7 +382,7 @@ private:
                 wB = cm <= 0.001f ? 0.0f : cm >= 0.999f ? 1.0f : smooth ((frac - split) / width + 0.5f) * (1.0f - smooth ((frac - (1.0f - width)) / width));
             }
             float s = 0.0f;
-            if (p.cycMode == cycleMorph && v.morphReady)
+            if (p.cycMode == cycleMorph && v.morphReady && cm > 0.0005f && cm < 0.9995f)
             {
                 const size_t vi = (size_t) (&v - voices.data()) * 2;
                 const float* now = morphWave[vi + (size_t) v.morphNewest].data();
@@ -356,14 +405,15 @@ private:
             if (attackOn)
             {
                 const float hz = v.inc * (float) sr;
-                if (p.atkMix < 0.999f)
+                const float am = v.bt;
+                if (am < 0.999f)
                 {
-                    s += (1.0f - p.atkMix) * p.attackLevel * attackAt (sa, v.atkPosA);
+                    s += (1.0f - am) * p.attackLevel * attackAt (sa, v.atkPosA);
                     v.atkPosA += sa.sampleRate / sr * std::pow (hz / sa.basePitch, p.attackTrack);
                 }
-                if (p.atkMix > 0.001f)
+                if (am > 0.001f)
                 {
-                    s += p.atkMix * p.attackLevel * attackAt (sb, v.atkPosB);
+                    s += am * p.attackLevel * attackAt (sb, v.atkPosB);
                     v.atkPosB += sb.sampleRate / sr * std::pow (hz / sb.basePitch, p.attackTrack);
                 }
             }
@@ -383,6 +433,8 @@ private:
     Params params;
     const Analysis* a = nullptr;
     const Analysis* b = nullptr;
+    const Analysis* rawA = nullptr;
+    const Analysis* rawB = nullptr;
     std::array<Voice, numVoices> voices;
     std::array<std::vector<float>, numVoices * 2> morphWave;
     std::vector<std::complex<double>> morphSpec;
@@ -394,6 +446,12 @@ private:
     float bend = 0.0f, mod = 0.0f, breath = 0.0f, breathSm = 0.0f;
     bool breathSeen = false, breathAllowed = true;
     float shownA = -1.0f, shownB = -1.0f, shownLevel = 0.0f;
+    float gainSm = -1.0f;
+public:
+    // for the display: the blends of the newest sounding note (cycles, pitch, amp, attack), or -1 when nothing plays
+    Blends shownBlends() const                       { return shown; }
+private:
+    Blends shown { -1.0f, -1.0f, -1.0f, -1.0f };
 };
 
 } // namespace skweepy::hyb

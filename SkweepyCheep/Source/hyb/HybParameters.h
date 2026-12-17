@@ -23,7 +23,8 @@ public:
 private:
     using A = std::atomic<float>*;
     A cycMix, cycMode, pitchMix, pitchAmt, ampMix, ampAmt, atkMix, atkLevel, atkTrack, speed, loopStart, loopMode,
-      fadeIn, release, glide, mono, bend, vibrato, breath, master;
+      fadeIn, release, glide, mono, bend, vibrato, breath, master,
+      blend, blendAdv, xyX, xyY, timeAmt, timeLen, timeCurve, velAmt, keyAmt, keyLo, keyHi, modCyc, modPitch, modAmp, modAtk;
 };
 
 } // namespace skweepy::hyb

@@ -134,6 +134,16 @@ namespace
     };
 
     // ---- the cycle being played: A's, B's and the hybrid made of them ---------------------------------------------------------
+    // the cycles' blend being heard: the newest note's, or (no note) what a new note would start with
+    float cycleMix (HybProcessor& p)
+    {
+        if (const auto st = p.getStatus(); st.cycles >= 0.0f) return st.cycles;
+        const bool adv = paramValue (p.apvts, "blend_adv") > 0.5f;
+        float m = paramValue (p.apvts, adv ? "cyc_mix" : "blend");
+        if (paramValue (p.apvts, "mod_cyc") > 0.5f) m += paramValue (p.apvts, "xy_x");
+        return jlimit (0.0f, 1.0f, m);
+    }
+
     class CycleView final : public Component, public SettableTooltipClient
     {
     public:
@@ -143,7 +153,7 @@ namespace
         void tick()
         {
             const auto st = proc.getStatus();
-            const float mix = paramValue (proc.apvts, "cyc_mix"), mode = paramValue (proc.apvts, "cyc_mode");
+            const float mix = cycleMix (proc), mode = paramValue (proc.apvts, "cyc_mode");
             const float k = mix * 31.0f + mode * 7.0f + jmax (0.0f, st.positionA) * 3.0f + jmax (0.0f, st.positionB) * 5.0f;
             if (std::abs (k - key) < 0.003f) return;
             key = k;
@@ -162,7 +172,7 @@ namespace
             float ca[n], cb[n];
             readCycle (*a, posA, ca, n);
             readCycle (*b, posB, cb, n);
-            const float mix = paramValue (proc.apvts, "cyc_mix");
+            const float mix = cycleMix (proc);
             const int mode = roundToInt (paramValue (proc.apvts, "cyc_mode"));
 
             // what plays: two cycles in a row, so "alternate" shows its pattern
@@ -267,6 +277,82 @@ namespace
         TextButton aButton, bButton;
     };
 
+    // ---- the XY pad: X moves the timbre (cycles and attack) from A to B, Y the movement (pitch and amp curves). The ring is where
+    // the newest note actually is, after time, velocity and note range have moved it.
+    class XYPad final : public Component, public SettableTooltipClient
+    {
+    public:
+        XYPad (HybProcessor& p, APVTS& s)
+            : proc (p), ax (*s.getParameter ("xy_x"), [this] (float) { repaint(); }), ay (*s.getParameter ("xy_y"), [this] (float) { repaint(); }),
+              px (s.getParameter ("xy_x")), py (s.getParameter ("xy_y"))
+        {
+            ax.sendInitialUpdate();  ay.sendInitialUpdate();
+            setTooltip ("XY pad. Left to right: the timbre (cycles and attack) goes from A to B. Bottom to top: the movement (pitch and amp curves) goes from A to B. "
+                        "The ring shows where the newest note is now. Double-click to go back to A.");
+        }
+        void tick()
+        {
+            const auto st = proc.getStatus();
+            if (std::abs (st.timbre - liveX) > 0.002f || std::abs (st.movement - liveY) > 0.002f) { liveX = st.timbre; liveY = st.movement; repaint(); }
+        }
+        void paint (Graphics& g) override
+        {
+            auto r = pad().toFloat();
+            g.setColour (kiwi::bgDeep);  g.fillRoundedRectangle (r, 6.0f);
+            ColourGradient wash (slotColour (0).withAlpha (0.16f), r.getX(), r.getBottom(), slotColour (1).withAlpha (0.16f), r.getRight(), r.getY(), false);
+            g.setGradientFill (wash);  g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (kiwi::outline);
+            for (int i = 1; i < 4; ++i)
+            {
+                g.drawVerticalLine (roundToInt (r.getX() + r.getWidth() * (float) i / 4.0f), r.getY() + 2, r.getBottom() - 2);
+                g.drawHorizontalLine (roundToInt (r.getY() + r.getHeight() * (float) i / 4.0f), r.getX() + 2, r.getRight() - 2);
+            }
+            g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+            g.setFont (kiwi::caps (11.0f));
+            g.setColour (slotColour (0));  g.drawText ("A", r.reduced (6, 4), Justification::bottomLeft);
+            g.setColour (slotColour (1));  g.drawText ("B", r.reduced (6, 4), Justification::topRight);
+            g.setColour (kiwi::textDim);
+            g.setFont (kiwi::caps (10.0f));
+            const auto below = getLocalBounds().withTop ((int) r.getBottom() + 1).toFloat();
+            g.drawText ("TIMBRE  >", below, Justification::centred);
+            {
+                Graphics::ScopedSaveState ss (g);
+                g.addTransform (AffineTransform::rotation (-MathConstants<float>::halfPi, r.getX() - 8.0f, r.getCentreY()));
+                g.drawText ("MOVEMENT  >", Rectangle<float> (r.getX() - 8.0f - r.getHeight() / 2, r.getCentreY() - 7.0f, r.getHeight(), 14.0f), Justification::centred);
+            }
+            if (liveX >= 0.0f)
+            {
+                g.setColour (kiwi::text.withAlpha (0.7f));
+                g.drawEllipse (Rectangle<float> (16, 16).withCentre (toPoint (liveX, liveY)), 1.5f);
+            }
+            const auto dot = toPoint (px->getValue(), py->getValue());
+            g.setColour (kiwi::green.withAlpha (0.25f));  g.fillEllipse (Rectangle<float> (22, 22).withCentre (dot));
+            g.setColour (kiwi::green);  g.fillEllipse (Rectangle<float> (11, 11).withCentre (dot));
+        }
+        void mouseDown (const MouseEvent& e) override        { ax.beginGesture();  ay.beginGesture();  moveTo (e.position); }
+        void mouseDrag (const MouseEvent& e) override        { moveTo (e.position); }
+        void mouseUp (const MouseEvent&) override            { ax.endGesture();  ay.endGesture(); }
+        void mouseDoubleClick (const MouseEvent&) override   { ax.setValueAsCompleteGesture (0.0f);  ay.setValueAsCompleteGesture (0.0f); }
+    private:
+        Rectangle<int> pad() const                           { return getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (14).reduced (1); }
+        Point<float> toPoint (float x, float y) const
+        {
+            const auto r = pad().toFloat().reduced (7.0f);
+            return { r.getX() + jlimit (0.0f, 1.0f, x) * r.getWidth(), r.getBottom() - jlimit (0.0f, 1.0f, y) * r.getHeight() };
+        }
+        void moveTo (Point<float> p)
+        {
+            const auto r = pad().toFloat().reduced (7.0f);
+            ax.setValueAsPartOfGesture (jlimit (0.0f, 1.0f, (p.x - r.getX()) / r.getWidth()));
+            ay.setValueAsPartOfGesture (jlimit (0.0f, 1.0f, (r.getBottom() - p.y) / r.getHeight()));
+        }
+        HybProcessor& proc;
+        ParameterAttachment ax, ay;
+        RangedAudioParameter* px;
+        RangedAudioParameter* py;
+        float liveX = -1.0f, liveY = -1.0f;
+    };
+
     class Meter final : public Component, public SettableTooltipClient
     {
     public:
@@ -332,6 +418,25 @@ public:
             s.panel->addAndMakeVisible (s.load);
         }
 
+        // Blend
+        addAndMakeVisible (blendPanel);
+        blendRow.slider.setTooltip ("Blend: one control from sound A to sound B for every part at once (cycles, pitch curve, amp curve, attack)");
+        for (Component* c : { (Component*) &blendRow, (Component*) &advanced, (Component*) &xy, (Component*) &timeAmt, (Component*) &timeLen, (Component*) &timeCurve,
+                              (Component*) &velAmt, (Component*) &keyAmt, (Component*) &keyLo, (Component*) &keyHi,
+                              (Component*) &toCyc, (Component*) &toPitch, (Component*) &toAmp, (Component*) &toAtk })
+            blendPanel.addAndMakeVisible (c);
+        advanced.setTooltip ("Advanced: set each part's own A-to-B blend in the panel below instead of one Blend for all. The moves (time, velocity, note range, XY) still apply.");
+        timeAmt.slider.setTooltip ("Blend over Time: how far each note travels while it is held (right: towards B, left: back towards A)");
+        timeLen.slider.setTooltip ("How long the trip over time takes");
+        timeCurve.slider.setTooltip ("The shape of the trip: early moves quickly then settles, late waits then moves");
+        velAmt.slider.setTooltip ("Blend over Velocity: harder notes go further towards B (left: towards A)");
+        keyAmt.slider.setTooltip ("Blend over Note Range: from the low note to the high note the blend moves this far towards B");
+        keyLo.slider.setTooltip ("Note Range: the bottom note (sound A side)");
+        keyHi.slider.setTooltip ("Note Range: the top note (sound B side)");
+        for (auto* t : { &toCyc, &toPitch, &toAmp, &toAtk }) t->setTooltip ("Which parts the moves (time, velocity, note range and the XY pad) reach");
+        advAttach = std::make_unique<ParameterAttachment> (*state.getParameter ("blend_adv"), [this] (float v) { showAdvanced (v > 0.5f); });
+        advAttach->sendInitialUpdate();
+
         // the hybrid
         addAndMakeVisible (hybrid);
         static const char* tipsText[] = {
@@ -373,6 +478,7 @@ public:
         level.tick();
         for (auto& s : sounds) if (s.view->isShowing()) s.view->tick();
         if (cycleView.isShowing()) cycleView.tick();
+        if (xy.isShowing()) xy.tick();
         refreshPresetName();
     }
 
@@ -381,7 +487,11 @@ public:
         for (int k = 0; k < 2; ++k)
         {
             sounds[(size_t) k].view->refresh();
-            sounds[(size_t) k].pick.setButtonText (proc.getSoundName (k));
+            sounds[(size_t) k].pick.setButtonText (proc.getSoundName (k) + (proc.isAnalysing (k) ? "   (analysing...)" : ""));
+            const auto err = proc.getLastError (k);       // a file analysed in the background that could not be used
+            if (err.isNotEmpty() && err != shownError[(size_t) k])
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", err + " The sound before it stays.");
+            shownError[(size_t) k] = err;
         }
         cycleView.refresh();
     }
@@ -403,7 +513,11 @@ public:
     void load (int slot, const File& f)
     {
         const auto res = proc.loadFile (slot, f);
-        if (res.failed()) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", res.getErrorMessage());
+        if (res.failed())
+        {
+            shownError[(size_t) jlimit (0, 1, slot)] = res.getErrorMessage();
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mockingbird", res.getErrorMessage());
+        }
     }
 
     void paint (Graphics& g) override
@@ -472,6 +586,33 @@ public:
         }
         r.removeFromTop (gap);
 
+        blendPanel.setBounds (r.removeFromTop (blendH));
+        {
+            auto body = blendPanel.bodyArea();
+            auto left = body.removeFromLeft (370);
+            blendRow.setBounds (left.removeFromTop (36).reduced (0, 2));
+            left.removeFromTop (8);
+            auto advRow = left.removeFromTop (26);
+            advanced.setBounds (advRow.removeFromLeft (120));
+            left.removeFromTop (10);
+            auto targets = left.removeFromTop (26).withTrimmedLeft (92);
+            const int tw = targets.getWidth() / 4;
+            for (auto* t : { &toCyc, &toPitch, &toAmp, &toAtk }) t->setBounds (targets.removeFromLeft (tw).reduced (2, 0));
+            body.removeFromLeft (16);
+            xy.setBounds (body.removeFromLeft (150).withSizeKeepingCentre (150, jmin (body.getHeight(), 136)));
+            body.removeFromLeft (14);
+            knobArea = body;
+            auto k = body.withTrimmedTop (18);
+            k = k.withSizeKeepingCentre (k.getWidth(), jmin (k.getHeight(), 92));
+            const int kw = k.getWidth() / 7;
+            auto timeR = k.removeFromLeft (kw * 3), velR = k.removeFromLeft (kw), keyR = k;
+            layoutRow (timeR, { &timeAmt, &timeLen, &timeCurve }, 4);
+            layoutRow (velR, { &velAmt }, 4);
+            layoutRow (keyR, { &keyAmt, &keyLo, &keyHi }, 4);
+            groupLabels = { timeR.withY (body.getY()).withHeight (16), velR.withY (body.getY()).withHeight (16), keyR.withY (body.getY()).withHeight (16) };
+        }
+        r.removeFromTop (gap);
+
         auto bottom = r;
         auto rightCol = bottom.removeFromRight (430);
         bottom.removeFromRight (gap);
@@ -505,7 +646,36 @@ public:
     }
 
 private:
-    static constexpr int headerH = 60, keyboardH = 76;
+    static constexpr int headerH = 60, keyboardH = 76, blendH = 152;
+
+    void paintOverChildren (Graphics& g) override
+    {
+        // the captions over the three groups of Blend knobs, and the label of the target switches
+        g.setFont (kiwi::caps (10.0f));
+        g.setColour (kiwi::textDim);
+        static const char* names[] = { "OVER TIME", "VELOCITY", "NOTE RANGE" };
+        for (size_t i = 0; i < groupLabels.size(); ++i)
+        {
+            const auto b = groupLabels[i] + blendPanel.getPosition();
+            g.drawText (names[i], b, Justification::centred);
+            g.setColour (kiwi::outline);
+            g.fillRect (b.getX() + 6, b.getBottom(), b.getWidth() - 12, 1);
+            g.setColour (kiwi::textDim);
+        }
+        const auto t = toCyc.getBounds() + blendPanel.getPosition();
+        g.drawText ("MOVES REACH", Rectangle<int> (blendPanel.getX() + blendPanel.bodyArea().getX(), t.getY(), 90, t.getHeight()), Justification::centredLeft);
+        const auto a = advanced.getBounds() + blendPanel.getPosition();
+        g.setFont (kiwi::font (11.5f));
+        g.drawText (advancedOn ? "each part set on its own below" : "one blend for every part", Rectangle<int> (a.getRight() + 10, a.getY(), 240, a.getHeight()), Justification::centredLeft);
+    }
+
+    void showAdvanced (bool on)
+    {
+        advancedOn = on;
+        for (auto* row : { &cyclesRow, &pitchRow, &ampRow, &attackRow }) { row->setEnabled (on);  row->setAlpha (on ? 1.0f : 0.35f); }
+        blendRow.setEnabled (! on);  blendRow.setAlpha (on ? 0.35f : 1.0f);
+        repaint();
+    }
 
     void soundMenu (int slot)
     {
@@ -586,7 +756,22 @@ private:
     Meter level { proc };
     std::array<SoundUi, 2> sounds;
 
-    Panel hybrid { "HYBRID: WHICH SOUND DOES EACH PART COME FROM?", kiwi::green };
+    Panel blendPanel { "BLEND: FROM SOUND A TO SOUND B", kiwi::sky };
+    SourceRow blendRow { state, "blend", "Blend" };
+    Toggle advanced { state, "blend_adv", "Advanced", "pill", kiwi::sky };
+    XYPad xy { proc, state };
+    Knob timeAmt { state, "time_amt", "Amount", kiwi::sky }, timeLen { state, "time_len", "Time", kiwi::sky }, timeCurve { state, "time_curve", "Curve", kiwi::sky },
+         velAmt { state, "vel_amt", "Amount", kiwi::sky }, keyAmt { state, "key_amt", "Amount", kiwi::sky }, keyLo { state, "key_lo", "Low", kiwi::sky },
+         keyHi { state, "key_hi", "High", kiwi::sky };
+    Toggle toCyc { state, "mod_cyc", "Cycles", "pill", kiwi::sky }, toPitch { state, "mod_pitch", "Pitch", "pill", kiwi::sky },
+           toAmp { state, "mod_amp", "Amp", "pill", kiwi::sky }, toAtk { state, "mod_atk", "Attack", "pill", kiwi::sky };
+    std::unique_ptr<ParameterAttachment> advAttach;
+    bool advancedOn = false;
+    Rectangle<int> knobArea;
+    std::array<Rectangle<int>, 3> groupLabels;
+    std::array<String, 2> shownError;
+
+    Panel hybrid { "ADVANCED: WHICH SOUND DOES EACH PART COME FROM?", kiwi::green };
     SourceRow cyclesRow { state, "cyc_mix", "Cycles" }, pitchRow { state, "pitch_mix", "Pitch curve" }, ampRow { state, "amp_mix", "Amp curve" }, attackRow { state, "atk_mix", "Attack" };
     Choice cycleMode { state, "cyc_mode", "Cycle hybrid", kiwi::green };
     CycleView cycleView { proc };

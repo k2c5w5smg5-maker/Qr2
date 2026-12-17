@@ -1,5 +1,6 @@
 // Mockingbird: the editor. A header (presets, volume, level), the two sounds side by side (each shown taken apart: the attack sample,
-// the cycles' pitch curve and amp curve), the hybrid controls (which sound each of the four parts comes from), and a keyboard.
+// the cycles' pitch curve and amp curve), Blend (one A-to-B blend moved by time, velocity, the keyboard and an XY pad), the
+// Advanced per-part controls (which sound each of the four parts comes from), and a keyboard.
 // Audio files can be dropped on either sound. Laid out at one size and scaled as a whole.
 #pragma once
 
@@ -28,7 +29,7 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
 
-    static constexpr int baseWidth = 1100, baseHeight = 760;
+    static constexpr int baseWidth = 1100, baseHeight = 920;
 
 private:
     class Content;

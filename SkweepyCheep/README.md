@@ -111,7 +111,9 @@ This project also builds **Mockingbird**, a fourth plug-in: it makes one sound o
   amp curve.
 - **The cycles are morphed** into one new wave whose harmonics lie between the two sounds'. You also choose, part by part, how much of each sound's pitch curve, amp curve and attack to use.
 - At half-way you hear one in-between sound, not the two played together. Layer, Alternate and Splice are there as other ways to combine the cycles.
-- **Sounds:** six built in, or drop in your own recordings. 14 factory presets.
+- **Blend:** one slider from A to B for every part, moved over the length of each note, by velocity, across the keyboard, or by hand on an
+  XY pad (X: timbre, Y: movement). Advanced keeps the per-part control. Files are analysed in the background, so loading never stutters.
+- **Sounds:** six built in, or drop in your own recordings. 20 factory presets, 16 voices.
 
 Read [the Mockingbird guide](docs/MOCKINGBIRD.md). The downloads are `Mockingbird-macOS.zip`, `Mockingbird-Windows.zip` and
 `Mockingbird-Linux.tar.gz`.

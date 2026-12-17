@@ -121,7 +121,7 @@ int main()
     // ---- putting one sound back together: all four sliders on A
     for (int i : { (int) pluck, (int) bowed, (int) voice, (int) organ })
     {
-        Params p; p.loopMode = loopOff; p.gain = 1.0f;
+        Params p; p.advanced = true; p.loopMode = loopOff; p.gain = 1.0f;
         const auto original = makeBuiltIn (i);
         float peak = 0.0f; for (float v : original) peak = std::max (peak, std::abs (v));
         size_t lead = 0; while (lead < original.size() && std::abs (original[lead]) < 0.003f * peak) ++lead;
@@ -151,7 +151,7 @@ int main()
     // ---- hybrids
     auto reanalyse = [] (const std::vector<float>& x) { return analyse (x.data(), (int) x.size(), 44100.0, "out"); };
     {
-        Params p; p.gain = 1.0f; p.loopMode = loopOff;
+        Params p; p.advanced = true; p.gain = 1.0f; p.loopMode = loopOff;
         auto flatOut = reanalyse (play (s[organ].get(), s[bowed].get(), p, 57, 2.4, 2.3));
         p.pitchMix = 1.0f;
         auto vibOut = reanalyse (play (s[organ].get(), s[bowed].get(), p, 57, 2.4, 2.3));
@@ -166,7 +166,7 @@ int main()
         check (std::abs (wobbleRate (vibOut->time, vibOut->amp, 0.3f, 2.0f) - 7.0f) < 0.4f, "... while keeping the organ's own tremolo");
     }
     {
-        Params p; p.gain = 1.0f; p.loopMode = loopOff; p.ampMix = 1.0f;
+        Params p; p.advanced = true; p.gain = 1.0f; p.loopMode = loopOff; p.ampMix = 1.0f;
         const auto out = play (s[organ].get(), s[pluck].get(), p, 57, 2.4, 2.3);
         const float early = rms (out, 0.1, 0.3), late = rms (out, 1.6, 1.8);
         std::printf ("      organ cycles with the pluck's amp curve: %.3f early, %.3f late\n", early, late);
@@ -176,7 +176,7 @@ int main()
         check (std::abs (rms (level, 0.3, 0.5) / rms (level, 1.6, 1.8) - 1.0f) < 0.1f, "amp amount 0 gives a flat loudness");
     }
     {
-        Params p; p.gain = 1.0f; p.atkMix = 1.0f;
+        Params p; p.advanced = true; p.gain = 1.0f; p.atkMix = 1.0f;
         const auto withB = play (s[bowed].get(), s[organ].get(), p, 57, 0.3, 0.25);
         p.atkMix = 0.0f;
         const auto withA = play (s[bowed].get(), s[organ].get(), p, 57, 0.3, 0.25);
@@ -190,7 +190,7 @@ int main()
     }
     {
         // cycles: the three ways of making a hybrid wave
-        Params p; p.gain = 1.0f; p.attackLevel = 0.0f; p.ampAmount = 0.0f; p.pitchAmount = 0.0f; p.cycMix = 0.5f;
+        Params p; p.advanced = true; p.gain = 1.0f; p.attackLevel = 0.0f; p.ampAmount = 0.0f; p.pitchAmount = 0.0f; p.cycMix = 0.5f;
         const Analysis* A = s[flute].get(); const Analysis* B = s[brass].get();
         auto jump = [] (const std::vector<float>& x) { float j = 0.0f; for (size_t i = 22050; i + 1 < 44100; ++i) j = std::max (j, std::abs (x[i + 1] - x[i])); return j; };
         // strength of the tone at half the played pitch (110 Hz), relative to the whole
@@ -238,7 +238,7 @@ int main()
 
     // ---- playing
     {
-        Params p; p.gain = 1.0f; p.attackLevel = 0.0f;
+        Params p; p.advanced = true; p.gain = 1.0f; p.attackLevel = 0.0f;
         for (int note : { 33, 45, 69, 81, 93 })
         {
             const auto out = reanalyse (play (s[bowed].get(), s[bowed].get(), p, note, 1.2, 1.1));
@@ -278,7 +278,7 @@ int main()
         for (auto& v : noise) { seed = seed * 1664525u + 1013904223u; v = (float) ((seed >> 8) & 0xffff) / 32768.0f - 1.0f; }
         const auto an = analyse (noise.data(), (int) noise.size(), 44100.0, "noise");
         check (! an->pitched && ! an->empty(), "noise: no pitch is claimed, and it is still cut into slices that can be played");
-        Params p;
+        Params p; p.advanced = true;
         const auto out = play (an.get(), s[organ].get(), p, 57, 0.5, 0.4);
         bool finite = true; for (float v : out) finite = finite && std::isfinite (v);
         check (finite && rms (out, 0.1, 0.3) > 0.0f, "... and playing it gives finite sound");

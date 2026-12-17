@@ -2,6 +2,8 @@
 
 #include "ui/HybEditor.h"
 
+#include <mutex>
+
 using namespace juce;
 
 namespace skweepy::hyb
@@ -23,6 +25,76 @@ namespace
     }
 }
 
+// ---- the background analysis -------------------------------------------------------------------------------------------------
+// One job per slot at most: a newer request replaces one still waiting, and one that finishes after a newer request is dropped.
+class HybProcessor::Worker final : public Thread
+{
+public:
+    explicit Worker (HybProcessor& p) : Thread ("Mockingbird analysis"), owner (p)   { startThread (Thread::Priority::low); }
+    ~Worker() override                                    { signalThreadShouldExit(); wake.signal(); stopThread (4000); }
+
+    struct Job { int slot = 0, serial = 0; bool markModified = true; Slot slotData; };
+    void add (Job&& j)
+    {
+        { const ScopedLock sl (queueLock); jobs[(size_t) j.slot] = std::move (j); has[(size_t) j.slot] = true; }
+        wake.signal();
+    }
+    bool idle() const                                     { const ScopedLock sl (queueLock); return ! has[0] && ! has[1] && ! running[0] && ! running[1]; }
+    bool busy (int slot) const                            { const ScopedLock sl (queueLock); return has[(size_t) slot] || running[(size_t) slot]; }
+
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            Job job; bool got = false;
+            {
+                const ScopedLock sl (queueLock);
+                for (int k = 0; k < 2 && ! got; ++k)
+                    if (has[(size_t) k]) { job = std::move (jobs[(size_t) k]); has[(size_t) k] = false; running[(size_t) k] = true; got = true; }
+            }
+            if (! got) { wake.wait (200); continue; }
+            auto& sd = job.slotData;
+            auto analysis = analyse (sd.audio.data(), (int) sd.audio.size(), sd.rate, sd.name.toStdString());
+            if (owner.serial[(size_t) job.slot].load() == job.serial)
+            {
+                if (analysis == nullptr || analysis->empty())
+                {
+                    { const ScopedLock sl (owner.lock); owner.lastError[(size_t) job.slot] = "Nothing in " + sd.name + " could be cut into cycles."; }
+                    owner.soundBroadcaster.sendChangeMessage();
+                }
+                else { sd.analysis = std::move (analysis); owner.install (job.slot, std::move (sd), job.markModified); }
+            }
+            { const ScopedLock sl (queueLock); running[(size_t) job.slot] = false; }
+            owner.purgeRetired();
+        }
+    }
+
+private:
+    HybProcessor& owner;
+    CriticalSection queueLock;
+    std::array<Job, 2> jobs;
+    std::array<bool, 2> has { false, false }, running { false, false };
+    WaitableEvent wake;
+};
+
+namespace
+{
+    // The six built-in sounds are analysed once per process and shared by every instance: choosing one is instant.
+    std::shared_ptr<Analysis> builtInAnalysis (int index)
+    {
+        static std::mutex m;
+        static std::array<std::shared_ptr<Analysis>, 16> cache;
+        const std::lock_guard<std::mutex> g (m);
+        auto& c = cache[(size_t) jlimit (0, 15, index)];
+        if (c == nullptr)
+        {
+            const auto audio = makeBuiltIn (index);
+            c = analyse (audio.data(), (int) audio.size(), builtInRate, builtInNames()[(size_t) index]);
+        }
+        return c;
+    }
+}
+
 HybProcessor::HybProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SKWEEPY_MOCKINGBIRD", createLayout()),
@@ -31,6 +103,7 @@ HybProcessor::HybProcessor()
 {
     loudness.attach (*this, apvts);
     formats.registerBasicFormats();
+    worker = std::make_unique<Worker> (*this);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
@@ -41,6 +114,7 @@ HybProcessor::HybProcessor()
 
 HybProcessor::~HybProcessor()
 {
+    worker.reset();                                      // first: it may still be installing a sound
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             apvts.removeParameterListener (r->getParameterID(), this);
@@ -53,7 +127,6 @@ bool HybProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void HybProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    const SpinLock::ScopedLockType sl (audioLock);
     engine.prepare (sampleRate);
     polyMidi.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
@@ -62,7 +135,6 @@ void HybProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 void HybProcessor::reset()
 {
-    const SpinLock::ScopedLockType sl (audioLock);
     engine.reset();
     polyMidi.reset();
 }
@@ -74,14 +146,12 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     buffer.clear();
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
-    const SpinLock::ScopedTryLockType sl (audioLock);    // held only while a new sound is being swapped in
-    if (! sl.isLocked()) { midi.clear(); return; }
-
+    blocksStarted.fetch_add (1);                         // before the sounds are read: see install()
     binding.read (params);
     engine.setParams (params);
     engine.setBreathUsed (binding.breathUsed());
     polyMidi.begin (params.bendRange, binding.breathUsed(), engine);
-    engine.setSounds (live[0].get(), live[1].get());
+    engine.setSounds (livePtr[0].load(), livePtr[1].load());
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
     float* left = buffer.getWritePointer (0);
@@ -123,41 +193,81 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     sLevel.store (engine.level(), std::memory_order_relaxed);
     sPosA.store (engine.positionA(), std::memory_order_relaxed);
     sPosB.store (engine.positionB(), std::memory_order_relaxed);
+    {
+        const auto b = engine.shownBlends();
+        sTimbre.store (b.c < 0.0f ? -1.0f : 0.5f * (b.c + b.t), std::memory_order_relaxed);
+        sMove.store (b.c < 0.0f ? -1.0f : 0.5f * (b.p + b.a), std::memory_order_relaxed);
+        sCyc.store (b.c, std::memory_order_relaxed);
+    }
     loudness.process (buffer);
+    blocksDone.fetch_add (1);
 }
 
 HybProcessor::Status HybProcessor::getStatus() const
 {
-    return { sLevel.load (std::memory_order_relaxed), sPosA.load (std::memory_order_relaxed), sPosB.load (std::memory_order_relaxed) };
+    return { sLevel.load (std::memory_order_relaxed), sPosA.load (std::memory_order_relaxed), sPosB.load (std::memory_order_relaxed),
+             sTimbre.load (std::memory_order_relaxed), sMove.load (std::memory_order_relaxed), sCyc.load (std::memory_order_relaxed) };
 }
 
 AudioProcessorEditor* HybProcessor::createEditor()   { return new HybEditor (*this); }
 
 // ---- the sounds ----------------------------------------------------------------------------------------------------------------
-void HybProcessor::install (int slot, Slot&& s)
+// Called from the message thread or the analysis thread. The audio thread never waits for this.
+void HybProcessor::install (int slot, Slot&& s, bool markModified)
 {
     if (slot < 0 || slot > 1) return;
-    std::shared_ptr<Analysis> old;
     {
         const ScopedLock sl (lock);
+        auto old = std::move (slots[(size_t) slot].analysis);
         slots[(size_t) slot] = std::move (s);
-        const SpinLock::ScopedLockType al (audioLock);
-        old = std::move (live[(size_t) slot]);
-        live[(size_t) slot] = slots[(size_t) slot].analysis;
+        lastError[(size_t) slot] = {};
+        livePtr[(size_t) slot].store (slots[(size_t) slot].analysis.get());
+        // a block that started before this point may still be reading the old sound: keep it until that block is done
+        if (old != nullptr) retired.push_back ({ std::move (old), blocksStarted.load() });
     }
-    if (! loading.load()) modified.store (true);
+    purgeRetired();
+    if (markModified) modified.store (true);
     soundBroadcaster.sendChangeMessage();
+}
+
+void HybProcessor::purgeRetired()
+{
+    const ScopedLock sl (lock);
+    const auto done = blocksDone.load();
+    retired.erase (std::remove_if (retired.begin(), retired.end(), [done] (const Retired& r) { return done >= r.stamp; }), retired.end());
 }
 
 void HybProcessor::setBuiltIn (int slot, int index)
 {
+    if (slot < 0 || slot > 1) return;
     index = jlimit (0, (int) builtInNames().size() - 1, index);
-    const auto audio = makeBuiltIn (index);
+    serial[(size_t) slot].fetch_add (1);                 // a file still being analysed for this slot is no longer wanted
     Slot s;
     s.name = builtInNames()[(size_t) index];
     s.builtIn = index;
-    s.analysis = analyse (audio.data(), (int) audio.size(), builtInRate, s.name.toStdString());
-    install (slot, std::move (s));
+    s.analysis = builtInAnalysis (index);
+    install (slot, std::move (s), ! loading.load());
+}
+
+void HybProcessor::requestAnalysis (int slot, Slot&& s)
+{
+    if (slot < 0 || slot > 1) return;
+    const int id = serial[(size_t) slot].fetch_add (1) + 1;
+    { const ScopedLock sl (lock); lastError[(size_t) slot] = {}; }
+    if (synchronous.load() || loading.load())            // tests, and a project being opened: the host expects the sound at once
+    {
+        s.analysis = analyse (s.audio.data(), (int) s.audio.size(), s.rate, s.name.toStdString());
+        if (s.analysis == nullptr || s.analysis->empty())
+        {
+            { const ScopedLock sl (lock); lastError[(size_t) slot] = "Nothing in " + s.name + " could be cut into cycles."; }
+            soundBroadcaster.sendChangeMessage();
+            return;
+        }
+        install (slot, std::move (s), ! loading.load());
+        return;
+    }
+    worker->add ({ slot, id, ! loading.load(), std::move (s) });
+    soundBroadcaster.sendChangeMessage();                // so the editor can show "analysing"
 }
 
 void HybProcessor::setRecording (int slot, const String& name, const float* mono, int numSamples, double sampleRate)
@@ -166,9 +276,22 @@ void HybProcessor::setRecording (int slot, const String& name, const float* mono
     s.name = name;
     s.builtIn = -1;
     s.rate = sampleRate;
-    s.audio.assign (mono, mono + jmin (numSamples, (int) (sampleRate * maxSeconds)));
-    s.analysis = analyse (s.audio.data(), (int) s.audio.size(), sampleRate, name.toStdString());
-    install (slot, std::move (s));
+    s.audio.assign (mono, mono + jmax (0, jmin (numSamples, (int) (sampleRate * maxSeconds))));
+    requestAnalysis (slot, std::move (s));
+}
+
+bool HybProcessor::isAnalysing (int slot) const     { return worker != nullptr && worker->busy (jlimit (0, 1, slot)); }
+String HybProcessor::getLastError (int slot) const  { const ScopedLock sl (lock); return lastError[(size_t) jlimit (0, 1, slot)]; }
+
+bool HybProcessor::waitForAnalysis (int timeoutMs)
+{
+    const auto end = Time::getMillisecondCounter() + (uint32) jmax (0, timeoutMs);
+    while (! worker->idle())
+    {
+        if (Time::getMillisecondCounter() >= end) return false;
+        Thread::sleep (2);
+    }
+    return true;
 }
 
 Result HybProcessor::loadFile (int slot, const File& file)
@@ -195,7 +318,7 @@ Result HybProcessor::loadFile (int slot, const File& file)
     for (float v : mono) peak = jmax (peak, std::abs (v));
     if (peak < 1.0e-4f) return Result::fail (file.getFileName() + " is silent.");
     setRecording (slot, file.getFileNameWithoutExtension(), mono.data(), (int) mono.size(), rate);
-    if (getAnalysis (slot) == nullptr || getAnalysis (slot)->empty()) return Result::fail ("Nothing in " + file.getFileName() + " could be cut into cycles.");
+    if (const auto e = getLastError (slot); e.isNotEmpty()) return Result::fail (e);   // only known now when analysed at once
     return Result::ok();
 }
 
@@ -314,6 +437,18 @@ void HybProcessor::restore (const ValueTree& stateIn)
             found[(size_t) k] = true;
         }
         state.removeChild (i, nullptr);
+    }
+    if (state.isValid() && state.getNumChildren() > 0)
+    {
+        bool hasAdv = false;
+        for (const auto& c : state) if (c.getProperty ("id").toString() == "blend_adv") hasAdv = true;
+        if (! hasAdv)                                     // saved before Blend existed: it blended each part on its own
+        {
+            ValueTree p ("PARAM");
+            p.setProperty ("id", "blend_adv", nullptr);
+            p.setProperty ("value", 1.0f, nullptr);
+            state.appendChild (p, nullptr);
+        }
     }
     apvts.replaceState (state);
     loading.store (false);

@@ -88,6 +88,6 @@ The scripts that wrote and mixed them are in `scripts/`, one folder per track; t
 | Four Part Dance v4 | 3:26 | 2026-12-12 |
 | Four Part Dance v5 (808 vs kick EQ; Ableton MIDI in "Ableton MIDI/Four Part Dance v5") | 3:26 | 2026-12-16 |
 | Skweepy Super Mix - from 5-20 extended v5 (808 vs kick EQ on every song; Ableton MIDI in "Ableton MIDI/Skweepy Super Mix v5") | 8:53 | 2026-12-16 |
-| Hijaz Nights (your sung melody; MIDI of it in "Hijaz Nights - your sung melody.mid"; re-mixed with the Woodpecker and Lyrebird effects actually on; de-muddied: no tape, cleaner EQ, wider) | 3:01 | 2026-12-17 |
-| Gold Sevenths (IV-vii-I-vi major 7ths: Bbmaj7, Em7b5, Fmaj7, Dm7; 122 BPM deep house; de-muddied) | 3:31 | 2026-12-17 |
-| Jazz Funk Chart - Magpipes Remake (the Dec 3 chart, Magpipes morphing lead, newest synths on every other part; de-muddied) | 3:18 | 2026-12-17 |
+| Hijaz Nights, simpler remake (your sung melody; MIDI of it in "Hijaz Nights - your sung melody.mid"; trap half-time, organ + pad, Bittern 808s; every part moving; lead rotates Beam, Torch, Glow, Streak with Sitar, Singing Organ or Gamelan every third phrase) | 3:01 | 2026-12-17 |
+| Gold Sevenths, simpler remake (IV-vii-I-vi major 7ths: Bbmaj7, Em7b5, Fmaj7, Dm7; 122 BPM house; Rhodes, stab, pad, arp, two basses; lead rotates Cutter, Rip, Scream, Streak with Square Glide, Singing Organ or Organ Bell every third phrase) | 3:31 | 2026-12-17 |
+| Jazz Funk Chart - Magpipes Remake, simpler (the Dec 3 chart and tune, swung funk drums; talking Magpipes leads Talk Box, Wah Talk, Voice Box, Yapper with Torch, Melodica or Plucked Voice every third phrase) | 3:18 | 2026-12-17 |

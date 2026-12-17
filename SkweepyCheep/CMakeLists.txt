@@ -470,3 +470,12 @@ juce_add_console_app(skweepy_nightjar_check PRODUCT_NAME "skweepy_nightjar_check
 target_sources(skweepy_nightjar_check PRIVATE Tools/NightjarCheck.cpp)
 target_link_libraries(skweepy_nightjar_check PRIVATE skweepy_nightjar_core)
 add_test(NAME NightjarCheck COMMAND skweepy_nightjar_check)
+
+# The check tools keep several whole plug-in processors as local variables in main(). MSVC reserves the stack for all of them when
+# main() starts, which overflows Windows' 1 MB default stack (Linux and macOS give 8 MB): give the tools 16 MB on Windows.
+if(MSVC)
+    foreach(tool skweepy_plugin_check skweepy_wt_check skweepy_bass_check skweepy_hyb_check skweepy_stut_check skweepy_magpipes_check
+                 skweepy_songbird_check skweepy_lyre_check skweepy_nightjar_check)
+        target_link_options(${tool} PRIVATE /STACK:16777216)
+    endforeach()
+endif()

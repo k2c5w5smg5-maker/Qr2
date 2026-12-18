@@ -551,6 +551,7 @@ int main (int argc, char** argv)
             auto& m = p.modMap;
             m.addModRoute (0, m.indexOf (knobParam (0, 0)), 0.35f);              // Input Level onto slot 1's first knob
             m.addMidiRoute (74, m.indexOf ("mix"));
+            m.addModRoute (1, m.indexOf (knobParam (0, 1)), 0.5f);               // a wind player's Breath onto slot 1's second knob
             skweepy::ui::MapButton::openAllIn (*ed);
             // SKWEEPY_SHOT_MAP=drag:x,y: LFO A held over that point of the editor (at scale 1); =drop:x,y: let go there
             const String how (std::getenv ("SKWEEPY_SHOT_MAP"));

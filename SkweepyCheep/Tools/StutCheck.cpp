@@ -246,6 +246,7 @@ int main (int argc, char** argv)
             auto& m = p.modMap;
             m.addModRoute (0, m.indexOf ("mix"), 0.35f);                         // Input Level onto Mix
             m.addMidiRoute (74, m.indexOf ("lp_amt"));
+            m.addModRoute (1, m.indexOf ("depth"), 0.5f);                        // a wind player's Breath onto Depth
             skweepy::ui::MapButton::openAllIn (*ed);
         }
         if (auto* se = dynamic_cast<StutEditor*> (ed.get()))

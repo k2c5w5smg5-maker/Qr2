@@ -1,8 +1,10 @@
 // Runs Nightjar headlessly: parameters, presets, the matrix, the X and Z operators, envelopes (16 points, tempo sync), key curves,
 // DX7 import, morph, the 32-step arp, eight effect slots, MIDI learn, mutate and per-section randomising, the output tap and spectrum,
-// state and user presets, and the editor.
+// state and user presets, MAP (the engine, the pill and its panel, and a drop on every control of every page), and the editor.
 //   skweepy_nightjar_check                                  the checks
 //   skweepy_nightjar_check --png out.png [preset] [scale] [page]   render the editor to an image
+//       SKWEEPY_SHOT_MAP=1 opens the MAP panel with two routes; =drag:<parameter id> also holds LFO A over that parameter's
+//       control on the page shown, =drop:<id> lets go there; SKWEEPY_SHOT_MAP_AT=x,y moves the card first
 //   skweepy_nightjar_check --render score.txt out.wav               play a score through the plug-in
 //   skweepy_nightjar_check --levels [first] [count]                 every factory preset: a riff, its level and peak
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -14,8 +16,10 @@
 
 #include "ErrorLogCheck.h"
 #include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "nj/NjProcessor.h"
 #include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
 #include "nj/ui/NjEditor.h"
 
 using namespace juce;
@@ -295,6 +299,40 @@ namespace
     }
 }
 
+// ---- MAP on Nightjar's own screen ------------------------------------------------------------------------------------------------------
+namespace
+{
+    bool namesParam (const Component& c)                   { return c.getProperties().contains (skweepy::ui::mapParamProperty); }
+    String namedParam (const Component& c)                 { return c.getProperties()[skweepy::ui::mapParamProperty].toString(); }
+    // shown now: it and everything it sits in, up to the window (there is no desktop window here to ask)
+    bool onScreen (const Component& c, const Component& window)
+    {
+        for (auto* q = &c; q != nullptr; q = q->getParentComponent())
+        {
+            if (q == &window) return true;
+            if (! q->isVisible()) return false;
+        }
+        return false;
+    }
+    // the control on the screen now that names this parameter (nullptr: none)
+    Component* shownControlFor (Component& window, const String& id, const Component* skip)
+    {
+        std::vector<Component*> all;
+        mapcheck::screen::collect (window, all, skip);
+        for (auto* c : all) if (namesParam (*c) && namedParam (*c) == id && onScreen (*c, window) && ! c->getBounds().isEmpty()) return c;
+        return nullptr;
+    }
+    template <typename T> T* findFirst (Component& in)
+    {
+        for (auto* c : in.getChildren())
+        {
+            if (auto* t = dynamic_cast<T*> (c)) return t;
+            if (auto* t = findFirst<T> (*c)) return t;
+        }
+        return nullptr;
+    }
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
@@ -327,6 +365,33 @@ int main (int argc, char** argv)
             if (auto* ne = dynamic_cast<NjEditor*> (ed.get())) { ne->showPage (String (argv[5]).getIntValue());  ne->refreshForTests(); }
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
+        if (std::getenv ("SKWEEPY_SHOT_MAP") != nullptr)                         // the MAP panel, with two routes in its list
+        {
+            auto& m = p.modMap;
+            for (int i = 0; i < m.numOwnSources(); ++i)
+                if (m.source (i).name == "LFO 1") m.addModRoute (i, m.indexOf (matrixId (1, 0)), 0.35f);
+            m.addMidiRoute (74, m.indexOf ("z_cut1"));
+            Player t (p);                                                        // a held chord, so the modulators' meters have something to show
+            t.on (48);  t.on (55);  t.run (0.37);
+            skweepy::ui::MapButton::openAllIn (*ed);
+            // SKWEEPY_SHOT_MAP=drag:<parameter id>: LFO A held over the control of that parameter on the page shown; drop:<id>: let
+            // go there. SKWEEPY_SHOT_MAP_AT=x,y moves the card first.
+            const String how (std::getenv ("SKWEEPY_SHOT_MAP"));
+            if (auto* b = skweepy::ui::MapButton::findIn (*ed))
+                if (auto* panel = b->getPanel())
+                {
+                    if (const char* at = std::getenv ("SKWEEPY_SHOT_MAP_AT"))
+                        panel->moveTo ({ String (at).upToFirstOccurrenceOf (",", false, false).getIntValue(), String (at).fromFirstOccurrenceOf (",", false, false).getIntValue() });
+                    if (auto* ne = dynamic_cast<NjEditor*> (ed.get())) ne->refreshForTests();
+                    if (auto* c = shownControlFor (*ed, how.fromFirstOccurrenceOf (":", false, false), panel))
+                    {
+                        const auto pt = panel->getParentComponent()->getLocalPoint (c, c->getLocalBounds().getCentre());
+                        if (how.startsWith ("drag:")) panel->dragTo (m.numOwnSources(), pt);
+                        if (how.startsWith ("drop:")) panel->dropAt (m.numOwnSources(), pt);
+                        panel->tick();
+                    }
+                }
+        }
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -943,6 +1008,361 @@ int main (int argc, char** argv)
         float rest = 0.0f;
         for (int i = 0; i < 4; ++i) rest = jmax (rest, std::abs (me.sourceValue (i)));
         check (e.activeVoices() == 0 && rest < 1.0e-9f, "with no voice sounding all four are at rest");
+    }
+
+    {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one
+        NjProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        mapcheck::checkMapUi (*ed, p.modMap, check);
+    }
+
+    {   // MAP and Nightjar's own controls: the knobs and switches of every page, and the pictures (matrix, envelopes, key curve, morph pad)
+        std::cout << "---- mapping, on Nightjar's own controls" << std::endl;
+        using mapcheck::screen::mouse;
+        using mapcheck::screen::Witness;
+        const auto say = [] (const String& t) { std::cout << "      " << t << std::endl; };
+        NjProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto* ne = dynamic_cast<NjEditor*> (ed.get());
+        auto* button = skweepy::ui::MapButton::findIn (*ed);
+        auto& m = p.modMap;
+        check (ne != nullptr && button != nullptr, "Nightjar's editor has the MAP pill");
+        if (ne != nullptr && button != nullptr)
+        {
+            Witness witness;
+            for (auto* q : p.getParameters()) q->addListener (&witness);
+            const auto press = [] (Component& c, Point<float> at) { c.mouseDown (mouse (c, at, at, false)); };
+            const auto pull = [] (Component& c, Point<float> from, Point<float> to) { c.mouseDrag (mouse (c, to, from, true)); };
+            const auto release = [] (Component& c, Point<float> from, Point<float> to) { c.mouseUp (mouse (c, to, from, true)); };
+
+            // ---- the panel closed: the pictures work as they always did (the parts a modulator is dropped on let the mouse through)
+            {
+                ne->showPage (1);
+                auto* square = shownControlFor (*ed, matrixId (1, 0), nullptr);
+                auto* matrix = square != nullptr ? square->getParentComponent() : nullptr;
+                check (square != nullptr && matrix != nullptr && matrix->getComponentAt (square->getBounds().getCentre()) == matrix,
+                       "with the MAP panel closed a click on a square of the matrix goes to the matrix itself");
+                if (matrix != nullptr)
+                {
+                    const auto at = square->getBounds().getCentre().toFloat(), to = at.translated (0.0f, -80.0f);
+                    witness.reset();
+                    press (*matrix, at);  pull (*matrix, at, to);  release (*matrix, at, to);
+                    check (std::abs (getParam (p, matrixId (1, 0)) - 0.5f) < 0.01f && witness.begins == 1 && witness.ends == 1 && witness.changed.size() == 1,
+                           "and a drag there still sets that square, as one gesture (B to A: " + String (getParam (p, matrixId (1, 0)), 2) + ")");
+                    setParam (p, matrixId (1, 0), 0.0f);
+                }
+                ne->showPage (3);
+                ne->selectEnvelope (0);
+                auto* point = shownControlFor (*ed, "ea_l1", nullptr);
+                auto* view = point != nullptr ? point->getParentComponent() : nullptr;
+                check (point != nullptr && view != nullptr && view->getComponentAt (point->getBounds().getCentre()) == view, "the same for an envelope's points");
+                if (view != nullptr)
+                {
+                    const int before = roundToInt (getParam (p, "ea_points"));
+                    const auto empty = Point<float> ((float) view->getWidth() - 30.0f, (float) view->getHeight() * 0.5f);
+                    view->mouseDoubleClick (mouse (*view, empty, empty, false));
+                    check (roundToInt (getParam (p, "ea_points")) == before + 1, "and a double-click on an empty spot of the envelope still adds a point");
+                    p.removeEnvPoint (0, before);
+                }
+            }
+
+            button->open();
+            auto* panel = button->getPanel();
+            auto* host = panel != nullptr ? panel->getParentComponent() : nullptr;
+            check (panel != nullptr && host != nullptr && m.isPicking(), "the MAP panel opens");
+            if (panel != nullptr && host != nullptr)
+            {
+                const int lfoA = m.numOwnSources(), lfoB = lfoA + 1;
+                // a point inside a control where a drop finds it: its centre, or (a point of an envelope lies over the middle of a
+                // short line) somewhere else inside it. The card is moved out of the way first, as the player would.
+                const auto dropPoint = [&] (Component& c, Point<int>& at, bool centreOnly)
+                {
+                    static const float where[][2] = { { 0.5f, 0.5f }, { 0.5f, 0.25f }, { 0.5f, 0.75f }, { 0.25f, 0.5f }, { 0.75f, 0.5f }, { 0.2f, 0.2f }, { 0.8f, 0.2f },
+                                                      { 0.2f, 0.8f }, { 0.8f, 0.8f }, { 0.5f, 0.08f }, { 0.5f, 0.92f }, { 0.08f, 0.5f }, { 0.92f, 0.5f } };
+                    for (const auto& w : where)
+                    {
+                        const auto pt = host->getLocalPoint (&c, Point<int> (roundToInt ((float) c.getWidth() * w[0]), roundToInt ((float) c.getHeight() * w[1])));
+                        if (host->getLocalBounds().contains (pt))
+                        {
+                            if (panel->getBounds().contains (pt))
+                                panel->moveTo ({ pt.x > host->getWidth() / 2 ? 4 : host->getWidth(), pt.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+                            if (! panel->getBounds().contains (pt) && panel->controlAt (pt) == &c) { at = pt;  return true; }
+                        }
+                        if (centreOnly) break;
+                    }
+                    return false;
+                };
+                const auto values = [&p] { Values v;  for (auto* q : p.getParameters()) v.push_back (q->getValue());  return v; };
+
+                // ---- every control that names a parameter names a real one, whichever operator and envelope is shown
+                {
+                    int named = 0, noParam = 0;
+                    StringArray bad, ids;
+                    const auto look = [&]
+                    {
+                        std::vector<Component*> all;
+                        mapcheck::screen::collect (*ed, all, panel);
+                        for (auto* c : all)
+                        {
+                            if (! namesParam (*c)) continue;
+                            const auto id = namedParam (*c);
+                            if (id.isEmpty()) { ++noParam;  continue; }
+                            ++named;
+                            ids.addIfNotAlreadyThere (id);
+                            if (m.indexOf (id) < 0 || p.apvts.getParameter (id) == nullptr) bad.addIfNotAlreadyThere (id);
+                        }
+                    };
+                    look();
+                    const int atOnce = named, noParamAtOnce = noParam;
+                    for (int op = 0; op < numOps; ++op) { ne->selectOperator (op);  look(); }
+                    for (int e = 0; e < numEnvs; ++e) { ne->selectEnvelope (e);  look(); }
+                    ne->selectOperator (0);  ne->selectEnvelope (0);
+                    say (String (atOnce) + " controls and parts of pictures name a parameter (" + String (ids.size()) + " different parameters, going through every operator and envelope); "
+                         + String (noParamAtOnce) + " say they are no parameter's" + (bad.isEmpty() ? String() : "; NOT parameters: " + bad.joinIntoString (" ")));
+                    check (atOnce > 400 && bad.isEmpty(), "every control that names its parameter names a real one (" + String (atOnce) + " controls, " + String (ids.size()) + " parameters)");
+                }
+
+                // ---- a modulator dropped at a control's centre makes a route to that control's parameter, and moves nothing
+                struct Try { int page, op, env;  String id;  const char* what; };
+                const auto dropOn = [&] (const Try& t, int source)
+                {
+                    ne->showPage (t.page);
+                    if (t.op >= 0) ne->selectOperator (t.op);
+                    if (t.env >= 0) ne->selectEnvelope (t.env);
+                    ne->refreshForTests();
+                    auto* c = shownControlFor (*ed, t.id, panel);
+                    Point<int> at;
+                    if (c == nullptr || ! dropPoint (*c, at, true)) { say (String ("^ ") + t.what + " (" + t.id + "): " + (c == nullptr ? "no control shown" : "its centre is not where a drop finds it"));  return false; }
+                    const auto before = values();
+                    witness.reset();
+                    panel->dragTo (source, at);
+                    const bool outlined = panel->outlined() == host->getLocalArea (c, c->getLocalBounds());
+                    const int r = panel->dropAt (source, at);
+                    const auto v = m.route (r);
+                    const bool ok = outlined && r >= 0 && v.kind == skweepy::map::mod && v.source == source && v.param == m.indexOf (t.id) && panel->selectedRoute() == r
+                                    && witness.changed.empty() && witness.begins == 0 && before == values();
+                    say (String (ok ? "  " : "^ ") + t.what + ": dropped at " + at.toString() + ", \"" + panel->statusText() + "\"");
+                    if (r >= 0) m.removeRoute (r);
+                    panel->tick();
+                    return ok;
+                };
+                const auto dropAll = [&] (std::initializer_list<Try> tries, int source)
+                {
+                    int good = 0;
+                    for (const auto& t : tries) if (dropOn (t, source)) ++good;
+                    return good == (int) tries.size();
+                };
+                setParam (p, "fx3_type", (float) skweepy::lyre::typeFromId ("delay"));
+                check (dropAll ({ { 1, -1, -1, matrixId (1, 0), "a square of the matrix (B to A)" }, { 1, -1, -1, matrixId (7, 7), "its last feedback square (Z to Z)" },
+                                  { 1, -1, -1, "c_out", "a square of its OUT column (C)" } }, lfoA),
+                       "a modulator dropped on a square of the matrix is connected to that square");
+                check (dropAll ({ { 3, -1, 0, "ea_l1", "envelope A, point 1" }, { 3, -1, 0, "ea_c2", "envelope A, the line up to point 2" }, { 3, -1, 0, "ea_t2", "envelope A, the strip under that line" },
+                                  { 3, -1, envPitch, "ep_l0", "the pitch envelope, point 0" }, { 3, -1, numEnvs - 1, envPrefix (numEnvs - 1) + "_c1", "the last envelope, its first line" } }, lfoA),
+                       "dropped on an envelope: a point takes it for its level, a line for its curve, the strip under the line for its time");
+                check (dropAll ({ { 2, 0, -1, keyCurveId (0, 3), "operator A's key curve, its middle key" }, { 2, opZ, -1, keyCurveId (opZ, 0), "Z's key curve, its lowest key" } }, lfoB),
+                       "dropped on the key curve: the nearest key takes it, for the operator shown");
+                check (dropAll ({ { 0, -1, -1, "morph_x", "the morph pad" }, { 0, -1, -1, "morph_y", "the strip down the pad's side" } }, lfoB),
+                       "dropped on the morph pad: left-to-right; on the strip down its side: up-and-down");
+                check (dropAll ({ { 0, -1, -1, "easy_bright", "a knob (brightness)" }, { 0, -1, -1, "morph_on", "a switch (MORPH)" }, { 2, 1, -1, "b_ratio", "operator B's ratio" },
+                                  { 2, opZ, -1, "z_type1", "a menu (Z's filter 1)" }, { 2, 3, -1, "d_fixed", "operator D's FIXED switch" }, { 3, -1, envPitch, "ep_range", "the pitch envelope's range" },
+                                  { 4, -1, -1, "mod3_amt", "a line slider (mod slot 3's amount)" }, { 4, -1, -1, "lfo2_wave", "LFO 2's wave menu" }, { 5, -1, -1, "arp_s5_vel", "arp step 5's velocity" },
+                                  { 5, -1, -1, "arp_s20_tie", "arp step 20's tie" }, { 5, -1, -1, "arp_s32_tr", "arp step 32's transpose" }, { 6, -1, -1, "fx3_mix", "effect 3's mix" },
+                                  { 6, -1, -1, fxKnobId (2, 0), "effect 3's first knob" }, { 7, -1, -1, "vmode", "the voice mode menu" }, { 7, -1, -1, "glide", "glide" } }, lfoA),
+                       "dropped on a knob, a line slider, a menu or a switch of any page: connected, with nothing moved to find its parameter");
+                check (dropAll ({ { 6, -1, -1, "fx3_type", "effect 3's name" }, { 6, -1, -1, "fx8_type", "an empty slot's name (effect 8)" } }, lfoB),
+                       "dropped on an effect slot's name: what the slot holds");
+
+                // ---- a click on a picture picks the part under the pointer, and moves nothing
+                {
+                    const auto pick = [&] (const Try& t, Component* target = nullptr)      // target: the picture itself in place of the part that names the parameter
+                    {
+                        ne->showPage (t.page);
+                        if (t.op >= 0) ne->selectOperator (t.op);
+                        if (t.env >= 0) ne->selectEnvelope (t.env);
+                        ne->refreshForTests();
+                        auto* c = target != nullptr ? target : shownControlFor (*ed, t.id, panel);
+                        if (c == nullptr) return false;
+                        if (panel->litSource() >= 0) panel->clickSource (panel->litSource());      // (no modulator waiting for a control)
+                        const auto at = c->getLocalBounds().getCentre().toFloat(), to = at.translated (9.0f, -14.0f);
+                        const auto before = values();
+                        witness.reset();
+                        press (*c, at);
+                        panel->tick();
+                        const bool picked = panel->pickedParam() == m.indexOf (t.id) && m.isHeld (m.indexOf (t.id));
+                        pull (*c, at, to);
+                        const bool still = witness.changed.empty();
+                        release (*c, at, to);
+                        panel->tick();
+                        const bool ok = picked && still && witness.begins == witness.ends && before == values();
+                        say (String (ok ? "  " : "^ ") + t.what + ": \"" + panel->statusText() + "\"");
+                        return ok;
+                    };
+                    int good = 0, tried = 0;
+                    for (const auto& t : { Try { 1, -1, -1, matrixId (2, 4), "a square of the matrix (C to E)" }, Try { 3, -1, 1, "eb_l2", "envelope B, point 2" },
+                                           Try { 3, -1, 1, "eb_c1", "envelope B, its first line" }, Try { 3, -1, 1, "eb_t1", "the strip under it" },
+                                           Try { 2, 4, -1, keyCurveId (4, 5), "operator E's key curve" }, Try { 0, -1, -1, "morph_y", "the strip down the morph pad's side" } })
+                    { ++tried;  if (pick (t)) ++good; }
+                    check (good == tried, "with the panel open a press on a part of a picture picks its parameter, and nothing moves (" + String (good) + " of " + String (tried) + ")");
+                    ne->showPage (0);
+                    check (pick ({ 0, -1, -1, "morph_x", "the morph pad itself" }), "a press on the morph pad picks its left-to-right, and the pad does not jump to the pointer");
+
+                    // the effect slot's name: a click picks what the slot holds, and no menu opens
+                    ne->showPage (6);
+                    ne->refreshForTests();
+                    auto* name = dynamic_cast<Button*> (shownControlFor (*ed, "fx3_type", panel));
+                    const auto before = values();
+                    if (name != nullptr && name->onClick) name->onClick();
+                    panel->tick();
+                    const bool noMenu = ! PopupMenu::dismissAllActiveMenus();
+                    check (name != nullptr && panel->pickedParam() == m.indexOf ("fx3_type") && noMenu && before == values(), "a click on an effect slot's name picks what the slot holds, and opens no menu");
+                    panel->tick();
+
+                    // CLEAR sets 64 squares at once: all of them stay cleared, and none is taken for a pick
+                    ne->showPage (1);
+                    setParam (p, matrixId (7, 7), 0.6f);  setParam (p, matrixId (0, 1), 0.3f);
+                    panel->tick();
+                    const int pickedBefore = panel->pickedParam();
+                    std::vector<TextButton*> buttons;
+                    mapcheck::screen::collect (*ed, buttons, panel);
+                    TextButton* clear = nullptr;
+                    for (auto* b : buttons) if (b->getButtonText() == "CLEAR" && onScreen (*b, *ed)) clear = b;
+                    if (clear != nullptr && clear->onClick) clear->onClick();
+                    panel->tick();  panel->tick();
+                    float left = 0.0f;
+                    for (int a = 0; a < numOps; ++a) for (int b = 0; b < numOps; ++b) left = jmax (left, getParam (p, matrixId (a, b)));
+                    check (clear != nullptr && left < 1.0e-6f && panel->pickedParam() == pickedBefore, "CLEAR with the panel open clears every square, and the panel does not take it for a pick");
+
+                    // a double-click on an empty spot of an envelope adds no point while the panel is open (many parameters would move)
+                    ne->showPage (3);
+                    ne->selectEnvelope (0);
+                    ne->refreshForTests();
+                    auto* point = shownControlFor (*ed, "ea_l1", panel);
+                    auto* view = point != nullptr ? point->getParentComponent() : nullptr;
+                    const int points = roundToInt (getParam (p, "ea_points"));
+                    if (view != nullptr)
+                    {
+                        const auto empty = Point<float> ((float) view->getWidth() - 30.0f, (float) view->getHeight() * 0.5f);
+                        view->mouseDoubleClick (mouse (*view, empty, empty, false));
+                    }
+                    check (view != nullptr && roundToInt (getParam (p, "ea_points")) == points, "a double-click on an envelope adds no point while the panel is open");
+                }
+
+                // ---- Nightjar's own right-click MIDI learn works as before, with the MAP panel open
+                {
+                    check (ne->offersMidiLearn ("a_ratio") && ne->offersMidiLearn ("mod3_amt") && ne->offersMidiLearn ("arp_s30_vel") && ne->offersMidiLearn ("fx8_mix") && ne->offersMidiLearn ("easy_bright"),
+                           "with the MAP panel open, knobs and sliders still answer a right-click with Nightjar's own MIDI learn");
+                    // the right-click that opens the menu is a touch too: the MAP panel has the knob picked, and waits for a controller
+                    if (auto* q = p.apvts.getParameter ("b_ratio")) { q->beginChangeGesture();  q->endChangeGesture(); }
+                    panel->tick();
+                    const bool bothAsked = panel->pickedParam() == m.indexOf ("b_ratio") && m.learning() == m.indexOf ("b_ratio");
+                    ne->chooseFromLearnMenu ("b_ratio", 1);
+                    const bool waiting = p.midiLearnTarget() == paramIndex ("b_ratio") && m.learning() < 0;
+                    Player t (p);
+                    t.cc (23, 127);  t.run (0.05);
+                    p.serviceMidi();
+                    ne->refreshForTests();
+                    panel->tick();
+                    check (bothAsked && waiting && p.paramForCc (23) == paramIndex ("b_ratio") && m.numRoutes() == 0 && ne->shownMessage().contains ("CC 23"),
+                           "MIDI Learn from that menu takes the next controller for itself: the MAP panel stops waiting, and no second route is made (\"" + ne->shownMessage() + "\")");
+                    ne->chooseFromLearnMenu ("b_ratio", 2);
+                    check (p.paramForCc (23) == -1, "and Forget MIDI drops it again");
+                    panel->tick();
+                }
+
+                // ---- how many parameters have a control that a drop reaches: every page, every operator and envelope, every effect
+                {
+                    std::vector<bool> reached ((size_t) m.numParams(), false);
+                    int drops = 0, wrong = 0, missed = 0;
+                    StringArray trouble;
+                    const auto reachNow = [&] (Component* only)                 // only: just the controls inside this one
+                    {
+                        ne->refreshForTests();
+                        std::vector<Component*> all;
+                        mapcheck::screen::collect (only != nullptr ? *only : static_cast<Component&> (*ed), all, panel);
+                        for (auto* c : all)
+                        {
+                            const bool named = namesParam (*c);
+                            auto* b = dynamic_cast<Button*> (c);
+                            const bool usual = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr
+                                               || (b != nullptr && b->getClickingTogglesState() && b->getRadioGroupId() == 0 && dynamic_cast<Slider*> (b->getParentComponent()) == nullptr);
+                            if (! (named || usual) || (named && namedParam (*c).isEmpty()) || ! onScreen (*c, *ed) || c->getBounds().isEmpty()) continue;
+                            if (named && reached[(size_t) jmax (0, m.indexOf (namedParam (*c)))]) continue;      // (another control already took a drop for it)
+                            Point<int> at;
+                            if (! dropPoint (*c, at, false)) { if (named) { ++missed;  trouble.addIfNotAlreadyThere (namedParam (*c) + ": shown, and no point of it takes a drop"); }  continue; }
+                            const int r = panel->dropAt (lfoB, at);
+                            if (r < 0) { if (named) { ++missed;  trouble.addIfNotAlreadyThere (namedParam (*c) + ": a drop made no route"); }  continue; }
+                            const int to = m.route (r).param;
+                            if (named && to != m.indexOf (namedParam (*c))) { ++wrong;  trouble.addIfNotAlreadyThere (namedParam (*c) + ": the drop went to " + m.paramId (to)); }
+                            reached[(size_t) to] = true;
+                            ++drops;
+                            m.removeRoute (r);
+                        }
+                    };
+                    const auto startValues = values();
+                    // the pictures show all they can: 16 points in every envelope, well apart
+                    for (int e = 0; e < numEnvs; ++e)
+                    {
+                        const String pre = envPrefix (e);
+                        setParam (p, pre + "_points", (float) envPoints);
+                        for (int i = 1; i < envPoints; ++i) setParam (p, pre + "_t" + String (i), 100.0f);
+                        for (int i = 0; i < envPoints; ++i) setParam (p, pre + "_l" + String (i), i % 2 == 0 ? 0.25f : 0.8f);
+                    }
+                    // effects that between them show all six knobs of a slot
+                    std::vector<int> kinds;
+                    {
+                        std::array<bool, skweepy::lyre::numKnobs> have {};
+                        for (int t = 1; t < skweepy::lyre::numTypes; ++t)
+                        {
+                            bool adds = false;
+                            for (int k = 0; k < skweepy::lyre::numKnobs; ++k)
+                                if (skweepy::lyre::unitInfo (t).k[k].kind != skweepy::lyre::Kind::none && ! have[(size_t) k]) { adds = true;  have[(size_t) k] = true; }
+                            if (adds) kinds.push_back (t);
+                        }
+                    }
+                    for (int page = 0; page < NjEditor::pageNames().size(); ++page)
+                    {
+                        ne->showPage (page);
+                        if (page == 2)      for (int op = 0; op < numOps; ++op) { ne->selectOperator (op);  reachNow (nullptr); }
+                        else if (page == 3) for (int e = 0; e < numEnvs; ++e) { ne->selectEnvelope (e);  reachNow (nullptr); }
+                        else if (page == 6) for (int t : kinds) { for (int f = 0; f < numFx; ++f) setParam (p, "fx" + String (f + 1) + "_type", (float) t);  reachNow (nullptr); }
+                        else                reachNow (nullptr);
+                    }
+                    const int onPages = (int) std::count (reached.begin(), reached.end(), true);
+                    // the loudness card's own controls, with the card open beside the MAP card
+                    ne->showPage (0);
+                    auto* pill = findFirst<skweepy::ui::LoudnessButton> (*ed);
+                    if (pill != nullptr) pill->open();
+                    auto* card = findFirst<skweepy::ui::LoudnessPanel> (*ed);
+                    const bool mapInFront = card != nullptr && host->getIndexOfChildComponent (panel) > host->getIndexOfChildComponent (card);
+                    if (card != nullptr) reachNow (card);
+                    if (pill != nullptr) pill->close();
+                    check (pill != nullptr && card != nullptr && mapInFront, "the loudness card opens beside the MAP card, and the MAP card stays in front (its title bar can be reached)");
+
+                    StringArray none;
+                    for (int i = 0; i < m.numParams(); ++i) if (! reached[(size_t) i]) none.add (m.paramId (i));
+                    const int n = (int) std::count (reached.begin(), reached.end(), true);
+                    say (String (n) + " of " + String (m.numParams()) + " parameters have a control that a drop reaches (" + String (onPages) + " on the eight pages, "
+                         + String (n - onPages) + " on the loudness card); " + String (drops) + " drops made");
+                    say ("with none: " + (none.isEmpty() ? String ("(every parameter has one)") : none.joinIntoString (" ")));
+                    for (int i = 0; i < jmin (10, trouble.size()); ++i) say ("^ " + trouble[i]);
+                    check (wrong == 0 && missed == 0, "every control shown that names a parameter takes a drop, for that parameter (" + String (missed) + " take none, " + String (wrong) + " go elsewhere)");
+                    check (none.isEmpty(), String (n) + " of " + String (m.numParams()) + " parameters have a control that a drop reaches");
+
+                    // and all those drops moved nothing: put the envelopes and effects back, and every parameter is where it started
+                    for (int i = 0; i < p.getParameters().size(); ++i)
+                        if (auto* q = dynamic_cast<RangedAudioParameter*> (p.getParameters()[i]))
+                            if (std::abs (q->getValue() - startValues[(size_t) i]) > 0.0f && (q->paramID.startsWith ("e") || q->paramID.startsWith ("fx")))
+                                q->setValueNotifyingHost (startValues[(size_t) i]);
+                    int moved = 0;
+                    const auto now = values();
+                    for (size_t i = 0; i < now.size(); ++i) if (std::abs (now[i] - startValues[i]) > 1.0e-6f) ++moved;
+                    check (moved == 0 && m.numRoutes() == 0, "after all those drops no parameter has moved and no route is left (" + String (moved) + " moved)");
+                }
+            }
+            button->close();
+            check (! m.isPicking(), "the MAP panel closes");
+            for (auto* q : p.getParameters()) q->removeListener (&witness);
+        }
     }
 
     {   // the editor

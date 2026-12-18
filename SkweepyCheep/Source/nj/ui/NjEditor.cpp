@@ -2,6 +2,7 @@
 
 #include "../NjProcessor.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 
 using namespace juce;
 
@@ -22,6 +23,49 @@ struct Drag
     Drag (APVTS& s, const String& paramId) : st (s), id (paramId), p (dynamic_cast<RangedAudioParameter*> (s.getParameter (paramId)))  { if (p) p->beginChangeGesture(); }
     ~Drag()                                                { if (p) p->endChangeGesture(); }
     void set (float real)                                  { if (p) p->setValueNotifyingHost (p->convertTo0to1 (real)); }
+};
+
+// ---- MAP -----------------------------------------------------------------------------------------------------------------------------
+// Every knob, slider, menu and switch names its parameter where it is made. A modulator dropped on it then finds its target with
+// nothing moved: no switch is flipped and no knob is nudged to find out.
+Component& mapTarget (Knob& k)                             { return k.slider; }
+Component& mapTarget (LineSlider& s)                       { return s.slider; }
+Component& mapTarget (Choice& c)                           { return c.box; }
+Component& mapTarget (ParamButton& b)                      { return b; }
+template <typename Control, typename... More>
+std::unique_ptr<Control> mapped (APVTS& st, const String& paramId, More&&... more)
+{
+    auto c = std::make_unique<Control> (st, paramId, std::forward<More> (more)...);
+    skweepy::ui::setMapParam (mapTarget (*c), paramId);
+    return c;
+}
+
+// A part of a picture that stands for one parameter while the MAP panel is open: a square of the matrix, a point of an envelope,
+// a key of the key curve. A modulator can be dropped on it, and a click picks it: the parameter is held while the mouse is down
+// and nothing moves. With the panel closed the mouse goes straight through to the picture under it.
+class MapSpot final : public Component, public SettableTooltipClient
+{
+public:
+    explicit MapSpot (NjProcessor& p, const String& paramId = {}) : proc (p)   { setParam (paramId); }
+    ~MapSpot() override                                    { letGo(); }
+    void setParam (const String& paramId)
+    {
+        if (paramId == id && getProperties().contains (skweepy::ui::mapParamProperty)) return;
+        letGo();
+        id = paramId;
+        param = proc.apvts.getParameter (id);
+        skweepy::ui::setMapParam (*this, id);
+        setTooltip (param != nullptr ? param->getName (64) : String());
+    }
+    bool hitTest (int, int) override                       { return proc.modMap.isPicking(); }
+    void mouseDown (const MouseEvent&) override            { if (param != nullptr && ! held) { held = true;  param->beginChangeGesture(); } }
+    void mouseUp (const MouseEvent&) override              { letGo(); }
+private:
+    void letGo()                                           { if (held) { held = false;  param->endChangeGesture(); } }
+    NjProcessor& proc;
+    String id;
+    RangedAudioParameter* param = nullptr;
+    bool held = false;
 };
 
 class LevelBar final : public Component
@@ -74,8 +118,18 @@ public:
     {
         setTooltip ("Drag a square up or down: how much the operator on the left modulates the one on top. The diagonal is feedback; "
                     "the last column is what each operator sends to the output. Double-click to switch a square off or to half.");
+        for (int i = 0; i < n; ++i)                              // MAP: each square is its own parameter
+            for (int j = 0; j <= n; ++j) addAndMakeVisible (spots.add (new MapSpot (p, idAt (i, j))));
     }
     static constexpr int n = numOps;
+    void resized() override
+    {
+        const auto r = grid();
+        const float cw = r.getWidth() / (float) (n + 1), ch = r.getHeight() / (float) n;
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j <= n; ++j)
+                spots[i * (n + 1) + j]->setBounds (Rectangle<float> (r.getX() + j * cw, r.getY() + i * ch, cw, ch).reduced (3.0f).toNearestInt());
+    }
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
@@ -164,6 +218,7 @@ private:
     NjProcessor& proc;
     std::unique_ptr<Drag> drag;
     float startValue = 0.0f, startY = 0.0f;
+    OwnedArray<MapSpot> spots;
 };
 
 // ---- an envelope, drawn and dragged --------------------------------------------------------------------------------------------------
@@ -175,8 +230,52 @@ public:
         setTooltip ("Drag a point: left and right for its time, up and down for its level. Drag the middle of a line up or down to curve it. "
                     "Double-click an empty spot to add a point there (up to 16); double-click a point to take it out. "
                     "The ring marks the sustain point; the dashed line, the loop.");
+        // the points lie over the lines. Where two points, or two short strips, share a spot the earlier one is in front (as for a click)
+        for (int i = 1; i < envPoints; ++i) addChildComponent (curveSpots.add (new MapSpot (p)));
+        for (int i = 1; i < envPoints; ++i) addChildComponent (timeSpots.insert (0, new MapSpot (p)));
+        for (int i = 0; i < envPoints; ++i) addChildComponent (levelSpots.insert (0, new MapSpot (p)));
+        placeSpots();
     }
-    void setEnv (int e)                                    { env = e;  repaint(); }
+    void setEnv (int e)                                    { env = e;  placeSpots();  repaint(); }
+    void resized() override                                { placeSpots(); }
+    // MAP: with the panel open each point stands for its level, the line up to it for its curve, and the strip under that line
+    // (below the picture, and never narrower than a point) for its time. They follow the envelope as it changes: the editor's
+    // timer calls this while the panel is open.
+    void placeSpots()
+    {
+        const auto a = plot().toNearestInt();
+        const int np = getWidth() > 40 && getHeight() > 40 ? points() : 0;      // (no size yet: nothing to stand on)
+        const String p = envPrefix (env);
+        std::array<Point<float>, envPoints> at;
+        float ms = 0.0f;
+        const float perPixel = np > 0 ? msPerPixel() : 1.0f;
+        for (int i = 0; i < np; ++i)
+        {
+            if (i > 0) ms += val ("_t" + String (i));
+            at[(size_t) i] = { plot().getX() + ms / perPixel, levelY (val ("_l" + String (i))) };
+        }
+        for (int i = 0; i < envPoints; ++i)
+        {
+            auto& level = *levelSpots[i];
+            level.setParam (p + "_l" + String (i));
+            level.setVisible (i < np);
+            if (i < np) level.setBounds (Rectangle<int> (24, 24).withCentre (at[(size_t) i].roundToInt()).getIntersection ({ 0, 0, getWidth(), a.getBottom() }));
+            if (i == 0) continue;
+            auto& curve = *curveSpots[i - 1];
+            auto& time = *timeSpots[i - 1];
+            curve.setParam (p + "_c" + String (i));
+            time.setParam (p + "_t" + String (i));
+            const int x0 = i < np ? roundToInt (at[(size_t) i - 1].x) : 0, x1 = i < np ? roundToInt (at[(size_t) i].x) : 0;
+            curve.setVisible (x1 > x0);
+            time.setVisible (i < np);                           // (a time of nothing still has its strip: an attack to bring in)
+            if (x1 > x0) curve.setBounds (x0, 0, x1 - x0, a.getBottom());
+            if (i < np)
+            {
+                const auto strip = Rectangle<int> (x0, a.getBottom(), x1 - x0, getHeight() - a.getBottom());
+                time.setBounds (strip.withSizeKeepingCentre (jmax (24, strip.getWidth()), strip.getHeight()).getIntersection (getLocalBounds()));
+            }
+        }
+    }
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
@@ -227,6 +326,7 @@ public:
     void mouseDoubleClick (const MouseEvent& e) override
     {
         mouseUp (e);
+        if (proc.modMap.isPicking()) return;                    // MAP: a new point moves many parameters at once; the panel could put back only one
         if (const int i = nearest (e.position); i > 0) proc.removeEnvPoint (env, i);
         else if (i < 0)
         {
@@ -289,6 +389,7 @@ private:
     int env = 0, hover = -1, dragPoint = -1, dragCurve = -1;
     float scaleMs = 1.0f, startCurve = 0.0f, startY = 0.0f;
     std::unique_ptr<Drag> timeDrag, levelDrag, curveDrag;
+    OwnedArray<MapSpot> curveSpots, timeSpots, levelSpots;
 };
 
 // ---- the morph pad ---------------------------------------------------------------------------------------------------------------------
@@ -298,6 +399,14 @@ public:
     explicit MorphPad (NjProcessor& p) : proc (p)
     {
         setTooltip ("Morph: store four sounds at the corners (the buttons), switch MORPH on, then drag here to move between them.");
+        // MAP: the pad stands for its left-to-right, and the strip down each side for its up-and-down
+        skweepy::ui::setMapParam (*this, "morph_x");
+        for (auto* s : { &upDownLeft, &upDownRight }) addAndMakeVisible (*s);
+    }
+    void resized() override
+    {
+        upDownLeft.setBounds (0, 30, 18, getHeight() - 60);
+        upDownRight.setBounds (getWidth() - 18, 30, 18, getHeight() - 60);
     }
     void paint (Graphics& g) override
     {
@@ -338,20 +447,24 @@ public:
     }
     void mouseDown (const MouseEvent& e) override
     {
-        dx = std::make_unique<Drag> (proc.apvts, "morph_x");  dy = std::make_unique<Drag> (proc.apvts, "morph_y");
+        dx = std::make_unique<Drag> (proc.apvts, "morph_x");
+        if (proc.modMap.isPicking()) return;                    // MAP: a click picks the pad's left-to-right, and nothing moves
+        dy = std::make_unique<Drag> (proc.apvts, "morph_y");
         mouseDrag (e);
     }
     void mouseDrag (const MouseEvent& e) override
     {
+        if (dx == nullptr || dy == nullptr) return;
         const auto a = getLocalBounds().toFloat().reduced (18.0f);
-        if (dx) dx->set (jlimit (0.0f, 1.0f, (e.position.x - a.getX()) / a.getWidth()));
-        if (dy) dy->set (jlimit (0.0f, 1.0f, (e.position.y - a.getY()) / a.getHeight()));
+        dx->set (jlimit (0.0f, 1.0f, (e.position.x - a.getX()) / a.getWidth()));
+        dy->set (jlimit (0.0f, 1.0f, (e.position.y - a.getY()) / a.getHeight()));
         repaint();
     }
     void mouseUp (const MouseEvent&) override               { dx.reset();  dy.reset(); }
 private:
     NjProcessor& proc;
     std::unique_ptr<Drag> dx, dy;
+    MapSpot upDownLeft { proc, "morph_y" }, upDownRight { proc, "morph_y" };
 };
 
 // ---- an operator's key-level curve: a level in dB at seven keys, drawn and dragged -------------------------------------------------------
@@ -362,8 +475,19 @@ public:
     {
         setTooltip ("The key curve: how much louder or softer the operator is across the keyboard, in dB, on top of the key scaling. "
                     "Drag a point up or down (shift: finer); double-click it back to 0 dB. The faint line is the curve with the key scaling added.");
+        for (int i = 0; i < numKeyPoints; ++i) addAndMakeVisible (spots.add (new MapSpot (p, keyCurveId (0, i))));
     }
-    void setOp (int k)                                     { op = k;  repaint(); }
+    void setOp (int k)                                     { op = k;  for (int i = 0; i < numKeyPoints; ++i) spots[i]->setParam (keyCurveId (op, i));  repaint(); }
+    void resized() override                                // MAP: each point owns the keys nearest to it, top to bottom
+    {
+        for (int i = 0; i < numKeyPoints; ++i)
+        {
+            const float x = xOfKey ((float) keyCurveKeys[(size_t) i]);
+            const int lo = i == 0 ? 0 : roundToInt ((xOfKey ((float) keyCurveKeys[(size_t) i - 1]) + x) * 0.5f);
+            const int hi = i == numKeyPoints - 1 ? getWidth() : roundToInt ((x + xOfKey ((float) keyCurveKeys[(size_t) i + 1])) * 0.5f);
+            spots[i]->setBounds (lo, 0, hi - lo, getHeight());
+        }
+    }
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
@@ -447,6 +571,7 @@ private:
     int op = 0, hover = -1, point = 0;
     float startDb = 0.0f, startY = 0.0f;
     std::unique_ptr<Drag> drag;
+    OwnedArray<MapSpot> spots;
 };
 
 // ---- the output: a scope, or its spectrum (click to switch) -------------------------------------------------------------------------------
@@ -572,7 +697,7 @@ public:
         : editor (ed), proc (p), grainTile (sleek::makeGrain()),
           pages (pageNames()), opTabs ({ "A", "B", "C", "D", "E", "F", "X", "Z" }), envTabs ({ "A", "B", "C", "D", "E", "F", "X", "Z", "PITCH", "MOD" }),
           matrix (p), envView (p), morph (p), keyCurve (p), output (p), keys (p.keyboard, MidiKeyboardComponent::horizontalKeyboard),
-          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.4f))
+          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.4f)), mapButton (*this, p.modMap, palOf (ed).accent.brighter (0.4f))
     {
         auto& st = p.apvts;
         // ---- the bar ----
@@ -589,7 +714,8 @@ public:
         dxButton.setTooltip ("Open a DX7 patch file (.syx: a bank of 32 voices or a single voice). You can also drop one on the window.");
         dxButton.onClick = [this] { dxMenu(); };
         for (Component* c : { (Component*) &title, (Component*) &preset, (Component*) &saveButton, (Component*) &dice, (Component*) &dxButton,
-                              (Component*) &voices, (Component*) &outBar, (Component*) &message, (Component*) &pages, (Component*) &keys, (Component*) &loudness })
+                              (Component*) &voices, (Component*) &outBar, (Component*) &message, (Component*) &pages, (Component*) &keys, (Component*) &loudness,
+                              (Component*) &mapButton })
             addAndMakeVisible (c);
         keys.setAvailableRange (24, 107);
         keys.setLowestVisibleKey (24);
@@ -607,9 +733,9 @@ public:
         const char* easyNames[] = { "brightness", "feedback", "attack", "decay", "release", "detune", "noise", "filter" };
         const char* easyTips[] = { "How hard every modulator hits: duller to brighter", "Every operator's feedback, less to more", "Every attack time, shorter to longer",
                                    "Every decay time", "Every release time", "Pulls the operators apart in pitch, a few hertz", "The X operator's noise, less to more", "Moves the Z filters down or up, in octaves" };
-        for (int i = 0; i < 8; ++i) { auto& k = add (easy, std::make_unique<Knob> (st, easyIds[i], easyNames[i]));  k.setTooltip (easyTips[i]); }
-        add (easy, std::make_unique<Knob> (st, "volume", "volume"));
-        morphOn = std::make_unique<ParamButton> (st, "morph_on", "MORPH OFF", "MORPH ON");
+        for (int i = 0; i < 8; ++i) { auto& k = add (easy, mapped<Knob> (st, easyIds[i], easyNames[i]));  k.setTooltip (easyTips[i]); }
+        add (easy, mapped<Knob> (st, "volume", "volume"));
+        morphOn = mapped<ParamButton> (st, "morph_on", "MORPH OFF", "MORPH ON");
         morphOn->setTooltip ("Switches the morph on: the sound moves between the four stored corners as you drag the pad");
         easy.push_back (morphOn.get());
         addChildComponent (*morphOn);
@@ -642,6 +768,7 @@ public:
         mutateAmount.setDoubleClickReturnValue (true, 0.25);
         mutateAmount.setTooltip ("How far MUTATE goes: a touch to a lot");
         mutateAmount.onValueChange = [this] { proc.apvts.state.setProperty ("mutate", mutateAmount.getValue(), nullptr);  repaint (chanceArea); };
+        skweepy::ui::setMapParam (mutateAmount, {});            // MAP: how far MUTATE goes is not a parameter: it is left alone
         for (Component* c : { (Component*) &mutateButton, (Component*) &mutateAmount }) { easy.push_back (c);  addChildComponent (c); }
         const auto sections = NjProcessor::sectionNames();
         for (int i = 0; i < sections.size(); ++i)
@@ -661,10 +788,10 @@ public:
         algoButton.onClick = [this] { algoMenu(); };
         clearMatrix.setButtonText ("CLEAR");
         clearMatrix.setTooltip ("Every square to zero");
-        clearMatrix.onClick = [this] { for (int a = 0; a < numOps; ++a) for (int b = 0; b < numOps; ++b) setParamValue (proc.apvts, matrixId (a, b), 0.0f);  matrix.repaint(); };
+        clearMatrix.onClick = [this] { for (int a = 0; a < numOps; ++a) for (int b = 0; b < numOps; ++b) setOneOfMany (matrixId (a, b), 0.0f);  matrix.repaint(); };
         for (int k = 0; k < numOps; ++k)
         {
-            auto b = std::make_unique<ParamButton> (st, opPrefix (k) + "_on", opName (k), opName (k));
+            auto b = mapped<ParamButton> (st, opPrefix (k) + "_on", opName (k), opName (k));
             b->setTooltip (String ("Switches operator ") + opName (k) + " on and off");
             matrixPage.push_back (b.get());
             addChildComponent (*b);
@@ -682,7 +809,7 @@ public:
             const String p = opPrefix (k);
             if (k < numFm)
             {
-                set.push_back (own (std::make_unique<Choice> (st, p + "_wave", "wave")));
+                set.push_back (own (mapped<Choice> (st, p + "_wave", "wave")));
                 for (auto [id, name, tip] : { std::tuple { "_ratio", "ratio", "The frequency as a multiple of the note's" }, { "_cents", "fine", "Fine tuning, cents" },
                                               { "_offset", "offset", "Hertz added: beats against the others" }, { "_hz", "fixed hz", "Its frequency when FIXED is on" },
                                               { "_out", "output", "What it sends to the output" }, { "_pan", "pan", "Where it sits, left to right" },
@@ -690,11 +817,11 @@ public:
                                               { "_ksl", "key low", "Louder (+) or softer (-) below the break key" }, { "_ksr", "key high", "Louder (+) or softer (-) above the break key" },
                                               { "_kbreak", "break key", "The key the key scaling turns around" } })
                 {
-                    auto knob = std::make_unique<Knob> (st, p + id, name);
+                    auto knob = mapped<Knob> (st, p + id, name);
                     knob->setTooltip (tip);
                     set.push_back (own (std::move (knob)));
                 }
-                auto fixed = std::make_unique<ParamButton> (st, p + "_fixed", "RATIO", "FIXED HZ");
+                auto fixed = mapped<ParamButton> (st, p + "_fixed", "RATIO", "FIXED HZ");
                 fixed->setTooltip ("Ratio: follows the keys. Fixed: always the same pitch (drums, formants)");
                 set.push_back (own (std::move (fixed)));
             }
@@ -704,27 +831,27 @@ public:
                                               { "x_noise", "noise", "Noise mixed in" }, { "x_ncut", "noise tone", "The noise filter's frequency" },
                                               { "x_nres", "noise peak", "The noise filter's resonance" }, { "x_out", "output", "What X sends to the output" }, { "x_pan", "pan", "Where X sits" } })
                 {
-                    auto knob = std::make_unique<Knob> (st, id, name);
+                    auto knob = mapped<Knob> (st, id, name);
                     knob->setTooltip (tip);
                     set.push_back (own (std::move (knob)));
                 }
             }
             else
             {
-                set.push_back (own (std::make_unique<Choice> (st, "z_type1", "filter 1")));
-                set.push_back (own (std::make_unique<Choice> (st, "z_type2", "filter 2")));
-                set.push_back (own (std::make_unique<Choice> (st, "z_route", "routing")));
+                set.push_back (own (mapped<Choice> (st, "z_type1", "filter 1")));
+                set.push_back (own (mapped<Choice> (st, "z_type2", "filter 2")));
+                set.push_back (own (mapped<Choice> (st, "z_route", "routing")));
                 for (auto [id, name, tip] : { std::tuple { "z_cut1", "cutoff 1", "Filter 1's frequency" }, { "z_res1", "peak 1", "Filter 1's resonance" },
                                               { "z_cut2", "cutoff 2", "Filter 2's frequency" }, { "z_res2", "peak 2", "Filter 2's resonance" },
                                               { "z_key", "key track", "The cutoffs follow the keys" }, { "z_env", "envelope", "Z's own envelope moves the cutoffs, in octaves" },
                                               { "z_out", "output", "What Z sends to the output" }, { "z_pan", "pan", "Where Z sits" } })
                 {
-                    auto knob = std::make_unique<Knob> (st, id, name);
+                    auto knob = mapped<Knob> (st, id, name);
                     knob->setTooltip (tip);
                     set.push_back (own (std::move (knob)));
                 }
             }
-            auto on = std::make_unique<ParamButton> (st, p + "_on", "OFF", "ON");
+            auto on = mapped<ParamButton> (st, p + "_on", "OFF", "ON");
             on->setTooltip ("Switches this operator on and off");
             set.push_back (own (std::move (on)));
         }
@@ -744,12 +871,12 @@ public:
             for (auto [id, name, tip] : { std::tuple { "_points", "points", "How many points: 2 to 16" }, { "_sus", "sustain at", "The point it holds while the key is down" },
                                           { "_loop", "loop from", "Off, or the point it loops back to while held" } })
             {
-                auto knob = std::make_unique<Knob> (st, p + id, name);
+                auto knob = mapped<Knob> (st, p + id, name);
                 knob->setTooltip (tip);
                 set.push_back (own (std::move (knob)));
             }
-            if (e == envPitch) set.push_back (own (std::make_unique<Knob> (st, "ep_range", "range")));
-            auto sync = std::make_unique<ParamButton> (st, p + "_sync", "TIME: MS", "TEMPO SYNC");
+            if (e == envPitch) set.push_back (own (mapped<Knob> (st, "ep_range", "range")));
+            auto sync = mapped<ParamButton> (st, p + "_sync", "TIME: MS", "TEMPO SYNC");
             sync->setTooltip ("Tempo sync: the times follow the host's tempo, as if written at 120 BPM (twice as long at 60 BPM)");
             set.push_back (own (std::move (sync)));
         }
@@ -758,60 +885,63 @@ public:
         for (int l = 0; l < numLfos; ++l)
         {
             const String p = "lfo" + String (l + 1);
-            modPage.push_back (own (std::make_unique<Choice> (st, p + "_wave", "LFO " + String (l + 1))));
-            modPage.push_back (own (std::make_unique<Knob> (st, p + "_rate", "rate")));
-            modPage.push_back (own (std::make_unique<ParamButton> (st, p + "_sync", "FREE", "SYNC")));
-            modPage.push_back (own (std::make_unique<Choice> (st, p + "_div", "sync rate")));
-            modPage.push_back (own (std::make_unique<Knob> (st, p + "_delay", "delay")));
-            modPage.push_back (own (std::make_unique<Knob> (st, p + "_fade", "fade in")));
-            modPage.push_back (own (std::make_unique<ParamButton> (st, p + "_retrig", "FREE RUN", "RETRIG")));
+            modPage.push_back (own (mapped<Choice> (st, p + "_wave", "LFO " + String (l + 1))));
+            modPage.push_back (own (mapped<Knob> (st, p + "_rate", "rate")));
+            modPage.push_back (own (mapped<ParamButton> (st, p + "_sync", "FREE", "SYNC")));
+            modPage.push_back (own (mapped<Choice> (st, p + "_div", "sync rate")));
+            modPage.push_back (own (mapped<Knob> (st, p + "_delay", "delay")));
+            modPage.push_back (own (mapped<Knob> (st, p + "_fade", "fade in")));
+            modPage.push_back (own (mapped<ParamButton> (st, p + "_retrig", "FREE RUN", "RETRIG")));
         }
         for (int m = 0; m < numModSlots; ++m)
         {
             const String p = "mod" + String (m + 1);
-            modPage.push_back (own (std::make_unique<Choice> (st, p + "_src", String (m + 1))));
-            modPage.push_back (own (std::make_unique<Choice> (st, p + "_dst", "")));
-            auto amt = std::make_unique<LineSlider> (st, p + "_amt", "amount");
+            modPage.push_back (own (mapped<Choice> (st, p + "_src", String (m + 1))));
+            modPage.push_back (own (mapped<Choice> (st, p + "_dst", "")));
+            auto amt = mapped<LineSlider> (st, p + "_amt", "amount");
             amt->labelWidth = 0;
             learnIds[amt.get()] = p + "_amt";
             modPage.push_back (own (std::move (amt)));
         }
 
         // ---- ARP ----
-        arpPage.push_back (own (std::make_unique<ParamButton> (st, "arp_on", "ARP OFF", "ARP ON")));
-        arpPage.push_back (own (std::make_unique<ParamButton> (st, "arp_latch", "LATCH OFF", "LATCH ON")));
-        arpPage.push_back (own (std::make_unique<Choice> (st, "arp_mode", "mode")));
-        arpPage.push_back (own (std::make_unique<Choice> (st, "arp_div", "rate")));
+        arpPage.push_back (own (mapped<ParamButton> (st, "arp_on", "ARP OFF", "ARP ON")));
+        arpPage.push_back (own (mapped<ParamButton> (st, "arp_latch", "LATCH OFF", "LATCH ON")));
+        arpPage.push_back (own (mapped<Choice> (st, "arp_mode", "mode")));
+        arpPage.push_back (own (mapped<Choice> (st, "arp_div", "rate")));
         for (auto [id, name] : { std::pair { "arp_oct", "octaves" }, { "arp_steps", "steps" }, { "arp_gate", "gate" }, { "arp_swing", "swing" } })
-            arpPage.push_back (own (std::make_unique<Knob> (st, id, name)));
+            arpPage.push_back (own (mapped<Knob> (st, id, name)));
         for (int i = 0; i < arpSteps; ++i)
         {
             const String p = "arp_s" + String (i + 1);
             auto& col = steps[(size_t) i];
-            col.on = own (std::make_unique<ParamButton> (st, p + "_on", String (i + 1), String (i + 1)));
-            col.vel = own (std::make_unique<LineSlider> (st, p + "_vel", "", true));
+            col.on = own (mapped<ParamButton> (st, p + "_on", String (i + 1), String (i + 1)));
+            col.vel = own (mapped<LineSlider> (st, p + "_vel", "", true));
             learnIds[col.vel] = p + "_vel";
-            col.tr = own (std::make_unique<Knob> (st, p + "_tr", ""));
-            col.tie = own (std::make_unique<ParamButton> (st, p + "_tie", "-", "TIE"));
+            col.tr = own (mapped<Knob> (st, p + "_tr", ""));
+            col.tie = own (mapped<ParamButton> (st, p + "_tie", "-", "TIE"));
             for (Component* c : std::initializer_list<Component*> { col.on, col.vel, col.tr, col.tie }) arpPage.push_back (c);
         }
 
         // ---- EFFECTS ----
-        fxPage.push_back (own (std::make_unique<ParamButton> (st, "fx_on", "EFFECTS OFF", "EFFECTS ON")));
+        fxPage.push_back (own (mapped<ParamButton> (st, "fx_on", "EFFECTS OFF", "EFFECTS ON")));
         for (int f = 0; f < numFx; ++f)
         {
             auto& s = fx[(size_t) f];
             s.type = std::make_unique<TextButton> ("Empty");
             s.type->setTooltip ("What this effect slot holds: click for all of Lyrebird's effects and defects");
-            s.type->onClick = [this, f] { fxTypeMenu (f); };
+            // MAP: the slot's name stands for what the slot holds. With the MAP panel open a click only picks it: a new effect
+            // sets all the slot's knobs, which the panel could not put back.
+            skweepy::ui::setMapParam (*s.type, "fx" + String (f + 1) + "_type");
+            s.type->onClick = [this, f] { if (! pickForMap ("fx" + String (f + 1) + "_type")) fxTypeMenu (f); };
             addChildComponent (*s.type);
             fxPage.push_back (s.type.get());
-            s.on = own (std::make_unique<ParamButton> (st, "fx" + String (f + 1) + "_on", "OFF", "ON"));
-            s.mix = own (std::make_unique<Knob> (st, "fx" + String (f + 1) + "_mix", "mix"));
+            s.on = own (mapped<ParamButton> (st, "fx" + String (f + 1) + "_on", "OFF", "ON"));
+            s.mix = own (mapped<Knob> (st, "fx" + String (f + 1) + "_mix", "mix"));
             fxPage.push_back (s.on);  fxPage.push_back (s.mix);
             for (int k = 0; k < lyre::numKnobs; ++k)
             {
-                auto knob = std::make_unique<Knob> (st, fxKnobId (f, k), "");
+                auto knob = mapped<Knob> (st, fxKnobId (f, k), "");
                 knob->valueText = [this, f, k]
                 {
                     const auto& spec = lyre::unitInfo (fxType (f)).k[k];
@@ -823,7 +953,7 @@ public:
         }
 
         // ---- VOICE ----
-        voicePage.push_back (own (std::make_unique<Choice> (st, "vmode", "voice mode")));
+        voicePage.push_back (own (mapped<Choice> (st, "vmode", "voice mode")));
         for (auto [id, name, tip] : { std::tuple { "poly", "polyphony", "How many notes at once" }, { "unison", "unison", "Voices per note" },
                                       { "uni_detune", "detune", "How far the unison voices spread in pitch" }, { "uni_spread", "width", "How far they spread left and right" },
                                       { "glide", "glide", "Slides from one note to the next" }, { "drift", "drift", "A slow analog wander in pitch" },
@@ -831,7 +961,7 @@ public:
                                       { "transpose", "transpose", "Semitones" }, { "velcurve", "vel curve", "Softer or harder response to velocity" },
                                       { "volume", "volume", "Output level" } })
         {
-            auto knob = std::make_unique<Knob> (st, id, name);
+            auto knob = mapped<Knob> (st, id, name);
             knob->setTooltip (tip);
             voicePage.push_back (own (std::move (knob)));
         }
@@ -841,6 +971,33 @@ public:
         selectOp (jlimit (0, numOps - 1, (int) proc.apvts.state.getProperty ("op", 0)));
         selectEnv (0);
         tick();
+    }
+
+    ~Content() override                                    { closing = true; }
+
+    // ---- MAP ----
+    // With the MAP panel open: takes hold of a parameter and lets go, so the panel picks it. Nothing moves. False: the panel is closed.
+    bool pickForMap (const String& id)
+    {
+        if (! proc.modMap.isPicking()) return false;
+        if (auto* q = proc.apvts.getParameter (id)) { q->beginChangeGesture();  q->endChangeGesture(); }
+        return true;
+    }
+    // Sets one parameter of many that change together (CLEAR, an algorithm). With the MAP panel open it is set with no gesture
+    // round it: the panel would take the last one for a pick and put that one back.
+    void setOneOfMany (const String& id, float real)
+    {
+        if (! proc.modMap.isPicking()) { setParamValue (proc.apvts, id, real);  return; }
+        if (auto* q = dynamic_cast<RangedAudioParameter*> (proc.apvts.getParameter (id))) q->setValueNotifyingHost (q->convertTo0to1 (real));
+    }
+    // The MAP card stays in front of the loudness card, which opens in the same place: its title bar can always be reached, to
+    // drag it off the control the player wants.
+    void childrenChanged() override
+    {
+        auto* card = closing ? nullptr : mapButton.getPanel();
+        if (card == nullptr || card->getParentComponent() != this) return;
+        for (int i = getIndexOfChildComponent (card) + 1; i < getNumChildComponents(); ++i)
+            if (dynamic_cast<skweepy::ui::LoudnessPanel*> (getChildComponent (i)) != nullptr) { card->toFront (false);  return; }
     }
 
     // ---- pages ----
@@ -887,6 +1044,7 @@ public:
         if (page == 6) refreshFx (false);
         if (page == 0) output.refresh();
         if (page == 2) keyCurve.repaint();
+        if (page == 3 && proc.modMap.isPicking()) envView.placeSpots();    // MAP: the points to drop on follow the envelope
         if (const int cc = proc.takeLearnt(); cc >= 0)
             if (const int index = proc.paramForCc (cc); index >= 0) say ("MIDI: CC " + String (cc) + " now moves " + paramDefs()[(size_t) index].name);
     }
@@ -919,7 +1077,12 @@ public:
         if (index < 0) return;
         const auto& name = paramDefs()[(size_t) index].name;
         if (choice == 1 && proc.midiLearnTarget() == index) { proc.startMidiLearn (-1);  say ("MIDI learn stopped"); }
-        else if (choice == 1) { proc.startMidiLearn (index);  say ("MIDI learn: move a controller (a knob or fader on your keyboard) for " + name); }
+        else if (choice == 1)
+        {
+            proc.modMap.startLearn (-1);                       // (the MAP panel, if it is open and has this knob picked, stops waiting: one controller, one mapping)
+            proc.startMidiLearn (index);
+            say ("MIDI learn: move a controller (a knob or fader on your keyboard) for " + name);
+        }
         else if (choice == 2) { proc.forgetMidi (index);  say (name + " no longer follows MIDI"); }
     }
     struct LearnClicks final : public MouseListener
@@ -1038,7 +1201,8 @@ public:
         place (dxButton, 64);
         outBar.setBounds (w - 12 - 10, 10, 10, 40);
         voices.setBounds (w - 30 - 100, 12, 100, 36);
-        loudness.setBounds (x, 16, voices.getX() - 8 - x, 28);
+        mapButton.setBounds (voices.getX() - 8 - 52, 16, 52, 28);
+        loudness.setBounds (x, 16, mapButton.getX() - 6 - x, 28);
         message.setBounds (16, 54, w - 32, 18);
         pages.setBounds (16, 76, w - 32, 32);
         keys.setBounds (12, baseHeight - 12 - 70, w - 24, 70);
@@ -1308,7 +1472,7 @@ private:
             if (r <= 0) return;
             ValueList v;
             addAlgorithm (v, r, 0.45f, 0.7f, 0.2f);
-            for (auto& [id, value] : v) setParamValue (proc.apvts, id, value);
+            for (auto& [id, value] : v) setOneOfMany (id, value);
             say ("The matrix is now DX7 algorithm " + String (r));
             matrix.repaint();
         });
@@ -1382,6 +1546,7 @@ private:
         }), true);
     }
 
+    bool closing = false;                                       // the window is being taken down: the pills are no longer asked anything
     NjEditor& editor;
     NjProcessor& proc;
     Image grainTile;
@@ -1420,6 +1585,7 @@ private:
     int page = 0, op = 0, env = 0, shownStep = -1;
     int64 randomCount = 0;
     skweepy::ui::LoudnessButton loudness;
+    skweepy::ui::MapButton mapButton;
 };
 
 // =================================================================================================================================

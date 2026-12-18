@@ -7,6 +7,9 @@
 //   MOD       two LFOs and twelve modulation slots          ARP     the arpeggiator and its 32-step pattern
 //   EFFECTS   eight of Lyrebird's effects                    VOICE   polyphony, unison, glide, drift, tuning and volume
 // A right-click on any knob or slider offers MIDI Learn and Forget MIDI.
+// MAP (the pill beside the loudness pill) connects a controller or a modulator to any control. Every knob, slider, menu and switch
+// names its parameter. In the pictures each part stands for one: a square of the matrix, an envelope's points (level), lines
+// (curve) and the strip under each line (time), a key of the key curve, the morph pad (left-right; its side strips: up-down).
 // The nightjar's colours: a moonlit indigo night, pale silver controls, an amber glow like its eye in a torch beam.
 #pragma once
 

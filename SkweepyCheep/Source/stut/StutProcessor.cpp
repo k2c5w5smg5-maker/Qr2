@@ -22,7 +22,11 @@ namespace
     }
 
     // Woodpecker's own modulator as the MAP panel lists it: how loud the sound coming in is
-    std::vector<skweepy::map::Source> mapSources()   { return { { "Input Level", false } }; }
+    // Input Level, then what a wind controller is doing (see midi/WindSources.h). Saved routes go by name, so this list can grow.
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        return { { "Input Level", false }, { "Breath", false }, { "Lip", false }, { "Bite", false }, { "Bend", true } };
+    }
 }
 
 StutProcessor::StutProcessor()
@@ -69,6 +73,7 @@ void StutProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
     mapIn = 0.0f;  mapInFall = (float) std::exp (-1.0 / (0.15 * sampleRate));
+    wind.prepare (sampleRate);
     loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
@@ -91,6 +96,12 @@ void StutProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     sIn.store (std::max (in, sIn.load (std::memory_order_relaxed) * 0.9f), std::memory_order_relaxed);
     mapIn = std::max (std::min (in, 1.0f), mapIn * std::pow (mapInFall, (float) numSamples));     // up at once, back down over about 150 ms whatever the block size
     modMap.setSource (0, mapIn);                            // MAP: the level of this very block, so a route from it moves with the sound
+    wind.begin();                                           // MAP: a wind controller's breath, lip, bite and bend, as of this block
+    for (const auto meta : midi)
+        if (meta.numBytes >= 2 && meta.numBytes <= 3)
+            wind.handle (meta.data[0], meta.data[1], meta.numBytes > 2 ? meta.data[2] : (juce::uint8) 0, meta.samplePosition);
+    wind.end (numSamples);
+    modMap.setSource (1, wind.breath());  modMap.setSource (2, wind.lip());  modMap.setSource (3, wind.bite());  modMap.setSource (4, wind.bend());
 
     modMap.process (midi, numSamples);                      // MAP: what the player connected moves the values everything below reads
     binding.read (params);

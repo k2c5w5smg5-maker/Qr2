@@ -20,6 +20,7 @@
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
 #include "MapUiCheck.h"
+#include "WindSourcesCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "ui/MapPanel.h"
 #include "lyre/ui/LyreEditor.h"
@@ -893,8 +894,8 @@ int main (int argc, char** argv)
             return seen;
         };
         LyreProcessor named;
-        check (named.modMap.numOwnSources() == 1 && named.modMap.source (0).name == "Input Level" && ! named.modMap.source (0).bipolar,
-               "the MAP source of its own: Input Level (0..1)");
+        check (named.modMap.numOwnSources() == 5 && named.modMap.source (0).name == "Input Level" && ! named.modMap.source (0).bipolar,
+               "the first MAP source of its own: Input Level (0..1)");
         const auto small = listen (64), large = listen (512);
         std::cout << "      Input Level with a tone at half scale: " << String (small.first, 3) << " in its first block (64 samples), " << String (large.first, 3)
                   << " (512); when the tone stops it stands at " << String (small.top, 3) << " and " << String (large.top, 3) << ", and is down to 1/e of that after "
@@ -906,6 +907,13 @@ int main (int argc, char** argv)
         check (small.top > 0.47f && large.top > 0.47f && small.fall >= 0.15 && small.fall <= 0.15 + 65.0 / sr && large.fall >= 0.15 && large.fall <= 0.15 + 513.0 / sr,
                "it holds through the tone and falls back over 150 ms once the sound stops, the same at 64 and at 512 samples a block (to the block)");
         check (std::abs (small.loud - 1.0f) <= 0.0f && std::abs (large.loud - 1.0f) <= 0.0f && small.clean && large.clean, "sound over full scale reads as 1, never more");
+    }
+    {   // NuRAD: breath, lip, bite and bend are found with no setup and are MAP modulators (a low pass's cutoff is the one listened to)
+        windcheck::Options o;
+        o.param = knobParam (0, 0);
+        o.base = 0.4f;
+        o.setup = [] (AudioProcessor& p) { static_cast<LyreProcessor&> (p).chooseType (0, typeFromId ("lowpass")); };
+        windcheck::checkWindSources<LyreProcessor> (check, o);
     }
     {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one. A new rack is empty and shows no
         // knobs, so slot 1 is given an effect that uses all six: the opened slot's controls are then on the screen

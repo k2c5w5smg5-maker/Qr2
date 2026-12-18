@@ -18,6 +18,7 @@
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
 #include "MapUiCheck.h"
+#include "WindSourcesCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "ui/MapPanel.h"
 #include "stut/ui/StutEditor.h"
@@ -611,8 +612,8 @@ int main (int argc, char** argv)
             return seen;
         };
         StutProcessor named;
-        check (named.modMap.numOwnSources() == 1 && named.modMap.source (0).name == "Input Level" && ! named.modMap.source (0).bipolar,
-               "the MAP source of its own: Input Level (0..1)");
+        check (named.modMap.numOwnSources() == 5 && named.modMap.source (0).name == "Input Level" && ! named.modMap.source (0).bipolar,
+               "the first MAP source of its own: Input Level (0..1)");
         const auto small = listen (64), large = listen (512);
         std::cout << "      Input Level with a tone at half scale: " << String (small.first, 3) << " in its first block (64 samples), " << String (large.first, 3)
                   << " (512); when the tone stops it stands at " << String (small.top, 3) << " and " << String (large.top, 3) << ", and is down to 1/e of that after "
@@ -624,6 +625,12 @@ int main (int argc, char** argv)
         check (small.top > 0.47f && large.top > 0.47f && small.fall >= 0.15 && small.fall <= 0.15 + 65.0 / sr && large.fall >= 0.15 && large.fall <= 0.15 + 513.0 / sr,
                "it holds through the tone and falls back over 150 ms once the sound stops, the same at 64 and at 512 samples a block (to the block)");
         check (small.loud == 1.0f && large.loud == 1.0f && small.clean && large.clean, "sound over full scale reads as 1, never more");
+    }
+    {   // NuRAD: breath, lip, bite and bend are found with no setup and are MAP modulators (the Mix knob is the one listened to)
+        windcheck::Options o;
+        o.param = "mix";
+        o.setup = [] (AudioProcessor& p) { auto& s = static_cast<StutProcessor&> (p);  s.loadFactoryPreset (1);  s.setTransportForTests (bpm, true, 0.0); };
+        windcheck::checkWindSources<StutProcessor> (check, o);
     }
     {   // MAP and the user presets: a preset saved with routes in use does not carry them, and loading it leaves them alone
         const auto folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_stut_check_map_" + String (Time::getMillisecondCounter()));

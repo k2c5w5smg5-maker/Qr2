@@ -10,6 +10,7 @@
 
 #include "../LoudnessControl.h"
 #include "../ModMap.h"
+#include "../midi/WindSources.h"
 #include "StutEngine.h"
 #include "StutParameters.h"
 #include "StutPresets.h"
@@ -116,6 +117,7 @@ private:
     std::vector<float> monoScratch;
 
     std::atomic<float> sBpm { 120.0f }, sIn { 0.0f };
+    skweepy::WindSources wind;                                 // a NuRAD's breath, lip, bite and bend, found without setup: MAP sources 1 to 4
     float mapIn = 0.0f, mapInFall = 0.0f;                      // MAP's Input Level: how loud the sound coming in is, and how fast that falls back per sample
     std::atomic<bool> sPlaying { false };
     std::atomic<float> sCycle { 0.0f }, sRepeat { 0.0f }, sSlice { 0.0f }, sCycleSeconds { 0.0f }, sLevel { 0.0f };

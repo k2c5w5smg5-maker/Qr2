@@ -38,6 +38,24 @@ A few things are done for you:
 - The timed effects (delays, tremolo, wah, auto-pan and others) have a **Sync** knob: Free, or a note length at the song's tempo.
 - Nothing runs away: every feedback path has a ceiling, and a slot that ever went wrong would reset itself rather than make a noise.
 
+## Wind controllers (NuRAD, EWI)
+
+Lyrebird is an effect, so a wind controller does not play it. What it does is read the player's gestures, with nothing to set up, and
+offer them in **MAP** as four modulators beside Input Level:
+
+| Modulator | What it follows | Range |
+|---|---|---|
+| **Breath** | The breath, on whichever controller the instrument sends it: CC 2 at once; CC 11, CC 7, CC 20 or aftertouch after two tongued notes. Smoothed, so the steps are not heard. | 0 to 1 |
+| **Lip** | The lip sensor (CC 1, or CC 4 on older firmware). | 0 to 1 |
+| **Bite** | How hard the mouthpiece is bitten (CC 65 on + CC 5). 0 when it is let go. | 0 to 1 |
+| **Bend** | The pitch wheel: on a NuRAD the thumb pads and the vibrato lever. | -1 to +1 |
+
+Open MAP, drag one onto any control, and set how far it moves it. Breath onto a filter's cutoff opens it as you blow harder; Lip onto a chorus's depth makes it swim with the lip. Nothing moves until you route something: wind data
+with no route leaves the sound the same, sample for sample. The routes are saved with the project.
+
+The instrument's MIDI has to reach the effect. Put Lyrebird on the synth's own track where the host passes MIDI on to effects, or send
+the wind controller's MIDI track to it (in Ableton Live: make a MIDI track, set its **MIDI To** to the track Lyrebird is on, and choose Lyrebird in the box under it).
+
 ## Presets
 
 83 factory presets in eight groups: **Mix Tools** (Vocal Chain, Drum Bus Glue, Master Polish, Kick Pump 1/4...), **Space** (rooms,

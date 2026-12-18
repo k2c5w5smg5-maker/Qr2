@@ -10,6 +10,7 @@
 
 #include "../LoudnessControl.h"
 #include "../ModMap.h"
+#include "../midi/WindSources.h"
 #include "LyreEngine.h"
 #include "LyreParameters.h"
 #include "LyrePresets.h"
@@ -121,6 +122,7 @@ private:
     std::map<juce::String, int> indexOf;
 
     std::atomic<float> sBpm { 120.0f }, sIn { 0.0f }, sOut { 0.0f };
+    skweepy::WindSources wind;                                 // a NuRAD's breath, lip, bite and bend, found without setup: MAP sources 1 to 4
     float mapIn = 0.0f, mapInFall = 0.0f;                      // MAP's Input Level: how loud the sound coming in is, and how fast that falls back per sample
     std::atomic<bool> sPlaying { false };
     std::array<std::atomic<float>, numSlots> sActivity;

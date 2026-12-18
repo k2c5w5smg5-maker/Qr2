@@ -209,7 +209,7 @@ canary yellow on deep blue for Songbird, copper on brown-black for Lyrebird (its
 ## Guides
 
 - [Using it in Ableton Live](docs/ABLETON.md): install, set up, troubleshoot.
-- [How it reads the NuRAD](docs/NURAD.md): what each NuRAD control does, and why no setup is needed.
+- [How it reads the NuRAD](docs/NURAD.md): what each NuRAD control does in every plug-in, and why no setup is needed.
 - [Kiwibird](docs/WAVETABLE.md): the wavetable synth.
 - [Bittern](docs/BITTERN.md): the mono bass synth.
 - [Mockingbird](docs/MOCKINGBIRD.md): the two-sound hybrid synth.
@@ -218,6 +218,7 @@ canary yellow on deep blue for Songbird, copper on brown-black for Lyrebird (its
 - [Songbird](docs/SONGBIRD.md): voice to MIDI.
 - [Lyrebird](docs/LYREBIRD.md): the effect rack, with every effect and defect listed.
 - [Nightjar](docs/NIGHTJAR.md): the FM synth, with DX7 import.
+- [MAP](docs/MAPPING.md): connect a controller, an LFO or an envelope to any control, in every plug-in.
 - [Loudness](docs/LOUDNESS.md): the LUFS meter, auto level and limiter in every plug-in.
 - [The error log](docs/ERROR-LOG.md): what every plug-in records for debugging, where the file is, and how to open it.
 

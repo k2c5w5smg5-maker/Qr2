@@ -1,7 +1,8 @@
 // Woodpecker: the editor. Left: what the repeats are doing (the picture), the two large knobs STUTTER and REFRESH, the on and
 // freeze buttons, depth / swing / mix / volume, and the four moves (roll, pitch, reverse, tape stop). Right: the 24 effects, eight
 // rows of three, each with its switch, two knobs and an ADVANCED button that opens its pop-up (a MAIN and an ADVANCED tab). Along the bottom: how it is triggered, a few keys, and a box that sets the
-// controls from plain words. Bittern's night look in its own colours: forest green light on black, cream controls, and grains
+// controls from plain words. In the top bar, beside the loudness pill: the MAP pill, which opens the panel that connects a MIDI
+// controller or a modulator to any control here. Bittern's night look in its own colours: forest green light on black, cream controls, and grains
 // everywhere - the window is grained, a dial's arc is a ring of grains, and the picture draws the sound as grains.
 #pragma once
 

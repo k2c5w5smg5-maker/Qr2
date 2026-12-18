@@ -3,6 +3,8 @@
 //   skweepy_stut_check                                   the checks
 //   skweepy_stut_check --png out.png [preset index] [scale] [effect] [tab]   render the editor to an image (preset -1: as it opens;
 //                                                                            effect: open that effect's pop-up, tab 0 main / 1 advanced)
+//       SKWEEPY_SHOT_MAP=1 opens the MAP panel with two routes; =drag:x,y holds LFO A over that point of the editor (at scale 1),
+//       =drop:x,y lets it go there (after the pop-up has opened, when one is asked for)
 //   skweepy_stut_check --process in.wav score.txt out.wav              play a sound file through the plug-in
 // A score is lines of:  bpm 140 | start <beat> | preset "Roll Up" | describe <words> | param <id> <value> | set <beat> <id> <value> |
 //                       ramp <beat0> <beat1> <id> <v0> <v1> | note <beat> <length> <midi note> | tail <seconds>
@@ -15,7 +17,9 @@
 #include "stut/StutProcessor.h"
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
 #include "stut/ui/StutEditor.h"
 
 using namespace juce;
@@ -93,6 +97,32 @@ namespace
         else { std::cout << "FAIL: no parameter " << id << std::endl;  ++failures; }
     }
     float getParam (StutProcessor& p, const String& id)             { return p.apvts.getRawParameterValue (id)->load(); }
+
+    // ---- MAP on the screen: what the checks of Woodpecker's own controls use
+    bool namesParam (const Component& c)                            { return c.getProperties().contains (skweepy::ui::mapParamProperty); }
+    String namedParam (const Component& c)                          { return c.getProperties()[skweepy::ui::mapParamProperty].toString(); }
+    // a slider, a menu or a button: the kinds of control the MAP panel knows by itself
+    bool isUsual (Component& c)                                     { return dynamic_cast<Slider*> (&c) != nullptr || dynamic_cast<ComboBox*> (&c) != nullptr || dynamic_cast<Button*> (&c) != nullptr; }
+    // visible, and so is everything it lies in, up to `top`
+    bool showing (const Component& c, const Component& top)
+    {
+        for (auto* q = &c; q != nullptr && q != &top; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return true;
+    }
+    // the one slider that shows inside a frame (nullptr: none, or more than one)
+    Slider* shownKnobIn (Component* frame)
+    {
+        std::vector<Slider*> in, on;
+        if (frame != nullptr) mapcheck::screen::collect (*frame, in, nullptr);
+        for (auto* k : in) if (showing (*k, *frame)) on.push_back (k);
+        return on.size() == 1 ? on[0] : nullptr;
+    }
+    bool unmoved (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        bool ok = a.size() == b.size();
+        for (size_t i = 0; ok && i < a.size(); ++i) ok = std::abs (a[i] - b[i]) < 1.0e-6f;
+        return ok;
+    }
 
     int processFile (const File& inFile, const File& scoreFile, const File& outFile)
     {
@@ -209,6 +239,14 @@ int main (int argc, char** argv)
         play (p, in);
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         ed->setSize (ed->getWidth(), ed->getHeight());
+        const bool shotMap = std::getenv ("SKWEEPY_SHOT_MAP") != nullptr;
+        if (shotMap)                                                             // the MAP panel, with two routes in its list
+        {
+            auto& m = p.modMap;
+            m.addModRoute (0, m.indexOf ("mix"), 0.35f);                         // Input Level onto Mix
+            m.addMidiRoute (74, m.indexOf ("lp_amt"));
+            skweepy::ui::MapButton::openAllIn (*ed);
+        }
         if (auto* se = dynamic_cast<StutEditor*> (ed.get()))
         {
             se->refreshForTests();
@@ -216,6 +254,19 @@ int main (int argc, char** argv)
         }
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
+        if (shotMap)
+        {
+            // SKWEEPY_SHOT_MAP=drag:x,y: LFO A held over that point of the editor (at scale 1); =drop:x,y: let go there
+            const String how (std::getenv ("SKWEEPY_SHOT_MAP"));
+            const auto at = StringArray::fromTokens (how.fromFirstOccurrenceOf (":", false, false), ",", "");
+            if (auto* b = skweepy::ui::MapButton::findIn (*ed))
+                if (auto* panel = b->getPanel(); panel != nullptr && at.size() == 2)
+                {
+                    const Point<int> where (at[0].getIntValue(), at[1].getIntValue());
+                    if (how.startsWith ("drag")) panel->dragTo (p.modMap.numOwnSources(), where);
+                    if (how.startsWith ("drop")) panel->dropAt (p.modMap.numOwnSources(), where);
+                }
+        }
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = cwd.getChildFile (argv[2]);
         file.deleteFile();
@@ -593,6 +644,476 @@ int main (int argc, char** argv)
         check (p.loadUserPreset ("Mapped") && std::abs (getParam (p, "swing") - 0.25f) < 1.0e-4f && mapcheck::describe (m) == before,
                "and loading a user preset leaves the routes as they are (" + String (m.numRoutes()) + " routes)");
         folder.deleteRecursively();
+    }
+    {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one
+        StutProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        mapcheck::checkMapUi (*ed, p.modMap, check);
+    }
+    {   // MAP on the screen, Woodpecker's own controls: the pill's place in the header, every control naming its parameter, the two
+        // large knobs (one of two parameters each), the trigger row, an effect's pop-up beside the MAP card, and every parameter
+        // reached by a drop
+        using namespace mapcheck::screen;
+        using skweepy::ui::MapButton;
+        std::cout << "---- mapping, on the screen: Woodpecker's own controls" << std::endl;
+        const auto say = [] (const String& t) { std::cout << "      " << t << std::endl; };
+        StutProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto* se = dynamic_cast<StutEditor*> (ed.get());
+        auto& m = p.modMap;
+        auto* pill = MapButton::findIn (*ed);
+        std::vector<skweepy::ui::LoudnessButton*> louds;
+        collect (*ed, louds, nullptr);
+        check (se != nullptr && pill != nullptr && louds.size() == 1, "the editor has one MAP pill and one loudness pill");
+        if (se != nullptr && pill != nullptr && louds.size() == 1)
+        {
+            Witness witness;
+            for (auto* q : p.getParameters()) q->addListener (&witness);
+            const auto only = [&] (const String& id)                // the one parameter that changed is this one
+            {
+                auto* q = p.apvts.getParameter (id);
+                return q != nullptr && witness.changed.size() == 1 && witness.changed[0] == q->getParameterIndex();
+            };
+            const auto values = [&p] { std::vector<float> v;  for (auto* q : p.getParameters()) v.push_back (q->getValue());  return v; };
+            const auto atStart = values();
+            auto* host = pill->getParentComponent();
+            const auto centreOf = [&] (Component& c) { return host->getLocalPoint (&c, c.getLocalBounds().getCentre()); };
+
+            // ---- the pill's place: in the header, right beside the loudness pill; nothing in the header lies over anything else
+            {
+                const auto pillAt = pill->getBounds(), loud = louds[0]->getBounds();
+                std::vector<Component*> header;
+                for (auto* c : host->getChildren())
+                    if (c->isVisible() && ! c->getBounds().isEmpty() && c->getBottom() <= 62) header.push_back (c);
+                int over = 0;
+                bool inside = true;
+                for (size_t i = 0; i < header.size(); ++i)
+                {
+                    inside = inside && host->getLocalBounds().reduced (8).contains (header[i]->getBounds());
+                    for (size_t j = i + 1; j < header.size(); ++j) over += header[i]->getBounds().intersects (header[j]->getBounds()) ? 1 : 0;
+                }
+                const int gap = loud.getX() - pillAt.getRight();
+                say ("the MAP pill is at " + pillAt.toString() + ", the loudness pill at " + loud.toString() + "; the header has " + String ((int) header.size()) + " parts");
+                check (pillAt.getWidth() == 52 && pillAt.getHeight() == 28 && pillAt.getCentreY() == loud.getCentreY() && gap >= 4 && gap <= 12,
+                       "the MAP pill is 52 x 28, level with the loudness pill and right beside it (" + String (gap) + " px apart)");
+                check (header.size() == 10 && over == 0 && inside,
+                       "the header's ten parts (name, presets, Save, die, MAP, loudness, tempo, Learn, two meters) lie inside the window, and none lies over another");
+            }
+
+            // ---- every control names its parameter
+            std::vector<Slider*> knobs;  std::vector<Button*> switches;  std::vector<ComboBox*> menus;  std::vector<Component*> frames;
+            {
+                std::vector<Component*> all;
+                collect (*ed, all, nullptr);
+                int noParam = 0;
+                StringArray ids, bad;
+                for (auto* c : all)
+                {
+                    if (! namesParam (*c)) continue;
+                    const auto id = namedParam (*c);
+                    if (id.isEmpty()) { ++noParam;  continue; }
+                    ids.addIfNotAlreadyThere (id);
+                    if (m.indexOf (id) < 0 || p.apvts.getParameter (id) == nullptr) bad.add (id);
+                    if (auto* k = dynamic_cast<Slider*> (c))         knobs.push_back (k);
+                    else if (auto* b = dynamic_cast<Button*> (c))    switches.push_back (b);
+                    else if (auto* x = dynamic_cast<ComboBox*> (c))  menus.push_back (x);
+                    else                                             frames.push_back (c);
+                }
+                int own = 0;
+                for (int i = 0; i < m.numParams(); ++i) own += skweepy::LoudnessControl::isOwnId (m.paramId (i)) ? 0 : 1;
+                say (String ((int) (knobs.size() + switches.size() + menus.size() + frames.size())) + " controls name a parameter: " + String ((int) knobs.size()) + " knobs, "
+                     + String ((int) switches.size()) + " switches, " + String ((int) menus.size()) + " menus and " + String ((int) frames.size()) + " of another kind; "
+                     + String (ids.size()) + " different parameters of the plug-in's " + String (own) + "; " + String (noParam) + " buttons say they are no parameter's");
+                check (bad.isEmpty(), "every control that names a parameter names a real one" + (bad.isEmpty() ? String() : ": not real: " + bad.joinIntoString (" ")));
+                check (knobs.size() == 228 && switches.size() == 52 && menus.size() == 24 && frames.size() == 3,
+                       "they are the 228 knobs, the 52 switches, the 24 Motion Rate menus, the trigger row and the frames of the two large knobs");
+                check (ids.size() == own && own == 17 + 9 * numModules, "between them they name every one of the plug-in's own " + String (own) + " parameters");
+                check (noParam == 2 * numModules, "the MAIN and ADVANCED tab buttons of the 24 pop-ups say they are no parameter's (" + String (noParam) + ")");
+            }
+
+            // ---- and names it rightly: moved by itself, each control changes the parameter it names and no other
+            Component* row = nullptr;  Component* stutterFrame = nullptr;  Component* refreshFrame = nullptr;
+            for (auto* f : frames)
+            {
+                if (namedParam (*f) == "trigger") row = f;
+                if (namedParam (*f) == "stutter") stutterFrame = f;
+                if (namedParam (*f) == "refresh") refreshFrame = f;
+            }
+            std::vector<TextButton*> choices;
+            if (row != nullptr) collect (*row, choices, nullptr);
+            {
+                int total = 0;
+                StringArray wrong;
+                const auto judge = [&] (Component& c)
+                {
+                    ++total;
+                    if (! only (namedParam (c))) wrong.add (namedParam (c) + (witness.changed.empty() ? " (nothing changed)" : " (something else changed)"));
+                };
+                for (auto* k : knobs)
+                {
+                    const double was = k->getValue();
+                    witness.reset();
+                    k->setValue (farEnd (*k), sendNotificationSync);
+                    judge (*k);
+                    k->setValue (was, sendNotificationSync);
+                }
+                for (auto* b : switches)
+                {
+                    const bool was = b->getToggleState();
+                    witness.reset();
+                    b->setToggleState (! was, sendNotificationSync);
+                    judge (*b);
+                    b->setToggleState (was, sendNotificationSync);
+                }
+                for (auto* x : menus)
+                {
+                    const int was = x->getSelectedItemIndex();
+                    witness.reset();
+                    x->setSelectedItemIndex (was == 0 ? 1 : 0, sendNotificationSync);
+                    judge (*x);
+                    x->setSelectedItemIndex (was, sendNotificationSync);
+                }
+                check (total == 304 && wrong.isEmpty(), "moved by itself, each of the " + String (total) + " knobs, switches and menus changes the parameter it names and no other"
+                                                            + (wrong.isEmpty() ? String() : ": " + wrong.joinIntoString (", ", 0, 8)));
+                bool rowRight = choices.size() == 3;
+                for (int i = 0; rowRight && i < 3; ++i)
+                {
+                    const int k = (i + 1) % 3;                      // HOLD A KEY, KEYS, then back to ALWAYS
+                    witness.reset();
+                    choices[(size_t) k]->onClick();
+                    rowRight = only ("trigger") && roundToInt (getParam (p, "trigger")) == k && choices[(size_t) k]->getToggleState() && witness.begins == 1 && witness.ends == 1;
+                }
+                check (rowRight, "each of the trigger row's three choices sets Trigger, as one gesture");
+                check (unmoved (atStart, values()), "and all of them are back where they were");
+            }
+
+            // ---- the two large knobs are one of two parameters each: the frame names the one that shows
+            {
+                const auto names = [&] (const char* a, const char* b)
+                {
+                    auto* ka = shownKnobIn (stutterFrame);
+                    auto* kb = shownKnobIn (refreshFrame);
+                    return stutterFrame != nullptr && refreshFrame != nullptr && ka != nullptr && kb != nullptr
+                        && namedParam (*stutterFrame) == a && namedParam (*ka) == a && namedParam (*refreshFrame) == b && namedParam (*kb) == b;
+                };
+                const bool synced = names ("stutter", "refresh");
+                setParam (p, "stutter_sync", 0.0f);  setParam (p, "refresh_sync", 0.0f);
+                se->refreshForTests();
+                const bool free = names ("stutter_ms", "refresh_ms");
+                setParam (p, "stutter_sync", 1.0f);  setParam (p, "refresh_sync", 1.0f);
+                se->refreshForTests();
+                check (synced && free && names ("stutter", "refresh"),
+                       "the frames of STUTTER and REFRESH name the knob that shows: the note lengths while SYNC is on, the millisecond knobs while it is off");
+            }
+
+            // with the MAP card closed an effect's pop-up opens in the middle of the window
+            const auto dampY = [&]
+            {
+                std::vector<Slider*> all;
+                collect (*ed, all, nullptr);
+                for (auto* k : all) if (namedParam (*k) == moduleParam (modReverb, "y") && showing (*k, *ed)) return centreOf (*k).y;
+                return -1;
+            };
+            se->openEffect (modReverb, 1);
+            const int middleY = dampY();
+            se->closeEffect();
+
+            // ---- the panel open
+            pill->mouseUp (click (*pill));
+            auto* panel = pill->getPanel();
+            check (panel != nullptr && m.isPicking() && panel->getParentComponent() == host, "the MAP panel opens");
+            if (panel != nullptr && row != nullptr && choices.size() == 3 && stutterFrame != nullptr && refreshFrame != nullptr)
+            {
+                const int lfoA = m.numOwnSources(), lfoB = lfoA + 1;
+                const auto cardAt = panel->getBounds();
+                const auto clearOf = [&] (Point<int> at)            // the card is in the way: move it, as the player would
+                {
+                    if (panel->getBounds().contains (at)) panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+                    return ! panel->getBounds().contains (at);
+                };
+                // the control of a parameter that is on the screen now and takes a drop at its centre (the card moved out of its way, or not)
+                const auto controlOf = [&] (const String& id, bool moveCard) -> Component*
+                {
+                    std::vector<Component*> every;
+                    collect (*host, every, panel);
+                    for (auto* c : every)
+                        if (isUsual (*c) && namesParam (*c) && namedParam (*c) == id && showing (*c, *host))
+                        {
+                            const auto at = centreOf (*c);
+                            if ((moveCard ? clearOf (at) : ! panel->getBounds().contains (at)) && panel->controlAt (at) == c) return c;
+                        }
+                    return nullptr;
+                };
+                const auto unlight = [&] { if (panel->litSource() >= 0) panel->clickSource (panel->litSource()); };
+                // a modulator let go at a point: the id of the parameter it now moves ("": none). The route is taken away again.
+                const auto dropId = [&] (int source, Point<int> at)
+                {
+                    const int r = panel->dropAt (source, at);
+                    if (r < 0) { unlight();  return String(); }
+                    const auto id = m.paramId (m.route (r).param);
+                    m.removeRoute (r);
+                    return id;
+                };
+                say ("the panel: " + cardAt.toString() + ", " + String (panel->numChips()) + " modulators (" + m.source (0).name + ", LFO A, LFO B)");
+
+                // ---- an effect's pop-up and the MAP card: the card stays in front, the pop-up opens clear of it
+                {
+                    se->clickAdvanced (modReverb);
+                    const bool front = host->getChildComponent (host->getNumChildComponents() - 1) == panel && se->shownEffect() == modReverb && se->shownEffectTab() == 1;
+                    const int lowY = dampY();
+                    const auto before = values();
+                    witness.reset();
+                    int reached = 0;
+                    StringArray missed;
+                    const auto tryAll = [&] (std::initializer_list<const char*> ids)
+                    {
+                        for (const char* id : ids)
+                        {
+                            const auto full = moduleParam (modReverb, id);
+                            auto* c = controlOf (full, false);
+                            if (c != nullptr && dropId (lfoA, centreOf (*c)) == full) ++reached; else missed.add (full);
+                        }
+                    };
+                    tryAll ({ "y", "mix", "trim", "lfo", "lforate", "build" });
+                    se->openEffect (modReverb, 0);
+                    tryAll ({ "on", "amt", "x" });
+                    // its tab buttons take no drop and are not pressed by one
+                    std::vector<TextButton*> buttons;
+                    collect (*host, buttons, panel);
+                    TextButton* tab = nullptr;
+                    for (auto* b : buttons) if (b->getButtonText() == "ADVANCED" && b->getRadioGroupId() != 0 && showing (*b, *host)) tab = b;
+                    const bool tabLeft = tab != nullptr && panel->controlAt (centreOf (*tab)) == nullptr && dropId (lfoA, centreOf (*tab)).isEmpty() && se->shownEffectTab() == 0;
+                    say ("Reverb's pop-up: its Damp knob is at y = " + String (middleY) + " with the MAP card closed, and at y = " + String (lowY) + " with the card open (the card ends at y = "
+                         + String (cardAt.getBottom()) + ")");
+                    check (front, "with the MAP card open an effect's ADVANCED button still opens its pop-up, and the card stays in front of it");
+                    check (std::abs (middleY - host->getHeight() / 2) < 60 && lowY > cardAt.getBottom() + 40,
+                           "the pop-up opens in the middle of the window when the card is closed, and below the card when it is open");
+                    check (reached == 9 && missed.isEmpty(), "all nine controls of the pop-up (six on ADVANCED, three on MAIN) take a drop where they stand, the card not moved ("
+                                                                 + String (reached) + " of 9" + (missed.isEmpty() ? String() : ", not: " + missed.joinIntoString (" ")) + ")");
+                    check (panel->getBounds() == cardAt && unmoved (before, values()) && witness.changed.empty() && witness.begins == 0 && m.numRoutes() == 0,
+                           "those drops moved no parameter and opened no gesture");
+                    check (tabLeft, "a tab button of the pop-up takes no drop, and the drop does not press it");
+                    se->closeEffect();
+                    check (se->shownEffect() == -1 && pill->isOpen() && m.isPicking(), "the pop-up closes and the MAP card stays open");
+                }
+
+                // ---- click to pick, on Woodpecker's own controls
+                {
+                    const int trig = m.indexOf ("trigger");
+                    witness.reset();
+                    choices[0]->onClick();                           // ALWAYS, the choice that is lit already: the click changes nothing
+                    panel->tick();
+                    const bool litPick = panel->pickedParam() == trig && witness.changed.empty() && witness.begins == 1 && witness.ends == 1;
+                    const String said = panel->statusText();
+                    choices[2]->onClick();                           // KEYS
+                    const bool went = roundToInt (getParam (p, "trigger")) == 2;
+                    panel->tick();
+                    const bool otherPick = went && panel->pickedParam() == trig && roundToInt (getParam (p, "trigger")) == 0 && choices[0]->getToggleState() && ! choices[2]->getToggleState();
+                    say ("clicked ALWAYS in the trigger row; it says: \"" + said + "\"");
+                    check (litPick && said.containsIgnoreCase ("picked"), "a click on the trigger choice that is already lit picks Trigger (a gesture opens and closes, nothing changes)");
+                    check (otherPick, "a click on another choice picks it too, and the row is put back as it was");
+
+                    struct Flip { const char* id;  const char* what; };
+                    for (const auto& f : { Flip { "on", "the ON button" }, Flip { "freeze", "FREEZE" }, Flip { "stutter_sync", "STUTTER's SYNC button" }, Flip { "reverb_on", "an effect's switch (Reverb)" } })
+                    {
+                        auto* b = dynamic_cast<Button*> (controlOf (f.id, true));
+                        const float before = getParam (p, f.id);
+                        bool flipped = false, picked = false, back = false;
+                        if (b != nullptr)
+                        {
+                            const bool was = b->getToggleState();
+                            b->setToggleState (! was, sendNotificationSync);         // what a click does
+                            flipped = std::abs (getParam (p, f.id) - before) > 0.5f;
+                            panel->tick();
+                            se->refreshForTests();
+                            picked = panel->pickedParam() == m.indexOf (f.id);
+                            back = std::abs (getParam (p, f.id) - before) < 1.0e-6f && b->getToggleState() == was;
+                        }
+                        check (flipped && picked && back, String ("a click on ") + f.what + " picks its parameter, and the switch is put back");
+                    }
+                    check (namedParam (*stutterFrame) == "stutter" && shownKnobIn (stutterFrame) != nullptr && namedParam (*shownKnobIn (stutterFrame)) == "stutter",
+                           "after SYNC was picked the STUTTER knob is still the note length");
+
+                    // a real press on the STUTTER knob: mouse down, a drag, mouse up
+                    auto* knob = shownKnobIn (stutterFrame);
+                    const int stut = m.indexOf ("stutter");
+                    clearOf (centreOf (*knob));
+                    const float before = m.param (stut)->getValue();
+                    const double shownBefore = knob->getValue();
+                    const auto from = knob->getLocalBounds().getCentre().toFloat(), to = from.translated (0.0f, -60.0f);
+                    witness.reset();
+                    knob->mouseDown (mouse (*knob, from, from, false));
+                    knob->mouseDrag (mouse (*knob, to, from, true));
+                    const bool turned = std::abs (m.param (stut)->getValue() - before) > 0.05f && witness.begins == 1 && witness.ends == 0;
+                    panel->tick();
+                    const bool held = panel->pickedParam() == stut && m.isHeld (stut) && std::abs (m.param (stut)->getValue() - before) > 0.05f;
+                    knob->mouseUp (mouse (*knob, to, from, true));
+                    panel->tick();
+                    check (turned && held && std::abs (m.param (stut)->getValue() - before) < 1.0e-6f && std::abs (knob->getValue() - shownBefore) < 1.0e-9 && witness.begins == witness.ends,
+                           "the STUTTER knob pressed and dragged with the mouse: it turns, it is picked while it is held, and it is back once it is let go");
+                    check (unmoved (atStart, values()) && m.numRoutes() == 0, "picking left every parameter where it was, and made no route");
+                }
+
+                // ---- a modulator dropped on Woodpecker's own controls
+                {
+                    struct Spot { String what;  Component* expect;  Point<int> at;  String id; };
+                    const auto pointIn = [&] (Component& c, int x, int y) { return host->getLocalPoint (&c, Point<int> (x, y)); };
+                    const auto run = [&] (const std::vector<Spot>& spots, StringArray& failed)
+                    {
+                        int good = 0;
+                        for (const auto& s : spots)
+                        {
+                            const bool found = s.expect != nullptr && clearOf (s.at) && panel->controlAt (s.at) == s.expect;
+                            const auto got = dropId (lfoA, s.at);
+                            if (found && got == s.id) ++good; else failed.add (s.what + " (" + (! found ? "another control is found there" : got.isEmpty() ? "nothing" : got) + ")");
+                        }
+                        return good;
+                    };
+                    auto* knob = shownKnobIn (stutterFrame);
+                    auto* amount = dynamic_cast<Slider*> (controlOf ("reverb_amt", true));
+                    auto* amountFrame = amount != nullptr ? amount->getParentComponent() : nullptr;
+                    std::vector<Spot> spots;
+                    spots.push_back ({ "the trigger row", row, centreOf (*row), "trigger" });
+                    spots.push_back ({ "the left end of the trigger row", row, pointIn (*row, 20, row->getHeight() / 2), "trigger" });
+                    spots.push_back ({ "the STUTTER knob", knob, centreOf (*stutterFrame), "stutter" });
+                    spots.push_back ({ "the word STUTTER over it", stutterFrame, pointIn (*stutterFrame, stutterFrame->getWidth() / 2, 12), "stutter" });
+                    spots.push_back ({ "the value under it", stutterFrame, pointIn (*stutterFrame, stutterFrame->getWidth() / 2, stutterFrame->getHeight() - 38), "stutter" });
+                    spots.push_back ({ "STUTTER's SYNC button", controlOf ("stutter_sync", true), {}, "stutter_sync" });
+                    spots.push_back ({ "the word REFRESH", refreshFrame, pointIn (*refreshFrame, refreshFrame->getWidth() / 2, 12), "refresh" });
+                    spots.push_back ({ "the ON button", controlOf ("on", true), {}, "on" });
+                    spots.push_back ({ "FREEZE", controlOf ("freeze", true), {}, "freeze" });
+                    spots.push_back ({ "the Depth knob", controlOf ("depth", true), {}, "depth" });
+                    spots.push_back ({ "the Pitch knob in MOVE", controlOf ("pitch", true), {}, "pitch" });
+                    spots.push_back ({ "Reverb's switch", controlOf ("reverb_on", true), {}, "reverb_on" });
+                    spots.push_back ({ "Reverb's amount knob", amount, {}, "reverb_amt" });
+                    if (amountFrame != nullptr) spots.push_back ({ "the word under that knob", amount, pointIn (*amountFrame, amountFrame->getWidth() / 2, amountFrame->getHeight() - 4), "reverb_amt" });
+                    for (auto& s : spots) if (s.at == Point<int>() && s.expect != nullptr) s.at = centreOf (*s.expect);
+                    const auto before = values();
+                    witness.reset();
+                    StringArray failed;
+                    const int good = run (spots, failed);
+                    const bool still = unmoved (before, values()) && witness.changed.empty() && witness.begins == 0;
+                    check (good == (int) spots.size(), "a modulator dropped on the trigger row, the two large knobs (the knob, its name, its value, its SYNC button), the buttons, "
+                                                           "the knobs and an effect's tile makes a route to that parameter (" + String (good) + " of " + String ((int) spots.size()) + ")"
+                                                           + (failed.isEmpty() ? String() : ": not " + failed.joinIntoString (", ")));
+                    check (still, "those drops moved no parameter and opened no gesture: every control says which parameter it is");
+
+                    setParam (p, "stutter_sync", 0.0f);  setParam (p, "refresh_sync", 0.0f);
+                    se->refreshForTests();
+                    std::vector<Spot> freeSpots;
+                    freeSpots.push_back ({ "the STUTTER knob", shownKnobIn (stutterFrame), centreOf (*stutterFrame), "stutter_ms" });
+                    freeSpots.push_back ({ "the word STUTTER", stutterFrame, pointIn (*stutterFrame, stutterFrame->getWidth() / 2, 12), "stutter_ms" });
+                    freeSpots.push_back ({ "the REFRESH knob", shownKnobIn (refreshFrame), centreOf (*refreshFrame), "refresh_ms" });
+                    freeSpots.push_back ({ "the value under REFRESH", refreshFrame, pointIn (*refreshFrame, refreshFrame->getWidth() / 2, refreshFrame->getHeight() - 38), "refresh_ms" });
+                    StringArray freeFailed;
+                    const int freeGood = run (freeSpots, freeFailed);
+                    setParam (p, "stutter_sync", 1.0f);  setParam (p, "refresh_sync", 1.0f);
+                    se->refreshForTests();
+                    check (freeGood == 4, "with SYNC off a drop on STUTTER or REFRESH (the knob, its name, its value) goes to the millisecond knob that shows (" + String (freeGood) + " of 4)"
+                                              + (freeFailed.isEmpty() ? String() : ": not " + freeFailed.joinIntoString (", ")));
+
+                    // what is no parameter's control takes no drop, and a drop does not press it
+                    std::vector<Component*> every;
+                    collect (*host, every, panel);
+                    std::vector<Spot> others;
+                    bool anAdvanced = false;
+                    for (auto* c : every)
+                    {
+                        if (! showing (*c, *host)) continue;
+                        auto* tb = dynamic_cast<TextButton*> (c);
+                        const auto text = tb != nullptr ? tb->getButtonText() : String();
+                        if (tb != nullptr && (text == "SAVE" || text == "LEARN" || text == "GO")) others.push_back ({ text, c, centreOf (*c), {} });
+                        if (tb != nullptr && dynamic_cast<skweepy::bass::ui::Stepper*> (c->getParentComponent()) != nullptr) others.push_back ({ "the preset's name", c, centreOf (*c), {} });
+                        if (tb != nullptr && text == "ADVANCED" && ! anAdvanced) { anAdvanced = true;  others.push_back ({ "an ADVANCED button", c, centreOf (*c), {} }); }
+                        if (auto* sb = dynamic_cast<skweepy::bass::ui::SignButton*> (c))
+                            others.push_back ({ sb->sign == skweepy::bass::ui::SignButton::die ? "the die" : "a preset arrow", c, centreOf (*c), {} });
+                        if (dynamic_cast<MidiKeyboardComponent*> (c) != nullptr) others.push_back ({ "the keys", c, centreOf (*c), {} });
+                        if (dynamic_cast<TextEditor*> (c) != nullptr) others.push_back ({ "the words box", c, centreOf (*c), {} });
+                    }
+                    others.push_back ({ "the picture", nullptr, { 290, 160 }, {} });
+                    others.push_back ({ "the plug-in's name", nullptr, { 120, 30 }, {} });
+                    const auto name = se->shownPresetName();
+                    const auto beforeOthers = values();
+                    int refused = 0;
+                    StringArray took;
+                    for (const auto& o : others)
+                    {
+                        clearOf (o.at);
+                        const int r = panel->dropAt (lfoA, o.at);
+                        const bool ok = r < 0 && panel->statusText() == "Could not tell which control that is. Click it instead." && panel->litSource() == lfoA && m.numRoutes() == 0;
+                        if (r >= 0) m.removeRoute (r);
+                        unlight();
+                        if (ok) ++refused; else took.add (o.what);
+                    }
+                    se->refreshForTests();
+                    check (others.size() == 12 && refused == (int) others.size(), "the picture, the keys, the words box, the preset bar, Save, the die, Learn, GO, an ADVANCED button and the plug-in's name take no drop: "
+                                                                                   "the panel says to click instead (" + String (refused) + " of " + String ((int) others.size()) + ")"
+                                                                                   + (took.isEmpty() ? String() : ": not " + took.joinIntoString (", ")));
+                    check (se->shownEffect() == -1 && ! p.isLearning() && se->shownPresetName() == name && unmoved (beforeOthers, values()),
+                           "and none of them was pressed by the drop: no pop-up, no MIDI learn, the same preset, every parameter where it was");
+                }
+
+                // ---- every parameter: is there a control a modulator can be dropped on? Each control on the screen takes a drop at its
+                //      centre: the main screen (SYNC on, then off), each effect's pop-up on both tabs, and the loudness card
+                {
+                    std::vector<bool> reached ((size_t) m.numParams(), false);
+                    int drops = 0, moved = 0;
+                    const auto sweep = [&]
+                    {
+                        std::vector<Component*> every;
+                        collect (*host, every, panel);
+                        int made = 0;
+                        for (auto* c : every)
+                        {
+                            auto* b = dynamic_cast<Button*> (c);
+                            const bool usual = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr
+                                            || (b != nullptr && b->getClickingTogglesState() && b->getRadioGroupId() == 0 && dynamic_cast<Slider*> (c->getParentComponent()) == nullptr);
+                            if ((! usual && ! (namesParam (*c) && namedParam (*c).isNotEmpty())) || dynamic_cast<MapButton*> (c) != nullptr || ! showing (*c, *host)) continue;
+                            const auto at = centreOf (*c);
+                            if (! host->getLocalBounds().contains (at) || ! clearOf (at) || panel->controlAt (at) != c) continue;
+                            const auto before = values();
+                            const int r = panel->dropAt (lfoB, at);
+                            if (r >= 0) { reached[(size_t) m.route (r).param] = true;  m.removeRoute (r);  ++drops;  ++made; }
+                            else unlight();
+                            if (! unmoved (before, values())) ++moved;
+                        }
+                        return made;
+                    };
+                    const auto count = [&] { int n = 0;  for (const bool r : reached) n += r ? 1 : 0;  return n; };
+                    sweep();
+                    setParam (p, "stutter_sync", 0.0f);  setParam (p, "refresh_sync", 0.0f);
+                    se->refreshForTests();
+                    sweep();
+                    setParam (p, "stutter_sync", 1.0f);  setParam (p, "refresh_sync", 1.0f);
+                    se->refreshForTests();
+                    const int onMain = count();
+                    for (int mod = 0; mod < numModules; ++mod)
+                        for (int tab = 0; tab < 2; ++tab) { se->openEffect (mod, tab);  sweep(); }
+                    se->closeEffect();
+                    const int withPopups = count();
+                    skweepy::ui::LoudnessButton::openAllIn (*ed);
+                    const bool cardInFront = host->getChildComponent (host->getNumChildComponents() - 1) == panel;
+                    sweep();
+                    louds[0]->close();
+                    const int all = count();
+                    StringArray none;
+                    for (int i = 0; i < m.numParams(); ++i) if (! reached[(size_t) i]) none.add (m.paramId (i));
+                    say (String (all) + " of " + String (m.numParams()) + " parameters have a control a drop reaches: " + String (onMain) + " on the main screen, "
+                         + String (withPopups - onMain) + " more in the effects' pop-ups, " + String (all - withPopups) + " more on the loudness card (" + String (drops) + " drops)");
+                    say (none.isEmpty() ? String ("none is left without one") : "with none: " + none.joinIntoString (" "));
+                    check (all == m.numParams() && none.isEmpty(), String (all) + " of " + String (m.numParams()) + " parameters have a control a drop reaches");
+                    check (onMain == 17 + 3 * numModules && withPopups - onMain == 6 * numModules && all - withPopups == 7,
+                           "the 17 main controls and each effect's three on the main screen, each effect's six more in its pop-up, and the seven loudness settings on their card");
+                    check (cardInFront, "the MAP card stays in front of the loudness card too");
+                    check (moved == 0 && m.numRoutes() == 0, "no drop left a parameter anywhere but where it was (" + String (moved) + " did)");
+                }
+
+                pill->mouseUp (click (*pill));
+                check (! pill->isOpen() && ! m.isPicking() && m.numRoutes() == 0 && unmoved (atStart, values()),
+                       "the panel closes: no route is left, and every parameter is where it started");
+            }
+            for (auto* q : p.getParameters()) q->removeListener (&witness);
+        }
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

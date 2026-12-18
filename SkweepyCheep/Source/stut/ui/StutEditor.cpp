@@ -2,6 +2,7 @@
 
 #include "../StutProcessor.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 
 using namespace juce;
 
@@ -11,6 +12,25 @@ using namespace skweepy::bass::ui;
 
 namespace
 {
+
+// ---- MAP ---------------------------------------------------------------------------------------------------------------------------
+// With the MAP panel open: takes hold of a parameter and lets go, so the panel picks it. Nothing moves.
+void pickForMap (APVTS& s, const String& id)
+{
+    auto* m = skweepy::map::ModMap::of (s);
+    if (m == nullptr || ! m->isPicking()) return;
+    if (auto* q = s.getParameter (id)) { q->beginChangeGesture();  q->endChangeGesture(); }
+}
+
+// Every knob inside a component names its parameter, so a modulator dropped on it finds its target with nothing moved.
+void nameKnobsForMap (Component& in)
+{
+    for (auto* c : in.getChildren())
+    {
+        if (auto* k = dynamic_cast<Knob*> (c)) skweepy::ui::setMapParam (k->slider, k->paramId());
+        nameKnobsForMap (*c);
+    }
+}
 
 // ---- the picture: one refresh, left to right, cut into its repeats; the grabbed piece drawn in each ------------------------------
 class PatternView final : public Component
@@ -153,6 +173,7 @@ public:
         : state (s), title (name), idSynced (syncedId), idFree (freeId), idSync (syncId), synced (s, syncedId, {}), free (s, freeId, {}), sync (s, syncId, "FREE", "SYNC")
     {
         addChildComponent (synced);  addChildComponent (free);  addAndMakeVisible (sync);
+        skweepy::ui::setMapParam (sync, syncId);
         sync.onUser = [this] { tick(); };
         tick();
     }
@@ -162,7 +183,11 @@ public:
     void tick()
     {
         const bool s = isSynced();
-        if (synced.isVisible() != s || free.isVisible() == s) { synced.setVisible (s);  free.setVisible (! s); }
+        if (synced.isVisible() != s || free.isVisible() == s)
+        {
+            synced.setVisible (s);  free.setVisible (! s);
+            skweepy::ui::setMapParam (*this, s ? idSynced : idFree);       // MAP: the title and the value stand for the knob that shows now
+        }
         const auto text = valueText();
         if (text != shown) { shown = text;  repaint(); }
     }
@@ -206,6 +231,7 @@ public:
         amount.setTooltip (info.what);
         second.setTooltip (info.secondWhat);
         addAndMakeVisible (on);  addAndMakeVisible (amount);  addAndMakeVisible (second);
+        skweepy::ui::setMapParam (on, moduleParam (m, "on"));
         advanced.setButtonText ("ADVANCED");
         advanced.setTooltip ("Every control of " + String (info.name).toLowerCase() + ": its Main and Advanced tabs");
         advanced.onClick = [this] { if (onAdvanced) onAdvanced (module); };
@@ -260,8 +286,11 @@ public:
             b->setRadioGroupId (901);
             b->setClickingTogglesState (true);
             b->onClick = [this, tab] { show (tab); };
+            skweepy::ui::setMapParam (*b, {});                 // MAP: it shows a page, it is no parameter's
             addAndMakeVisible (*b);
         }
+        skweepy::ui::setMapParam (on, moduleParam (m, "on"));
+        skweepy::ui::setMapParam (rate.box, moduleParam (m, "lforate"));
         on.setTooltip (info.what);  amount.setTooltip (info.what);  second.setTooltip (info.secondWhat);
         third.setTooltip (moduleThird (m).what);
         mix.setTooltip ("How much of this effect is heard against the sound going into it");
@@ -351,6 +380,12 @@ public:
     void resized() override
     {
         card = Rectangle<int> (820, 260).withCentre (getLocalBounds().getCentre());
+        if (card.intersects (keepClear))                       // the MAP card is open: the pop-up goes where the least of it is hidden
+        {
+            const auto hidden = [this] (Rectangle<int> r) { const auto both = r.getIntersection (keepClear);  return both.getWidth() * both.getHeight(); };
+            for (const auto other : { card.withY (getHeight() - card.getHeight() - 2), card.withY (2) })
+                if (hidden (other) < hidden (card)) card = other;
+        }
         close.setBounds (card.getRight() - 46, card.getY() + 10, 34, 26);
         if (current >= 0) panels[(size_t) current]->setBounds (card.reduced (20, 0).withTrimmedTop (48).withTrimmedBottom (14));
     }
@@ -372,6 +407,7 @@ public:
     }
     void mouseDown (const MouseEvent& e) override          { if (! card.contains (e.getPosition())) hide(); }
     bool keyPressed (const KeyPress& k) override           { if (k == KeyPress::escapeKey) { hide();  return true; } return false; }
+    Rectangle<int> keepClear;                              // where the MAP card lies when the pop-up opens (empty: it is closed)
 private:
     TextButton close;
     std::array<std::unique_ptr<ModulePanel>, numModules> panels;
@@ -407,14 +443,15 @@ public:
           roll (p.apvts, "roll", "roll"), pitch (p.apvts, "pitch", "pitch"), reverse (p.apvts, "reverse", "reverse"), stop (p.apvts, "stop", "tape stop"),
           trigger (p.apvts, "trigger", { "ALWAYS", "HOLD A KEY", "KEYS" }),
           keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), grainTile (sleek::makeGrain()),
-          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f)), overlay (p.apvts)
+          mapButton (*this, p.modMap, palOf (ed).accent.brighter (0.6f)), loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f)), overlay (p.apvts)
     {
         keyboard.accent = palOf (ed).accent;
         addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
         for (int m = 0; m < numModules; ++m)
         {
             tiles[(size_t) m] = std::make_unique<ModuleTile> (p.apvts, m);
-            tiles[(size_t) m]->onAdvanced = [this] (int mod) { overlay.open (mod, 1); };
+            tiles[(size_t) m]->onAdvanced = [this] (int mod) { openEffect (mod, 1); };
             addAndMakeVisible (*tiles[(size_t) m]);
         }
         addChildComponent (overlay);
@@ -465,11 +502,42 @@ public:
             addAndMakeVisible (c);
         for (Component* c : { (Component*) &roll, (Component*) &pitch, (Component*) &reverse, (Component*) &stop }) moves.addAndMakeVisible (c);
         overlay.toFront (false);
+
+        // MAP: every control says which parameter it is, so a modulator dropped on it finds its target with nothing moved. With
+        // the MAP panel open a click on the trigger choice that is already lit picks it too (that click changes nothing).
+        nameKnobsForMap (*this);
+        skweepy::ui::setMapParam (onButton, "on");
+        skweepy::ui::setMapParam (freezeButton, "freeze");
+        skweepy::ui::setMapParam (trigger, "trigger");
+        trigger.onChange = [this] { pickForMap (proc.apvts, "trigger"); };
         refreshPresetName();
         tick();
     }
+    ~Content() override                                    { closing = true; }
 
     EffectOverlay& effects()                               { return overlay; }
+
+    // An effect's pop-up. With the MAP card open the pop-up keeps clear of it where it can.
+    void openEffect (int m, int tab)
+    {
+        auto* card = mapButton.getPanel();
+        overlay.keepClear = card != nullptr ? card->getBounds() : Rectangle<int>();
+        overlay.open (m, tab);
+    }
+
+    // The MAP card stays in front of an effect's pop-up and of the loudness card: a modulator can be dragged from it onto their
+    // controls, and its title bar can always be reached to move it out of the way.
+    void childrenChanged() override
+    {
+        auto* card = closing ? nullptr : mapButton.getPanel();
+        if (card == nullptr || card->getParentComponent() != this) return;
+        for (int i = getIndexOfChildComponent (card) + 1; i < getNumChildComponents(); ++i)
+            if (getChildComponent (i) == &overlay || dynamic_cast<skweepy::ui::LoudnessPanel*> (getChildComponent (i)) != nullptr)
+            {
+                card->toFront (false);
+                return;
+            }
+    }
 
     void refreshPresetName()                               { preset.setText (proc.getCurrentPresetName() + (proc.isModified() ? " *" : "")); }
     String presetText() const                              { return preset.getText(); }
@@ -524,10 +592,11 @@ public:
         int x = 12;
         auto place = [&x] (Component& c, int width, int y = 12, int h = 36) { c.setBounds (x, y, width, h);  x += width + 8; };
         x += 4;
-        place (title, 248);
-        place (preset, 330);
+        place (title, 216);
+        place (preset, 310);
         place (saveButton, 64);
         place (dice, 38);
+        place (mapButton, 52, 16, 28);                         // the MAP pill, right beside the loudness pill
         outBar.setBounds (w - 12 - 10, 10, 10, 40);
         inBar.setBounds (w - 12 - 24, 10, 10, 40);
         learnButton.setBounds (w - 12 - 34 - 150, 12, 150, 36);
@@ -693,8 +762,10 @@ private:
     String replyShown;
     int64 randomCount = 0;
     Image grainTile;
+    skweepy::ui::MapButton mapButton;                      // (before the loudness pill and the pop-up: it is asked about when they change)
     skweepy::ui::LoudnessButton loudness;
     EffectOverlay overlay;
+    bool closing = false;
 };
 
 // =================================================================================================================================
@@ -732,7 +803,7 @@ void StutEditor::resized()
 
 String StutEditor::describe (const String& text)       { content->typeWords (text);  return content->go(); }
 void StutEditor::clickModule (int module)              { auto& b = content->tile (module).on;  b.setToggleState (! b.getToggleState(), sendNotificationSync); }
-void StutEditor::openEffect (int module, int tab)      { content->effects().open (module, tab); }
+void StutEditor::openEffect (int module, int tab)      { content->openEffect (module, tab); }
 void StutEditor::closeEffect()                         { content->effects().hide(); }
 int StutEditor::shownEffect() const                    { return content->effects().shown(); }
 int StutEditor::shownEffectTab() const                 { auto* p = content->effects().panel();  return p != nullptr ? p->tab() : -1; }

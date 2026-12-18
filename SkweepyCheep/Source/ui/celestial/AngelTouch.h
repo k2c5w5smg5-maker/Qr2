@@ -2,6 +2,10 @@
 // a part lights it up and tells what it does; dragging it plays its two parameters (up and down, sideways), a tap
 // does the part's own thing, and a double-click puts both parameters back. While a macro is being mapped, a click
 // maps the part's up-and-down parameter to it.
+//
+// For the MAP panel each part is also a small control of its own (a Spot) that names the part's up-and-down
+// parameter: a modulator dragged onto the part connects to it. While the panel is open a press on a part picks that
+// parameter and plays nothing.
 #pragma once
 
 #include "../Controls.h"
@@ -16,6 +20,7 @@ public:
     // being: 0 the tongue, 1 the ophan, 2 the seraph; diameter: of the being in design units (the component is
     // a square around it, of any size)
     AngelTouch (UiContext&, int being, float diameter);
+    ~AngelTouch() override;
 
     void tick();                                     // ~30 Hz: fades the touch light out
 
@@ -28,6 +33,7 @@ public:
     void showPart (int part, bool pressed);          // light a part up as if hovered or pressed (-1: none), for previews
 
     void paint (juce::Graphics&) override;
+    void resized() override;
     bool hitTest (int x, int y) override;
     juce::String getTooltip() override;
 
@@ -39,6 +45,9 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
+    class Spot;
+
+    bool mapIsPicking() const;                       // the MAP panel is open: a press picks, it does not play
     juce::RangedAudioParameter* param (const char* paramId) const;
     juce::Point<float> toUnits (juce::Point<float> local) const;
     juce::AffineTransform unitsToLocal() const;
@@ -56,6 +65,7 @@ private:
     bool dragging = false, switched = false;
     float startUp = 0.0f, startAcross = 0.0f;
     float glow = 0.0f;                               // the light of the last touch, fading
+    std::vector<std::unique_ptr<Spot>> spots;        // one per part, for the MAP
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AngelTouch)
 };

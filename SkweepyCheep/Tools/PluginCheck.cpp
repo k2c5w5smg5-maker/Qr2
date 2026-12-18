@@ -11,9 +11,17 @@
 #include "PluginProcessor.h"
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "ui/Controls.h"
+#include "ui/EnvelopePanel.h"
+#include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
+#include "ui/ModWheel.h"
+#include "ui/SkweepyEditor.h"
+#include "ui/WavetableView.h"
 #include "ui/celestial/AngelParts.h"
 #include "ui/celestial/AngelTouch.h"
+#include "ui/celestial/CelestialControls.h"
 
 using namespace juce;
 using skweepy::SkweepyProcessor;
@@ -1096,6 +1104,340 @@ int main (int argc, char** argv)
             check (std::abs (wheelDown.lo) < 1.0e-3f && std::abs (wheelDown.hi) < 1.0e-3f && wheelUp.lo < -0.9f && wheelUp.hi > 0.9f
                    && wheelUp.lo >= -1.0f && wheelUp.hi <= 1.0f && t.finite(),
                    "the vibrato reaches the MAP as far as the mod wheel has brought it in");
+        }
+    }
+    {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one
+        SkweepyProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        mapcheck::checkMapUi (*ed, p.modMap, check, 102);       // CC 102, as above: CC 20 can be a breath controller here
+    }
+    {   // MAP and Skweepy Cheep's own controls: the angels' parts, the mod wheel, the wavetable window, the wave gems
+        namespace map = skweepy::map;
+        namespace sui = skweepy::ui;
+        namespace angel = skweepy::ui::celestial::angel;
+        using mapcheck::screen::collect;
+        using mapcheck::screen::mouse;
+        std::cout << "---- mapping, Skweepy Cheep's own controls" << std::endl;
+        const auto say = [] (const String& text) { std::cout << "      " << text << std::endl; };
+
+        SkweepyProcessor p;
+        Player player (p);
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto& m = p.modMap;
+        auto* button = sui::MapButton::findIn (*ed);
+        check (button != nullptr, "the editor has a MAP pill");
+        if (button != nullptr)
+        {
+            button->open();
+            auto* panel = button->getPanel();
+            auto* host = panel->getParentComponent();
+            const int lfoA = m.numOwnSources();
+            mapcheck::screen::Witness witness;
+            for (auto* q : static_cast<AudioProcessor&> (p).getParameters()) q->addListener (&witness);
+            const auto idOf = [] (Component& c) { return c.getProperties()[sui::mapParamProperty].toString(); };
+
+            // a point of a control that is the control's own: its middle, or (a shape that is not there in the middle) the nearest to it
+            const auto pointOn = [] (Component& c)
+            {
+                const auto mid = c.getLocalBounds().getCentre();
+                if (c.hitTest (mid.x, mid.y)) return mid;
+                auto best = mid;
+                int nearest = std::numeric_limits<int>::max();
+                for (int y = 1; y < c.getHeight(); y += 2)
+                    for (int x = 1; x < c.getWidth(); x += 2)
+                        if (const int d = (x - mid.x) * (x - mid.x) + (y - mid.y) * (y - mid.y); d < nearest && c.hitTest (x, y))
+                            { nearest = d;  best = { x, y }; }
+                return best;
+            };
+            // that point in the panel's host, with the card moved out of the way if it lies over it (as the player would)
+            const auto spotFor = [&] (Component& c, Point<int> local)
+            {
+                const auto at = host->getLocalPoint (&c, local);
+                if (panel->getBounds().contains (at))
+                    panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+                return at;
+            };
+            // a modulator let go on a control: the parameter of the route it made (-1: none), with the route taken out again
+            const auto dropOn = [&] (Component& c, Point<int> local)
+            {
+                const auto at = spotFor (c, local);
+                if (panel->controlAt (at) != &c) return -1;
+                const int r = panel->dropAt (lfoA, at);
+                if (r < 0) return -1;
+                const auto v = m.route (r);
+                m.removeRoute (r);
+                return v.kind == map::mod && v.source == lfoA ? v.param : -1;
+            };
+            const auto value = [&m] (const String& paramId) { return m.param (m.indexOf (paramId))->getValue(); };
+            const auto same = [] (float a, float b) { return ! (a < b || b < a); };
+
+            {   // every control that names its parameter names a real one
+                std::vector<Component*> all;
+                collect (*ed, all, panel);
+                int named = 0, noParameter = 0;
+                StringArray wrong;
+                for (auto* c : all)
+                    if (c->getProperties().contains (sui::mapParamProperty))
+                    {
+                        if (idOf (*c).isEmpty())            ++noParameter;
+                        else if (m.indexOf (idOf (*c)) >= 0) ++named;
+                        else                                wrong.add (idOf (*c));
+                    }
+                say (String (named) + " controls name their parameter; " + String (noParameter) + " say they are no parameter's"
+                     + (wrong.isEmpty() ? String() : "; not parameters: " + wrong.joinIntoString (" ")));
+                check (wrong.isEmpty() && named >= 18 && noParameter >= 5,
+                       "every control that names its parameter (setMapParam) names a real one: 14 parts of the angels, 2 rows of wave gems, "
+                       "the wavetable window and the mod wheel; the SOUND button and the envelope choosers say they have none");
+            }
+
+            {   // the angels: each part is a control of its own, for the part's up-and-down parameter
+                std::vector<sui::celestial::AngelTouch*> touches;
+                collect (*ed, touches, panel);
+                check (touches.size() == 3, "the three beings are on the screen");
+                int parts = 0, named = 0, dropped = 0, picked = 0, quiet = 0;
+                StringArray trouble, routes;
+                for (int b = 0; b < (int) touches.size() && b < 3; ++b)
+                {
+                    auto& touch = *touches[(size_t) b];
+                    for (int k = 0; k < jmin (angel::numParts (b), touch.getNumChildComponents()); ++k)
+                    {
+                        auto& spot = *touch.getChildComponent (k);
+                        const auto& info = angel::part (b, k);
+                        const int want = m.indexOf (info.up);
+                        const auto local = pointOn (spot);
+                        ++parts;
+                        const bool itsOwn = touch.partAt (touch.getLocalPoint (&spot, local).toFloat()) == k && idOf (spot) == info.up && want >= 0;
+                        named += itsOwn ? 1 : 0;
+
+                        witness.reset();
+                        const int got = dropOn (spot, local);
+                        const bool dropOk = got == want && witness.changed.empty() && witness.begins == 0;
+                        dropped += dropOk ? 1 : 0;
+                        routes.add (String (info.name) + " -> " + m.paramName (got));
+
+                        // a press and release with the panel open: the part's parameter is picked, and nothing is played
+                        witness.reset();
+                        spot.mouseDown (mouse (spot, local.toFloat(), local.toFloat(), false));
+                        panel->tick();
+                        const bool pickOk = panel->pickedParam() == want && witness.begins == 1;
+                        spot.mouseUp (mouse (spot, local.toFloat(), local.toFloat(), false));
+                        panel->tick();
+                        const bool quietOk = witness.changed.empty() && witness.begins == witness.ends;
+                        picked += pickOk ? 1 : 0;
+                        quiet += quietOk ? 1 : 0;
+                        if (! (itsOwn && dropOk && pickOk && quietOk))
+                            trouble.add (String (info.name) + (itsOwn ? "" : " (not found)") + (dropOk ? "" : " (drop)") + (pickOk ? "" : " (pick)") + (quietOk ? "" : " (played)"));
+                    }
+                }
+                say ("dropped LFO A on: " + routes.joinIntoString ("; "));
+                if (! trouble.isEmpty()) say ("^ " + trouble.joinIntoString (", "));
+                check (parts == 14 && named == parts, "each of the " + String (parts) + " parts of the beings names its up-and-down parameter, where the part is drawn");
+                check (dropped == parts, "a modulator dropped on a part makes a route to that parameter, and nothing is moved to find it (" + String (dropped) + " of " + String (parts) + ")");
+                check (picked == parts && quiet == parts,
+                       "with the panel open a press on a part picks that parameter and plays nothing: no tap, nothing switched on ("
+                           + String (picked) + " picked, " + String (quiet) + " left alone, of " + String (parts) + ")");
+            }
+
+            {   // the mod wheel: a hand-drawn wheel
+                std::vector<sui::ModWheel*> wheels;
+                collect (*ed, wheels, panel);
+                check (wheels.size() == 1, "the mod wheel is on the screen");
+                if (! wheels.empty())
+                {
+                    auto& w = *wheels[0];
+                    const int want = m.indexOf ("modWheel");
+                    const auto local = pointOn (w);
+                    witness.reset();
+                    const int got = dropOn (w, local);
+                    const bool dropOk = got == want && want >= 0 && witness.changed.empty() && witness.begins == 0;
+                    const float before = value ("modWheel");
+                    w.mouseDown (mouse (w, local.toFloat(), local.toFloat(), false));
+                    panel->tick();
+                    const bool picked = panel->pickedParam() == want && m.isHeld (want);
+                    w.mouseDrag (mouse (w, local.toFloat().translated (0.0f, -30.0f), local.toFloat(), true));
+                    const bool moved = ! same (value ("modWheel"), before);
+                    w.mouseUp (mouse (w, local.toFloat().translated (0.0f, -30.0f), local.toFloat(), true));
+                    panel->tick();
+                    check (dropOk, "a modulator dropped on the mod wheel makes a route to Mod Wheel");
+                    check (picked && moved && same (value ("modWheel"), before),
+                           "taking hold of the mod wheel picks it; dragged and let go, it is back where it was (" + String (value ("modWheel"), 4) + ")");
+                }
+            }
+
+            {   // the wavetable window: dragging in it moves Position
+                std::vector<sui::WavetableView*> tables;
+                collect (*ed, tables, panel);
+                check (tables.size() == 1, "the wavetable window is on the screen");
+                if (! tables.empty())
+                {
+                    auto& w = *tables[0];
+                    const int want = m.indexOf ("osc1Position");
+                    const auto local = pointOn (w);
+                    witness.reset();
+                    const int got = dropOn (w, local);
+                    const bool dropOk = got == want && want >= 0 && witness.changed.empty() && witness.begins == 0;
+                    const int onMenu = dropOn (w.getTableMenu(), pointOn (w.getTableMenu()));
+                    const auto tool = spotFor (w.getShapeTool(), pointOn (w.getShapeTool()));
+                    const bool toolLeftOut = panel->controlAt (tool) == nullptr;
+                    const float before = value ("osc1Position");
+                    w.mouseDown (mouse (w, local.toFloat(), local.toFloat(), false));
+                    panel->tick();
+                    const bool picked = panel->pickedParam() == want && m.isHeld (want);
+                    w.mouseDrag (mouse (w, local.toFloat().translated (0.0f, -40.0f), local.toFloat(), true));
+                    const bool moved = ! same (value ("osc1Position"), before);
+                    w.mouseUp (mouse (w, local.toFloat().translated (0.0f, -40.0f), local.toFloat(), true));
+                    panel->tick();
+                    check (dropOk && onMenu == m.indexOf ("osc1Table") && toolLeftOut,
+                           "a modulator dropped in the wavetable window makes a route to Position; on its table menu, to the table; its library button takes none");
+                    check (picked && moved && same (value ("osc1Position"), before),
+                           "a drag in the window picks Position, and Position is back where it was once it is let go (" + String (value ("osc1Position"), 4) + ")");
+                }
+            }
+
+            {   // the wave gems of the two angels
+                std::vector<sui::celestial::WaveGems*> gems;
+                collect (*ed, gems, panel);
+                check (gems.size() == 2, "the two rows of wave gems are on the screen");
+                int dropped = 0, pickedLit = 0, pickedOther = 0, putBack = 0;
+                for (size_t i = 0; i < gems.size(); ++i)
+                {
+                    auto& row = *gems[i];
+                    const String paramId = skweepy::oscParam ((int) i + 1, "Wave");
+                    const int want = m.indexOf (paramId);
+                    witness.reset();
+                    const int got = dropOn (row, pointOn (row));
+                    dropped += got == want && want >= 0 && witness.changed.empty() && witness.begins == 0 ? 1 : 0;
+
+                    Button* lit = nullptr;
+                    Button* other = nullptr;
+                    for (auto* c : row.getChildren())
+                        if (auto* gem = dynamic_cast<Button*> (c))
+                        {
+                            if (gem->getToggleState()) lit = gem;
+                            else if (other == nullptr) other = gem;
+                        }
+                    if (lit == nullptr || other == nullptr) continue;
+
+                    witness.reset();
+                    lit->onClick();                                             // the gem already lit: nothing changes, but it is a touch
+                    panel->tick();
+                    pickedLit += panel->pickedParam() == want && witness.changed.empty() && witness.begins == 1 && witness.ends == 1 ? 1 : 0;
+                    panel->clearButton().onClick();                             // nothing picked again
+
+                    const float before = value (paramId);
+                    other->onClick();
+                    const bool changed = ! same (value (paramId), before);
+                    panel->tick();
+                    pickedOther += changed && panel->pickedParam() == want ? 1 : 0;
+                    panel->tick();
+                    putBack += same (value (paramId), before) && lit->getToggleState() && ! other->getToggleState() ? 1 : 0;
+                }
+                check (dropped == 2, "a modulator dropped on a row of wave gems makes a route to that oscillator's Wave");
+                check (pickedLit == 2 && pickedOther == 2 && putBack == 2,
+                       "a click on a gem picks the Wave (the lit gem too, which changes nothing), and the wave is put back");
+            }
+            panel->clearButton().onClick();
+            panel->tick();
+
+            {   // how many parameters a drop can reach: every page and every envelope looked at in turn
+                std::vector<bool> reached ((size_t) m.numParams(), false);
+                std::vector<float> before;
+                for (int i = 0; i < m.numParams(); ++i) before.push_back (m.param (i)->getValue());
+                int controls = 0;
+                const auto count = [&]
+                {
+                    int found = 0;
+                    for (const auto r : reached) found += r ? 1 : 0;
+                    return found;
+                };
+                const auto sweep = [&]
+                {
+                    std::vector<Component*> all;
+                    collect (*ed, all, panel);
+                    for (auto* c : all)
+                    {
+                        auto* toggle = dynamic_cast<Button*> (c);
+                        const bool usual = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr
+                                           || (toggle != nullptr && toggle->getClickingTogglesState() && toggle->getRadioGroupId() == 0);
+                        const bool names = c->getProperties().contains (sui::mapParamProperty);
+                        if (! (usual || names) || (names && idOf (*c).isEmpty()) || c->getWidth() < 2 || c->getHeight() < 2) continue;
+                        const int got = dropOn (*c, pointOn (*c));
+                        if (got < 0) continue;
+                        ++controls;
+                        reached[(size_t) got] = true;
+                    }
+                };
+
+                std::vector<sui::EnvelopePanel*> envelopes;
+                collect (*ed, envelopes, panel);
+                for (int e = 0; e < skweepy::numEnvelopes; ++e)                 // each oscillator's four envelopes: one is shown at a time
+                {
+                    for (auto* panelOfEnvelopes : envelopes) panelOfEnvelopes->select (e);
+                    sweep();
+                }
+                for (auto* panelOfEnvelopes : envelopes) panelOfEnvelopes->select (0);
+                const int onFace = count();
+                if (auto* se = dynamic_cast<skweepy::SkweepyEditor*> (ed.get())) se->previewOpenSoundPage();
+                sweep();
+                const int withSoundPage = count();
+                sui::LoudnessButton::openAllIn (*ed);
+                sweep();
+                const int total = count();
+
+                StringArray none;
+                for (int i = 0; i < m.numParams(); ++i)
+                    if (! reached[(size_t) i]) none.add (m.paramId (i));
+                int movedBy = 0;
+                for (int i = 0; i < m.numParams(); ++i)
+                    movedBy += std::abs (m.param (i)->getValue() - before[(size_t) i]) > 1.0e-6f ? 1 : 0;
+                say (String (total) + " of " + String (m.numParams()) + " parameters have a control a drop reaches: " + String (onFace) + " on the face, "
+                     + String (withSoundPage - onFace) + " more on the sound page, " + String (total - withSoundPage) + " more in the loudness panel ("
+                     + String (controls) + " drops made)");
+                say (none.isEmpty() ? String ("none is left without one") : "without one: " + none.joinIntoString (" "));
+                check (total == m.numParams(), "every parameter has a control that a dropped modulator reaches (" + String (total) + " of " + String (m.numParams()) + ")");
+                check (movedBy == 0 && m.numRoutes() == 0, "and all those drops leave every parameter where it was, and no route behind");
+            }
+
+            // with the panel closed the controls are just controls again: a part is played, a lit gem is not a touch
+            button->close();
+            {
+                std::vector<sui::celestial::AngelTouch*> touches;
+                std::vector<sui::celestial::WaveGems*> gems;
+                collect (*ed, touches, nullptr);
+                collect (*ed, gems, nullptr);
+                bool played = false, dragged = false, tipped = false, noTouch = false;
+                if (touches.size() == 3 && touches[1]->getNumChildComponents() > 0 && touches[2]->getNumChildComponents() > 1)
+                {
+                    auto& spot = *touches[1]->getChildComponent (0);            // the Ophan's eyes: a tap steps the mod wheel
+                    const auto local = pointOn (spot).toFloat();
+                    const float before = value ("modWheel");
+                    spot.mouseMove (mouse (spot, local, local, false));
+                    if (auto* tip = dynamic_cast<TooltipClient*> (&spot))       // the part's own tooltip, as before it was a control of its own
+                        tipped = tip->getTooltip().startsWith (String (angel::part (1, 0).name) + ":");
+                    spot.mouseDown (mouse (spot, local, local, false));
+                    spot.mouseUp (mouse (spot, local, local, false));
+                    played = ! same (value ("modWheel"), before);
+
+                    auto& wings = *touches[2]->getChildComponent (1);           // the Seraph's upper wings: a drag up brings in the reverb
+                    const auto at = pointOn (wings).toFloat();
+                    const float reverbBefore = value ("reverb");
+                    wings.mouseDown (mouse (wings, at, at, false));
+                    wings.mouseDrag (mouse (wings, at.translated (0.0f, -60.0f), at, true));
+                    wings.mouseUp (mouse (wings, at.translated (0.0f, -60.0f), at, true));
+                    dragged = value ("reverb") > reverbBefore + 0.2f && witness.begins == witness.ends;
+                }
+                if (! gems.empty())
+                    for (auto* c : gems[0]->getChildren())
+                        if (auto* gem = dynamic_cast<Button*> (c); gem != nullptr && gem->getToggleState())
+                        {
+                            witness.reset();
+                            gem->onClick();
+                            noTouch = witness.begins == 0 && witness.changed.empty();
+                        }
+                check (played && dragged && tipped && ! m.isPicking(), "with the panel closed the parts are played as before: a tap steps, a drag moves, the tooltip is the part's");
+                check (noTouch, "and a click on the gem already lit does nothing");
+            }
+            for (auto* q : static_cast<AudioProcessor&> (p).getParameters()) q->removeListener (&witness);
         }
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;

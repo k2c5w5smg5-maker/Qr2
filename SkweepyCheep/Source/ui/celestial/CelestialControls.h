@@ -123,6 +123,7 @@ public:
 private:
     class Gem;
 
+    UiContext& context;
     std::vector<std::unique_ptr<Gem>> gems;
     std::unique_ptr<juce::ParameterAttachment> attachment;
     int selected = -1;

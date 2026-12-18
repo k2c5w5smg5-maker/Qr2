@@ -3,6 +3,7 @@
 #include "Controls.h"
 #include "celestial/CelestialView.h"
 #include "LoudnessPanel.h"
+#include "MapPanel.h"
 
 using namespace juce;
 
@@ -25,6 +26,7 @@ public:
         setWantsKeyboardFocus (false);
         setMouseClickGrabsKeyboardFocus (false);
         setClickingTogglesState (true);
+        setMapParam (*this, {});                        // it opens a page: no parameter's, so the MAP never flips it to find out
         setTooltip ("The LFO, Grit and the Growl, Breath & MIDI and the output scope: open or close the sound page.");
     }
 
@@ -49,6 +51,7 @@ struct SkweepyEditor::Impl
     CelestialView celestial;
     PageSwitch pageSwitch;
     std::unique_ptr<LoudnessButton> loudness;          // only when there is a processor behind the editor
+    std::unique_ptr<MapButton> mapButton;              // MAP: the same
     TooltipWindow tooltips { &celestial, 650 };
 };
 
@@ -65,6 +68,11 @@ SkweepyEditor::SkweepyEditor (AudioProcessor& p, EditorHost& h)
     {
         impl->loudness = std::make_unique<LoudnessButton> (*this, *loud, Colour (0xffffd98a));
         addAndMakeVisible (*impl->loudness);
+    }
+    if (auto* modMap = host.getModMap())
+    {
+        impl->mapButton = std::make_unique<MapButton> (*this, *modMap, Colour (0xffffd98a));
+        addAndMakeVisible (*impl->mapButton);
     }
 
     setResizable (true, true);
@@ -118,6 +126,14 @@ void SkweepyEditor::resized()
         impl->loudness->setTransform (AffineTransform());
         impl->loudness->setBounds (design::width - 112, 31, 106, 22);
         impl->loudness->setTransform (transform);
+    }
+
+    // the MAP pill under that, at the right edge
+    if (impl->mapButton != nullptr)
+    {
+        impl->mapButton->setTransform (AffineTransform());
+        impl->mapButton->setBounds (design::width - 78, 58, 72, 26);
+        impl->mapButton->setTransform (transform);
     }
 
     if (ready)

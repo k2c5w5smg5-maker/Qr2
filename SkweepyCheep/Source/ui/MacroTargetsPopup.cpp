@@ -1,4 +1,5 @@
 #include "MacroTargetsPopup.h"
+#include "MapPanel.h"
 
 using namespace juce;
 
@@ -26,6 +27,7 @@ struct MacroTargetsPopup::Row : public Component
         depth.setColour (Slider::trackColourId, palette::macro (macro));
         depth.setTooltip ("How far the macro moves this knob when it is turned all the way up. Left of centre moves the knob down instead.");
         depth.setValue (mapping.depth, dontSendNotification);
+        setMapParam (depth, {});                          // MAP: a macro's depth is no parameter, so it is never moved to find one
         depth.onValueChange = [this]
         {
             updatePercent();

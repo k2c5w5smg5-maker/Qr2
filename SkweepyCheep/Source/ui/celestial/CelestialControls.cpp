@@ -1,4 +1,5 @@
 #include "CelestialControls.h"
+#include "../../ModMap.h"
 
 using namespace juce;
 
@@ -474,6 +475,7 @@ public:
 };
 
 WaveGems::WaveGems (UiContext& c, int osc, std::vector<int> waves)
+    : context (c)
 {
     setInterceptsMouseClicks (false, true);
     const String n (osc + 1);
@@ -492,8 +494,19 @@ WaveGems::WaveGems (UiContext& c, int osc, std::vector<int> waves)
             if (onChoose != nullptr && ! onChoose (w))
                 return;
 
-            if (attachment != nullptr)
+            if (attachment == nullptr)
+                return;
+
+            if (w != selected)
+            {
                 attachment->setValueAsCompleteGesture ((float) w);
+            }
+            else if (auto* map = context.host.getModMap(); map != nullptr && map->isPicking())
+            {
+                // the lit gem changes nothing, but the open MAP panel must see the touch to pick the wave
+                attachment->beginGesture();
+                attachment->endGesture();
+            }
         };
 
         addAndMakeVisible (*gem);

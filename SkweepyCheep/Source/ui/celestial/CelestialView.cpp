@@ -14,6 +14,7 @@
 #include "../ModWheel.h"
 #include "../WaveEditor.h"
 #include "../EnvelopePanel.h"
+#include "../MapPanel.h"
 
 using namespace juce;
 
@@ -348,6 +349,7 @@ CelestialView::CelestialView (EditorHost& h)
 
         // the angels: wave gems and the square wave window (with its shape tool)
         o.gems = std::make_unique<WaveGems> (p.context, i, std::vector<int> { wave::sine, wave::triangle, wave::saw, wave::square, wave::custom });
+        setMapParam (*o.gems, oscParam (i, "Wave"));           // MAP: the row of gems is the oscillator's wave
         addAndMakeVisible (*o.gems);
 
         o.waveEditor = std::make_unique<WaveEditor> (p.context, i);
@@ -371,6 +373,8 @@ CelestialView::CelestialView (EditorHost& h)
         look.accent = colour::goldLight;
         look.font = [] (float height, bool bold) { return serif (height + 1.0f, bold); };
         p.table.setLook (look);
+        setMapParam (p.table, id::osc1Position);                // MAP: dragging in the window moves Position
+        setMapParam (p.table.getShapeTool(), {});               // (its library button is no parameter's)
         addAndMakeVisible (p.table);
 
         const KnobInfo infos[] = {
@@ -495,6 +499,7 @@ CelestialView::CelestialView (EditorHost& h)
     for (auto* c : std::initializer_list<Component*> { &p.filterOn, &p.filterType, &p.glideMode, &p.flangerOn, &p.delayOn,
                                                        &p.reverb, &p.master, &p.keyboard, &p.modWheel })
         addAndMakeVisible (c);
+    setMapParam (p.modWheel, id::modWheel);                     // MAP: the wheel is drawn by hand, so it names its parameter
 
     auto setUpOctaveButton = [this] (TextButton& b, const char* glyph, const char* tip, int direction)
     {

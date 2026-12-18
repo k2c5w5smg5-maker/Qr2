@@ -1,5 +1,6 @@
 // The Skweepy Cheep editor: the celestial view (the tongue and the two angels), with a small SOUND button at the
 // top right that opens the sound page (LFO, Growl, Breath & MIDI, the output scope) over the lower controls.
+// Under the SOUND button are the loudness pill and the MAP pill (controllers and modulators onto any control).
 #pragma once
 
 #include "../EditorHost.h"

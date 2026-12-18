@@ -1,4 +1,5 @@
 #include "EnvelopePanel.h"
+#include "MapPanel.h"
 
 using namespace juce;
 
@@ -15,6 +16,7 @@ EnvelopePanel::EnvelopePanel (UiContext& c, int oscIndex, std::array<Component*,
     envSelect.setTooltip ("Which of oscillator " + n + "'s four envelopes the grid shows. All four run on every note, "
                           "each moving what its menu says by its Amount.");
     envSelect.onChange = [this] { select (envSelect.getSelectedId() - 1); };
+    setMapParam (envSelect, {});                          // MAP: it chooses what the grid shows, and is no parameter's
     addAndMakeVisible (envSelect);
 
     const auto& names = envTargetNames();

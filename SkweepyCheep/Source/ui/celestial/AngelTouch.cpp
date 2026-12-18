@@ -1,6 +1,7 @@
 #include "AngelTouch.h"
 #include "AngelParts.h"
 #include "CelestialArt.h"
+#include "../MapPanel.h"
 
 using namespace juce;
 
@@ -24,12 +25,75 @@ namespace
     float plainToNormal (const RangedAudioParameter& p, float plain)   { return p.convertTo0to1 (plain); }
 }
 
+// One part of the being as a control of its own, so the MAP panel can tell the parts apart: it covers the part's
+// shape, names the part's up-and-down parameter, and hands the mouse on to the AngelTouch, which does the rest
+// (the tooltip is the AngelTouch's too).
+class AngelTouch::Spot : public Component,
+                         public TooltipClient
+{
+public:
+    Spot (AngelTouch& o, int partIndex) : owner (o), part (partIndex)
+    {
+        setWantsKeyboardFocus (false);
+        setMouseClickGrabsKeyboardFocus (false);
+        setRepaintsOnMouseActivity (false);
+        setMouseCursor (MouseCursor::PointingHandCursor);
+        setTitle (angel::part (owner.being, part).name);
+        if (const auto* up = angel::part (owner.being, part).up)
+            setMapParam (*this, up);
+    }
+
+    bool hitTest (int x, int y) override
+    {
+        return owner.partAt (getPosition().toFloat() + Point<float> ((float) x, (float) y)) == part;
+    }
+
+    String getTooltip() override                           { return owner.getTooltip(); }
+
+    void mouseMove (const MouseEvent& e) override          { owner.mouseMove (e.getEventRelativeTo (&owner)); }
+    void mouseExit (const MouseEvent& e) override          { owner.mouseExit (e.getEventRelativeTo (&owner)); }
+    void mouseDown (const MouseEvent& e) override          { owner.mouseDown (e.getEventRelativeTo (&owner)); }
+    void mouseDrag (const MouseEvent& e) override          { owner.mouseDrag (e.getEventRelativeTo (&owner)); }
+    void mouseUp (const MouseEvent& e) override            { owner.mouseUp (e.getEventRelativeTo (&owner)); }
+    void mouseDoubleClick (const MouseEvent& e) override   { owner.mouseDoubleClick (e.getEventRelativeTo (&owner)); }
+
+private:
+    AngelTouch& owner;
+    const int part;
+};
+
 AngelTouch::AngelTouch (UiContext& c, int beingIndex, float beingDiameter)
     : context (c), being (beingIndex), diameter (beingDiameter)
 {
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);
     setRepaintsOnMouseActivity (false);
+
+    for (int p = 0; p < angel::numParts (being); ++p)
+    {
+        spots.push_back (std::make_unique<Spot> (*this, p));
+        addAndMakeVisible (*spots.back());
+    }
+}
+
+AngelTouch::~AngelTouch() = default;
+
+void AngelTouch::resized()
+{
+    // each spot is the box round its part's shape; inside the box it takes only the points that are the part's
+    const auto toLocal = unitsToLocal();
+    for (size_t p = 0; p < spots.size(); ++p)
+    {
+        auto shape = angel::outline (being, (int) p);
+        shape.applyTransform (toLocal);
+        spots[p]->setBounds (shape.getBounds().getSmallestIntegerContainer().expanded (1).getIntersection (getLocalBounds()));
+    }
+}
+
+bool AngelTouch::mapIsPicking() const
+{
+    const auto* map = context.host.getModMap();
+    return map != nullptr && map->isPicking();
 }
 
 RangedAudioParameter* AngelTouch::param (const char* paramId) const
@@ -257,6 +321,21 @@ void AngelTouch::mouseDown (const MouseEvent& e)
     if (p < 0)
         return;
 
+    if (mapIsPicking())
+    {
+        // the MAP panel is open: the press picks the part's up-and-down parameter (the panel sees the touch) and
+        // plays nothing, so no tap follows and nothing is switched on
+        if (auto* u = param (angel::part (being, p).up))
+        {
+            u->beginChangeGesture();
+            u->endChangeGesture();
+        }
+        lit = p;
+        glow = 1.0f;
+        repaint();
+        return;
+    }
+
     if (const int macro = context.macros.getMapMode(); macro >= 0)
     {
         // mapping a macro: the part's up-and-down parameter joins it (or leaves it)
@@ -303,7 +382,7 @@ void AngelTouch::mouseUp (const MouseEvent&)
 
 void AngelTouch::mouseDoubleClick (const MouseEvent&)
 {
-    if (hover >= 0 && context.macros.getMapMode() < 0)
+    if (hover >= 0 && context.macros.getMapMode() < 0 && ! mapIsPicking())
         reset (hover);
 }
 

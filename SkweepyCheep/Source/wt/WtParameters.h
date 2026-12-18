@@ -36,6 +36,7 @@ public:
     float reverbSize() const                                      { return val (rvSize); }
     float reverbDamping() const                                   { return val (rvDamp); }
     float reverbWidth() const                                     { return val (rvWidth); }
+    int windMode() const                                          { return (int) std::lround (val (wind)); }      // 0 Auto, 1 Off, 2 On
     void readFx (FxParams& f) const;
 
 private:
@@ -57,7 +58,7 @@ private:
     const std::atomic<float>* serial, *nOn, *nType, *nLevel, *nPan;
     const std::atomic<float>* bOn, *bShape, *bOct, *bLevel, *bGlide, *bDrive, *bTone, *bPrio, *bMin, *bAtt, *bRel;
     const std::atomic<float>* master, *tune, *bend, *vel, *glide, *voices, *vmode, *gmode, *quality, *dOn, *dTime, *dFb, *dMix, *modWheel, *reverbAmt;
-    const std::atomic<float>* rvSize, *rvDamp, *rvWidth, *dSync;
+    const std::atomic<float>* rvSize, *rvDamp, *rvWidth, *dSync, *wind, *wBright;
     const std::atomic<float>* xDistOn, *xDistType, *xDistDrive, *xDistTone, *xDistMix, *xChOn, *xChRate, *xChDepth, *xChDelay, *xChMix,
                             *xPhOn, *xPhRate, *xPhDepth, *xPhFreq, *xPhFb, *xPhMix, *xFlOn, *xFlRate, *xFlDepth, *xFlFb, *xFlMix,
                             *xEqOn, *xEqLow, *xEqLowF, *xEqMid, *xEqMidF, *xEqMidQ, *xEqHigh, *xEqHighF,

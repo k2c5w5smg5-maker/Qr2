@@ -159,6 +159,15 @@ public:
         const String v = String (st.voices) + (st.voices == 1 ? " voice" : " voices") + (st.bass ? " + bass" : "");
         if (voicesLabel.getText() != v) voicesLabel.setText (v, dontSendNotification);
         refreshPresetName();
+        if (windStatus != nullptr)                              // on the GLOBAL page: which way of playing is on now
+        {
+            const String w = st.wind ? "Now: playing as a wind instrument" : "Now: playing as a keyboard";
+            if (windStatus->getText() != w)
+            {
+                windStatus->setText (w, dontSendNotification);
+                windStatus->setColour (Label::textColourId, st.wind ? kiwi::sky : kiwi::textDim);
+            }
+        }
         for (int k = 0; k < numOsc; ++k)                        // an oscillator playing a loaded wavetable shows its name
         {
             const bool user = (int) std::lround (paramValue (state, pid::osc (k, "table"))) == Library::userIndex();
@@ -694,6 +703,33 @@ private:
             r.removeFromTop (14);
             knobGrid (r.removeFromTop (64), vk, 6, 64, 8);
         };
+        // a wind controller (NuRAD, EWI): the one setting, how far the breath opens the filters, and which way of playing is on
+        auto& wind = pg.add<Box> ("WIND CONTROLLER (NURAD, EWI)", kiwi::sky);
+        auto& windMode = wind.add<Choice> (state, "wind", "Wind controller", kiwi::sky);
+        auto& windBright = wind.add<Knob> (state, "wind_bright", "Breath bright", kiwi::sky);
+        windStatus = &wind.add<Label> (String(), "Now: playing as a keyboard");
+        windStatus->setFont (kiwi::font (12.0f));
+        windStatus->setColour (Label::textColourId, kiwi::textDim);
+        auto& windText = wind.add<Label> (String(),
+            "Plug in a NuRAD or an EWI and play: there is nothing to set up. Auto finds the breath by itself and then plays one legato line. "
+            "The breath is the loudness, and it opens the low-pass filters as far as Breath bright says. A tongued note starts the note; "
+            "a slur changes the pitch with no new attack. Biting glides the slurs, the lip sensor adds vibrato, and the bass oscillator follows the line. "
+            "With no breath data Kiwibird plays as a keyboard.\n"
+            "Off: never follow the breath.  On: always wait for it (silent until you blow).");
+        windText.setFont (kiwi::font (13.0f));
+        windText.setColour (Label::textColourId, kiwi::text);
+        windText.setJustificationType (Justification::topLeft);
+        wind.layout = [this, &windMode, &windBright, &windText] (Rectangle<int> r)
+        {
+            auto left = r.removeFromLeft (230);
+            windMode.setBounds (left.removeFromTop (Choice::captionHeight + 24));
+            left.removeFromTop (8);
+            windStatus->setBounds (left.removeFromTop (20));
+            r.removeFromLeft (14);
+            windBright.setBounds (r.removeFromLeft (84).withSizeKeepingCentre (84, 64));
+            r.removeFromLeft (14);
+            windText.setBounds (r.reduced (4, 0));
+        };
         auto& about = pg.add<Box> ("ABOUT KIWIBIRD", kiwi::textDim);
         auto& text = about.add<Label> (String(),
             "Three wavetable oscillators (Load... puts your own .wav in one), noise, and a mono bass oscillator that follows one note of what you play "
@@ -705,9 +741,11 @@ private:
         text.setColour (Label::textColourId, kiwi::text);
         text.setJustificationType (Justification::topLeft);
         about.layout = [&text] (Rectangle<int> r) { text.setBounds (r.reduced (4)); };
-        pg.layout = [&voice, &about] (Rectangle<int> r)
+        pg.layout = [&voice, &wind, &about] (Rectangle<int> r)
         {
             voice.setBounds (r.removeFromTop (160));
+            r.removeFromTop (8);
+            wind.setBounds (r.removeFromTop (130));
             r.removeFromTop (8);
             about.setBounds (r.removeFromTop (190));
         };
@@ -725,6 +763,7 @@ private:
     std::array<TextButton, 4> tabs;
     std::array<std::unique_ptr<Component>, 4> pages;
     std::array<Panel*, numOsc> oscPanels {};
+    Label* windStatus = nullptr;
     sleek::Keyboard keyboard;
     skweepy::ui::LoudnessButton loudness;
     skweepy::ui::MapButton mapButton;

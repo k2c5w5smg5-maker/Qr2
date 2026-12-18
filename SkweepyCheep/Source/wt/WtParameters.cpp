@@ -199,6 +199,10 @@ Layout createLayout()
     addF (l, "reverb_damp", "Reverb Damping", unit, 0.45f, percent);
     addF (l, "reverb_width", "Reverb Width", unit, 1.0f, percent);
     skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
+
+    // ---- wind controllers (NuRAD, EWI). New parameters go here, at the end, so every older one keeps its place ----
+    addC (l, "wind", "Wind Controller", windModeNames(), 0);
+    addF (l, "wind_bright", "Breath Brightness", unit, 0.5f, percent);
     return l;
 }
 
@@ -242,6 +246,7 @@ Binding::Binding (AudioProcessorValueTreeState& state) : apvts (state)
     xEqHigh = get ("eq_high");  xEqHighF = get ("eq_highf");
     xCoOn = get ("comp_on");  xCoThr = get ("comp_thresh");  xCoRatio = get ("comp_ratio");  xCoAtt = get ("comp_attack");  xCoRel = get ("comp_release");
     xCoGain = get ("comp_gain");  xCoMb = get ("comp_mb");
+    wind = get ("wind");  wBright = get ("wind_bright");
 }
 
 void Binding::readFx (FxParams& f) const
@@ -300,6 +305,7 @@ void Binding::read (Params& p) const
     p.master = F (master);  p.tune = F (tune);  p.bendRange = (float) I (bend);  p.velocity = F (vel);  p.glideMs = F (glide);
     p.voices = I (voices);  p.voiceMode = I (vmode);  p.glideMode = I (gmode);  p.oversample = I (quality) == 0 ? 1 : 2;
     p.delayOn = B (dOn);  p.delayTime = F (dTime);  p.delayFeedback = F (dFb);  p.delayMix = F (dMix);
+    p.breathBright = F (wBright);
 }
 
 } // namespace skweepy::wt

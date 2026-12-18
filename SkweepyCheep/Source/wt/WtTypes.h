@@ -103,5 +103,8 @@ inline const std::vector<std::string>& delaySyncNames()   { static const std::ve
 inline double delaySyncBeats (int i)                      { static const double b[] { 0.0, 0.125, 0.25, 1.0 / 6.0, 0.375, 0.5, 1.0 / 3.0, 0.75, 1.0, 2.0 / 3.0, 1.5, 2.0 }; return i > 0 && i < 12 ? b[i] : 0.0; }
 inline const std::vector<std::string>& voiceModeNames()  { static const std::vector<std::string> n { "Poly", "Mono", "Legato" }; return n; }
 inline const std::vector<std::string>& glideModeNames()  { static const std::vector<std::string> n { "Off", "Always", "Legato only" }; return n; }
+// a wind controller (NuRAD, EWI). Auto: its way of playing switches on when its breath is found. Off: never. On: always, the synth waits for breath.
+enum WindMode { windAuto = 0, windOff, windOn };
+inline const std::vector<std::string>& windModeNames()   { static const std::vector<std::string> n { "Auto", "Off", "On" }; return n; }
 
 } // namespace skweepy::wt

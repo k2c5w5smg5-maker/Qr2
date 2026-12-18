@@ -2,6 +2,7 @@
 //   three wavetable oscillators (position, two warps each, unison up to 16) + noise, two filters per voice, four envelopes,
 //   four LFOs, four macros, a 24-slot modulation matrix, 16 polyphonic voices (poly / mono / legato, glide), and one extra
 //   oscillator that only plays bass: monophonic whatever the voice mode, with its own envelope, glide, drive and tone.
+//   A wind controller (NuRAD, EWI) plays one legato voice instead: see "a wind controller's one line" below.
 // Framework-free, like the rest of the DSP. Oscillators and filters run at the sample rate, or 2x oversampled at High quality.
 #pragma once
 
@@ -58,6 +59,7 @@ struct Params
     float macro[numMacro] = { 0.0f, 0.0f, 0.0f, 0.0f };
     SlotP slot[numSlots];
     float master = 0.5f, tune = 0.0f, bendRange = 2.0f, velocity = 0.6f, glideMs = 0.0f;
+    float breathBright = 0.5f;                           // how far a wind controller's breath moves the low-pass filters (1 = four octaves)
     int voices = 16, voiceMode = 0, glideMode = 0;       // voice mode: 0 poly, 1 mono, 2 legato; glide: 0 off, 1 always, 2 legato only
     int oversample = 1;                                  // 1 (the default) or 2 (High quality): the oscillators and filters run at this multiple of the sample rate
     bool delayOn = false;
@@ -78,6 +80,8 @@ namespace detail
     inline float clampf (float v, float lo, float hi) { return std::max (lo, std::min (hi, v)); }
     inline double wrap1 (double x)               { return x - std::floor (x); }
     inline float coefFor (double rate, float ms, float k) { return 1.0f - std::exp (-k / std::max (1.0f, 0.001f * ms * (float) rate)); }
+    inline double glideCoefFor (double rate, float ms)      { return ms > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) ms / 3.0 * rate)) : 1.0; }   // 95 % of the way after ms
+    inline bool isLowPass (int filterKind)                  { return filterKind == fLadder24 || filterKind == fLow12 || filterKind == fLow24 || filterKind == fLow6; }
 
     // ---- envelope: delay, attack, hold, decay, sustain, release ---------------------------------------------------------------
     class Env
@@ -397,7 +401,7 @@ public:
     {
         sr = sampleRate;  osRate = 2.0 * sampleRate;  osFactor = 2;
         (void) Library::get();                                         // build the tables now, not on the audio thread
-        breathCoef = 1.0f - std::exp (-1.0f / (0.010f * (float) osRate));
+        breathCoef = 1.0f - std::exp (-1.0f / (0.008f * (float) sr));       // 8 ms: quick enough for tonguing, and the 127 steps of a breath CC are not heard
         for (int v = 0; v < maxVoices; ++v) voices[v].prepare (sr, osRate, 0x9e3779b9u * (uint32_t) (v + 1));
         for (int i = 0; i < numLfo; ++i) glfo[i].seed (0x51ed270bu + (uint32_t) i * 7919u);
         decL.reset();  decR.reset();
@@ -415,6 +419,7 @@ public:
         bass = Bass();
         bassLp1 = bassLp2 = bassDcx = 0.0f;
         lastTarget = 60.0;  hasPlayed = false;
+        windActive = false;  lipTarget = lipV = 0.0f;  windPhase = 0.0;  windGlideMs = 0.0f;
         delay.reset();
     }
 
@@ -471,6 +476,78 @@ public:
     void setPerNotePressure (bool on)    { perNotePressure = on; }
     void setBreath (float v)             { breathTarget = detail::clamp01 (v); }
     void setBreathOn (bool on)           { breathOn = on; }
+
+    // ---- a wind controller's one line (NuRAD, EWI; see midi/PolyMidi.h) -------------------------------------------------------------
+    // While one is playing, the plug-in sends its line here and keeps noteOn / noteOff away. The line is ONE legato voice
+    // (the mono voice), whatever the voice mode: a tongued note starts it, a slur moves its pitch and restarts nothing, the end
+    // of the breath releases it. The breath is the loudness, and it opens the low-pass filters (Params::breathBright). The lip
+    // adds a vibrato. The bass oscillator follows the same line. With no wind controller none of this runs.
+    static constexpr float windVibratoHz = 5.5f, windVibratoCents = 35.0f;         // the lip's vibrato: its rate, and its depth each way at full lip
+    static constexpr float windBiteGlideMs = 250.0f;                               // the longest bite glide when the preset's glide time is zero
+    static constexpr float breathBrightOctaves = 4.0f, breathBrightPivot = 0.75f;  // at this breath the filters are where the preset put them
+
+    // true while a wind controller plays (the breath then counts even before any has come). Starting lets go of the keys
+    // that were sounding. Stopping leaves the line's note sounding, as a key that is down: its note-off will let it go.
+    void setWind (bool on)
+    {
+        if (on == windActive) return;
+        windActive = on;  windGlideMs = 0.0f;
+        if (on) allNotesOff();
+        else    voices[0].fromMono = params.voiceMode != 0;
+    }
+    bool windPlaying() const             { return windActive; }
+    void setLip (float v)                { lipTarget = detail::clamp01 (v); }        // the lip sensor: vibrato depth, 0..1
+
+    // a tongued note: the voice starts, with its envelopes (channel -1: the note keeps the channel it had)
+    void windNoteOn (int note, float velocity01, int channel = -1)
+    {
+        const float vel = detail::clamp01 (velocity01);
+        if (channel >= 0) noteChan[note & 127] = (uint8_t) (channel & 15);
+        numHeld = 0;
+        held[numHeld++] = { note, vel, true, ++order };
+        selectBass (true);                                                         // the bass starts the phrase on pitch
+        windGlideMs = hasPlayed && glideWanted (false) ? params.glideMs : 0.0f;    // only a preset that always glides slides into a tongued note
+        startMono (note, vel, false);
+        lastTarget = (double) note;
+        hasPlayed = true;
+    }
+
+    // a slur: the sounding voice moves to the note over glideMs (0: at once); its envelopes, its LFOs and its level carry on
+    void windSlur (int note, float velocity01, float glideMs, int channel = -1)
+    {
+        Voice& v = voices[0];
+        if (! (v.active && v.gate) || numHeld == 0) { windNoteOn (note, velocity01, channel);  return; }    // nothing sounding to slur from
+        const float vel = held[0].vel;                                             // the phrase keeps its tongued note's velocity: a new one would be a step in level
+        if (channel >= 0) noteChan[note & 127] = (uint8_t) (channel & 15);
+        numHeld = 0;
+        held[numHeld++] = { note, vel, true, ++order };
+        selectBass (false);                                                        // the bass moves with the line
+        windGlideMs = std::max (0.0f, glideMs);
+        v.slurTo (note, windGlideMs > 0.5f, order);
+        lastTarget = (double) note;
+    }
+
+    // the breath stopped: release
+    void windNoteOff()
+    {
+        numHeld = 0;
+        for (auto& v : voices) if (v.gate) v.release();
+        bass.gate = false;
+    }
+
+    // how long a slur should glide. A preset that glides keeps its own time. Otherwise only the bite glides: harder is
+    // longer, up to the preset's glide time, or up to windBiteGlideMs where that is zero.
+    float windSlurGlideMs (bool bitten, float bite01) const
+    {
+        if (params.glideMs > 0.5f && params.glideMode != 0) return params.glideMs;
+        return bitten ? detail::clamp01 (bite01) * (params.glideMs > 0.5f ? params.glideMs : windBiteGlideMs) : 0.0f;
+    }
+    // the velocity a held key was played with (a wind controller taking over a sounding note keeps it)
+    float keyVelocity (int note) const
+    {
+        for (int i = 0; i < numHeld; ++i) if (held[i].note == note) return held[i].vel;
+        return 0.8f;
+    }
     // a wavetable the user loaded, for "User Wavetable" (the caller keeps it alive while it is set)
     void setUserTable (int osc, const Table* t)  { if (osc >= 0 && osc < numOsc) userTable[osc].store (t, std::memory_order_release); }
     const Table* getUserTable (int osc) const    { return osc >= 0 && osc < numOsc ? userTable[osc].load (std::memory_order_acquire) : nullptr; }
@@ -520,6 +597,11 @@ public:
         const float slow = detail::coefFor (sr, 8.0f, 1.0f);
         c.glideCoef = p.glideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) p.glideMs / 3.0 * sr)) : 1.0;
         c.bassGlideCoef = p.bass.glide > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) p.bass.glide / 3.0 * osRate)) : 1.0;
+        if (windActive)                                     // the wind line glides by the time its last note asked for; the bass keeps up with it
+        {
+            c.glideCoef = detail::glideCoefFor (sr, windGlideMs);
+            if (windGlideMs > p.bass.glide) c.bassGlideCoef = detail::glideCoefFor (osRate, windGlideMs);
+        }
         for (auto& v : voices) v.configure (p, sr);
         bass.aC = detail::coefFor (osRate, p.bass.attack, 3.0f);  bass.rC = detail::coefFor (osRate, p.bass.release, 4.6f);
         if (! macroPrimed) { for (int i = 0; i < numMacro; ++i) macroSm[i] = p.macro[i]; macroPrimed = true; }
@@ -530,7 +612,16 @@ public:
             for (int m = 0; m < numMacro; ++m) macroSm[m] += (p.macro[m] - macroSm[m]) * slow;
             c.bendNorm = bendNorm;  c.bendSemis = bendNorm * p.bendRange;  c.mod = modV;  c.at = atV;
             breathV += (breathTarget - breathV) * breathCoef;
-            c.breathGain = breathOn && ! perNotePressure ? breathV * std::sqrt (breathV) : 1.0f;
+            c.breathGain = (breathOn || windActive) && ! perNotePressure ? breathV * std::sqrt (breathV) : 1.0f;
+            if (windActive)                                 // a wind controller: the lip's vibrato, and how far the breath opens the filters
+            {
+                lipV += (lipTarget - lipV) * slow;
+                windPhase += (double) windVibratoHz / sr;
+                if (windPhase >= 1.0) windPhase -= 1.0;
+                if (lipV > 1.0e-4f) c.bendSemis += windVibratoCents * 0.01f * lipV * (float) std::sin (detail::twoPi * windPhase);
+                c.wind = true;
+                c.breathOct = p.breathBright * breathBrightOctaves * (breathV - breathBrightPivot);
+            }
             c.perNote = perNotePressure;  c.noteChan = noteChan;  c.chanBend = chanBend;  c.chanPress = chanPress;  c.chanSlide = chanSlide;
             for (int m = 0; m < numMacro; ++m) c.macro[m] = macroSm[m];
             tickGlobalLfos (p, c);
@@ -566,6 +657,7 @@ private:
         std::array<float, numDests> scale {};
         float bendNorm = 0.0f, bendSemis = 0.0f, mod = 0.0f, at = 0.0f;
         float breathGain = 1.0f;  bool perNote = false;
+        bool wind = false;  float breathOct = 0.0f;                        // a wind controller is playing; its breath, as octaves of filter cutoff
         const uint8_t* noteChan = nullptr;  const float* chanBend = nullptr;  const float* chanPress = nullptr;  const float* chanSlide = nullptr;
         float macro[numMacro] = {};
         float glfo[numLfo] = {};
@@ -625,6 +717,13 @@ private:
             for (int i = 0; i < numEnv; ++i) env[i].set (p.env[i]);
         }
         void release()           { gate = false; for (auto& e : env) e.noteOff(); }
+        // a wind controller's slur: the pitch moves on (gliding from where it is, or at once) and nothing restarts
+        void slurTo (int n, bool glide, uint64_t a)
+        {
+            note = n;  age = a;  target = (double) n;
+            if (! glide) pitch = target;
+            ctlLeft = 0;
+        }
         float random()           { rng = rng * 1664525u + 1013904223u; return (float) (int32_t) rng * (1.0f / 2147483648.0f); }
         float white()            { rng = rng * 1664525u + 1013904223u; return (float) (int32_t) rng * (1.0f / 2147483648.0f); }
         void flush()             { for (auto& f : filt) for (auto& ch : f) ch.flush(); }
@@ -749,7 +848,8 @@ private:
                 const auto& fp = p.filt[fi];
                 fOn[fi] = fp.on;
                 if (! fp.on) continue;
-                const float oct = d[(size_t) filterDest (fi, 0)] + fp.key * ((float) pitch - 60.0f) / 12.0f;
+                float oct = d[(size_t) filterDest (fi, 0)] + fp.key * ((float) pitch - 60.0f) / 12.0f;
+                if (c.wind && detail::isLowPass (fp.type)) oct += c.breathOct;         // more breath, brighter
                 if (detail::differs (oct, fOct[fi]) || detail::differs (fp.cutoff, fCut[fi]))
                 {
                     fOct[fi] = oct;  fCut[fi] = fp.cutoff;
@@ -1030,6 +1130,9 @@ private:
     float bendNorm = 0.0f, bendTarget = 0.0f, modV = 0.0f, modTarget = 0.0f, atV = 0.0f, atTarget = 0.0f, macroSm[numMacro] = {}, levelMeter = 0.0f;
     float chanBend[16] = {}, chanPress[16] = {}, chanSlide[16] = {}, breathTarget = 0.0f, breathV = 0.0f, breathCoef = 0.002f;
     uint8_t noteChan[128] = {};  bool perNotePressure = false, breathOn = false;
+    bool windActive = false;                                 // a wind controller's line is playing (see setWind)
+    float lipTarget = 0.0f, lipV = 0.0f, windGlideMs = 0.0f;
+    double windPhase = 0.0;
     Bass bass;
     float bassLp1 = 0.0f, bassLp2 = 0.0f, bassDcx = 0.0f;
     Decimator2x decL, decR;

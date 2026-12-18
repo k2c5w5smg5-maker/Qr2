@@ -53,7 +53,7 @@ public:
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 
-    struct Status { int voices = 0; float level = 0.0f, mod = 0.0f; bool bass = false; };
+    struct Status { int voices = 0; float level = 0.0f, mod = 0.0f; bool bass = false, wind = false; };   // wind: a wind controller is playing
     Status getStatus() const;
 
     // presets
@@ -84,6 +84,8 @@ private:
     void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
     void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name);
     void handleMidi (const juce::MidiMessage&);
+    void followWind (bool lineEventsWaiting, int channel = -1);
+    float modWheelNow() const;
 
     Engine engine;
     FxRack fxRack;
@@ -106,11 +108,12 @@ private:
     juce::Reverb reverb;
     bool reverbRunning = false;
     float cc1 = 0.0f;
+    int windMode = windAuto;                // the Wind Controller setting, as read for this block
     skweepy::PolyMidi polyMidi;
     std::vector<float> monoScratch;
     std::atomic<float> statusLevel { 0.0f }, statusMod { 0.0f };
     std::atomic<int> statusVoices { 0 };
-    std::atomic<bool> statusBass { false };
+    std::atomic<bool> statusBass { false }, statusWind { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WtProcessor)
 };

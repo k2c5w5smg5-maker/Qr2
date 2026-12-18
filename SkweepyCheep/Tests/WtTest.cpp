@@ -381,5 +381,66 @@ int main()
         check (took < 3.0 * 30.0, "the heaviest patch does not hang (the speed is for reading, it depends on the machine)");
     }
 
+    {   // a wind controller's one line (NuRAD, EWI): one legato voice whatever the voice mode, breath for loudness, bite glide, lip vibrato
+        Rig t;  auto& p = t.e.params;
+        p.osc[0].pos = 0.0f;  p.env[0].attack = 200.0f;  p.velocity = 0.6f;  p.voiceMode = 0;          // a sine with a slow attack, in poly mode
+        t.e.setWind (true);  t.e.setBreath (1.0f);
+        t.e.windNoteOn (60, 0.8f);  t.run (0.1);
+        const float early = rms (t.l, t.at (0.03), t.at (0.05));
+        t.run (0.6);
+        const float full = rms (t.l, t.at (0.6), t.at (0.7));
+        t.e.windSlur (67, 0.2f, 0.0f);  t.run (0.1);
+        const float afterSlur = rms (t.l, t.at (0.71), t.at (0.73));
+        std::printf ("      wind: tongued, 30-50 ms in %.4f, full %.4f; just after a slur %.4f at %.1f Hz\n", (double) early, (double) full, (double) afterSlur, (double) instantHz (t.l, t.at (0.76), sr));
+        check (early < 0.5f * full && full > 0.02f, "wind: a tongued note starts the envelopes");
+        check (std::abs (afterSlur / full - 1.0f) < 0.05f && t.e.soundingVoices() == 1 && closeTo (instantHz (t.l, t.at (0.76), sr), 392.0f, 1.0f),
+               "wind: a slur moves the pitch at once and restarts nothing: the same level (its velocity is not a step), one voice, in poly mode too");
+        t.e.windSlur (60, 0.8f, 300.0f);  t.run (0.09);
+        const float gliding = instantHz (t.l, t.now() - 480, sr);
+        t.run (1.2);
+        check (gliding > 270.0f && gliding < 380.0f && closeTo (instantHz (t.l, t.now() - 2400, sr), 261.63f, 0.5f), "wind: a slur with a glide time slides to the new note");
+        t.e.setBreath (0.0f);  t.run (0.3);
+        const float noBreath = rms (t.l, t.now() - 2400, t.now());
+        t.e.setBreath (1.0f);  t.run (0.2);
+        check (noBreath < 1.0e-5f && rms (t.l, t.now() - 2400, t.now()) > 0.9f * full && t.e.soundingVoices() == 1, "wind: no breath is silence, and the held note comes back with the breath");
+        t.e.windNoteOff();  t.run (0.4);
+        check (t.e.soundingVoices() == 0 && rms (t.l, t.now() - 2400, t.now()) < 1.0e-4f, "wind: the end of the breath releases the voice");
+
+        p.glideMs = 0.0f;  p.glideMode = 0;
+        const bool none = closeTo (t.e.windSlurGlideMs (false, 1.0f), 0.0f, 0.001f), bitten = closeTo (t.e.windSlurGlideMs (true, 0.5f), 125.0f, 0.5f);
+        p.glideMs = 400.0f;
+        const bool upToOwn = closeTo (t.e.windSlurGlideMs (true, 1.0f), 400.0f, 0.5f) && closeTo (t.e.windSlurGlideMs (false, 1.0f), 0.0f, 0.001f);
+        p.glideMode = 2;
+        const bool presetGlides = closeTo (t.e.windSlurGlideMs (false, 0.0f), 400.0f, 0.5f);
+        check (none && bitten && upToOwn && presetGlides, "wind: only the bite glides (up to 250 ms, or the preset's glide time), unless the preset glides by itself");
+
+        Rig v;  v.e.params.osc[0].pos = 0.0f;
+        v.e.setWind (true);  v.e.setBreath (1.0f);  v.e.windNoteOn (69, 0.8f);  v.run (0.4);
+        float lo, hi;
+        hzRange (v.l, v.at (0.2), v.at (0.4), sr, lo, hi);
+        const float still = 1200.0f * std::log2 (hi / lo);
+        v.e.setLip (1.0f);  v.run (1.0);
+        hzRange (v.l, v.at (0.6), v.at (1.4), sr, lo, hi);
+        const float swing = 600.0f * std::log2 (hi / lo);
+        std::printf ("      wind: the lip at full swings the pitch %.1f cents each way (%.2f without it)\n", (double) swing, (double) still);
+        check (still < 0.5f && closeTo (swing, 35.0f, 1.5f), "wind: the lip is a vibrato of 35 cents each way at full, and none at rest");
+
+        Rig b;  auto& q = b.e.params;  q.osc[0].on = false;  q.bass.on = true;  q.bass.tone = 12000.0f;     // the bass oscillator follows the line
+        b.e.setWind (true);  b.e.setBreath (1.0f);  b.e.windNoteOn (60, 0.8f);  b.run (0.6);
+        const float bass1 = pitchHz (b.l, b.at (0.3), sr, 30.0, 400.0);
+        b.e.windSlur (67, 0.8f, 0.0f);  b.run (0.6);
+        check (closeTo (bass1, 130.81f, 0.6f) && closeTo (pitchHz (b.l, b.at (0.9), sr, 30.0, 400.0), 196.0f, 0.8f) && b.e.bassSounding(), "wind: the bass oscillator follows the line, note by note");
+
+        Rig k;  k.e.params.osc[0].pos = 0.0f;                                                              // and back to a keyboard
+        k.e.setWind (true);  k.e.windNoteOn (60, 0.8f);  k.run (0.2);
+        const float waiting = rms (k.l, 0, k.now());                                                       // no breath yet
+        k.e.setWind (false);  k.e.noteOn (64, 1.0f);  k.run (0.3);
+        const int both = k.e.soundingVoices();
+        const float keys = rms (k.l, k.now() - 2400, k.now());
+        k.e.noteOff (60);  k.e.noteOff (64);  k.run (0.4);
+        check (waiting < 1.0e-6f && both == 2 && keys > 0.02f && k.e.soundingVoices() == 0,
+               "wind switched off again: the line's note carries on as a held key, new keys sound without breath, and each lets go at its note-off");
+    }
+
     return finish();
 }

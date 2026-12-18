@@ -10,6 +10,7 @@ oscillators, plus an extra **mono bass oscillator** that only plays the bass not
 - [Modulation](#modulation)
 - [Effects](#effects)
 - [Presets](#presets)
+- [Wind controllers and MPE](#wind-controllers-and-mpe)
 - [CPU and quality](#cpu-and-quality)
 
 ## Installing
@@ -71,7 +72,8 @@ The window resizes freely (drag the corner) and keeps its shape.
   - the four macro knobs.
 - **MOD page.** The 24-slot modulation matrix, in two columns.
 - **FX page.** The effects, in signal order, each with an on switch and, where it helps, a picture (distortion curve, EQ curve, compressor curve).
-- **GLOBAL page.** Voicing (voices, voice mode, glide, bend range, velocity, tune, mod wheel, quality) and About.
+- **GLOBAL page.** Voicing (voices, voice mode, glide, bend range, velocity, tune, mod wheel, quality), the Wind controller box
+  (see [Wind controllers and MPE](#wind-controllers-and-mpe)) and About.
 - **The keyboard** along the bottom (C1 upwards) plays the synth with the mouse.
 
 Double-click any knob to reset it. Hover over a control to see its full name. Every control can be automated from the DAW.
@@ -169,14 +171,56 @@ Your presets are `.skwt` files in:
 - Windows: `Documents\VST3 Presets\Skweepy\Kiwibird`
 - Linux: `~/.config/Skweepy/Kiwibird/Presets`
 
-Changing presets keeps your **Quality** setting.
+Changing presets keeps your **Quality** setting and your **Wind controller** setting.
 
 ## Wind controllers and MPE
 
 No setup is needed for a NuRAD, an EWI, a LinnStrument or any other MPE controller.
 
-- **NuRAD and EWI:** the breath is found by itself (CC 2, 11, 7, 20 or aftertouch) and sets the loudness of every note. With no
-  breath there is no sound. The pitch bend and the lip sensor (as the mod wheel) work as they do on Skweepy Cheep.
+### A NuRAD or an EWI: plug in and play
+
+Plug in a factory-default NuRAD, load any preset and blow. Kiwibird finds the breath by itself. From then on it plays the
+instrument's line as **one legato voice**, whatever voice mode the preset has. Unison, the effects and the modulation matrix
+work as the preset set them. [Skweepy Cheep and the NuRAD](NURAD.md) says exactly what a NuRAD sends.
+
+| On the NuRAD | What it sends (factory settings) | What Kiwibird does |
+|---|---|---|
+| Blowing | Breath as CC 2, every 6 ms. It starts rising about 20 ms before the note-on. | Loudness. No breath = silence. It is smoothed (8 ms), so the 127 steps are not heard. It also opens every low-pass filter that is on: see **Breath bright** below. |
+| Starting a note | Note-on; the velocity is taken from the breath. | A tongued note starts the voice, with its envelopes and LFOs. The velocity counts as it does from a keyboard (the Velocity knob). |
+| Slurring to another fingering | The new note-on first, the old note-off 2 ms later. | The pitch changes. The envelopes and LFOs carry on, so there is no new attack. |
+| Stopping the breath | Note-off; CC 2 falls to 0. | The voice is released. |
+| Thumb pitch-bend pads, thumb lever | Pitch bend. | Bends the note. **Bend range** is ±2 semitones by default, the range the NuRAD assumes. |
+| Biting the mouthpiece | Glide: CC 65 = 127, then CC 5 = bite pressure. | Slurs glide while you bite. Harder = longer, up to the preset's **Glide time**. Where Glide time is 0, up to 250 ms. No bite = no glide. |
+| Lip sensor | CC 1 (CC 4 on older firmware). | Vibrato: 5.5 Hz, up to 35 cents each way at full lip. It also moves whatever the preset connected to the Mod Wheel. |
+| Menu changes, panic | CC 7 = 100 and CC 11 = 127; CC 123. | CC 7 and CC 11 change nothing, unless one of them is your breath. CC 123 stops the note. |
+| Patch buttons | Program change. | Ignored. |
+
+More to know:
+
+- **The Wind controller setting** is on the GLOBAL page, in the Wind controller box. It is yours, not the preset's: it stays when
+  you change presets, and it is saved with the project.
+  - **Auto** (the default): everything in the table switches on when breath is found. A keyboard, a piano roll or an MPE
+    controller never sends breath, so for them nothing changes.
+  - **Off**: never follow the breath. Notes play as from a keyboard. Use it to play keys after a wind controller in the same
+    session: once breath has been found, Auto keeps waiting for it.
+  - **On**: always a wind instrument. Kiwibird is silent until you blow, even before any breath has arrived.
+  - The line under the menu says which way Kiwibird is playing now.
+- **Breath bright** (next to it, 50 % by default) sets how far the breath moves the low-pass filters (Ladder LP 24 and
+  Low-pass 6/12/24). At 100 % the cutoff moves four octaves between no breath and full breath. At three-quarter breath the
+  filter is where the preset put it: softer is darker, harder is a little brighter. 0 % = the breath is loudness only. A sound
+  with no low-pass filter switched on is not changed.
+- **A preset that glides by itself** (Glide: Always or Legato only) glides its slurs by its own Glide time, with or without the bite.
+- **The bass oscillator** follows the same line: one bass note that moves with each slur, glides with a bitten slur, and takes
+  its loudness from the breath.
+- **Breath on another controller.** CC 2 is used the moment it is seen. Breath sent as CC 11, CC 7, CC 20 or channel aftertouch
+  is found after two tongued notes; the first of them plays by its velocity. The 14-bit breath settings are understood.
+- **Chords from the NuRAD** (its Poly Play and rotator modes): Kiwibird plays the melody note, the last one sent.
+- **Very short sounds** (the hats and claps of the drum kits above all) come out softer than from a keyboard. Their whole length falls
+  inside the first rise of the breath.
+- The sustain pedal does nothing to the wind line.
+
+### MPE controllers and keyboards
+
 - **LinnStrument and other MPE controllers:** MPE switches on when the controller announces it, or when notes arrive on several
   channels at once. Every note then has its own pitch bend (48 semitones unless the controller says otherwise), its own
   pressure for loudness, and its own slide (CC 74). Pressure also feeds the Aftertouch modulation source and slide the Mod Wheel source, per note. A chord can have one finger sliding while the others stay still.

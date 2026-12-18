@@ -5,6 +5,7 @@
 #include "../SongProcessor.h"
 #include "../SongFile.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 
 using namespace juce;
 using namespace skweepy::bass::ui;
@@ -29,6 +30,46 @@ namespace
         const int cents = (int) std::lround ((note - (float) n) * 100.0f);
         return midiNoteName (n) + "  " + (cents >= 0 ? "+" : "") + String (cents) + " c";
     }
+
+    // ---- MAP ---------------------------------------------------------------------------------------------------------------------
+    // Every knob inside a component names its parameter, so a modulator dropped on it finds its target with nothing moved.
+    void nameKnobsForMap (Component& in)
+    {
+        for (auto* c : in.getChildren())
+        {
+            if (auto* k = dynamic_cast<Knob*> (c)) skweepy::ui::setMapParam (k->slider, k->paramId());
+            nameKnobsForMap (*c);
+        }
+    }
+    // A control that is no parameter's (it opens something, starts something or shows a page): MAP leaves it alone.
+    void noMapParam (Component& control)   { skweepy::ui::setMapParam (control, {}); }
+
+    // Laid over a switch, a menu or the row of modes. While the MAP panel is open a click on it picks the control's parameter and
+    // changes nothing (the parameter is held while the mouse is down), and a modulator can be dropped on it. With the panel closed
+    // the mouse goes straight through to the control under it.
+    class MapSpot final : public Component
+    {
+    public:
+        MapSpot (SongProcessor& p, Component& control, const String& id) : proc (p), param (p.apvts.getParameter (id))
+        {
+            skweepy::ui::setMapParam (*this, id);
+            skweepy::ui::setMapParam (control, id);                // the control names its parameter too: it is never moved to find it
+            setAlwaysOnTop (true);                                 // (a menu makes its text again when the look changes: the spot stays over it)
+            setAccessible (false);                                 // (a screen reader reads the control, not the spot)
+            control.addAndMakeVisible (*this);
+            setBounds (control.getLocalBounds());
+        }
+        ~MapSpot() override                                    { letGo(); }
+        bool hitTest (int, int) override                       { return proc.modMap.isPicking(); }
+        void parentSizeChanged() override                      { if (auto* c = getParentComponent()) setBounds (c->getLocalBounds()); }
+        void mouseDown (const MouseEvent&) override            { if (param != nullptr && ! held) { held = true;  param->beginChangeGesture(); } }
+        void mouseUp (const MouseEvent&) override              { letGo(); }
+    private:
+        void letGo()                                           { if (held) { held = false;  param->endChangeGesture(); } }
+        SongProcessor& proc;
+        RangedAudioParameter* param = nullptr;
+        bool held = false;
+    };
 }
 
 // ---- the pitch roll: what it hears and what it plays ---------------------------------------------------------------------------
@@ -150,9 +191,10 @@ class PadCard final : public Group
 {
 public:
     PadCard (SongProcessor& p, int index) : Group (padNames()[index]), proc (p), pad (index),
-        on (p.apvts, padParam (index, "on"), "OFF", "ON"), note (p.apvts, padParam (index, "note"), "Note")
+        on (p.apvts, padParam (index, "on"), "OFF", "ON"), note (p.apvts, padParam (index, "note"), "Note"), onSpot (p, on, padParam (index, "on"))
     {
         titleHeight = 26;  titleSize = 13.5f;
+        noMapParam (train);  noMapParam (clear);               // MAP: they teach the pad a sound, they are no parameter's
         train.setButtonText ("TRAIN");
         train.setTooltip ("Make the sound five times: this pad learns it (and keeps it in the setup)");
         train.onClick = [this] { if (proc.status().trainingPad.load() == pad) proc.stopTraining(); else proc.trainPad (pad); };
@@ -207,6 +249,7 @@ public:
     ParamButton on;
     Knob note;
     TextButton train, clear;
+    MapSpot onSpot;                                            // MAP: a click on ON / OFF picks it, a modulator can be dropped on it
     float flash = 0.0f;
 };
 
@@ -217,7 +260,8 @@ public:
     CcCard (SongProcessor& p, int index) : Group ("Controller " + String (index + 1)), proc (p), slot (index),
         on (p.apvts, ccParam (index, "on"), "OFF", "ON"), source (p.apvts, ccParam (index, "src"), "From"),
         number (p.apvts, ccParam (index, "num"), "CC"), lo (p.apvts, ccParam (index, "lo"), "Low"), hi (p.apvts, ccParam (index, "hi"), "High"),
-        smooth (p.apvts, ccParam (index, "smooth"), "Smooth"), curve (p.apvts, ccParam (index, "curve"), "Curve")
+        smooth (p.apvts, ccParam (index, "smooth"), "Smooth"), curve (p.apvts, ccParam (index, "curve"), "Curve"),
+        onSpot (p, on, ccParam (index, "on")), sourceSpot (p, source.box, ccParam (index, "src"))
     {
         titleHeight = 26;  titleSize = 13.5f;
         for (Component* c : { (Component*) &on, (Component*) &source, (Component*) &number, (Component*) &lo, (Component*) &hi, (Component*) &smooth, (Component*) &curve })
@@ -247,6 +291,7 @@ public:
     ParamButton on;
     Choice source;
     Knob number, lo, hi, smooth, curve;
+    MapSpot onSpot, sourceSpot;                                // MAP: the switch and the menu are picked by a click, and take a drop
 };
 
 // ---- a recording turned into MIDI: open or drop a voice memo, see its notes, save or drag the MIDI out --------------------------
@@ -279,6 +324,9 @@ public:
         tempo.setTextValueSuffix (" BPM");
         tempo.setValue (proc.songTempo(), dontSendNotification);
         tempo.setTooltip ("The tempo the MIDI file is written at: the song's tempo when the host gives one");
+        // MAP: nothing here is a parameter (the grid and the tempo are for the MIDI file only), so a modulator finds nothing to hold on to
+        for (Component* c : { (Component*) this, (Component*) &saveMidi, (Component*) &dragMidi, (Component*) &again, (Component*) &close, (Component*) &grid, (Component*) &tempo })
+            noMapParam (*c);
     }
     ~RecordingPanel() override { cancel.store (true);  if (worker.joinable()) worker.join(); }
 
@@ -464,9 +512,10 @@ public:
         sound (p.apvts, "sound", "Built-in Sound"), soundDb (p.apvts, "sound_db", "Level"), follow (p.apvts, "follow", "FOLLOWS LOUDNESS"),
         drums (p.apvts, "drums", "DRUMS OFF", "DRUMS ON"), drumsDb (p.apvts, "drums_db", "Drums"), dry (p.apvts, "dry_db", "Dry Voice"),
         noteCh (p.apvts, "note_ch", "Note Ch"), trigCh2 (p.apvts, "trig_ch", "Trigger Ch"),
-        loudness (*this, p.loudness, canaryPalette().accent)
+        loudness (*this, p.loudness, canaryPalette().accent), mapButton (*this, p.modMap, canaryPalette().accent)
     {
         addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
         for (int i = 0; i < pageNames().size(); ++i)
         {
             auto* t = tabs.add (new TextButton (pageNames()[i]));
@@ -545,7 +594,33 @@ public:
         midiInfo.setColour (Label::textColourId, Colour (0xd8ffffff));
         dry.setTooltip ("Your own voice in the output (keep it off when the microphone is in the same room as the speakers)");
 
+        // MAP: every control names its parameter. The knobs do it themselves; the switches, the menus and the row of modes each get
+        // a spot laid over them, so that with the MAP panel open a click picks the control and changes nothing.
+        nameKnobsForMap (*this);
+        const auto spot = [this] (Component& control, const char* id) { mapSpots.add (new MapSpot (proc, control, id)); };
+        spot (mode, "mode");
+        spot (key.box, "root");            spot (scale.box, "scale");        spot (legato, "legato");          spot (accents, "accents");
+        spot (chord.box, "chord");         spot (voicing.box, "voicing");    spot (chordBass, "chord_bass");   spot (bendOn, "bend_on");
+        spot (trigSpeed.box, "trig_speed");
+        spot (sound.box, "sound");         spot (follow, "follow");          spot (drums, "drums");
+        // the buttons that do something (setups, pages, calibrating, finding the key, a recording) are no parameter's
+        for (Component* c : { (Component*) &preset, (Component*) &saveButton, (Component*) &initButton, (Component*) &calibrate, (Component*) &panic,
+                              (Component*) &findKey, (Component*) &openRecording })
+            noMapParam (*c);
+        for (auto* t : tabs) noMapParam (*t);
+
         show (0);
+    }
+    ~Content() override   { closing = true; }
+
+    // The MAP card stays in front of the loudness card: a modulator can be dragged from it onto the loudness settings, and its
+    // title bar can always be reached to move it out of the way.
+    void childrenChanged() override
+    {
+        auto* card = closing ? nullptr : mapButton.getPanel();
+        if (card == nullptr || card->getParentComponent() != this) return;
+        for (int i = getIndexOfChildComponent (card) + 1; i < getNumChildComponents(); ++i)
+            if (dynamic_cast<skweepy::ui::LoudnessPanel*> (getChildComponent (i)) != nullptr) { card->toFront (false);  return; }
     }
 
     static StringArray names()   { return { "PLAY", "CHORDS & BEND", "TRIGGERS", "CONTROLLERS", "SOUND & SETUP" }; }
@@ -634,8 +709,9 @@ public:
         mode.setBounds (742, 18, 330, 32);
         panic.setBounds (1088, 18, 128, 32);
         meterArea = { 300, 70, 420, 10 };
-        loudness.setBounds (742, 60, 130, 28);              // Songbird's own sound and the dry voice: how loud they come out
-        openRecording.setBounds (888, 58, 328, 32);
+        mapButton.setBounds (742, 60, 52, 28);              // MAP: modulators onto any control
+        loudness.setBounds (802, 60, 130, 28);              // Songbird's own sound and the dry voice: how loud they come out
+        openRecording.setBounds (944, 58, 272, 32);
         recording.setBounds (24, 104, 1192, 300);           // over the roll while it is open
         // the roll and the readout
         roll.setBounds (24, 104, 960, 300);
@@ -722,8 +798,9 @@ public:
             row (r1, 8, soundDb, dry);
             b.removeFromTop (10);
             auto r2 = b.removeFromTop (110);
-            row (r2.removeFromLeft (200).withSizeKeepingCentre (200, 32).withY (r2.getY() + 10), 0, follow);
-            drums.setBounds (Rectangle<int> (r2.getX(), r2.getY() + 60, 200, 32));
+            const auto left = r2.removeFromLeft (200);          // the two switches one over the other, the drums' level beside them
+            follow.setBounds (left.getX(), left.getY() + 10, 200, 32);
+            drums.setBounds (left.getX(), left.getY() + 60, 200, 32);
             r2.removeFromLeft (10);
             drumsDb.setBounds (r2.removeFromLeft (130));
         }
@@ -903,6 +980,9 @@ public:
     Knob drumsDb, dry, noteCh, trigCh2;
     Label midiInfo;
     skweepy::ui::LoudnessButton loudness;
+    skweepy::ui::MapButton mapButton;
+    OwnedArray<MapSpot> mapSpots;
+    bool closing = false;
     Rectangle<int> meterArea, readout;
     String noteText, playText, chordText, keyText, statusLine, presetText;
     int current = 0, lastHits = 0;

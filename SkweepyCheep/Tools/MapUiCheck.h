@@ -313,6 +313,14 @@ void checkMapUi (AudioProcessorEditor& ed, skweepy::map::ModMap& m, Check&& chec
         {
             check (mentions (said, m.paramName (k1.param)) && said.containsIgnoreCase ("picked") && ! said.containsIgnoreCase ("MIDI") && ! said.containsIgnoreCase ("controller") && m.learning() < 0,
                    "the panel names it and asks for a modulator (this plug-in takes no MIDI: no word of controllers)");
+            // No controller will come to take the pick, so a modulator does. The route is taken away again: what follows starts
+            // with nothing picked, as it does after a controller was learnt.
+            const int lfo = m.numOwnSources();
+            chipClick (lfo);
+            const int r = modRoute (lfo, k1.param);
+            check (r >= 0 && panel->pickedParam() < 0 && panel->selectedRoute() == r, "a click on a modulator then connects it to the picked control");
+            m.removeRoute (r);
+            panel->tick();
         }
     }
 

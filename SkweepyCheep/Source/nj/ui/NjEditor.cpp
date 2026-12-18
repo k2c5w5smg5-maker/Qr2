@@ -959,11 +959,19 @@ public:
                                       { "glide", "glide", "Slides from one note to the next" }, { "drift", "drift", "A slow analog wander in pitch" },
                                       { "bend", "bend range", "Semitones for the pitch wheel" }, { "tune", "tune", "Fine tuning, cents" },
                                       { "transpose", "transpose", "Semitones" }, { "velcurve", "vel curve", "Softer or harder response to velocity" },
-                                      { "volume", "volume", "Output level" } })
+                                      { "volume", "volume", "Output level" },
+                                      { "wind_bright", "breath bright", "Wind controller: how much a soft breath darkens the sound (0: breath is loudness only)" } })
         {
             auto knob = mapped<Knob> (st, id, name);
             knob->setTooltip (tip);
             voicePage.push_back (own (std::move (knob)));
+        }
+        // the wind controller switch: last in the list, and beside the voice mode on the page
+        {
+            auto wind = mapped<Choice> (st, "wind", "wind controller");
+            wind->box.setTooltip ("A NuRAD or EWI plays with nothing to set up. Auto: when its breath is found, breath is the loudness and the line is one "
+                                  "legato voice. Off: it plays like a keyboard. On: always, silent until breath arrives.");
+            voicePage.push_back (own (std::move (wind)));
         }
 
         addMouseListener (&learnClicks, true);                      // a right-click on any knob or slider: MIDI learn
@@ -1388,10 +1396,13 @@ public:
         // VOICE
         {
             auto r = body.reduced (20, 18).withTrimmedTop (10);
-            voicePage[0]->setBounds (r.removeFromTop (54).removeFromLeft (220));
+            auto top = r.removeFromTop (54);
+            voicePage[0]->setBounds (top.removeFromLeft (220));
+            top.removeFromLeft (20);
+            voicePage.back()->setBounds (top.removeFromLeft (220));                 // the wind controller switch
             r.removeFromTop (16);
             const int kw = r.getWidth() / 6, kh = jmin (130, r.getHeight() / 2);
-            for (size_t i = 1; i < voicePage.size(); ++i)
+            for (size_t i = 1; i + 1 < voicePage.size(); ++i)
                 voicePage[i]->setBounds (Rectangle<int> (r.getX() + (int) ((i - 1) % 6) * kw, r.getY() + (int) ((i - 1) / 6) * kh, kw, kh).reduced (16, 6));
         }
     }

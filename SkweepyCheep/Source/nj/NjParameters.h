@@ -6,7 +6,8 @@
 //   m_ab     the matrix: how much A modulates B (m_aa: A's feedback)
 //   lfo1_ lfo2_  mod1_..mod12_  arp_  easy_ (easy macros: bright, feedback, attack ...)  voice and master  fx1_..fx8_ (Lyrebird units)
 //   morph_on, morph_x, morph_y   lufs_...
-//   then what came later: envelope points 8-15 and each envelope's _sync, the key-level curves a_kc1..z_kc7, arp steps 17-32, fx5_..fx8_
+//   then what came later: envelope points 8-15 and each envelope's _sync, the key-level curves a_kc1..z_kc7, arp steps 17-32, fx5_..fx8_,
+//   and wind (a wind controller: Auto / Off / On) and wind_bright (how much its breath brightens the sound)
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>

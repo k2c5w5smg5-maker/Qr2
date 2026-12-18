@@ -5,6 +5,7 @@
 //   an arpeggiator with a 32-step pattern, unison, glide, analog drift, the easy macros, and eight effect slots (Lyrebird's units).
 //   Envelopes have up to 16 points and can follow the host's tempo; each operator has a drawn key-level curve as well as the
 //   DX7-style break-point scaling.
+//   A wind controller (NuRAD, EWI) plays it as one legato line with breath for loudness: see "a wind controller" in Engine.
 // Plain C++, no JUCE; nothing allocated while playing.
 #pragma once
 
@@ -217,6 +218,8 @@ struct Settings
     float glideMs = 0.0f, uniDetune = 12.0f, uniSpread = 0.6f, drift = 0.1f, bendRange = 2.0f, tuneCents = 0.0f, velCurve = 0.0f;
     int transpose = 0;
     float volumeDb = -6.0f;
+    int wind = 0;                                       // wind controller: 0 auto (when its breath is found), 1 off, 2 on
+    float windBright = 0.5f;                            // how much a falling breath darkens the sound (0: breath is loudness only)
     std::array<lyre::SlotSettings, numFx> fx {};
     bool fxOn = true;
     Settings()
@@ -319,6 +322,7 @@ public:
         sr = sampleRate;
         for (int i = 0; i < numFx; ++i) fx[(size_t) i].prepare (sr, (uint32_t) (i * 4099 + 7));
         tmpL.assign ((size_t) std::max (maxBlock, 512), 0.0f);  tmpR.assign ((size_t) std::max (maxBlock, 512), 0.0f);
+        breathCoef = (float) (1.0 - std::exp (-1.0 / (0.008 * sr)));       // 8 ms: the 127 steps of a breath controller are not heard
         reset();
     }
     void reset()
@@ -327,6 +331,8 @@ public:
         for (auto& f : fx) f.reset();
         modNow = {};
         held.clear();  arpNotes.clear();  arpChord.clear();  arpPos = 0;  arpStep = 0;  arpNext = -1.0;  arpOffAt = -1.0;  arpPlaying = -1;  clockBeat = 0.0;  monoStack.clear();
+        wind = breathSettling = lineInArp = false;  breathTarget = 0.0f;  breathGain = 1.0f;  lipTarget = lipNow = 0.0f;  vibPhase = 0.0;
+        windVib = windCut = 0.0f;  windBrightNow = 1.0f;  lineNote = -1;  slurGlideMs = -1.0f;
     }
 
     // ---- notes ----
@@ -354,13 +360,100 @@ public:
     }
     void allNotesOff()
     {
-        held.clear();  arpNotes.clear();  monoStack.clear();
+        held.clear();  arpNotes.clear();  monoStack.clear();  lineNote = -1;
         for (auto& v : voices) if (v.active) { v.held = false;  v.sustained = false;  for (auto& e : v.env) e.gate = false;  v.active = false; }
     }
     void setSustain (bool down, const Settings& s)
     {
         sustainDown = down;
         if (! down) for (auto& v : voices) if (v.active && v.sustained && ! v.held) { v.sustained = false;  releaseVoice (v, s); }
+    }
+
+    // ---- a wind controller (NuRAD, EWI) ----
+    // The processor switches this on while a wind controller's breath is found (midi/PolyMidi.h), and then plays the player's
+    // one line with windStart, windSlur and windRelease in place of noteOn and noteOff. While it is on:
+    //   - the line is one voice (with its unison), whatever the sound's voice mode. A slur moves its pitch and does not restart
+    //     its envelopes. With the arpeggiator on, the line's note is the arpeggiator's held note instead, as from a keyboard;
+    //   - the breath is the loudness of everything that sounds (before the effects, so their tails ring on), smoothed over 8 ms.
+    //     A falling breath also darkens the sound by Settings::windBright: less FM, less feedback, Z's low-pass and band filters
+    //     further closed. At full breath the sound is as its maker left it;
+    //   - the lip sensor adds a 5.5 Hz vibrato of up to 35 cents; the mod matrix's Breath source is the breath that was found.
+    // While it is off none of this touches the sound.
+    void setWind (bool on, int noteOfLine, const Settings& s)
+    {
+        if (on == wind) return;
+        wind = on;
+        // the keys of the other way of playing are let go. A note the wind line is already on carries over.
+        const int keep = on ? noteOfLine : -1;
+        bool sounding = false, kept = false;
+        for (auto& v : voices)
+        {
+            if (! v.active) continue;
+            sounding = true;
+            if (v.held && v.note == keep) kept = true;
+            else if (v.held) letGo (v, s);
+        }
+        const auto other = [keep] (const std::pair<int, float>& h) { return h.first != keep; };
+        held.erase (std::remove_if (held.begin(), held.end(), other), held.end());
+        arpNotes.erase (std::remove_if (arpNotes.begin(), arpNotes.end(), other), arpNotes.end());
+        monoStack.clear();
+        lineInArp = s.arp.on && ! arpNotes.empty();
+        if (kept && ! lineInArp) monoStack.push_back (keep);
+        lineNote = kept || lineInArp ? keep : -1;
+        slurGlideMs = -1.0f;
+        if (on && ! sounding) breathGain = 0.0f;                     // from silence; what already sounds fades to the breath's level
+        breathSettling = true;
+    }
+    bool windOn() const                  { return wind; }
+    void setBreath (float v)             { breathTarget = std::clamp (v, 0.0f, 1.0f); }
+    void setLip (float v)                { lipTarget = std::clamp (v, 0.0f, 1.0f); }
+    // (midi/PolyMidi.h also offers each MPE note's own bend, pressure and slide. Nightjar has one bend and one pressure for all.)
+    void setChannelExpression (int, float, float, float) {}
+    void setPerNotePressure (bool) {}
+    void setBreathOn (bool) {}
+
+    void windStart (int note, float velocity, const Settings& s)        // a tongued note
+    {
+        slurGlideMs = -1.0f;
+        if (s.arp.on)
+        {
+            if (lineNote >= 0 && lineNote != note) noteOff (lineNote, s);
+            noteOn (note, velocity, s);
+            lineNote = note;  lineInArp = true;
+            return;
+        }
+        // (a line already sounding: several notes sent at the instant a phrase starts. The last one is the note, with no glide.)
+        bool sounding = false;
+        for (auto& v : voices) if (v.active && v.held) { sounding = true;  v.note = note;  v.pitchTarget = v.pitchNow = (float) note;  v.vel = velocity; }
+        monoStack.clear();
+        if (sounding) monoStack.push_back (note);
+        else play (note, velocity, s);
+        lineNote = note;  lineInArp = false;
+    }
+    // a slur: the sounding voice moves to the note, in glideMs (below 0: as the sound itself glides), and its envelopes carry on
+    void windSlur (int note, float velocity, float glideMs, const Settings& s)
+    {
+        if (s.arp.on)
+        {
+            const int old = lineNote;
+            noteOn (note, velocity, s);
+            if (old >= 0 && old != note) noteOff (old, s);
+            lineNote = note;  lineInArp = true;
+            return;
+        }
+        slurGlideMs = glideMs;
+        monoStack.clear();
+        play (note, velocity, s);
+        lineNote = note;  lineInArp = false;
+    }
+    void windRelease (const Settings& s)                                // the breath stopped
+    {
+        const int note = lineNote;
+        lineNote = -1;
+        monoStack.clear();
+        held.erase (std::remove_if (held.begin(), held.end(), [note] (auto& h) { return h.first == note; }), held.end());
+        if (! s.arp.latch) arpNotes.erase (std::remove_if (arpNotes.begin(), arpNotes.end(), [note] (auto& h) { return h.first == note; }), arpNotes.end());
+        if (! lineInArp) for (auto& v : voices) if (v.active && v.held) letGo (v, s);
     }
 
     // ---- the block ----
@@ -371,9 +464,26 @@ public:
         if (s.arp.on) runArp (n, s, tr);
         else if (! arpNotes.empty() || arpPlaying != -1) { releaseArp (s);  arpNotes.clear(); }
         perfNow = perf;
+        windVib = windCut = 0.0f;  windBrightNow = 1.0f;
+        if (wind)
+        {
+            perfNow.breath = breathGain;                               // the mod matrix's Breath source: the breath that was found
+            lipNow += (lipTarget - lipNow) * (float) (1.0 - std::exp (-n / (0.02 * sr)));
+            vibPhase = std::fmod (vibPhase + 5.5 * n / sr, 1.0);
+            windVib = std::sin (twoPi * (float) vibPhase) * 0.35f * lipNow;
+            const float dark = std::clamp (s.windBright, 0.0f, 1.0f) * (1.0f - breathGain);
+            windBrightNow = 1.0f - dark;  windCut = -4.0f * dark;
+        }
         bpmNow = std::max (20.0, tr.bpm);
-        globalMorph (n, s, perf, tr);
+        globalMorph (n, s, perfNow, tr);
         for (auto& v : voices) if (v.active) renderVoice (v, L, R, n, s, tr);
+        if (wind || breathSettling)                                    // breath is the loudness (switched off: back up to full level, then left alone)
+        {
+            const float target = wind ? breathTarget : 1.0f;
+            for (int i = 0; i < n; ++i) { breathGain += (target - breathGain) * breathCoef;  L[i] *= breathGain;  R[i] *= breathGain; }
+            if (target <= 0.0f && breathGain < 1.0e-5f) breathGain = 0.0f;
+            if (! wind && breathGain > 0.9999f) { breathGain = 1.0f;  breathSettling = false; }
+        }
         // what the newest voice's LFOs and free envelopes are doing now; with no voice sounding they are at rest
         const Voice* newest = nullptr;
         for (auto& v : voices) if (v.active && (newest == nullptr || v.age < newest->age)) newest = &v;
@@ -421,6 +531,17 @@ private:
     uint32_t rng = 22222;
     Perf perfNow;
     double bpmNow = 120.0;
+    // a wind controller
+    bool wind = false, breathSettling = false, lineInArp = false;
+    float breathTarget = 0, breathGain = 1, breathCoef = 0.003f, lipTarget = 0, lipNow = 0;
+    float windVib = 0, windBrightNow = 1, windCut = 0;               // this block: vibrato in semitones, FM depth, Z cutoff in octaves
+    float slurGlideMs = -1;                                           // the glide of the last slur; below 0: the sound's own
+    double vibPhase = 0.0;
+    int lineNote = -1;                                                // the note the line is on, -1 none
+
+    // the voice mode in use: a wind line is always one legato voice (the arpeggiator plays its notes as the sound says)
+    int voiceModeNow (const Settings& s) const         { return wind && ! s.arp.on ? 2 : s.voiceMode; }
+    void letGo (Voice& v, const Settings& s)           { v.held = false;  if (sustainDown) v.sustained = true; else releaseVoice (v, s); }
 
     // a synced envelope's times are written at 120 BPM: at 60 BPM they take twice as long
     float tempoScale (const EnvSettings& e) const      { return e.sync ? (float) (120.0 / bpmNow) : 1.0f; }
@@ -431,7 +552,8 @@ private:
     void play (int note, float velocity, const Settings& s)
     {
         const int uni = std::clamp (s.unison, 1, 4);
-        if (s.voiceMode > 0)
+        const int mode = voiceModeNow (s);
+        if (mode > 0)
         {
             monoStack.erase (std::remove (monoStack.begin(), monoStack.end(), note), monoStack.end());
             monoStack.push_back (note);
@@ -442,7 +564,7 @@ private:
                 for (auto& v : voices) if (v.active && (v.held || v.sustained))
                 {
                     v.note = note;  v.pitchTarget = (float) note;  v.held = true;
-                    if (s.voiceMode == 1) startEnvs (v, s);       // mono retriggers, legato glides on
+                    if (mode == 1) startEnvs (v, s);              // mono retriggers, legato glides on
                 }
                 return;
             }
@@ -481,18 +603,19 @@ private:
 
     void stop (int note, const Settings& s)
     {
-        if (s.voiceMode > 0)
+        const int mode = voiceModeNow (s);
+        if (mode > 0)
         {
             monoStack.erase (std::remove (monoStack.begin(), monoStack.end(), note), monoStack.end());
             if (! monoStack.empty())
             {
                 const int back = monoStack.back();
-                for (auto& v : voices) if (v.active && v.held) { v.note = back;  v.pitchTarget = (float) back;  if (s.voiceMode == 1) startEnvs (v, s); }
+                for (auto& v : voices) if (v.active && v.held) { v.note = back;  v.pitchTarget = (float) back;  if (mode == 1) startEnvs (v, s); }
                 return;
             }
         }
         for (auto& v : voices)
-            if (v.active && v.held && (v.note == note || s.voiceMode > 0))
+            if (v.active && v.held && (v.note == note || mode > 0))
             {
                 v.held = false;
                 if (sustainDown) v.sustained = true;
@@ -664,19 +787,20 @@ private:
         v.drift += (v.driftTarget - v.drift) * 0.05f;
 
         // glide
-        const float gc = s.glideMs > 0.5f ? (float) (1.0 - std::exp (-n / (s.glideMs * 0.001 * sr))) : 1.0f;
+        const float glideMs = wind && slurGlideMs >= 0.0f ? slurGlideMs : s.glideMs;      // a wind slur can bring its own glide (the bite)
+        const float gc = glideMs > 0.5f ? (float) (1.0 - std::exp (-n / (glideMs * 0.001 * sr))) : 1.0f;
         v.pitchNow += (v.pitchTarget - v.pitchNow) * gc;
 
         const float basePitch = v.pitchNow + (float) s.transpose + (s.tuneCents + v.detuneCents + v.drift) / 100.0f + perfNow.bend * s.bendRange + dst[dstPitch] * 24.0f
-                                + v.env[envPitch].level * s.pitchEnvRange;
+                                + v.env[envPitch].level * s.pitchEnvRange + windVib;
         const double baseHz = 440.0 * std::pow (2.0, (basePitch - 69.0) / 12.0);
 
         // per-operator gains and increments, once per block
         const float velC = std::pow (std::max (v.vel, 0.001f), 1.0f + s.velCurve * 1.5f);
         std::array<float, numOps> gain {}, inc {};
         std::array<bool, numOps> live {};
-        const float bright = std::max (0.0f, s.easy.bright * (1.0f + dst[dstBright]));
-        const float fbk = std::max (0.0f, s.easy.feedback * (1.0f + dst[dstFeedback]));
+        const float bright = std::max (0.0f, s.easy.bright * (1.0f + dst[dstBright])) * windBrightNow;      // (1 unless a wind controller plays)
+        const float fbk = std::max (0.0f, s.easy.feedback * (1.0f + dst[dstFeedback])) * windBrightNow;
         for (int k = 0; k < numOps; ++k)
         {
             const auto& o = s.op[(size_t) k];
@@ -714,8 +838,9 @@ private:
         v.xf.set (sr, s.x.noiseCut, 0.5 + s.x.noiseRes * 8.0);
         const float zEnvOct = s.z.envAmt * v.env[opZ].level;
         const float keyOct = (v.note - 60) / 12.0f * s.z.keyTrack;
-        const float c1 = s.z.cut1 * std::pow (2.0f, zEnvOct + keyOct + s.easy.filter + dst[dstCut1] * 6.0f);
-        const float c2 = s.z.cut2 * std::pow (2.0f, zEnvOct + keyOct + s.easy.filter + dst[dstCut2] * 6.0f);
+        const auto closes = [] (int type) { return type == 0 || type == 1 || type == 4; };     // low pass and band: a lower cutoff is darker
+        const float c1 = s.z.cut1 * std::pow (2.0f, zEnvOct + keyOct + s.easy.filter + dst[dstCut1] * 6.0f + (closes (s.z.type1) ? windCut : 0.0f));
+        const float c2 = s.z.cut2 * std::pow (2.0f, zEnvOct + keyOct + s.easy.filter + dst[dstCut2] * 6.0f + (closes (s.z.type2) ? windCut : 0.0f));
         const float r1 = std::clamp (s.z.res1 + dst[dstRes], 0.0f, 1.0f), r2 = std::clamp (s.z.res2 + dst[dstRes], 0.0f, 1.0f);
         v.zf[0].set (sr, c1, 0.5 + r1 * 12.0);  v.zf[1].set (sr, c1, 0.5 + r1 * 3.0);
         v.zf[2].set (sr, c2, 0.5 + r2 * 12.0);  v.zf[3].set (sr, c2, 0.5 + r2 * 3.0);

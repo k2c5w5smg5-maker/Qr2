@@ -5,7 +5,8 @@
 //   OPERATORS one operator at a time: wave, ratio or fixed frequency, levels, key and velocity scaling and the key curve; X and Z have their own
 //   ENVELOPES each operator's envelope, the pitch envelope and the mod envelope, drawn: drag the points, double-click to add or take out
 //   MOD       two LFOs and twelve modulation slots          ARP     the arpeggiator and its 32-step pattern
-//   EFFECTS   eight of Lyrebird's effects                    VOICE   polyphony, unison, glide, drift, tuning and volume
+//   EFFECTS   eight of Lyrebird's effects                    VOICE   polyphony, unison, glide, drift, tuning and volume,
+//                                                                    and the wind controller switch (NuRAD, EWI)
 // A right-click on any knob or slider offers MIDI Learn and Forget MIDI.
 // MAP (the pill beside the loudness pill) connects a controller or a modulator to any control. Every knob, slider, menu and switch
 // names its parameter. In the pictures each part stands for one: a square of the matrix, an envelope's points (level), lines

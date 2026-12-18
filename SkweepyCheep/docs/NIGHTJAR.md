@@ -18,7 +18,7 @@ per-section randomise.
 | **MOD** | Two LFOs (7 waves, free or synced to the host, delay, fade in, retrigger) and 12 mod slots. Sources: LFOs, mod envelope, mod wheel, aftertouch, breath (CC 2), expression (CC 11), velocity, key, random and the pitch envelope. Destinations include pitch, volume, pan, each operator's level and pitch, the Z filters, brightness, feedback, noise, the LFO rates and the morph position. |
 | **ARP** | Up, down, up and down, down and up, random, as played, chords. 1 to 4 octaves, 12 rates, gate, swing and latch. Up to 32 steps (the **steps** knob), shown in two rows of 16, each with on/off, velocity, transpose and tie. |
 | **EFFECTS** | Eight slots in two columns (1-4 on the left, 5-8 on the right; they play in that order), each holding any Lyrebird effect or defect, with its own switch, mix and knobs. |
-| **VOICE** | Poly, mono or legato; up to 32 voices; unison with detune and stereo width; glide, analog drift, bend range, tune, transpose, velocity curve, volume. |
+| **VOICE** | Poly, mono or legato; up to 32 voices; unison with detune and stereo width; glide, analog drift, bend range, tune, transpose, velocity curve, volume. Also the **wind controller** menu and the **breath bright** knob (see below). |
 
 The top bar has the preset browser, **SAVE**, the **die** (a random sound), **DX7**, the LUFS controls and the voice count.
 The keyboard along the bottom plays the synth.
@@ -56,6 +56,49 @@ means the mod wheel no longer feeds the mod matrix). The map is saved with your 
 On the audio thread it is all lock-free: the CC moves the sound in the same block, and the parameter (what the host and
 the editor see) follows a moment later from the message thread.
 
+## Wind controllers (NuRAD, EWI)
+
+Plug in a factory-default Berglund NuRAD (or an EWI), load any preset and play. There is nothing to set up on either side.
+[NURAD.md](NURAD.md) lists what a NuRAD sends. This is what Nightjar does with it:
+
+| On the NuRAD | What Nightjar does |
+|---|---|
+| Blowing (CC 2) | Breath is the loudness of the note. No breath is silence. It is smoothed over 8 ms, so the 127 steps are not heard. A softer breath is also a darker sound: less FM and less feedback, and Z's low-pass and band filters close further. At full breath the sound is as the preset has it. **breath bright** sets how much (50 % to start with; 0 = loudness only). |
+| Starting a note | A tongued note starts the note with the preset's own attack. Its velocity does what the preset does with velocity. |
+| Slurring to another fingering | The line is **one legato voice** (with its unison voices), whatever the preset's voice mode. A slur moves the pitch and does not restart the envelopes. |
+| Stopping the breath | The note is released. |
+| Biting the mouthpiece (CC 65 + CC 5) | Slurs glide while you bite. Harder is longer, up to 250 ms. With no bite there is no glide. A preset with a **glide** time of its own glides every slur over that time instead, bitten or not. |
+| Lip sensor (CC 1, or CC 4 on older firmware) | Vibrato: 5.5 Hz, up to 35 cents each way at full lip. CC 1 is still the mod wheel too, so a preset that uses the wheel hears it as well. |
+| Thumb pads and vibrato lever | Pitch bend. **bend range** starts at 2 semitones, the range the NuRAD assumes. |
+| Panic (CC 123) | Stops everything. |
+| CC 7 = 100 and CC 11 = 127 after a menu | Ignored. While a wind controller plays, CC 11 no longer feeds the mod matrix's Expression source. |
+
+Things to know:
+
+- The breath is found by itself. CC 2 is taken the moment it is seen. Breath on CC 11, CC 7, CC 20 or channel aftertouch is
+  found after two tongued notes. The 14-bit breath settings are understood.
+- The mod matrix's **Breath (CC 2)** source carries the breath that was found, whichever controller it is on, smoothed. The
+  presets that already use it (Solo Trumpet, Breath Flute, Clarinet) still do.
+- **With the arpeggiator on**, the note you finger is the arpeggiator's held note, as a held key is. A slur changes the note
+  it plays, the steps attack as the pattern says, and breath is still the loudness. Stopping the breath stops it.
+- The effects come after the breath, so a reverb or delay tail rings on when you stop blowing.
+- The sustain pedal still holds notes. Held notes pile up under the one breath.
+
+The **wind controller** menu on the VOICE page:
+
+- **Auto** (the default): all of the above switches on when breath is found. A keyboard, a piano roll or an MPE controller
+  plays exactly as before.
+- **Off**: a wind controller plays like a keyboard. Notes sound without breath, and CC 2 only feeds the mod matrix.
+- **On**: a wind controller is expected. Nightjar is silent until breath arrives.
+
+The menu is the player's setting, not the preset's: loading a preset leaves it alone. It is saved with your song.
+
+Once a wind controller has played, Auto keeps listening for its breath. To play the same Nightjar from a keyboard after
+that, choose **Off**. Do the same if Auto ever takes a keyboard for a wind controller: this can happen when an expression
+pedal or channel aftertouch moves right at the start of two notes in a row.
+
+A CC you gave to a knob with MIDI learn is that knob's alone. If you learn CC 2 to a knob, it is no longer the breath.
+
 ## Morph
 
 1. Make a sound and click **STORE A**. Make another sound and click **STORE B**; do the same for C and D.
@@ -84,7 +127,8 @@ Many come in Wide, Fat and Lo-Fi versions. The presets are levelled to about the
 ## MIDI
 
 Notes, pitch bend, channel aftertouch, mod wheel (CC 1), breath (CC 2), expression (CC 11) and sustain pedal (CC 64), all
-sample-accurate, plus any CC you map with MIDI learn.
+sample-accurate, plus any CC you map with MIDI learn. A wind controller is played as one line with breath for loudness: see
+"Wind controllers" above. Nightjar has no MPE: every note takes the same bend and pressure.
 
 ## Tuning
 
@@ -94,8 +138,8 @@ offset. There are no microtuning scales (no .scl / .tun files, no per-note tunin
 ## Compatibility
 
 Everything the first version had keeps its parameter id and its place in the parameter table; the new parameters
-(envelope points 8-15 and each envelope's sync switch, the key curves, arp steps 17-32, effect slots 5-8) come at the end,
-and all of them start at "no change". Presets, songs and DX7 imports from before sound the same, and morph corners stored
+(envelope points 8-15 and each envelope's sync switch, the key curves, arp steps 17-32, effect slots 5-8, and last the wind
+controller menu and breath bright) come at the end, and all of them start at "no change". Presets, songs and DX7 imports from before sound the same, and morph corners stored
 by an older version still load. Hosts that automate the envelope point counts or the arp step count by their 0-1 value will
 see them rescaled, because those ranges grew (to 16 and 32).
 
@@ -108,6 +152,12 @@ see them rescaled, because those ranges grew (to 16 and 32).
 - mutate and every section randomised on several presets (still playing at a sane level, and only that section changing);
 - the output tap filling and the spectrum of A4 peaking at 440 Hz;
 - DX7 single-voice and bank import, all 32 algorithms, and every factory preset;
-- state (including morph corners from the older, shorter table), user presets and every editor page.
+- state (including morph corners from the older, shorter table), user presets and every editor page;
+- a wind controller, with a made-up NuRAD stream through `processBlock` (the "---- NuRAD" part): breath found and followed,
+  silence with no breath, attack and slur, one voice in every voice mode, the bite's glide, the lip's vibrato, pitch bend,
+  CC 123, CC 7 and CC 11 left alone, breath on CC 11, the Breath mod source, breath brightness, the arpeggiator, Wind
+  Off / On, MIDI learn beside it, phrases by chance, and 15 presets of every kind.
 
 `--render score.txt out.wav` plays a score through it, `--levels` measures every preset and `--png` draws the editor.
+`--keys out.f32` plays a keyboard phrase through Init and every factory preset and writes the raw samples. Run it on two
+builds and compare the files: a keyboard must sound the same, bit for bit, whatever was added for wind controllers.

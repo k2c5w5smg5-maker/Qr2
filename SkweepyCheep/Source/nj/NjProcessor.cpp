@@ -80,7 +80,7 @@ NjProcessor::NjProcessor()
 {
     loudness.attach (*this, apvts);
     for (const auto& p : paramDefs()) apvts.addParameterListener (p.id, this);
-    morphOnIndex = paramIndex ("morph_on");  morphXIndex = paramIndex ("morph_x");  morphYIndex = paramIndex ("morph_y");
+    morphOnIndex = paramIndex ("morph_on");  morphXIndex = paramIndex ("morph_x");  morphYIndex = paramIndex ("morph_y");  windIndex = paramIndex ("wind");
     for (const auto& p : paramDefs()) params.push_back (dynamic_cast<RangedAudioParameter*> (apvts.getParameter (p.id)));
     for (const auto& p : paramDefs()) knobs.push_back (apvts.getRawParameterValue (p.id));
     for (auto& a : sOp) a.store (0.0f);
@@ -106,11 +106,12 @@ bool NjProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void NjProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, jmax (samplesPerBlock, 512));
+    polyMidi.prepare (sampleRate);
     loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
     keyboard.reset();
 }
 
-void NjProcessor::reset()        { engine.reset(); }
+void NjProcessor::reset()        { engine.reset();  polyMidi.reset(); }
 
 void NjProcessor::readKnobs (Values& v) const
 {
@@ -175,6 +176,33 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     std::vector<float> monoRight;
     if (right == nullptr) { monoRight.assign ((size_t) numSamples, 0.0f);  right = monoRight.data(); }
 
+    // A wind controller (NuRAD, EWI). PolyMidi sees every message, finds the breath and follows the player's one line. While a
+    // wind controller plays (Wind = Auto and its breath was found, or Wind = On) the engine gets that line in place of the
+    // notes themselves; a keyboard, a piano roll or an MPE controller plays as it always did.
+    const int windMode = settings.wind;                                  // 0 auto, 1 off, 2 on
+    polyMidi.begin (settings.bendRange, windMode != 1, engine);
+    auto syncWind = [&]
+    {
+        const bool now = windMode == 2 || polyMidi.windPlaying();
+        if (now != engine.windOn()) engine.setWind (now, polyMidi.lineNote(), settings);
+    };
+    auto playLine = [&]                                                  // what the line did at the last message
+    {
+        if (! engine.windOn()) return;
+        for (int i = 0; i < polyMidi.numLineEvents(); ++i)
+        {
+            const auto e = polyMidi.lineEvent (i);
+            if (! e.on)          engine.windRelease (settings);          // the breath stopped
+            else if (! e.legato) engine.windStart (e.note, e.velocity, settings);   // a tongued note
+            else                                                         // a slur: it glides while the mouthpiece is bitten, harder = longer,
+            {                                                            // up to 250 ms. A sound with a glide of its own keeps that.
+                const bool bitten = polyMidi.windGlideOn() && settings.glideMs <= 0.5f;
+                engine.windSlur (e.note, e.velocity, bitten ? polyMidi.windGlideAmount() * 250.0f : -1.0f, settings);
+            }
+        }
+    };
+    syncWind();
+
     // play the block in pieces, each MIDI event at its own sample
     int done = 0;
     auto renderTo = [&] (int upTo)
@@ -182,6 +210,10 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         while (done < upTo)
         {
             const int n = jmin (upTo - done, 256);
+            polyMidi.slice (n, engine);                                  // (a note-off counts only once nothing follows it at the same instant)
+            syncWind();
+            playLine();
+            engine.setLip (polyMidi.lip());
             lyre::Transport t = tr;
             t.ppq = tr.ppq + done * tr.bpm / (60.0 * getSampleRate());
             engine.process (left + done, right + done, n, settings, perf, t);
@@ -192,8 +224,20 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     {
         renderTo (jlimit (0, numSamples, meta.samplePosition));
         const auto m = meta.getMessage();
-        if (m.isNoteOn()) engine.noteOn (m.getNoteNumber(), m.getFloatVelocity(), settings);
-        else if (m.isNoteOff()) engine.noteOff (m.getNoteNumber(), settings);
+        // a controller that MIDI learn gave to a parameter (or is about to) does only that: it is not shown to PolyMidi
+        const bool taken = m.isController() && ! m.isAllNotesOff() && ! m.isAllSoundOff()
+                           && (learnTarget.load (std::memory_order_relaxed) >= 0 || ccMap[(size_t) m.getControllerNumber()].load (std::memory_order_relaxed) >= 0);
+        if (! taken)
+        {
+            const auto* raw = m.getRawData();
+            const int size = m.getRawDataSize();
+            if (size >= 1) polyMidi.handle (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, engine);
+            syncWind();
+            playLine();
+        }
+        const bool windNow = engine.windOn();                            // then the notes came through playLine
+        if (m.isNoteOn())       { if (! windNow) engine.noteOn (m.getNoteNumber(), m.getFloatVelocity(), settings); }
+        else if (m.isNoteOff()) { if (! windNow) engine.noteOff (m.getNoteNumber(), settings); }
         else if (m.isPitchWheel()) perf.bend = jlimit (-1.0f, 1.0f, (float) (m.getPitchWheelValue() - 8192) / 8192.0f);
         else if (m.isChannelPressure()) perf.after = (float) m.getChannelPressureValue() / 127.0f;
         else if (m.isAftertouch()) perf.after = (float) m.getAfterTouchValue() / 127.0f;
@@ -222,7 +266,7 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             {
                 case 1:  perf.wheel = v;  break;
                 case 2:  perf.breath = v;  break;
-                case 11: perf.expr = v;  break;
+                case 11: if (! windNow) perf.expr = v;  break;           // (a NuRAD sends CC 11 = 127 after its menus: not the player's doing)
                 case 64: perf.sustainPedal = v >= 0.5f;  engine.setSustain (perf.sustainPedal, settings);  break;
                 default: break;
             }
@@ -238,6 +282,7 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
     sOut.store (engine.outputLevel(), std::memory_order_relaxed);
     sVoices.store (engine.activeVoices(), std::memory_order_relaxed);
+    sWind.store (engine.windOn(), std::memory_order_relaxed);
     sArp.store (engine.arpCurrentStep(), std::memory_order_relaxed);
     for (int k = 0; k < numOps; ++k) sOp[(size_t) k].store (engine.opLevel (k), std::memory_order_relaxed);
     loudness.process (buffer);
@@ -374,7 +419,7 @@ void NjProcessor::applyValues (const ValueList& list, const String& name)
         if (i >= 0) v[(size_t) i] = value;
     }
     // the morph and its position belong to the player, not to the sound
-    for (int keep : { morphOnIndex, morphXIndex, morphYIndex }) v[(size_t) keep] = knob (keep);
+    for (int keep : { morphOnIndex, morphXIndex, morphYIndex, windIndex }) v[(size_t) keep] = knob (keep);   // (so does the wind controller switch)
     for (size_t i = 0; i < d.size(); ++i) setParam ((int) i, v[i]);
     {
         const ScopedLock sl (lock);

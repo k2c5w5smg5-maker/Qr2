@@ -221,6 +221,11 @@ std::vector<ParamDef> build()
     }
     for (int i = arpStepsV1; i < arpSteps; ++i) arpStep (i);
     for (int f = numFxV1; f < numFx; ++f) fxSlot (f);
+    // ---- wind controllers (NuRAD, EWI): the newest, so last. Neither is part of the morph. ----
+    choice ("wind", "Wind Controller", { "Auto", "Off", "On" }, 0, [I] (Settings& s, float v) { s.wind = I (v); });
+    d.back().morphs = false;
+    real ("wind_bright", "Breath Brightness", 0.0f, 1.0f, 0.5f, "", [] (Settings& s, float v) { s.windBright = v; });
+    d.back().morphs = false;
     return d;
 }
 

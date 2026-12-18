@@ -1,12 +1,15 @@
 // Runs Nightjar headlessly: parameters, presets, the matrix, the X and Z operators, envelopes (16 points, tempo sync), key curves,
 // DX7 import, morph, the 32-step arp, eight effect slots, MIDI learn, mutate and per-section randomising, the output tap and spectrum,
-// state and user presets, MAP (the engine, the pill and its panel, and a drop on every control of every page), and the editor.
+// state and user presets, MAP (the engine, the pill and its panel, and a drop on every control of every page), a wind controller
+// (a NuRAD's stream: breath, slurs, bite, lip, panic), and the editor.
 //   skweepy_nightjar_check                                  the checks
 //   skweepy_nightjar_check --png out.png [preset] [scale] [page]   render the editor to an image
 //       SKWEEPY_SHOT_MAP=1 opens the MAP panel with two routes; =drag:<parameter id> also holds LFO A over that parameter's
 //       control on the page shown, =drop:<id> lets go there; SKWEEPY_SHOT_MAP_AT=x,y moves the card first
 //   skweepy_nightjar_check --render score.txt out.wav               play a score through the plug-in
 //   skweepy_nightjar_check --levels [first] [count]                 every factory preset: a riff, its level and peak
+//   skweepy_nightjar_check --keys out.f32 [first] [count]           Init and every factory preset: a keyboard phrase (wheel, bend,
+//       pedal, pressure), written as raw 32-bit floats, left then right, to compare two builds bit for bit
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -66,6 +69,136 @@ namespace
         }
     };
 
+
+    // MIDI at its own time (seconds from the start), played through processBlock in ordinary blocks: for the wind controller
+    // checks and the keyboard phrase of --keys
+    struct Stream
+    {
+        NjProcessor& p;
+        AudioBuffer<float> out { 2, 0 };
+        std::vector<std::pair<int, MidiMessage>> events;           // sample, message; kept in the order they were added
+        size_t next = 0;
+        int pos = 0;
+        explicit Stream (NjProcessor& proc) : p (proc) { p.setPlayConfigDetails (0, 2, sr, block);  p.prepareToPlay (sr, block); }
+
+        void at (double t, const MidiMessage& m)                   { events.push_back ({ roundToInt (t * sr), m }); }
+        void on (double t, int note, int vel = 100)                { at (t, MidiMessage::noteOn (1, note, (uint8) vel)); }
+        void off (double t, int note)                              { at (t, MidiMessage (0x90, note, 0)); }      // as a NuRAD sends it: a note-on with velocity 0
+        void cc (double t, int n, int v)                           { at (t, MidiMessage::controllerEvent (1, n, jlimit (0, 127, v))); }
+        void bend (double t, double v)                             { at (t, MidiMessage::pitchWheel (1, jlimit (0, 16383, roundToInt (8192.0 + v * 8191.0)))); }
+        // a controller moving from v0 to v1, a value every 6 ms (the NuRAD's breath interval)
+        void ramp (double t0, double t1, int n, int v0, int v1)
+        {
+            const int steps = jmax (1, roundToInt ((t1 - t0) / 0.006));
+            for (int i = 0; i <= steps; ++i) cc (t0 + (t1 - t0) * i / steps, n, roundToInt (v0 + (v1 - v0) * (double) i / steps));
+        }
+        // ---- what a NuRAD does ----
+        // a tongued note: the breath starts rising 20 ms before the note-on and reaches `level` 10 ms after it
+        void tongue (double t, int note, int level, int vel = 90, int breathCc = 2)   { ramp (t - 0.02, t + 0.01, breathCc, 1, level);  on (t, note, vel); }
+        // a slur: the new note-on first, the old note-off 2 ms later
+        void slur (double t, int from, int to, int vel = 90)       { on (t, to, vel);  off (t + 0.002, from); }
+        // the breath stops: it falls over 20 ms, the note-off comes as it crosses the threshold, then it is at 0
+        void stop (double t, int note, int level, int breathCc = 2) { ramp (t - 0.02, t, breathCc, level, 6);  off (t, note);  cc (t + 0.004, breathCc, 0); }
+        void bite (double t, int pressure)                         { if (pressure > 0) { cc (t, 65, 127);  cc (t, 5, pressure); } else { cc (t, 5, 0);  cc (t, 65, 0); } }
+
+        void run (double seconds)
+        {
+            std::stable_sort (events.begin() + (std::ptrdiff_t) next, events.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
+            const int end = pos + roundToInt (seconds * sr);
+            while (pos < end)
+            {
+                const int n = jmin (block, end - pos);
+                MidiBuffer midi;
+                while (next < events.size() && events[next].first < pos + n) { midi.addEvent (events[next].second, jmax (0, events[next].first - pos));  ++next; }
+                AudioBuffer<float> b (2, n);  b.clear();
+                p.processBlock (b, midi);
+                out.setSize (2, pos + n, true);
+                out.copyFrom (0, pos, b, 0, 0, n);  out.copyFrom (1, pos, b, 1, 0, n);
+                pos += n;
+            }
+        }
+        void runTo (double t)                                      { if (roundToInt (t * sr) > pos) run (t - (double) pos / sr); }
+        float rms (double from, double to) const                   { const int a = roundToInt (from * sr), n = jmin (out.getNumSamples(), roundToInt (to * sr)) - a;  return n > 0 ? out.getRMSLevel (0, a, n) : 0.0f; }
+        float peak (double from, double to) const                  { const int a = roundToInt (from * sr), n = jmin (out.getNumSamples(), roundToInt (to * sr)) - a;  return n > 0 ? out.getMagnitude (a, n) : 0.0f; }
+        bool finite() const
+        {
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < out.getNumSamples(); ++i) if (! std::isfinite (out.getSample (c, i))) return false;
+            return true;
+        }
+        // the pitch of the left channel between two times, as a MIDI note with fractions, from its upward zero crossings
+        double pitch (double from, double to) const
+        {
+            double first = -1.0, last = -1.0;  int count = 0;
+            const float* x = out.getReadPointer (0);
+            for (int i = jmax (1, roundToInt (from * sr)); i < jmin (out.getNumSamples(), roundToInt (to * sr)); ++i)
+                if (x[i - 1] < 0.0f && x[i] >= 0.0f)
+                {
+                    const double c = (double) (i - 1) + (double) x[i - 1] / ((double) x[i - 1] - (double) x[i]);
+                    if (count++ == 0) first = c;
+                    last = c;
+                }
+            if (count < 2) return 0.0;
+            return 69.0 + 12.0 * std::log2 ((double) (count - 1) * sr / (last - first) / 440.0);
+        }
+        // the wobble of that pitch between two times: half its swing in cents, and how many times a second it goes round
+        void wobble (double from, double to, double& cents, double& hz) const
+        {
+            std::vector<double> cross, when, pitchAt;
+            const float* x = out.getReadPointer (0);
+            for (int i = jmax (1, roundToInt (from * sr)); i < jmin (out.getNumSamples(), roundToInt (to * sr)); ++i)
+                if (x[i - 1] < 0.0f && x[i] >= 0.0f) cross.push_back ((double) (i - 1) + (double) x[i - 1] / ((double) x[i - 1] - (double) x[i]));
+            for (size_t k = 0; k + 2 < cross.size(); ++k)             // each pitch over two cycles
+            {
+                when.push_back (cross[k + 1] / sr);
+                pitchAt.push_back (1200.0 * std::log2 (2.0 * sr / (cross[k + 2] - cross[k]) / 440.0));
+            }
+            cents = hz = 0.0;
+            if (pitchAt.size() < 3) return;
+            const auto [lo, hi] = std::minmax_element (pitchAt.begin(), pitchAt.end());
+            const double mid = 0.5 * (*lo + *hi);
+            cents = 0.5 * (*hi - *lo);
+            double first = -1.0, last = -1.0;  int count = 0;
+            for (size_t k = 1; k < pitchAt.size(); ++k)
+                if (pitchAt[k - 1] < mid && pitchAt[k] >= mid) { if (count++ == 0) first = when[k];  last = when[k]; }
+            if (count >= 2) hz = (double) (count - 1) / (last - first);
+        }
+        // how bright the left channel is between two times: the size of its sample-to-sample steps against its level
+        float brightness (double from, double to) const
+        {
+            double d = 0.0, e = 0.0;
+            const float* x = out.getReadPointer (0);
+            for (int i = jmax (1, roundToInt (from * sr)); i < jmin (out.getNumSamples(), roundToInt (to * sr)); ++i) { const double y = (double) x[i] - x[i - 1];  d += y * y;  e += (double) x[i] * x[i]; }
+            return e <= 0.0 ? 0.0f : (float) std::sqrt (d / e);
+        }
+        bool sameAs (const Stream& o) const
+        {
+            if (out.getNumSamples() != o.out.getNumSamples()) return false;
+            for (int c = 0; c < 2; ++c) if (std::memcmp (out.getReadPointer (c), o.out.getReadPointer (c), (size_t) out.getNumSamples() * sizeof (float)) != 0) return false;
+            return true;
+        }
+    };
+
+    // the keyboard phrase of --keys: what a keyboard and its wheels, pedals and pressure send, and nothing a wind controller does
+    void keyboardPhrase (Stream& s)
+    {
+        s.cc (0.0, 7, 100);  s.cc (0.0, 11, 100);
+        s.on (0.20, 60, 100);  s.on (0.25, 64, 90);  s.on (0.30, 67, 80);
+        s.cc (0.32, 65, 127);  s.cc (0.32, 5, 64);  s.cc (0.33, 4, 64);
+        for (int i = 0; i <= 20; ++i) s.bend (0.35 + 0.01 * i, i <= 10 ? i / 10.0 : (20 - i) / 10.0);
+        s.ramp (0.45, 0.65, 1, 0, 127);
+        for (int i = 0; i <= 15; ++i) s.at (0.60 + 0.01 * i, MidiMessage::channelPressureChange (1, i * 7));
+        s.at (0.76, MidiMessage::aftertouchChange (1, 64, 50));
+        s.at (0.80, MidiMessage::channelPressureChange (1, 0));
+        s.cc (0.85, 64, 127);
+        s.at (0.90, MidiMessage::noteOff (1, 60));  s.at (0.90, MidiMessage::noteOff (1, 64));  s.at (0.92, MidiMessage::noteOff (1, 67));
+        s.cc (1.10, 64, 0);
+        s.ramp (1.12, 1.20, 1, 127, 0);
+        s.on (1.30, 48, 127);  s.on (1.40, 55, 60);  s.at (1.45, MidiMessage::noteOff (1, 48));  s.on (1.55, 52, 110);
+        s.bend (1.60, -1.0);  s.bend (1.70, 0.0);
+        s.at (1.75, MidiMessage::noteOff (1, 55));  s.at (1.85, MidiMessage::noteOff (1, 52));
+        s.on (2.00, 72, 70);  s.cc (2.20, 123, 0);
+        s.on (2.25, 36, 100);  s.at (2.40, MidiMessage::noteOff (1, 36));
+    }
 
     // ---- the score renderer ------------------------------------------------------------------------------------------------------
     // Score lines:  bpm <n> | tempo <beat> <bpm>  (a tempo change at that beat) | preset <factory name> | factory <index>
@@ -353,6 +486,28 @@ int main (int argc, char** argv)
             std::cout << "P\t" << i << "\t" << p.getFactoryPresets()[(size_t) i].name << "\t" << p.getFactoryPresets()[(size_t) i].category
                       << "\t" << String (r, 4) << "\t" << String (pk, 3) << "\t" << (fin ? 1 : 0) << std::endl;
         }
+        return 0;
+    }
+
+    if (argc >= 3 && String (argv[1]) == "--keys")
+    {
+        const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
+        file.deleteFile();
+        FileOutputStream stream (file);
+        if (! stream.openedOk()) { std::cerr << "cannot write " << file.getFullPathName() << std::endl;  return 1; }
+        const int n = (int) NjProcessor().getFactoryPresets().size();
+        const int first = argc >= 4 ? String (argv[3]).getIntValue() : -1, count = argc >= 5 ? String (argv[4]).getIntValue() : n + 1;
+        for (int i = first; i < jmin (n, first + count); ++i)
+        {
+            NjProcessor p;
+            if (i < 0) p.initPatch(); else p.loadFactoryPreset (i);
+            Stream s (p);
+            keyboardPhrase (s);
+            s.run (2.8);
+            for (int c = 0; c < 2; ++c) stream.write (s.out.getReadPointer (c), (size_t) s.out.getNumSamples() * sizeof (float));
+        }
+        stream.flush();
+        std::cout << "wrote " << file.getFullPathName() << " (" << stream.getPosition() << " bytes)" << std::endl;
         return 0;
     }
 
@@ -1362,6 +1517,497 @@ int main (int argc, char** argv)
             button->close();
             check (! m.isPicking(), "the MAP panel closes");
             for (auto* q : p.getParameters()) q->removeListener (&witness);
+        }
+    }
+
+    {   // A wind controller, as a factory-default NuRAD sends it (docs/NURAD.md): breath as CC 2 every 6 ms, rising from 20 ms
+        // before the note-on; a slur as the new note-on and the old note-off 2 ms later; note-off as a note-on with velocity 0;
+        // the bite as CC 65 = 127 then CC 5; the lip sensor as CC 1. Nothing is set up first: Wind = Auto, as the plug-in opens.
+        std::cout << "---- NuRAD" << std::endl;
+        const auto say = [] (const String& t) { std::cout << "      " << t << std::endl; };
+        // a plain sine at a steady level with nothing wandering, so that level and pitch can be measured
+        const auto plain = [] (NjProcessor& p) { p.initPatch();  setParam (p, "drift", 0.0f);  setParam (p, "ea_l2", 1.0f); };
+
+        {   // breath is found at once, and is the loudness
+            NjProcessor p;
+            plain (p);
+            check (std::abs (getParam (p, "wind")) < 0.5f && std::abs (getParam (p, "bend") - 2.0f) < 1.0e-6f, "out of the box: Wind Controller is Auto and the bend range is 2 semitones");
+            Stream s (p);
+            s.tongue (0.10, 60, 127);
+            s.run (0.09);
+            const bool foundBeforeNote = p.windPlaying();
+            s.ramp (0.50, 0.56, 2, 127, 40);
+            s.ramp (1.00, 1.06, 2, 40, 0);                           // the breath at nothing, the key still down
+            s.on (1.50, 64, 90);  s.off (1.502, 60);                 // and a new note with no breath at all
+            s.run (1.91);
+            const int voicesAtNoBreath = p.activeVoices();
+            s.ramp (2.00, 2.03, 2, 0, 127);
+            s.run (0.5);
+            NjProcessor k;
+            plain (k);
+            Stream key (k);
+            key.on (0.10, 60, 90);
+            key.run (0.5);
+            const float full = s.rms (0.3, 0.5), soft = s.rms (0.7, 1.0), none = s.rms (1.2, 2.0), back = s.rms (2.2, 2.5), fromKeys = key.rms (0.3, 0.5);
+            say ("breath 127: rms " + String (full, 4) + "; 40: " + String (soft, 4) + " (" + String (soft / full, 3) + " of it; 40/127 is " + String (40.0 / 127.0, 3)
+                 + "); 0: " + String (none, 6) + "; 127 again: " + String (back, 4) + "; the same key from a keyboard: " + String (fromKeys, 4));
+            check (foundBeforeNote, "the breath (CC 2) is found with its first message, before the first note");
+            check (full > 0.02f && std::abs (soft / full - 40.0f / 127.0f) < 0.02f, "the level follows the breath: breath 40 gives 40/127 of the level at 127");
+            check (none < 1.0e-4f && voicesAtNoBreath == 1, "no breath is silence, with the key down and through a new note-on (the voice plays on, unheard)");
+            check (std::abs (back / full - 1.0f) < 0.02f && std::abs (full / fromKeys - 1.0f) < 0.02f, "full breath brings the level back, the same as that key from a keyboard");
+            // the steps of the breath controller are smoothed: no sample-to-sample jump beyond what the sine itself makes
+            float jump = 0.0f, sineStep = 0.0f;
+            for (int i = roundToInt (0.3 * sr); i < roundToInt (0.5 * sr); ++i) sineStep = jmax (sineStep, std::abs (s.out.getSample (0, i) - s.out.getSample (0, i - 1)));
+            for (int i = roundToInt (0.5 * sr); i < roundToInt (0.6 * sr); ++i) jump = jmax (jump, std::abs (s.out.getSample (0, i) - s.out.getSample (0, i - 1)));
+            say ("largest sample-to-sample step: " + String (sineStep, 5) + " at a steady breath, " + String (jump, 5) + " while it falls from 127 to 40 in 60 ms");
+            check (jump <= sineStep * 1.02f, "the breath is smoothed: its steps are not in the sound");
+            // velocity still does what the sound says
+            NjProcessor v;
+            plain (v);
+            Stream vs (v);
+            vs.tongue (0.10, 60, 127, 120);  vs.stop (0.50, 60, 127);  vs.tongue (0.70, 60, 127, 30);
+            vs.run (1.1);
+            say ("velocity 120: rms " + String (vs.rms (0.3, 0.45), 4) + "; velocity 30: " + String (vs.rms (0.9, 1.05), 4));
+            check (vs.rms (0.9, 1.05) < vs.rms (0.3, 0.45) * 0.8f, "a note's velocity still works as the sound uses it");
+            // 14-bit breath: the fine byte on CC 34 is part of the value
+            NjProcessor h;
+            plain (h);
+            Stream hs (h);
+            hs.tongue (0.10, 60, 64);
+            hs.cc (0.40, 2, 64);  hs.cc (0.40, 34, 0);
+            hs.cc (0.70, 2, 64);  hs.cc (0.70, 34, 127);
+            hs.run (1.0);
+            const float coarse = hs.rms (0.2, 0.4), fine0 = hs.rms (0.5, 0.7), fine127 = hs.rms (0.8, 1.0);
+            say ("14-bit breath: CC 2 = 64 alone rms " + String (coarse, 5) + "; with CC 34 = 0 " + String (fine0, 5) + "; with CC 34 = 127 " + String (fine127, 5)
+                 + " (" + String (fine127 / fine0, 4) + " of that; 8319/8192 is " + String (8319.0 / 8192.0, 4) + ")");
+            check (std::abs (fine127 / fine0 - 8319.0f / 8192.0f) < 0.003f && std::abs (coarse / fine0 - (64.0f / 127.0f) / (8192.0f / 16383.0f)) < 0.003f, "14-bit breath is understood: the fine byte (CC 34) moves the level by its share");
+        }
+
+        {   // one legato line: a tongued note attacks, a slur does not, whatever the voice mode
+            bool attacks = true, slurs = true, oneVoice = true, pitches = true, releases = true;
+            for (int mode = 0; mode < 3; ++mode)
+            {
+                NjProcessor p;
+                plain (p);
+                setParam (p, "ea_t1", 80.0f);                        // an attack long enough to see
+                setParam (p, "vmode", (float) mode);
+                Stream s (p);
+                s.tongue (0.10, 60, 127);
+                s.slur (0.60, 60, 67);
+                s.stop (1.10, 67, 127);
+                s.tongue (1.30, 64, 127);
+                s.run (0.2);
+                int lo = 99, hi = 0;
+                for (int i = 0; i < 85; ++i) { s.run (0.01);  lo = jmin (lo, p.activeVoices());  hi = jmax (hi, p.activeVoices()); }   // 0.2 s to 1.05 s
+                s.run (0.75);
+                const float steady = s.rms (0.4, 0.575), first = s.rms (0.10, 0.12), again = s.rms (1.30, 1.32), steady2 = s.rms (1.6, 1.8);
+                float dip = 1.0f, burst = 1.0f;                      // the level across the slur, in 25 ms stretches, against the level before it
+                for (double t = 0.575; t < 0.75; t += 0.025) { const float r = s.rms (t, t + 0.025) / steady;  dip = jmin (dip, r);  burst = jmax (burst, r); }
+                const double before = s.pitch (0.4, 0.595), atOnce = s.pitch (0.605, 0.63), after = s.pitch (0.65, 1.0);
+                const float tail = s.rms (1.17, 1.28);
+                say (String ("voice mode ") + (mode == 0 ? "Poly" : mode == 1 ? "Mono" : "Legato") + ": first 20 ms of a tongued note " + String (first / steady, 3) + " of the steady level (again: "
+                     + String (again / steady2, 3) + "); across the slur " + String (dip, 3) + " to " + String (burst, 3) + "; voices " + String (lo) + " to " + String (hi)
+                     + "; pitch " + String (before, 3) + " -> " + String (atOnce, 3) + " (5 to 30 ms after) -> " + String (after, 3) + "; 70 ms after the breath stopped rms " + String (tail, 6));
+                attacks = attacks && first < steady * 0.35f && again < steady2 * 0.35f;
+                slurs = slurs && dip > 0.9f && burst < 1.1f;
+                oneVoice = oneVoice && lo == 1 && hi == 1;
+                pitches = pitches && std::abs (before - 60.0) < 0.02 && std::abs (atOnce - 67.0) < 0.05 && std::abs (after - 67.0) < 0.02;
+                releases = releases && tail < 1.0e-4f;
+            }
+            check (attacks, "a tongued note has its attack (the first 20 ms of an 80 ms attack stay under 35 % of the steady level)");
+            check (slurs, "a slur does not attack again: the level across it stays within 10 % of the level before, in Poly, Mono and Legato");
+            check (oneVoice, "the line is one voice all the way through the slur, whatever the sound's voice mode");
+            check (pitches, "the slur moves the pitch to the new note at once (60 to 67, within 0.05 semitones 5 ms later)");
+            check (releases, "the breath stopping releases the note");
+
+            NjProcessor u;                                           // unison: the line is one note of three voices, and stays that
+            plain (u);
+            setParam (u, "unison", 3.0f);
+            Stream s (u);
+            s.tongue (0.10, 60, 127);  s.slur (0.40, 60, 65);  s.slur (0.70, 65, 62);
+            s.run (0.35);  const int v0 = u.activeVoices();
+            s.run (0.30);  const int v1 = u.activeVoices();
+            s.run (0.30);
+            check (v0 == 3 && v1 == 3 && u.activeVoices() == 3, "with unison 3 the line is three voices, through two slurs (" + String (v0) + ", " + String (v1) + ", " + String (u.activeVoices()) + ")");
+
+            NjProcessor f;                                           // velocity fixed on the NuRAD: the note-on comes before the breath
+            plain (f);
+            Stream fs (f);
+            fs.on (0.10, 60, 100);  fs.ramp (0.104, 0.134, 2, 1, 127);  fs.slur (0.50, 60, 64);
+            fs.run (0.45);  const int w0 = f.activeVoices();
+            fs.run (0.35);
+            check (f.windPlaying() && w0 == 1 && f.activeVoices() == 1 && std::abs (fs.pitch (0.55, 0.8) - 64.0) < 0.02 && fs.rms (0.3, 0.45) > 0.02f,
+                   "a note that started just before its breath was found carries on as the wind line: one voice, and it slurs");
+        }
+
+        {   // the bite (CC 65 on, CC 5 = pressure) glides the slurs
+            NjProcessor p;
+            plain (p);
+            Stream s (p);
+            s.tongue (0.10, 60, 127);
+            s.bite (0.40, 127);
+            s.slur (0.60, 60, 72);                                   // bitten hard: 250 ms
+            s.bite (1.90, 0);
+            s.slur (2.10, 72, 60);                                   // not bitten
+            s.bite (2.40, 64);
+            s.slur (2.60, 60, 72);                                   // bitten half as hard
+            s.run (3.2);
+            const double hard = s.pitch (0.65, 0.70), hardEnd = s.pitch (1.7, 1.9), none = s.pitch (2.105, 2.13), half = s.pitch (2.65, 2.70);
+            say ("slur 60 to 72 with the bite at 127 (250 ms): pitch " + String (hard, 2) + " from 50 to 100 ms in (20 to 40 % of the time), " + String (hardEnd, 2)
+                 + " after 1.1 s; bite at 64 (126 ms): " + String (half, 2) + " at the same point; slur back with no bite: " + String (none, 2) + " from 5 to 30 ms in");
+            check (hard > 60.5 && hard < 71.5 && std::abs (hardEnd - 72.0) < 0.2, "with the bite on, 20 to 40 % of the way through the glide time the pitch is between the two notes");
+            check (std::abs (none - 60.0) < 0.05, "with the bite off, the pitch is on the new note at once");
+            check (half > hard + 1.0 && half < 71.5, "a harder bite is a longer glide");
+
+            NjProcessor q;                                           // a sound that glides by itself keeps its own glide, bitten or not
+            plain (q);
+            setParam (q, "glide", 200.0f);
+            Stream g (q);
+            g.tongue (0.10, 60, 127);
+            g.slur (0.60, 60, 72);
+            g.slur (1.60, 72, 60);
+            g.bite (2.40, 20);
+            g.slur (2.60, 60, 72);
+            g.run (3.2);
+            const double own = g.pitch (0.65, 0.70), bitten = g.pitch (2.65, 2.70);
+            say ("a sound with a 200 ms glide of its own: " + String (own, 2) + " from 50 to 100 ms into a slur with no bite, " + String (bitten, 2) + " with a light bite");
+            check (own > 60.5 && own < 71.5 && std::abs (own - bitten) < 0.3, "a sound with a glide of its own glides its slurs with no bite, and a light bite does not shorten it");
+        }
+
+        {   // the lip sensor (CC 1, or CC 4 on older firmware) is vibrato; pitch bend is 2 semitones
+            for (int lipCc : { 1, 4 })
+            {
+                NjProcessor p;
+                plain (p);
+                Stream s (p);
+                s.tongue (0.10, 69, 127);
+                s.cc (0.30, lipCc, 127);
+                s.cc (2.60, lipCc, 64);
+                s.cc (4.60, lipCc, 0);
+                s.run (5.6);
+                double cents = 0.0, hz = 0.0, halfCents = 0.0, halfHz = 0.0, restCents = 0.0, restHz = 0.0, before = 0.0;
+                s.wobble (0.15, 0.3, before, restHz);
+                s.wobble (0.5, 2.5, cents, hz);
+                s.wobble (2.8, 4.5, halfCents, halfHz);
+                s.wobble (4.9, 5.6, restCents, restHz);
+                say ("lip on CC " + String (lipCc) + " at 127: the pitch swings +/-" + String (cents, 1) + " cents, " + String (hz, 2) + " times a second; at 64: +/-" + String (halfCents, 1)
+                     + " cents; at 0: +/-" + String (restCents, 2) + " cents (before the lip was touched: " + String (before, 2) + ")");
+                check (std::abs (cents - 35.0) < 3.0 && std::abs (hz - 5.5) < 0.2, "the lip sensor (CC " + String (lipCc) + ") at full is a vibrato of about 35 cents either way, 5.5 times a second");
+                check (std::abs (halfCents - 17.6) < 2.0 && restCents < 1.0 && before < 1.0, "half the lip is half the depth, and no lip is no vibrato");
+            }
+            NjProcessor p;
+            plain (p);
+            Stream s (p);
+            s.tongue (0.10, 69, 127);
+            s.bend (0.40, 1.0);  s.bend (0.80, -1.0);  s.bend (1.20, 0.0);
+            s.run (1.5);
+            say ("pitch bend: none " + String (s.pitch (0.2, 0.39), 3) + ", full up " + String (s.pitch (0.45, 0.79), 3) + ", full down " + String (s.pitch (0.85, 1.19), 3));
+            check (std::abs (s.pitch (0.45, 0.79) - 71.0) < 0.02 && std::abs (s.pitch (0.85, 1.19) - 67.0) < 0.02 && std::abs (s.pitch (1.25, 1.5) - 69.0) < 0.02, "pitch bend full up is +2 semitones, full down -2");
+        }
+
+        {   // the NuRAD's housekeeping: CC 7 = 100 and CC 11 = 127 after its menus, CC 123 as its panic
+            const auto phrase = [&plain] (NjProcessor& p, bool menu)
+            {
+                plain (p);
+                setParam (p, "mod1_src", (float) srcExpr);  setParam (p, "mod1_dst", (float) dstAmp);  setParam (p, "mod1_amt", -0.8f);   // a sound that listens to CC 11
+                auto s = std::make_unique<Stream> (p);
+                s->tongue (0.10, 60, 100);
+                if (menu) { s->cc (0.30, 7, 100);  s->cc (0.30, 11, 127); }
+                s->run (0.6);
+                return s;
+            };
+            NjProcessor a, b, c;
+            const auto without = phrase (a, false), with = phrase (b, true);
+            say ("a sound whose volume CC 11 turns down: rms " + String (without->rms (0.35, 0.6), 4) + ", and after CC 7 = 100 and CC 11 = 127: " + String (with->rms (0.35, 0.6), 4));
+            check (without->rms (0.35, 0.6) > 0.02f && with->sameAs (*without), "CC 7 = 100 and CC 11 = 127 change nothing while the breath is CC 2 (the output is the same, bit for bit)");
+            plain (c);
+            Stream s (c);
+            s.tongue (0.10, 60, 127);
+            s.cc (0.50, 123, 0);
+            for (int n = 0; n < 128; ++n) s.off (0.50, n);           // (the NuRAD follows it with a note-off for every note)
+            s.run (0.52);
+            const int voicesAfterPanic = c.activeVoices();
+            s.tongue (0.90, 62, 127);
+            s.run (0.6);
+            say ("CC 123: rms before " + String (s.rms (0.3, 0.5), 4) + ", after " + String (s.rms (0.51, 0.85), 6) + ", " + String (voicesAfterPanic) + " voices; the next tongued note: " + String (s.rms (1.0, 1.1), 4));
+            check (s.rms (0.3, 0.5) > 0.02f && s.rms (0.51, 0.85) < 1.0e-6f && voicesAfterPanic == 0, "CC 123 (the NuRAD's panic) stops everything");
+            check (s.rms (1.0, 1.1) > 0.02f && c.activeVoices() == 1, "and the next tongued note plays");
+        }
+
+        {   // breath on another controller: CC 11 is found after two tongued notes, and the Breath mod source follows it
+            NjProcessor p;
+            plain (p);
+            setParam (p, "mod1_src", (float) srcBreath);  setParam (p, "mod1_dst", (float) dstPitch);  setParam (p, "mod1_amt", 0.25f);   // the breath, up to 6 semitones of pitch
+            Stream s (p);
+            s.tongue (0.10, 60, 100, 90, 11);  s.stop (0.40, 60, 100, 11);
+            s.run (0.55);
+            const bool first = p.windPlaying();
+            s.tongue (0.60, 62, 127, 90, 11);
+            s.run (0.30);
+            const bool second = p.windPlaying();
+            s.ramp (0.90, 0.95, 11, 127, 40);
+            s.ramp (1.30, 1.35, 11, 40, 0);
+            s.run (0.85);
+            const float full = s.rms (0.7, 0.88), soft = s.rms (1.05, 1.28), none = s.rms (1.45, 1.7);
+            const double pitchFull = s.pitch (0.7, 0.88), pitchSoft = s.pitch (1.05, 1.28);
+            say ("breath on CC 11: found after the first note " + String (first ? "yes" : "no") + ", after the second " + String (second ? "yes" : "no") + "; rms at 127 " + String (full, 4)
+                 + ", at 40 " + String (soft, 4) + ", at 0 " + String (none, 6) + "; Breath on pitch (6 semitones): " + String (pitchFull - 62.0, 2) + " at 127, " + String (pitchSoft - 62.0, 2) + " at 40");
+            check (! first && s.rms (0.2, 0.38) > 0.02f, "one tongued note with CC 11 moving is not yet a wind controller: it plays like a keyboard");
+            check (second && std::abs (soft / full - 40.0f / 127.0f) < 0.03f && none < 1.0e-4f, "breath on CC 11 is found after two tongued notes, and is then the loudness");
+            check (std::abs (pitchFull - 68.0) < 0.05 && std::abs (pitchSoft - (62.0 + 6.0 * 40.0 / 127.0)) < 0.05, "the mod matrix's Breath (CC 2) source carries the breath that was found, here on CC 11");
+        }
+
+        {   // breath brightens: less breath is less FM, and a lower cutoff where Z filters
+            const auto bright = [&plain] (float amount, int breath, bool throughZ)
+            {
+                NjProcessor p;
+                plain (p);
+                setParam (p, "b_on", 1.0f);  setParam (p, matrixId (1, 0), 0.6f);  setParam (p, "b_ratio", 3.0f);
+                if (throughZ)
+                {
+                    setParam (p, "a_out", 0.0f);  setParam (p, "z_on", 1.0f);  setParam (p, "z_out", 1.0f);  setParam (p, matrixId (0, 7), 1.0f);
+                    setParam (p, "z_type1", 1.0f);  setParam (p, "z_cut1", 3000.0f);  setParam (p, matrixId (1, 0), 0.0f);  setParam (p, matrixId (0, 0), 0.9f);
+                }
+                setParam (p, "wind_bright", amount);
+                Stream s (p);
+                if (breath >= 0) s.tongue (0.10, 60, breath);  else s.on (0.10, 60, 90);
+                s.run (0.6);
+                return s.brightness (0.3, 0.6);
+            };
+            const float keys = bright (0.5f, -1, false), full = bright (0.5f, 127, false), softOff = bright (0.0f, 50, false), softDef = bright (0.5f, 50, false), softAll = bright (1.0f, 50, false);
+            say ("FM brightness: from a keyboard " + String (keys, 4) + "; breath 127 " + String (full, 4) + "; breath 50 with Breath Brightness at 0 " + String (softOff, 4)
+                 + ", at 50 % (the default) " + String (softDef, 4) + ", at 100 % " + String (softAll, 4));
+            check (std::abs (full / keys - 1.0f) < 0.01f && std::abs (softOff / keys - 1.0f) < 0.01f, "at full breath the sound is as bright as from a keyboard; with Breath Brightness at 0 breath is loudness only");
+            check (softDef < keys * 0.85f && softAll < softDef * 0.85f, "a softer breath is a darker sound (less FM), by the Breath Brightness amount");
+            const float zFull = bright (0.5f, 127, true), zOff = bright (0.0f, 50, true), zDef = bright (0.5f, 50, true);
+            say ("through Z's low pass: breath 127 " + String (zFull, 4) + "; breath 50 with Breath Brightness at 0 " + String (zOff, 4) + ", at 50 % " + String (zDef, 4));
+            check (zDef < zOff * 0.85f && std::abs (zOff / zFull - 1.0f) < 0.02f, "where the sound goes through Z's filter, a softer breath closes it");
+            NjProcessor fresh;
+            check (std::abs (getParam (fresh, "wind_bright") - 0.5f) < 1.0e-6f, "Breath Brightness starts at 50 %");
+        }
+
+        {   // the arpeggiator under a wind controller: the line's note is its held note, and breath is still the loudness
+            NjProcessor p;
+            plain (p);
+            setParam (p, "ea_t3", 30.0f);
+            setParam (p, "arp_on", 1.0f);  setParam (p, "arp_gate", 0.4f);  setParam (p, "arp_oct", 2.0f);
+            p.setTransportForTests (120.0, true, 0.0);
+            Stream s (p);
+            s.tongue (0.10, 60, 127);
+            s.ramp (1.00, 1.03, 2, 127, 0);
+            s.ramp (1.50, 1.53, 2, 0, 127);
+            s.slur (2.00, 60, 67);
+            s.stop (3.00, 67, 127);
+            int steps = 0, last = -1;
+            for (int k = 0; k < 20; ++k) { s.run (0.05);  if (p.arpStep() != last) { ++steps;  last = p.arpStep(); } }      // the first second
+            s.run (1.7);
+            const double low = s.pitch (1.63, 1.67), slurred = s.pitch (2.63, 2.67);     // each inside one step (a step every 125 ms, sounding for 50)
+            s.run (0.9);
+            say ("arp on: " + String (steps) + " steps in the first second, rms " + String (s.rms (0.2, 1.0), 4) + "; breath at 0: " + String (s.rms (1.1, 1.5), 6) + "; a step of the first note "
+                 + String (low, 2) + ", after a slur to 67 " + String (slurred, 2) + "; 0.6 s after the breath stopped: step " + String (p.arpStep()) + ", " + String (p.activeVoices()) + " voices");
+            check (steps >= 6 && s.rms (0.2, 1.0) > 0.01f, "with the arpeggiator on, the wind line's note is arpeggiated as a held key is");
+            check (s.rms (1.1, 1.5) < 1.0e-4f && s.rms (1.6, 2.0) > 0.01f, "and breath is still the loudness");
+            check ((std::abs (low - 60.0) < 0.05 || std::abs (low - 72.0) < 0.05) && (std::abs (slurred - 67.0) < 0.05 || std::abs (slurred - 79.0) < 0.05), "a slur changes the note it arpeggiates");
+            check (p.arpStep() == -1 && p.activeVoices() == 0, "the breath stopping stops the arpeggiator");
+        }
+
+        {   // Wind = Off: a keyboard again. Wind = On: a wind controller is expected before any breath comes.
+            const auto nuradPhrase = [] (Stream& s, bool breath)
+            {
+                if (breath) s.ramp (0.08, 0.11, 2, 1, 30);           // a little breath: found, and then nothing more
+                s.on (0.10, 60, 90);
+                if (breath) s.cc (0.12, 2, 0);
+                s.on (0.50, 67, 90);  s.off (0.502, 60);             // a slur
+                s.off (0.90, 67);
+            };
+            NjProcessor off, keys, on;
+            plain (off);  plain (keys);  plain (on);
+            setParam (off, "ea_t3", 600.0f);  setParam (keys, "ea_t3", 600.0f);         // a long release, so the two notes of the slur overlap
+            setParam (off, "wind", 1.0f);
+            Stream a (off), b (keys);
+            nuradPhrase (a, true);  nuradPhrase (b, false);
+            a.run (0.3);
+            const bool offNow = ! off.windPlaying();
+            a.run (0.22);  const int overlap = off.activeVoices();
+            a.run (0.68);
+            b.run (1.2);
+            say ("Wind = Off, a NuRAD's notes with its breath at 0: rms " + String (a.rms (0.2, 0.9), 4) + ", " + String (overlap) + " voices just after the slur");
+            check (offNow && a.rms (0.2, 0.9) > 0.02f && overlap == 2, "Wind = Off: the same stream plays like a keyboard (the notes sound without breath, each with its own voice)");
+            check (a.sameAs (b), "and exactly like one: the output is the same, bit for bit, as those notes with no breath data at all");
+
+            setParam (on, "wind", 2.0f);
+            Stream c (on);
+            nuradPhrase (c, false);
+            c.tongue (1.30, 64, 127);
+            c.run (0.3);
+            const bool onNow = on.windPlaying();
+            c.run (1.4);
+            say ("Wind = On: notes with no breath data rms " + String (c.rms (0.1, 1.2), 6) + "; a tongued note after them " + String (c.rms (1.4, 1.7), 4));
+            check (onNow && c.rms (0.1, 1.2) < 1.0e-4f && c.rms (1.4, 1.7) > 0.02f, "Wind = On: silent until breath comes, then breath is the loudness");
+
+            // the switch is the player's, not the sound's: a preset leaves it alone
+            off.loadFactoryPreset (3);
+            off.initPatch();
+            check (std::abs (getParam (off, "wind") - 1.0f) < 1.0e-6f, "loading a preset leaves the Wind Controller switch where the player put it");
+        }
+
+        {   // Wind = Auto and no breath data: a keyboard, a piano roll. Nothing may change.
+            // (Against an older build: run --keys there and here and compare the two files.)
+            int same = 0, tried = 0, windSeen = 0;
+            for (int preset : { -1, 0, 20, 40, 60, 84, 100, 120, 140 })
+            {
+                NjProcessor a, b;
+                if (preset < 0) { a.initPatch();  b.initPatch(); } else { a.loadFactoryPreset (preset);  b.loadFactoryPreset (preset); }
+                setParam (b, "wind", 1.0f);
+                Stream sa (a), sb (b);
+                keyboardPhrase (sa);  keyboardPhrase (sb);
+                sa.run (2.8);  sb.run (2.8);
+                ++tried;
+                if (sa.sameAs (sb) && sa.peak (0.0, 2.8) > 0.01f) ++same;
+                if (a.windPlaying()) ++windSeen;
+            }
+            check (same == tried && windSeen == 0, "Wind = Auto with no breath data: a keyboard phrase (chords, wheel, bend, pedal, pressure) comes out the same, bit for bit, as with Wind = Off ("
+                                                   + String (same) + " of " + String (tried) + " sounds)");
+        }
+
+        {   // Nightjar's own MIDI learn beside it: a learnt controller goes to its parameter, and only there
+            NjProcessor p;
+            plain (p);
+            p.mapCc (21, paramIndex ("a_out"));
+            Stream s (p);
+            s.tongue (0.10, 60, 127);
+            s.cc (0.40, 21, 0);
+            s.run (0.7);
+            p.serviceMidi();
+            const float learnt = getParam (p, "a_out");
+            say ("CC 21 learnt to A's output, sent as 0 under a wind line: rms before " + String (s.rms (0.2, 0.4), 4) + ", after " + String (s.rms (0.45, 0.7), 6) + ", the parameter " + String (learnt, 3));
+            check (p.windPlaying() && s.rms (0.2, 0.4) > 0.02f && s.rms (0.45, 0.7) < 1.0e-4f && learnt < 0.001f, "while a wind controller plays, a learnt CC still moves its parameter");
+            NjProcessor q;
+            plain (q);
+            q.mapCc (2, paramIndex ("z_cut1"));                      // CC 2 itself given to a knob: it is that knob's, not the breath
+            Stream t (q);
+            t.tongue (0.10, 60, 127);
+            t.run (0.5);
+            q.serviceMidi();
+            check (! q.windPlaying() && getParam (q, "z_cut1") > 19000.0f && t.rms (0.2, 0.5) > 0.02f, "a CC learnt to a parameter is that parameter's alone: CC 2 learnt to a knob moves the knob and is not taken for breath");
+        }
+
+        {   // a long phrase by chance: tongued notes, slurs, bites, the lip, the pedal, panics, and under it the arpeggiator, the
+            // voice mode and the Wind switch flipped. Whatever happens, once the breath has stopped nothing is left sounding.
+            int hung = 0, bad = 0;
+            float loudest = 0.0f;
+            for (int seed = 1; seed <= 6; ++seed)
+            {
+                NjProcessor p;
+                plain (p);
+                Stream s (p);
+                Random r (seed * 7919);
+                double t = 0.05;
+                int note = -1, windSetting = 0;
+                for (int i = 0; i < 300; ++i)
+                {
+                    const int what = r.nextInt (20), level = 20 + r.nextInt (108);
+                    if (note < 0)        { t += 0.02;  note = 48 + r.nextInt (30);  s.tongue (t, note, level, 40 + r.nextInt (88)); }
+                    else if (what < 8)   { const int to = 48 + r.nextInt (30);  if (to != note) { s.slur (t, note, to, 40 + r.nextInt (88));  note = to; } }
+                    else if (what < 11)  { t += 0.02;  s.stop (t, note, level);  note = -1; }
+                    else if (what == 11) s.bite (t, r.nextInt (128));
+                    else if (what == 12) s.cc (t, r.nextBool() ? 1 : 4, r.nextInt (128));
+                    else if (what == 13) { s.cc (t, 123, 0);  note = -1; }
+                    else if (what == 14) s.cc (t, 64, r.nextBool() ? 127 : 0);
+                    else if (what == 15) s.bend (t, r.nextDouble() * 2.0 - 1.0);
+                    else if (what == 16) { if (windSetting != 1 || note < 0) { s.runTo (t);  setParam (p, "arp_on", r.nextBool() ? 1.0f : 0.0f); } }   // (from a keyboard, a key held while the arpeggiator is switched on is another matter)
+                    else if (what == 17) { s.runTo (t);  windSetting = r.nextInt (3);  setParam (p, "wind", (float) windSetting); }
+                    else if (what == 18) { s.runTo (t);  setParam (p, "vmode", (float) r.nextInt (3)); }
+                    else                 s.ramp (t, t + 0.03, 2, level, 20 + r.nextInt (108));
+                    t += 0.01 + r.nextDouble() * 0.12;
+                }
+                if (note >= 0) s.stop (t + 0.02, note, 60);
+                s.cc (t + 0.05, 64, 0);
+                s.runTo (t + 3.0);
+                if (p.activeVoices() != 0) ++hung;
+                if (! s.finite()) ++bad;
+                loudest = jmax (loudest, s.peak (0.0, t + 3.0));
+            }
+            say ("six phrases by chance, 300 moves each: " + String (hung) + " left a voice sounding 3 s after the breath stopped, " + String (bad) + " not finite, loudest peak " + String (loudest, 3));
+            check (hung == 0 && bad == 0 && loudest < 4.0f, "phrases by chance, with the arpeggiator, the voice mode and the Wind switch flipped under them: nothing hangs, nothing blows up");   // (the pedal piles notes up: over full scale is its doing)
+        }
+
+        {   // factory presets of every kind under a NuRAD's stream: they sound, stay under full scale, and are silent with no breath
+            NjProcessor lister;
+            const auto& presets = lister.getFactoryPresets();
+            std::vector<int> picks;
+            StringArray kinds;
+            for (int i = 0; i < (int) presets.size(); ++i)             // the first of each group
+                if (! kinds.contains (presets[(size_t) i].category)) { kinds.add (presets[(size_t) i].category);  picks.push_back (i); }
+            for (const char* name : { "Solo Trumpet", "Breath Flute", "Clarinet" })       // and the ones that already listen to breath
+                for (int i = 0; i < (int) presets.size(); ++i) if (presets[(size_t) i].name == String (name) && std::find (picks.begin(), picks.end(), i) == picks.end()) picks.push_back (i);
+            const auto phrase = [] (Stream& s, int level)
+            {
+                s.cc (0.02, 2, 0);
+                if (level > 0) s.ramp (0.08, 0.11, 2, 1, level);
+                s.on (0.10, 60, 90);
+                s.slur (0.50, 60, 64);  s.slur (0.80, 64, 67);
+                if (level > 0) s.ramp (1.18, 1.20, 2, level, 6);
+                s.off (1.20, 67);  s.cc (1.204, 2, 0);
+                if (level > 0) s.ramp (1.38, 1.41, 2, 1, level);
+                s.on (1.40, 72, 70);
+                if (level > 0) s.ramp (1.78, 1.80, 2, level, 6);
+                s.off (1.80, 72);  s.cc (1.804, 2, 0);
+                s.run (2.4);
+            };
+            int sounding = 0, underFullScale = 0, silentAtZero = 0, oneVoice = 0;
+            for (int i : picks)
+            {
+                NjProcessor p, z;
+                p.loadFactoryPreset (i);  z.loadFactoryPreset (i);
+                const bool arp = getParam (p, "arp_on") > 0.5f;
+                const int unison = jlimit (1, 4, roundToInt (getParam (p, "unison")));
+                Stream s (p), q (z);
+                s.cc (0.02, 2, 0);  s.ramp (0.08, 0.11, 2, 1, 120);  s.on (0.10, 60, 90);  s.slur (0.50, 60, 64);
+                s.run (0.7);
+                const int held = p.activeVoices();                   // 200 ms after the slur
+                NjProcessor p2;
+                p2.loadFactoryPreset (i);
+                Stream full (p2);
+                phrase (full, 120);  phrase (q, 0);
+                const float r = full.rms (0.1, 1.8), pk = full.peak (0.0, 2.4), zero = q.peak (0.0, 2.4);
+                const bool ok1 = r > 0.003f && full.finite(), ok2 = pk < 1.0f, ok3 = zero < 1.0e-4f, ok4 = arp || held == unison;
+                sounding += ok1 ? 1 : 0;  underFullScale += ok2 ? 1 : 0;  silentAtZero += ok3 ? 1 : 0;  oneVoice += ok4 ? 1 : 0;
+                const String line = String (presets[(size_t) i].name) + " (" + presets[(size_t) i].category + "): rms " + String (r, 4) + ", peak " + String (pk, 3) + ", peak with no breath " + String (zero, 6)
+                                    + ", " + String (held) + (held == 1 ? " voice" : " voices") + " after a slur" + (unison > 1 ? " (unison " + String (unison) + ")" : String()) + (arp ? " (arpeggiator on)" : "");
+                say (String (ok1 && ok2 && ok3 && ok4 ? "  " : "^ ") + line);
+            }
+            const String of = " (" + String ((int) picks.size()) + " presets, one from each of the " + String (kinds.size()) + " groups, and those that listen to breath)";
+            check ((int) picks.size() >= 10 && sounding == (int) picks.size(), "factory presets of every kind sound under a NuRAD's stream" + of);
+            check (underFullScale == (int) picks.size(), "they stay under full scale (" + String (underFullScale) + " of " + String ((int) picks.size()) + ")");
+            check (silentAtZero == (int) picks.size(), "they are silent when the breath stays at 0 (" + String (silentAtZero) + " of " + String ((int) picks.size()) + ")");
+            check (oneVoice == (int) picks.size(), "after a slur each plays one note's worth of voices, whatever its voice mode (" + String (oneVoice) + " of " + String ((int) picks.size()) + ")");
+        }
+
+        {   // the two controls are on the VOICE page (that a MAP drop reaches them is checked with every other control, above)
+            NjProcessor p;
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            if (auto* ne = dynamic_cast<NjEditor*> (ed.get()))
+            {
+                ne->showPage (7);
+                ne->refreshForTests();
+                auto* windBox = dynamic_cast<ComboBox*> (shownControlFor (*ed, "wind", nullptr));
+                auto* brightKnob = shownControlFor (*ed, "wind_bright", nullptr);
+                check (windBox != nullptr && windBox->getNumItems() == 3 && windBox->getItemText (0) == "Auto" && windBox->getItemText (1) == "Off" && windBox->getItemText (2) == "On" && windBox->getSelectedItemIndex() == 0,
+                       "the VOICE page has the Wind Controller menu: Auto, Off, On, and it shows Auto");
+                check (brightKnob != nullptr && ne->offersMidiLearn ("wind_bright"), "and the Breath Brightness knob");
+                bool clear = windBox != nullptr && brightKnob != nullptr;      // neither sits on another control of the page
+                if (clear)
+                {
+                    std::vector<Component*> all;
+                    mapcheck::screen::collect (*ed, all, nullptr);
+                    for (auto* c : all)
+                        for (Component* mine : { (Component*) windBox, brightKnob })
+                            if (c != mine && namesParam (*c) && namedParam (*c).isNotEmpty() && onScreen (*c, *ed) && ! c->isParentOf (mine) && ! mine->isParentOf (c)
+                                && ed->getLocalArea (c, c->getLocalBounds()).intersects (ed->getLocalArea (mine, mine->getLocalBounds()))) clear = false;
+                }
+                check (clear, "and neither lies over another control");
+            }
         }
     }
 

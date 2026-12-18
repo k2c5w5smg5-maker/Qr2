@@ -2,6 +2,8 @@
 // a saturator / noise operator (X) and a filter operator (Z), all in one 8 x 8 matrix; multi-point envelopes; two LFOs and a
 // 12-slot mod matrix; a 32-step arpeggiator; morphing between four stored sounds; eight effect slots; DX7 patch import;
 // MIDI learn for any knob; a mutate and per-section randomiser; and a scope / spectrum tap of the output.
+// A wind controller (NuRAD, EWI) plays it with no setup: its breath is found (midi/PolyMidi.h) and is the loudness, its line is
+// one legato voice, its bite glides and its lip sensor is vibrato. The "wind" parameter (Auto / Off / On) is on the VOICE page.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -11,6 +13,7 @@
 
 #include "../LoudnessControl.h"
 #include "../ModMap.h"
+#include "../midi/PolyMidi.h"
 #include "NjDx7.h"
 #include "NjEngine.h"
 #include "NjParameters.h"
@@ -84,6 +87,7 @@ public:
     // ---- what the editor shows ----
     float outputLevel() const                                     { return sOut.load(); }
     int activeVoices() const                                      { return sVoices.load(); }
+    bool windPlaying() const                                      { return sWind.load(); }   // a wind controller's breath is the loudness now
     int arpStep() const                                           { return sArp.load(); }
     float opLevel (int op) const                                  { return sOp[(size_t) op].load(); }
     Settings currentSettings() const;                             // the settings as the engine gets them (morph included)
@@ -146,12 +150,14 @@ private:
     juce::ChangeBroadcaster presetBroadcaster;
     juce::File userFolder;
     Perf perf;
+    skweepy::PolyMidi polyMidi;                                   // finds a wind controller's breath and follows its one line
+    std::atomic<bool> sWind { false };
     std::atomic<float> sOut { 0.0f }, mX { 0.0f }, mY { 0.0f };
     std::atomic<int> sVoices { 0 }, sArp { -1 };
     std::array<std::atomic<float>, numOps> sOp;
     bool testTransport = false, testPlaying = false;
     double testBpm = 120.0, testPpq = 0.0;
-    int morphOnIndex = -1, morphXIndex = -1, morphYIndex = -1;
+    int morphOnIndex = -1, morphXIndex = -1, morphYIndex = -1, windIndex = -1;
     std::vector<juce::RangedAudioParameter*> params;              // by table index
     std::vector<std::atomic<float>*> knobs;                       // by table index: each parameter's own value
     std::array<std::atomic<int>, 128> ccMap;                      // CC -> parameter index, -1 none

@@ -267,6 +267,7 @@ public:
         for (auto& g : gmod) g = detail::ModState();
         for (auto& p : perf) p = PerfState();
         toTick = 0;  levelMeter = 0.0f;  remotePattern = -1;  lastNote = -1.0f;  songBeats = 0.0;
+        windLine = biteOn = false;  biteAmount = 1.0f;  lip = lipTarget = vibPhase = windVibrato = 0.0f;  windGlideCoef = windBright = 1.0f;
         for (auto& s : gsrc) s = 0.0f;
         for (auto& d : gdest) d = 0.0f;
     }
@@ -333,6 +334,47 @@ public:
             else release (v);
         }
     }
+
+    // ---- a wind controller's line (NuRAD, EWI) ---------------------------------------------------------------------------------------
+    // A wind instrument plays one line. While it is playing the processor says so here, and sends the line's notes to
+    // windNoteOn and windNoteOff in place of noteOn and noteOff. The line is the legato voice (voice 1), whatever the
+    // preset's voice mode is. Nothing here runs for a keyboard.
+    void setWindLine (bool on)
+    {
+        if (on == windLine) return;
+        windLine = on;
+        allNotesOff();                                                             // let go of what the other way of playing left sounding
+    }
+    bool windLinePlaying() const                 { return windLine; }
+    void setBite (bool on, float amount01)       { biteOn = on;  biteAmount = detail::clamp01 (amount01); }      // the bite sensor: glide
+    void setLip (float v)                        { lipTarget = detail::clamp01 (v); }                            // the lip sensor: vibrato depth
+
+    // A tongued note starts the voice. A slur moves the pitch of the sounding voice and starts nothing again.
+    // A slur glides over the preset's own glide time. Where the preset has none it glides only while the mouthpiece
+    // is bitten: harder is longer, up to windBiteGlideMs.
+    void windNoteOn (int note, float velocity01, bool slur)
+    {
+        if (isRemote (note)) { remotePattern = note - remoteBase (params.remote); return; }
+        Voice& v = voices[0];
+        const bool own = params.glide > 0.5f;                                      // the preset glides by itself
+        if (slur && v.active && v.gate)
+        {
+            const float ms = own ? params.glide : biteOn ? biteAmount * windBiteGlideMs : 0.0f;
+            v.note = note;
+            windGlideCoef = glideCoefFor (ms);
+            if (ms <= 0.5f) v.pitch = (float) note;
+        }
+        else
+        {
+            const bool glideNow = own && params.glideAlways && v.active;
+            windGlideCoef = glideCoefFor (own ? params.glide : 0.0f);
+            start (v, note, detail::clamp01 (velocity01), 0, glideNow ? v.pitch : (float) note);
+            for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
+            for (int i = 0; i < numPerf; ++i) if (params.perf[(size_t) i].trig == 1) perf[i].beats = 0.0;
+        }
+        lastNote = (float) note;
+    }
+    void windNoteOff()                           { Voice& v = voices[0];  if (v.active && v.gate) release (v); }
 
     void setSustain (bool on)
     {
@@ -403,6 +445,23 @@ public:
 
 private:
     static constexpr int ctl = 16;                                                 // oversampled samples per control period
+
+    // the wind line's own numbers
+    static constexpr float windBiteGlideMs = 250.0f;                               // the longest bite glide, where the preset has no glide time
+    static constexpr float windVibratoHz = 5.5f;                                   // the lip sensor's vibrato
+    static constexpr float windBrightOctaves = 4.0f;                               // how far the filter closes at no breath, with Breath > Bright at 100 %
+    float glideCoefFor (float ms) const          { return ms > 0.5f ? 1.0f - std::exp (-dtMs / (ms * 0.33f)) : 1.0f; }
+    // Breath opens a filter that lets more through as its cutoff goes up. A comb's cutoff is a pitch, and a high-pass
+    // thins the sound as it goes up, so those are left alone.
+    static bool breathOpens (int type, int mode)
+    {
+        if (type == ftComb) return false;
+        if (type == ftLadder) return mode != 5;
+        if (type == ftMono)   return mode != 3;
+        if (type == ftSvf)    return mode != 3 && mode != 4;
+        if (type == ftSvfPar || type == ftSvfSer) return mode != 3;
+        return true;
+    }
 
     struct Held { int note; float velocity; int channel; };
     struct PerfState { double beats = 0.0; float sm = 0.0f, out = 0.0f; int step = 0; };
@@ -532,10 +591,15 @@ private:
     {
         beatsInBlock = 0.0;
         numLive = 0;
+        breathRouted = false;
         for (int i = 0; i < numSlots; ++i)
         {
             const auto& s = params.slot[(size_t) i];
-            if (s.src > sNone && s.src < numSources && s.dst > dNone && s.dst < numDests && std::abs (s.amount) > 1.0e-5f) live[numLive++] = i;
+            if (s.src > sNone && s.src < numSources && s.dst > dNone && s.dst < numDests && std::abs (s.amount) > 1.0e-5f)
+            {
+                live[numLive++] = i;
+                if (s.src == sBreath && s.dst == dCutoff) breathRouted = true;     // the sound opens its filter with the breath by itself
+            }
         }
         for (int k = 0; k < numWt; ++k)
         {
@@ -582,6 +646,11 @@ private:
     {
         bend += (bendTarget - bend) * 0.25f;  wheel += (wheelTarget - wheel) * 0.12f;  at += (atTarget - at) * 0.12f;
         breath += (breathTarget - breath) * breathCoef;
+        lip += (lipTarget - lip) * 0.12f;
+        vibPhase += windVibratoHz * dtMs * 0.001f;  if (vibPhase >= 1.0f) vibPhase -= 1.0f;
+        windVibrato = windLine ? lip * params.lipVibrato * 0.01f * detail::sinC (vibPhase) : 0.0f;                    // semitones
+        // a sound that sends Breath to the cutoff in its own matrix keeps exactly that amount: nothing is added to it
+        windBright = windLine && ! breathRouted ? std::exp2 (-windBrightOctaves * params.breathBright * (1.0f - breath)) : 1.0f;   // times the cutoff
         const double beatsPerTick = hostBpm / 60.0 * (double) dtMs * 0.001;
         songBeats = hostPpq >= 0.0 ? hostPpq + beatsInBlock : songBeats + beatsPerTick;
         beatsInBlock += beatsPerTick;
@@ -669,7 +738,8 @@ private:
         const float inv = first ? 1.0f : 1.0f / (float) ctl;
 
         // the note, gliding
-        v.pitch += ((float) v.note - v.pitch) * (first ? 0.0f : glideCoef);
+        const bool line = windLine && &v == &voices[0];                           // the wind controller's one voice
+        v.pitch += ((float) v.note - v.pitch) * (first ? 0.0f : line ? windGlideCoef : glideCoef);
 
         // the amp envelope ends the voice
         const float ampEnv = first ? v.amp.v : v.amp.tick (0.0f, P.amp.attack, P.amp.hold, P.amp.decay, P.amp.sustain, P.amp.release, P.amp.curve, dtMs, false, false);
@@ -693,7 +763,8 @@ private:
         matrix (s, v.dest);
         const float* d = v.dest;
 
-        const float notePitch = v.pitch + P.pitch + bend * P.bendRange + chBend[v.channel & 15] + d[dPitch];
+        float notePitch = v.pitch + P.pitch + bend * P.bendRange + chBend[v.channel & 15] + d[dPitch];
+        if (line) notePitch += windVibrato;
         const float noteFreq = detail::noteHz (notePitch);
 
         // the wavetable oscillators
@@ -803,7 +874,8 @@ private:
         v.filOn = P.filter.on;
         if (v.filOn)
         {
-            const float hz = P.filter.cutoff * std::exp2 (P.filter.keytrack * (v.pitch - 60.0f) * (1.0f / 12.0f) + d[dCutoff]);
+            float hz = P.filter.cutoff * std::exp2 (P.filter.keytrack * (v.pitch - 60.0f) * (1.0f / 12.0f) + d[dCutoff]);
+            if (line && breathOpens (P.filter.type, P.filter.mode)) hz *= windBright;
             const float res = P.filter.res + d[dRes], third = P.filter.third + d[dFilThird];
             v.fil[0].configure (P.filter.type, P.filter.mode, hz, res, third);  v.fil[1].configure (P.filter.type, P.filter.mode, hz, res, third);
             v.filMix = detail::clamp01 (P.filter.mix + d[dFilMix]);
@@ -986,6 +1058,9 @@ private:
     uint64_t ageCounter = 0;
     float bend = 0.0f, bendTarget = 0.0f, wheel = 0.0f, wheelTarget = 0.0f, at = 0.0f, atTarget = 0.0f, breath = 0.0f, breathTarget = 0.0f, lastNote = -1.0f;
     float chBend[16] = {}, chPressure[16] = {}, chSlide[16] = {};
+    bool windLine = false, biteOn = false;                                         // a wind controller's line is playing; its mouthpiece is bitten
+    bool breathRouted = false;                                                     // a matrix row sends Breath to the filter's cutoff
+    float biteAmount = 1.0f, lip = 0.0f, lipTarget = 0.0f, vibPhase = 0.0f, windVibrato = 0.0f, windGlideCoef = 1.0f, windBright = 1.0f;
     detail::ModState gmod[numMod];
     PerfState perf[numPerf];
     dsp::Rng grng;

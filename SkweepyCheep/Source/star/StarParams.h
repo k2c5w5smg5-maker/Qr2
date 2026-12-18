@@ -162,6 +162,9 @@ struct Params
     int wind = 0;                    // windNames(): auto notices breath arriving
     float breathLevel = 1.0f;        // how much the breath is the loudness (0 none, 1 all of it)
     float breathSmooth = 12.0f;      // ms
+    float breathBright = 0.5f;       // while a wind controller plays: how far the breath opens the filter (0 none, 1 four octaves).
+                                     // Only for a sound with no matrix row from Breath to the cutoff: one that has such a row keeps its own amount
+    float lipVibrato = 35.0f;        // while a wind controller plays: cents of vibrato at full lip
 
     std::array<FxParams, numFx> fx;
     int fxRoute = 0;                 // fxRouteNames()

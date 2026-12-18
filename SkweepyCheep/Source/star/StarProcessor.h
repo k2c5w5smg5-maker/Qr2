@@ -94,6 +94,8 @@ private:
     void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
     void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name);
     void handleMidi (const juce::MidiMessage&);
+    void updateWind();                                  // is a wind controller's line playing, and its bite and lip
+    void playWindLine();                                // the line's notes, to the engine
     void writeExtras (juce::XmlElement&) const;
     void readExtras (juce::XmlElement&);
 

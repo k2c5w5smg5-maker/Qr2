@@ -810,8 +810,11 @@ public:
             voice.push_back (&knob (*voiceBox, id, label, tip));
         windBox = &group (*this, String::fromUTF8 ("NURAD  \xc2\xb7  BREATH"));
         wind = &choice (*windBox, "wind", "wind controller");
+        wind->box.setTooltip ("Auto: a NuRAD or EWI is noticed by its breath, and its line is then played as one legato voice. Off: never. On: always");
         breathLevel = &knob (*windBox, "breathlevel", "breath > level", "How much your breath sets the loudness (CC2)");
-        breathSmooth = &knob (*windBox, "breathsmooth", "smoothing");
+        breathBright = &knob (*windBox, "breathbright", "breath > bright", "How far your breath opens the filter while a wind controller plays (100 %: four octaves). For sounds that do not send Breath to the filter cutoff in the matrix themselves: one that does keeps its own amount");
+        lipVibrato = &knob (*windBox, "lipvib", "lip > vibrato", "The vibrato at full lip pressure while a wind controller plays (CC1), on top of what the preset does with the mod wheel");
+        breathSmooth = &knob (*windBox, "breathsmooth", "smoothing", "Irons out the steps of the breath data");
         breathBar = own (new Bar (runningLight()));
         windBox->addAndMakeVisible (breathBar);
         windLamp = &title (*windBox, "WIND: AUTO", 11.0f);
@@ -819,7 +822,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        windBox->setBounds (r.removeFromRight (300));
+        windBox->setBounds (r.removeFromRight (400));
         r.removeFromRight (10);
         voiceBox->setBounds (r);
         auto vb = voiceBox->body();
@@ -832,7 +835,7 @@ public:
         breathBar->setBounds (wb.removeFromRight (12).reduced (0, 4));
         wb.removeFromRight (6);
         windLamp->setBounds (wb.removeFromBottom (16));
-        lay (wb, { { breathLevel, 0 }, { breathSmooth, 0 } });
+        lay (wb, { { breathLevel, 0 }, { breathBright, 0 }, { lipVibrato, 0 }, { breathSmooth, 0 } });
     }
     void tick() override
     {
@@ -845,7 +848,7 @@ private:
     Choice *vmode = nullptr, *harmony = nullptr, *wind = nullptr;
     ParamButton *glideAlways = nullptr, *wide = nullptr;
     std::vector<Knob*> voice;
-    Knob *breathLevel = nullptr, *breathSmooth = nullptr;
+    Knob *breathLevel = nullptr, *breathBright = nullptr, *lipVibrato = nullptr, *breathSmooth = nullptr;
     Bar* breathBar = nullptr;
     Title* windLamp = nullptr;
 };

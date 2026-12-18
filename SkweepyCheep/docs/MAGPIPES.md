@@ -146,7 +146,8 @@ three controls and a mix. **FX order** runs them in a chain or side by side.
   - **DETUNE: WIDE** lets the detune reach an octave in place of half a semitone.
   - **Unison chord** turns the unison voices into octaves, fifths or a chord (major, minor, sevenths, ninths, fourths).
 - **Bend range** and a **pitch** offset.
-- **NuRAD and breath**: see below.
+- **NuRAD · breath**: the **wind controller** setting (Auto, Off, On), **breath > level**, **breath > bright**, **lip > vibrato** and
+  **smoothing**. See [Wind controllers, the NuRAD and MPE](#wind-controllers-the-nurad-and-mpe) below.
 
 ## The control deck: sixteen macros
 
@@ -161,19 +162,62 @@ In every factory preset:
 
 ## Wind controllers, the NuRAD and MPE
 
-Magpipes reads a wind controller the way the other Skweepy synths do, so a NuRAD needs no setup:
+Plug in a factory-default NuRAD (or an EWI), load any preset and play. There is nothing to set up on either side.
 
-- **Breath** (CC 2, or CC 11) sets the loudness of every note while it is held. **Breath > level** sets how much; **smoothing** takes
-  the steps out of the controller's stream. Breath is also a matrix source and a tracker input.
-- **Wind controller: Auto** switches this on when breath arrives and stays off for a keyboard; **On** and **Off** force it either way.
-  The line under the knobs says whether breath is being heard.
-- **Slurs**: the NuRAD sends the new note before releasing the old one. In legato mode that is played as one note changing pitch,
-  with glide if it is set.
-- **Bend pads and lever**: pitch bend, scaled by **bend range**.
-- **Lip sensor**: CC 1, the mod wheel source. It moves the cutoff in every factory preset.
-- **MPE**: each note's own pitch bend and pressure are kept per voice.
+### Plug in and play
 
-See [How it reads the NuRAD](NURAD.md) for what the NuRAD sends.
+| On the NuRAD | What it sends (factory settings) | What Magpipes does |
+|---|---|---|
+| Blowing | Breath as **CC 2**, every 6 ms, rising from about 20 ms before the note. | Loudness. No breath = silence. It is smoothed (**smoothing**, 12 ms) so the 127 steps are not heard. It also opens the filter: by the preset's own Breath > Cutoff row where it has one (every factory preset does), by **breath > bright** where it has none. |
+| Starting a note | Note-on, with the velocity taken from the breath. | Starts the note and its envelopes. Velocity does what the preset does with it. |
+| Slurring to another fingering | The new note-on first, the old note-off 2 ms later. | One voice changes pitch. Nothing starts again. This holds in every **voice mode**, Poly included. |
+| Stopping the breath | Note-off. | The note is released. |
+| Thumb bend pads and lever | Pitch bend. | **Bend range**, +/-2 semitones by default. |
+| Biting the mouthpiece | CC 65 = 127, then CC 5 = how hard. | Slurs glide while you bite. Harder = longer, up to 250 ms. No bite = no glide. A preset with a **glide** time of its own glides on every slur, with that time. |
+| Lip sensor | CC 1 (CC 4 on older firmware). | Vibrato: 5.5 Hz, up to +/-35 cents at full lip (**lip > vibrato**). CC 1 is also the mod wheel, which opens the filter in every factory preset. |
+| Panic | CC 123, then a note-off for every note. | Everything stops. |
+| Menu actions | CC 7 = 100 and CC 11 = 127. | Nothing, unless one of them is your breath controller. |
+| Patch buttons | Program change. | Nothing. |
+
+The NuRAD plays one line, so Magpipes plays it on one voice. Unison, the unison chord, the modulators and the effects work as the
+preset has them. With the NuRAD at its factory settings the middle octave plays MIDI notes 58 to 74. For a bass preset turn **pitch**
+down by 12 or 24, or use the NuRAD's octave rollers.
+
+### The controls
+
+They are in the **Voices, unison and NuRAD** pop-up (the **•••** button of the VOICES block), in the box **NURAD · BREATH**.
+
+- **Wind controller**: **Auto**, **Off** or **On**.
+  - **Auto** (the default) switches all of the above on when breath is found. It stays off for a keyboard, a piano roll and an MPE
+    controller: for them nothing is different from before.
+  - **Off**: breath is not looked for. A NuRAD then plays like a keyboard.
+  - **On**: always one breath-played voice. It is silent until breath arrives.
+  - Loading a factory preset puts it back to **Auto**. Your own presets keep what you saved.
+- **Breath > level**: how much the breath is the loudness (100 %: all of it).
+- **Breath > bright**: how far the breath opens the filter, for sounds that do not route breath to the filter themselves.
+  - At 50 % (the default) the filter is two octaves lower at no breath and where the sound has it at full breath. At 0 the breath
+    leaves the filter alone.
+  - A sound with a matrix row from **Breath** to **Filter Cutoff** (any amount but zero) keeps exactly its own amount. The knob
+    does nothing for it. Every factory preset has such a row, so the factory presets are not changed by this knob. Set their
+    amount in the **Modulation matrix**.
+  - It works when the filter is on. A comb filter and a high-pass are left alone.
+- **Lip > vibrato**: the depth at full lip, 0 to 100 cents. At 0 the lip is only the mod wheel.
+- **Smoothing**: takes the steps out of the breath data.
+- The line under the knobs says whether a wind controller is being heard. The bar beside them shows the breath.
+
+Breath is also a matrix source and a tracker input, for anything else you want it to move.
+
+### If your NuRAD is not at factory settings
+
+- Breath sent as CC 11, CC 7, CC 20 or channel aftertouch is found after two tongued notes in a row. Until then notes play as keys do.
+- The 14-bit breath settings are understood.
+- The NuRAD's poly modes send several notes at once. Magpipes plays the newest one. Use **unison chord** for parallel intervals.
+
+### MPE
+
+An MPE controller is not treated as a wind controller. Each note keeps its own voice, pitch bend and pressure.
+
+See [How it reads the NuRAD](NURAD.md) for what the NuRAD sends and how the breath is found.
 
 ## The presets
 

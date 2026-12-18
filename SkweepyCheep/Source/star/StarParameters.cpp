@@ -242,6 +242,10 @@ namespace
         }
         B.c ("fxroute", "FX Order", list (fxRouteNames()), 0, [] (Params& p, float x) { p.fxRoute = whole (x); });
         B.f ("master", "Master", Range (-24.0f, 12.0f), 0.0f, decibels, [] (Params& p, float x) { p.master = x; });
+        // added later: they come after everything older. Both act only while a wind controller is playing.
+        // Breath To Brightness is for sounds with no matrix row from Breath to the cutoff. A sound that has one keeps its own amount.
+        B.f ("breathbright", "Breath To Brightness", unit, 0.5f, percent, [] (Params& p, float x) { p.breathBright = x; });
+        B.f ("lipvib", "Lip Vibrato", Range (0.0f, 100.0f), 35.0f, cents, [] (Params& p, float x) { p.lipVibrato = x; });
         return std::move (B.v);
     }
 }

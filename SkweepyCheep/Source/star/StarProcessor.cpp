@@ -119,14 +119,37 @@ void StarProcessor::setPerfStep (int p, int q, int s, float value, float slope)
 }
 
 // ---- MIDI and sound ---------------------------------------------------------------------------------------------------------------------
+// A wind controller (NuRAD, EWI) plays one line. Wind Controller = Auto: the line is played once its breath is found, and
+// never for a keyboard, a piano roll or an MPE controller. On: always. Off: never.
+void StarProcessor::updateWind()
+{
+    engine->setWindLine (engine->params.wind == 2 || polyMidi.windPlaying());
+    engine->setBite (polyMidi.windGlideOn(), polyMidi.windGlideAmount());
+    engine->setLip (polyMidi.lip());
+}
+
+// after each polyMidi.handle and polyMidi.slice: the line's notes go to the engine's one legato voice
+void StarProcessor::playWindLine()
+{
+    updateWind();
+    if (! engine->windLinePlaying()) return;
+    for (int i = 0; i < polyMidi.numLineEvents(); ++i)
+    {
+        const auto e = polyMidi.lineEvent (i);
+        if (e.on) engine->windNoteOn (e.note, e.velocity, e.legato);
+        else      engine->windNoteOff();
+    }
+}
+
 void StarProcessor::handleMidi (const MidiMessage& m)
 {
     {
         const auto* raw = m.getRawData();  const int size = m.getRawDataSize();
-        if (size >= 1) polyMidi.handle (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, *engine);   // breath (CC 2, 11), MPE
+        if (size >= 1) { polyMidi.handle (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, *engine);  playWindLine(); }   // breath, the wind line, MPE
     }
-    if (m.isNoteOn())                  engine->noteOn (m.getNoteNumber(), m.getFloatVelocity(), m.getChannel() - 1);
-    else if (m.isNoteOff())            engine->noteOff (m.getNoteNumber());
+    const bool keys = ! engine->windLinePlaying();           // a wind controller's notes have just gone in as its line
+    if (m.isNoteOn())                  { if (keys) engine->noteOn (m.getNoteNumber(), m.getFloatVelocity(), m.getChannel() - 1); }
+    else if (m.isNoteOff())            { if (keys) engine->noteOff (m.getNoteNumber()); }
     else if (m.isPitchWheel())         { if (polyMidi.bendsEveryNote (m.getChannel() - 1)) engine->setPitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f); }
     else if (m.isChannelPressure())    engine->setAftertouch ((float) m.getChannelPressureValue() / 127.0f);
     else if (m.isAftertouch())         engine->setAftertouch ((float) m.getAfterTouchValue() / 127.0f);
@@ -158,7 +181,8 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
                 P.perf[(size_t) p].value[(size_t) q][(size_t) s] = perfValue[(size_t) perfCell (p, q, s)].load (std::memory_order_relaxed);
                 P.perf[(size_t) p].slope[(size_t) q][(size_t) s] = perfSlope[(size_t) perfCell (p, q, s)].load (std::memory_order_relaxed);
             }
-    polyMidi.begin (P.bendRange, true, *engine);
+    polyMidi.begin (P.bendRange, P.wind != 1, *engine);     // Wind Controller = Off: breath is not looked for
+    updateWind();
     {
         double bpm = 120.0, ppq = -1.0;
         if (auto* head = getPlayHead())
@@ -179,10 +203,11 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     for (const auto meta : midi)
     {
         const int at = jlimit (position, numSamples, meta.samplePosition);
-        if (at > position) { polyMidi.slice (at - position, *engine);  engine->render (left + position, right + position, at - position);  position = at; }
+        if (at > position) { polyMidi.slice (at - position, *engine);  playWindLine();  engine->render (left + position, right + position, at - position);  position = at; }
         handleMidi (meta.getMessage());
     }
     polyMidi.slice (numSamples - position, *engine);
+    playWindLine();
     if (position < numSamples) engine->render (left + position, right + position, numSamples - position);
     midi.clear();
     for (int i = 0; i < numMapSources; ++i) modMap.setSource (i, engine->sourceNow (sAmpEnv + i));    // MAP: the newest voice's modulators, for the next block

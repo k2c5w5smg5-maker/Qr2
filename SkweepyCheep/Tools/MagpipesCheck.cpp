@@ -1,5 +1,5 @@
 // Runs Magpipes headlessly: parameters, every oscillator mode, insert, filter, route and effect, breath, the performers,
-// state, user presets, every factory preset, the loudness controls and the MAP (controllers and modulators onto any parameter,
+// state, user presets, every factory preset, a NuRAD's stream, the loudness controls and the MAP (controllers and modulators onto any parameter,
 // in the engine and on the screen), thirty presets against their stored level and brightness, and the MORE panel.
 // The checks are in MagpipesCheckEngine.h (the sound) and MagpipesCheckUi.h (the editor); this file has the tool's modes.
 //   skweepy_magpipes_check                        the checks
@@ -7,6 +7,7 @@
 //       SKWEEPY_SHOT_MAP=1 opens the MAP panel with two routes; =drag:x,y holds LFO A over that point; =drop:x,y lets it go there
 //       SKWEEPY_SHOT_MORE=id,id,... shows the MORE panel as if no page had a control for those parameters (pop-up 11 is its first sheet)
 //   skweepy_magpipes_check --render score.txt out.wav                       play a score through the plug-in
+//       (out.f32 in place of out.wav: the samples as raw 32-bit floats, to compare two builds bit for bit)
 //   skweepy_magpipes_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
 //   skweepy_magpipes_check --preset-ref out.h                               measure the thirty reference presets and write MagpipesPresetRef.h
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -173,6 +174,14 @@ namespace
         }
 
         outFile.deleteFile();
+        if (outFile.hasFileExtension ("f32"))                  // the samples as they are (32-bit floats, left and right in turn): for comparing two builds bit for bit
+        {
+            FileOutputStream raw (outFile);
+            if (! raw.openedOk()) return 1;
+            for (int i = 0; i < total; ++i) { raw.writeFloat (out.getSample (0, i));  raw.writeFloat (out.getSample (1, i)); }
+            std::cout << "rendered " << outFile.getFullPathName() << " (" << String (total / rate, 1) << " s, peak " << String (out.getMagnitude (0, total), 3) << ", raw floats)" << std::endl;
+            return 0;
+        }
         WavAudioFormat wav;
         auto stream = std::make_unique<FileOutputStream> (outFile);
         std::unique_ptr<AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2u, 24, StringPairArray(), 0));
@@ -254,9 +263,10 @@ int main (int argc, char** argv)
     const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_check_" + String (Time::getMillisecondCounter()));
     temp.createDirectory();
 
-    // the checks, in this order: the sound, the editor, loudness and the MAP in the engine, the MAP on the screen,
-    // then the reference presets and the MORE panel
+    // the checks, in this order: the sound, a NuRAD played into it, the editor, loudness and the MAP in the engine,
+    // the MAP on the screen, then the reference presets and the MORE panel
     soundChecks (temp);
+    nuradChecks();
     editorChecks();
     temp.deleteRecursively();
     loudnessAndMapChecks();

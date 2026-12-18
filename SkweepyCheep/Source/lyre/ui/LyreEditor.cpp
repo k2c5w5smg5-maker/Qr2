@@ -2,6 +2,7 @@
 
 #include "../LyreProcessor.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 
 using namespace juce;
 
@@ -62,6 +63,7 @@ public:
     {
         typeButton.onClick = [this] { if (onSelect) onSelect (slot);  showMenu(); };
         typeButton.setTooltip ("What this slot holds: click for every effect and defect");
+        skweepy::ui::setMapParam (typeButton, slotParam (index, "type"));     // MAP: the slot's name stands for what the slot holds
         on.setTooltip ("Switches this slot on and off");
         mix.setTooltip ("This slot's effect against the sound coming into it");
         for (Component* c : { (Component*) &on, (Component*) &typeButton, (Component*) &mix }) addAndMakeVisible (c);
@@ -87,6 +89,13 @@ public:
     String shownName() const                             { return typeButton.getButtonText(); }
     void showMenu()
     {
+        // MAP: with the MAP panel open a click only picks what the slot holds, and no menu opens. A new effect sets all the
+        // slot's knobs, which the panel could not put back.
+        if (proc.modMap.isPicking())
+        {
+            if (auto* q = proc.apvts.getParameter (slotParam (slot, "type"))) { q->beginChangeGesture();  q->endChangeGesture(); }
+            return;
+        }
         typeMenu (type).showMenuAsync (PopupMenu::Options().withTargetComponent (typeButton), [this] (int r) { if (r > 0) proc.chooseType (slot, r - 1); });
     }
 
@@ -165,9 +174,10 @@ public:
     Content (LyreEditor& ed, LyreProcessor& p)
         : editor (ed), proc (p), grainTile (sleek::makeGrain()),
           rackOn (p.apvts, "on", "BYPASSED", "ON"), input (p.apvts, "input", "input"), mix (p.apvts, "mix", "mix"), output (p.apvts, "output", "output"),
-          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f))
+          loudness (*this, p.loudness, palOf (ed).accent.brighter (0.6f)), mapButton (*this, p.modMap, palOf (ed).accent.brighter (0.6f))
     {
         addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
         for (int s = 0; s < numSlots; ++s)
         {
             auto row = std::make_unique<SlotRow> (p, s);
@@ -212,7 +222,7 @@ public:
         changeButton.onClick = [this] { rows[(size_t) current]->showMenu(); };
         clearButton.setButtonText ("CLEAR");
         clearButton.setTooltip ("Empty this slot");
-        clearButton.onClick = [this] { proc.clearSlot (current); };
+        clearButton.onClick = [this] { rackEdit ([this] { proc.clearSlot (current); }); };
         copyButton.setButtonText ("COPY TO...");
         copyButton.setTooltip ("Copy this slot, with its settings, into another slot");
         copyButton.onClick = [this] { copyMenu(); };
@@ -220,6 +230,11 @@ public:
         input.setTooltip ("Level into the rack: more drives the drive effects and the defects harder");
         mix.setTooltip ("The whole rack against the untouched sound");
         output.setTooltip ("Level out of the rack");
+        // MAP: these do a job and are no parameter's, so a modulator held over one finds nothing to connect to. (CHANGE stands
+        // for what the opened slot holds: select() names it.)
+        for (Component* c : { (Component*) &preset, (Component*) &saveButton, (Component*) &dice, (Component*) &wreck, (Component*) &learnButton,
+                              (Component*) &clearButton, (Component*) &copyButton })
+            skweepy::ui::setMapParam (*c, {});
 
         for (Component* c : { (Component*) &title, (Component*) &preset, (Component*) &saveButton, (Component*) &dice, (Component*) &wreck, (Component*) &learnButton,
                               (Component*) &inBar, (Component*) &outBar, (Component*) &rackTitle, (Component*) &changeButton, (Component*) &clearButton, (Component*) &copyButton,
@@ -229,10 +244,13 @@ public:
         tick();
     }
 
+    ~Content() override                                    { closing = true; }
+
     void select (int s)
     {
         current = jlimit (0, numSlots - 1, s);
         proc.setUiValue ("slot", current);
+        skweepy::ui::setMapParam (changeButton, slotParam (current, "type"));
         for (int i = 0; i < numSlots; ++i) rows[(size_t) i]->selected = i == current;
         shownType = -2;
         tick();
@@ -288,7 +306,25 @@ public:
         return out;
     }
     void random (bool defects)                             { proc.randomise (++randomCount * 7919 + (int64) Time::getMillisecondCounter(), defects); }
-    void drag (int from, int to)                           { proc.moveSlot (from, to);  select (to); }
+    void drag (int from, int to)                           { rackEdit ([this, from, to] { proc.moveSlot (from, to); });  select (to); }
+
+    // MAP: moving, clearing or copying a slot sets many parameters at once. With the MAP panel open that is still an edit and
+    // not a pick: what the map noted is dropped, or the panel would take the last of them for a control the player chose.
+    template <typename Action>
+    void rackEdit (Action&& action)
+    {
+        action();
+        if (proc.modMap.isPicking()) proc.modMap.takeTouched();
+    }
+    // The MAP card stays in front of the loudness card, which opens in the same place: its title bar can always be reached, to
+    // drag it off the control the player wants.
+    void childrenChanged() override
+    {
+        auto* card = closing ? nullptr : mapButton.getPanel();
+        if (card == nullptr || card->getParentComponent() != this) return;
+        for (int i = getIndexOfChildComponent (card) + 1; i < getNumChildComponents(); ++i)
+            if (dynamic_cast<skweepy::ui::LoudnessPanel*> (getChildComponent (i)) != nullptr) { card->toFront (false);  return; }
+    }
 
     void paint (Graphics& g) override
     {
@@ -347,8 +383,8 @@ public:
         const int w = getWidth();
         int x = 16;
         auto place = [&x] (Component& c, int width, int y = 12, int h = 36) { c.setBounds (x, y, width, h);  x += width + 8; };
-        place (title, 200);
-        place (preset, 320);
+        place (title, 152);
+        place (preset, 310);
         place (saveButton, 64);
         place (dice, 38);
         place (wreck, 76);
@@ -356,7 +392,8 @@ public:
         inBar.setBounds (w - 12 - 24, 10, 10, 40);
         learnButton.setBounds (w - 12 - 34 - 140, 12, 140, 36);
         tempo.setBounds (w - 12 - 34 - 140 - 8 - 130, 12, 130, 36);
-        loudness.setBounds (x, 16, tempo.getX() - 8 - x, 28);
+        mapButton.setBounds (tempo.getX() - 8 - 52, 16, 52, 28);                // the MAP pill, right beside the loudness pill
+        loudness.setBounds (x, 16, mapButton.getX() - 6 - x, 28);
 
         const int top = 62;
         rackPanel = { 12, top, 440, baseHeight - top - 12 };
@@ -431,7 +468,7 @@ private:
         PopupMenu m;
         for (int s = 0; s < numSlots; ++s)
             if (s != current) m.addItem (s + 1, "Slot " + String (s + 1) + "  (" + String (unitInfo (proc.slotType (s)).name) + ")");
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (copyButton), [this] (int r) { if (r > 0) proc.copySlot (current, r - 1); });
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (copyButton), [this] (int r) { if (r > 0) rackEdit ([this, r] { proc.copySlot (current, r - 1); }); });
     }
 
     void presetMenu()
@@ -522,7 +559,9 @@ private:
     Rectangle<int> rackPanel, detailPanel, detailHead, rackStrip;
     int current = 0, shownType = -2, pendingDrop = -1;
     int64 randomCount = 0;
+    bool closing = false;
     skweepy::ui::LoudnessButton loudness;
+    skweepy::ui::MapButton mapButton;
 };
 
 // =================================================================================================================================

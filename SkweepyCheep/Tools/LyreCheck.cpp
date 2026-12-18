@@ -1,7 +1,10 @@
 // Runs Lyrebird (the effect rack) headlessly: every factory preset, the rack's moves (choose, move, copy, clear), random racks,
-// MIDI learn, state, user presets, the editor and the MAP (controllers and modulators onto any parameter).
+// MIDI learn, state, user presets, the editor and the MAP (controllers and modulators onto any parameter, and the MAP pill and
+// panel on the screen).
 //   skweepy_lyre_check                                       the checks
 //   skweepy_lyre_check --png out.png [preset index] [scale] [slot]     render the editor to an image (-1: as it opens)
+//       SKWEEPY_SHOT_MAP=1 opens the MAP panel with two routes; =drag:x,y holds LFO A over that point of the editor (at scale 1),
+//       =drop:x,y lets it go there
 //   skweepy_lyre_check --process in.wav score.txt out.wav    play a sound file through the plug-in
 // A score is lines of:  bpm 120 | preset "Skipping CD" | slot <n 1-8> <type id> [mix] | knob <n> <knob name> <value> |
 //                       param <id> <value> | set <beat> <id> <value> | tail <seconds>
@@ -16,7 +19,9 @@
 #include "lyre/LyrePresets.h"
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
 #include "lyre/ui/LyreEditor.h"
 
 using namespace juce;
@@ -190,6 +195,335 @@ namespace
         std::cout << "wrote " << outFile.getFullPathName() << " (" << String (total / rate, 2) << " s, peak " << String (buf.getMagnitude (0, total), 3) << ")" << std::endl;
         return 0;
     }
+
+    // the first type that uses all six knobs, and the first that leaves its sixth unused
+    int typeWithKnobs (bool allSix)
+    {
+        for (int t = 1; t < numTypes; ++t)
+        {
+            int used = 0;
+            for (int k = 0; k < numKnobs; ++k) used += unitInfo (t).k[k].kind != Kind::none ? 1 : 0;
+            const bool sixthFree = unitInfo (t).k[0].kind != Kind::none && unitInfo (t).k[numKnobs - 1].kind == Kind::none;
+            if (allSix ? used == numKnobs : sixthFree) return t;
+        }
+        return -1;
+    }
+
+    // MAP on Lyrebird's own screen: the pill in the header, the controls that name their parameter (each slot's name button and
+    // CHANGE stand for what the slot holds), the buttons that do a job, a click that picks, the rack's moves with the panel open,
+    // and a drop on every control of every slot.
+    void checkLyreMapUi()
+    {
+        using skweepy::ui::MapButton;
+        using mapcheck::screen::click;
+        using mapcheck::screen::collect;
+        std::cout << "---- mapping, on Lyrebird's own screen" << std::endl;
+        const auto say = [] (const String& text) { std::cout << "      " << text << std::endl; };
+        const String clickInstead ("Could not tell which control that is. Click it instead.");
+
+        const int six = typeWithKnobs (true), few = typeWithKnobs (false);
+        check (six > 0 && few > 0, "there is an effect that uses all six knobs (" + String (unitInfo (jmax (0, six)).name) + ") and one that leaves the sixth unused ("
+                                       + String (unitInfo (jmax (0, few)).name) + ")");
+        if (six <= 0 || few <= 0) return;
+        LyreProcessor p;
+        auto& m = p.modMap;
+        p.chooseType (0, six);
+        p.chooseType (2, few);
+        setParam (p, slotParam (2, "mix"), 0.4f);
+        std::unique_ptr<AudioProcessorEditor> owner (p.createEditor());
+        auto* ed = dynamic_cast<LyreEditor*> (owner.get());
+        auto* pill = ed != nullptr ? MapButton::findIn (*ed) : nullptr;
+        check (pill != nullptr, "Lyrebird's editor has the MAP pill");
+        if (pill == nullptr) return;
+        ed->selectSlot (0);
+        ed->refreshForTests();
+        auto* host = pill->getParentComponent();
+
+        {   // the pill in the header
+            skweepy::ui::LoudnessButton* loud = nullptr;
+            std::vector<Component*> header;
+            for (auto* c : host->getChildren())
+            {
+                if (auto* l = dynamic_cast<skweepy::ui::LoudnessButton*> (c)) loud = l;
+                if (c->isVisible() && c->getBottom() <= 56 && ! c->getBounds().isEmpty()) header.push_back (c);
+            }
+            int overlaps = 0, outside = 0;
+            for (size_t i = 0; i < header.size(); ++i)
+            {
+                if (! host->getLocalBounds().contains (header[i]->getBounds())) ++outside;
+                for (size_t j = i + 1; j < header.size(); ++j) overlaps += header[i]->getBounds().intersects (header[j]->getBounds()) ? 1 : 0;
+            }
+            const int gap = loud != nullptr ? pill->getX() - loud->getRight() : -1;
+            say ("the MAP pill: " + pill->getBounds().toString() + (loud != nullptr ? "; the loudness pill: " + loud->getBounds().toString() : String()) + "; "
+                 + String ((int) header.size()) + " things in the header");
+            check (pill->getWidth() == 52 && pill->getHeight() == 28 && loud != nullptr && loud->getY() == pill->getY() && loud->getHeight() == pill->getHeight()
+                       && gap >= 4 && gap <= 10 && loud->getWidth() >= 90,
+                   "the MAP pill is 52 x 28, right beside the loudness pill (" + String (gap) + " px apart), which keeps its width");
+            check ((int) header.size() >= 10 && overlaps == 0 && outside == 0, "nothing in the header overlaps anything else or leaves the window (" + String (overlaps) + " overlaps)");
+        }
+
+        pill->mouseUp (click (*pill));
+        auto* panel = pill->getPanel();
+        check (panel != nullptr && m.isPicking(), "the panel opens");
+        if (panel == nullptr) return;
+
+        const auto centreOf = [&] (Component& c) { return host->getLocalPoint (&c, c.getLocalBounds().getCentre()); };
+        const auto showing = [&] (Component& c)
+        {
+            for (auto* q = &c; q != nullptr && q != host; q = q->getParentComponent()) if (! q->isVisible()) return false;
+            return true;
+        };
+        const auto clearOf = [&] (Point<int> at)                // the card is in the way: move it, as the player would
+        {
+            if (panel->getBounds().contains (at)) panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+            return ! panel->getBounds().contains (at);
+        };
+        const auto values = [&] { std::vector<float> v;  for (int i = 0; i < m.numParams(); ++i) v.push_back (m.param (i)->getValue());  return v; };
+        const auto unmoved = [] (const std::vector<float>& a, const std::vector<float>& b)
+        {
+            for (size_t i = 0; i < a.size(); ++i) if (std::abs (a[i] - b[i]) > 1.0e-6f) return false;
+            return true;
+        };
+        const auto tagged = [] (Component& c) { return c.getProperties().contains (skweepy::ui::mapParamProperty); };
+        const auto tagOf = [] (Component& c) { return c.getProperties()[skweepy::ui::mapParamProperty].toString(); };
+        const auto modRoute = [&] (int source, const String& id)
+        {
+            for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+                if (m.route (r).kind == skweepy::map::mod && m.route (r).source == source && m.route (r).param == m.indexOf (id)) return r;
+            return -1;
+        };
+        const int inputLevel = 0, lfoA = m.numOwnSources(), lfoB = lfoA + 1;
+        const auto unlight = [&] { if (panel->litSource() >= 0) panel->clickSource (panel->litSource()); };
+        // lets a modulator go at a point of the screen: the parameter it is now connected to (the route is taken out again), or none
+        const auto dropId = [&] (int source, Point<int> at) -> String
+        {
+            if (! clearOf (at)) return {};
+            const int r = panel->dropAt (source, at);
+            if (r < 0) return {};
+            const auto id = m.paramId (m.route (r).param);
+            m.removeRoute (r);
+            return id;
+        };
+        const auto typeId = [] (int slot) { return slotParam (slot, "type"); };
+
+        // ---- the controls that name their parameter, and the ones that say they are no parameter's
+        std::vector<Component*> every;
+        collect (*host, every, panel);
+        std::array<Button*, numSlots> nameButton {};
+        Button* change = nullptr;  Button* clear = nullptr;
+        std::vector<Component*> jobs;
+        StringArray jobNames;
+        int named = 0, unreal = 0;
+        for (auto* c : every)
+        {
+            auto* b = dynamic_cast<Button*> (c);
+            if (b != nullptr && b->getButtonText() == "CLEAR") clear = b;
+            if (! tagged (*c)) continue;
+            const auto id = tagOf (*c);
+            if (id.isEmpty())
+            {
+                jobs.push_back (c);
+                jobNames.add (b == nullptr ? String ("the preset bar") : b->getButtonText().isEmpty() ? String ("the die") : b->getButtonText());
+                continue;
+            }
+            ++named;
+            if (m.indexOf (id) < 0) { ++unreal;  say ("^ a control names a parameter that is not there: " + id); }
+            if (b != nullptr && b->getParentComponent() == host) change = b;
+            else for (int s = 0; s < numSlots; ++s) if (b != nullptr && id == typeId (s)) nameButton[(size_t) s] = b;
+        }
+        bool allRows = true;
+        for (auto* b : nameButton) allRows = allRows && b != nullptr;
+        check (named == numSlots + 1 && unreal == 0 && allRows && change != nullptr && tagOf (*change) == typeId (0),
+               String (named) + " controls name their parameter, and each names one that is there: every slot's name button its own slot's Type, and CHANGE the opened slot's");
+        if (! allRows || change == nullptr || clear == nullptr) { check (false, "the slots' name buttons, CHANGE and CLEAR are found");  return; }
+
+        {   // the buttons that do a job take no drop, and a drop does not press them
+            const auto before = values();
+            const auto name = ed->shownPresetName();
+            int refused = 0;
+            StringArray took;
+            for (size_t i = 0; i < jobs.size(); ++i)
+            {
+                auto* c = jobs[i];
+                const auto at = centreOf (*c);
+                const bool ok = showing (*c) && clearOf (at) && panel->controlAt (at) == nullptr && dropId (lfoA, at).isEmpty()
+                                && panel->statusText() == clickInstead && panel->litSource() == lfoA && m.numRoutes() == 0;
+                unlight();
+                if (ok) ++refused; else took.add (jobNames[(int) i]);
+            }
+            check (jobs.size() == 7 && refused == 7, "seven controls do a job and are no parameter's (" + jobNames.joinIntoString (", ") + "): a modulator let go on one connects nothing, and the panel says to click instead ("
+                                                         + String (refused) + " of " + String ((int) jobs.size()) + (took.isEmpty() ? String() : ", not: " + took.joinIntoString (", ")) + ")");
+            check (! PopupMenu::dismissAllActiveMenus() && ! p.isLearning() && ed->shownPresetName() == name && ed->selectedSlot() == 0 && unmoved (before, values()),
+                   "and none of them was pressed by the drop: no menu, no MIDI learn, the same preset, every parameter where it was");
+        }
+
+        // ---- a modulator let go on Lyrebird's own controls
+        std::array<Point<int>, numKnobs> knobAt {};                 // where the opened slot's six knobs are
+        std::array<Component*, numKnobs> knobFrame {};
+        {
+            int found = 0;
+            for (auto* c : every)
+                if (auto* sl = dynamic_cast<Slider*> (c); sl != nullptr && showing (*sl) && sl->getParentComponent() != nullptr && sl->getParentComponent()->getParentComponent() == host)
+                {
+                    const auto id = m.paramId (panel->probe (*sl));
+                    for (int k = 0; k < numKnobs; ++k)
+                        if (id == knobParam (0, k)) { knobAt[(size_t) k] = centreOf (*sl);  knobFrame[(size_t) k] = sl->getParentComponent();  ++found; }
+                }
+            check (found == numKnobs, "the opened slot shows its six knobs (" + String (found) + " found)");
+            if (found != numKnobs) return;
+        }
+        {
+            struct Drop { String what;  Point<int> at;  String want; };
+            auto* emptyRow = nameButton[5]->getParentComponent();
+            auto* frame = knobFrame[1];
+            const std::vector<Drop> drops {
+                { "slot 1's name in the rack", centreOf (*nameButton[0]), typeId (0) },
+                { "empty slot 4's \"add an effect or defect\"", centreOf (*nameButton[3]), typeId (3) },
+                { "the bare row of empty slot 6, beside its button", host->getLocalPoint (emptyRow, Point<int> (emptyRow->getWidth() - 50, emptyRow->getHeight() / 2)), typeId (5) },
+                { "CHANGE", centreOf (*change), typeId (0) },
+                { "the name under the opened slot's second knob", host->getLocalPoint (frame, Point<int> (frame->getWidth() / 2, frame->getHeight() - 4)), knobParam (0, 1) } };
+            const auto before = values();
+            int good = 0;
+            StringArray done;
+            for (const auto& d : drops)
+            {
+                const auto id = dropId (inputLevel, d.at);
+                unlight();
+                if (id == d.want) ++good;
+                done.add (d.what + " -> " + (id.isEmpty() ? String ("nothing") : m.paramName (m.indexOf (id))) + (id == d.want ? "" : " (WANTED " + d.want + ")"));
+            }
+            for (const auto& line : done) say ("Input Level let go on " + line);
+            check (good == (int) drops.size(), "a modulator let go on a slot's name, on an empty slot, on its bare row, on CHANGE and on a knob's name is connected to that parameter ("
+                                                   + String (good) + " of " + String ((int) drops.size()) + ")");
+            check (! PopupMenu::dismissAllActiveMenus() && ed->selectedSlot() == 0 && m.numRoutes() == 0 && unmoved (before, values()),
+                   "and nothing was pressed or moved by it: no menu, the same slot open, every parameter where it was");
+        }
+
+        {   // another slot opened: the same places now stand for that slot
+            ed->selectSlot (2);
+            ed->refreshForTests();
+            const auto before = values();
+            const auto viaChange = dropId (lfoA, centreOf (*change));
+            const auto first = dropId (lfoA, knobAt[0]);
+            const auto sixth = dropId (lfoA, knobAt[(size_t) numKnobs - 1]);
+            const bool said = panel->statusText() == clickInstead;
+            unlight();
+            check (tagOf (*change) == typeId (2) && viaChange == typeId (2) && first == knobParam (2, 0),
+                   "with slot 3 opened, CHANGE and the first knob stand for slot 3 (" + viaChange + ", " + first + ")");
+            check (sixth.isEmpty() && said && unmoved (before, values()),
+                   String (unitInfo (few).name) + " has no use for the sixth knob: it is hidden, and a modulator let go where it was connects nothing");
+        }
+
+        {   // a click with the panel open: the slot's name is picked, no menu opens, nothing changes
+            const auto before = values();
+            panel->tick();
+            nameButton[0]->onClick();
+            panel->tick();
+            const bool picked = panel->pickedParam() == m.indexOf (typeId (0)), waits = m.learning() == m.indexOf (typeId (0));
+            const String said = panel->statusText();
+            const bool noMenu = ! PopupMenu::dismissAllActiveMenus();
+            panel->tick();
+            say ("clicked slot 1's name; it says: \"" + said + "\"");
+            check (picked && waits && said.contains ("picked") && said.contains (m.paramName (m.indexOf (typeId (0)))),
+                   "a click on a slot's name with the panel open picks what the slot holds, and the map waits for a controller");
+            check (noMenu && ed->selectedSlot() == 0 && unmoved (before, values()), "no menu opens and nothing changes: the click only opens that slot on the right");
+            panel->clickSource (inputLevel);
+            const int r1 = modRoute (inputLevel, typeId (0));
+            check (r1 >= 0 && panel->selectedRoute() == r1 && panel->pickedParam() < 0, "a click on a modulator then connects it (Input Level -> " + m.paramName (m.indexOf (typeId (0))) + ")");
+            m.removeRoute (r1);
+
+            panel->clickSource (lfoB);                              // the other way round: the modulator first, then CHANGE
+            change->onClick();
+            panel->tick();
+            const int r2 = modRoute (lfoB, typeId (0));
+            check (r2 >= 0 && panel->litSource() < 0 && ! PopupMenu::dismissAllActiveMenus() && typeAt (p, 0) == six && unmoved (before, values()),
+                   "a modulator lit first, then a click on CHANGE: connected to the opened slot's Type, and still no menu");
+            m.removeRoute (r2);
+            panel->tick();
+        }
+
+        {   // the rack's moves with the panel open are edits, not picks
+            ed->selectSlot (2);
+            ed->refreshForTests();
+            panel->tick();
+            const float mixBefore = getParam (p, slotParam (2, "mix"));
+            clear->onClick();
+            panel->tick();  panel->tick();
+            ed->refreshForTests();
+            check (typeAt (p, 2) == tEmpty && std::abs (mixBefore - 0.4f) < 1.0e-6f && std::abs (getParam (p, slotParam (2, "mix")) - 1.0f) < 1.0e-6f,
+                   "CLEAR with the panel open still empties the slot, and its mix stays at 100 % (it was 40 %: nothing is put back)");
+            check (panel->pickedParam() < 0 && m.learning() < 0 && ! panel->statusText().contains ("picked") && m.numRoutes() == 0,
+                   "and the panel takes none of the parameters it set for a pick");
+
+            panel->clickSource (lfoA);                              // a modulator lit, waiting for a control
+            ed->dragSlot (0, 4);
+            panel->tick();  panel->tick();
+            check (typeAt (p, 0) == tEmpty && typeAt (p, 4) == six && ed->selectedSlot() == 4 && panel->litSource() == lfoA && m.numRoutes() == 0,
+                   "a slot dragged down the rack with a modulator lit is moved, and the modulator is not connected to any of it");
+            unlight();
+        }
+
+        {   // every parameter: is there a control a modulator can be dropped on? Each control on the screen takes a drop at its centre,
+            // with each of the eight slots opened in turn, and then with the loudness card open
+            for (int s = 0; s < numSlots; ++s) p.chooseType (s, six);
+            m.takeTouched();
+            panel->tick();
+            std::vector<bool> reached ((size_t) m.numParams(), false);
+            int drops = 0, moved = 0;
+            const auto sweep = [&]
+            {
+                std::vector<Component*> all;
+                collect (*host, all, panel);
+                for (auto* c : all)
+                {
+                    auto* b = dynamic_cast<Button*> (c);
+                    const bool usual = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr
+                                    || (b != nullptr && b->getClickingTogglesState() && b->getRadioGroupId() == 0 && dynamic_cast<Slider*> (c->getParentComponent()) == nullptr);
+                    if ((! usual && ! (tagged (*c) && tagOf (*c).isNotEmpty())) || dynamic_cast<MapButton*> (c) != nullptr || ! showing (*c)) continue;
+                    const auto at = centreOf (*c);
+                    if (! host->getLocalBounds().contains (at) || ! clearOf (at) || panel->controlAt (at) != c) continue;
+                    const auto before = values();
+                    const int r = panel->dropAt (lfoB, at);
+                    if (r >= 0) { reached[(size_t) m.route (r).param] = true;  m.removeRoute (r);  ++drops; }
+                    else unlight();
+                    if (! unmoved (before, values())) ++moved;
+                }
+            };
+            const auto count = [&] { int n = 0;  for (const bool r : reached) n += r ? 1 : 0;  return n; };
+            std::array<int, numSlots> after {};
+            for (int s = 0; s < numSlots; ++s)
+            {
+                ed->selectSlot (s);
+                ed->refreshForTests();
+                sweep();
+                after[(size_t) s] = count();
+            }
+            bool sixMore = true;
+            for (int s = 1; s < numSlots; ++s) sixMore = sixMore && after[(size_t) s] - after[(size_t) (s - 1)] == numKnobs;
+            const int onRack = count();
+            skweepy::ui::LoudnessButton::openAllIn (*ed);
+            const bool cardInFront = host->getChildComponent (host->getNumChildComponents() - 1) == panel;
+            sweep();
+            for (auto* c : host->getChildren()) if (auto* l = dynamic_cast<skweepy::ui::LoudnessButton*> (c)) l->close();
+            const int all = count();
+            int own = 0;
+            for (int i = 0; i < m.numParams(); ++i) own += skweepy::LoudnessControl::isOwnId (m.paramId (i)) ? 0 : 1;
+            StringArray none;
+            for (int i = 0; i < m.numParams(); ++i) if (! reached[(size_t) i]) none.add (m.paramId (i));
+            say (String (all) + " of " + String (m.numParams()) + " parameters have a control a drop reaches: " + String (after[0]) + " with slot 1 opened, " + String (numKnobs)
+                 + " more with each other slot opened (" + String (onRack) + " of Lyrebird's own " + String (own) + "), " + String (all - onRack) + " more on the loudness card ("
+                 + String (drops) + " drops)");
+            say (none.isEmpty() ? String ("none is left without one (a knob an effect has no use for is hidden while that effect is in the slot)") : "with none: " + none.joinIntoString (" "));
+            check (all == m.numParams() && none.isEmpty(), String (all) + " of " + String (m.numParams()) + " parameters have a control a drop reaches");
+            check (after[0] == 4 + 3 * numSlots + numKnobs && sixMore && onRack == own && all - onRack == m.numParams() - own,
+                   "the rack's four, every slot's Type, switch and mix, and the opened slot's six knobs (each slot opened in turn); the loudness settings on their card");
+            check (cardInFront, "the MAP card stays in front of the loudness card");
+            check (moved == 0 && m.numRoutes() == 0, "no drop left a parameter anywhere but where it was (" + String (moved) + " did)");
+        }
+
+        pill->mouseUp (click (*pill));
+        check (! pill->isOpen() && ! m.isPicking() && m.numRoutes() == 0 && m.takeTouched() < 0, "the panel closes: no route is left, and nothing waits to be picked");
+    }
 }
 
 int main (int argc, char** argv)
@@ -211,6 +545,23 @@ int main (int argc, char** argv)
         if (le != nullptr) le->refreshForTests();
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
+        if (std::getenv ("SKWEEPY_SHOT_MAP") != nullptr)                         // the MAP panel, with two routes in its list
+        {
+            auto& m = p.modMap;
+            m.addModRoute (0, m.indexOf (knobParam (0, 0)), 0.35f);              // Input Level onto slot 1's first knob
+            m.addMidiRoute (74, m.indexOf ("mix"));
+            skweepy::ui::MapButton::openAllIn (*ed);
+            // SKWEEPY_SHOT_MAP=drag:x,y: LFO A held over that point of the editor (at scale 1); =drop:x,y: let go there
+            const String how (std::getenv ("SKWEEPY_SHOT_MAP"));
+            const auto at = StringArray::fromTokens (how.fromFirstOccurrenceOf (":", false, false), ",", "");
+            if (auto* b = skweepy::ui::MapButton::findIn (*ed))
+                if (auto* panel = b->getPanel(); panel != nullptr && at.size() == 2)
+                {
+                    const Point<int> where (at[0].getIntValue(), at[1].getIntValue());
+                    if (how.startsWith ("drag")) panel->dragTo (m.numOwnSources(), where);
+                    if (how.startsWith ("drop")) panel->dropAt (m.numOwnSources(), where);
+                }
+        }
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = cwd.getChildFile (argv[2]);
         file.deleteFile();
@@ -556,6 +907,15 @@ int main (int argc, char** argv)
                "it holds through the tone and falls back over 150 ms once the sound stops, the same at 64 and at 512 samples a block (to the block)");
         check (std::abs (small.loud - 1.0f) <= 0.0f && std::abs (large.loud - 1.0f) <= 0.0f && small.clean && large.clean, "sound over full scale reads as 1, never more");
     }
+    {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one. A new rack is empty and shows no
+        // knobs, so slot 1 is given an effect that uses all six: the opened slot's controls are then on the screen
+        LyreProcessor p;
+        p.chooseType (0, jmax (1, typeWithKnobs (true)));
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        if (auto* le = dynamic_cast<LyreEditor*> (ed.get())) le->refreshForTests();
+        mapcheck::checkMapUi (*ed, p.modMap, check);
+    }
+    checkLyreMapUi();                                                // MAP on Lyrebird's own screen: slots, CHANGE, the rack's moves, every parameter
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;
 }

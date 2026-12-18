@@ -1109,6 +1109,7 @@ int main (int argc, char** argv)
     {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one
         SkweepyProcessor p;
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (1240, 1312);                               // full size, whatever screen the machine has (a small one opens it smaller)
         mapcheck::checkMapUi (*ed, p.modMap, check, 102);       // CC 102, as above: CC 20 can be a breath controller here
     }
     {   // MAP and Skweepy Cheep's own controls: the angels' parts, the mod wheel, the wavetable window, the wave gems
@@ -1123,6 +1124,7 @@ int main (int argc, char** argv)
         SkweepyProcessor p;
         Player player (p);
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (1240, 1312);                               // full size: in a window opened smaller the MAP card covers the middle controls
         auto& m = p.modMap;
         auto* button = sui::MapButton::findIn (*ed);
         check (button != nullptr, "the editor has a MAP pill");

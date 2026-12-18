@@ -53,7 +53,8 @@ Layout createLayout()
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "mono", 1 }, "Mono", false));
     addF (l, "bend", "Bend Range", NormalisableRange<float> (0.0f, 24.0f, 1.0f), 2.0f, semis);
     addF (l, "vibrato", "Mod Wheel Vibrato", NormalisableRange<float> (0.0f, 2.0f), 0.3f, semis);
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "breath", 1 }, "Breath", StringArray { "Auto", "Off" }, 0));
+    // a wind controller (NuRAD, EWI). Auto: used as soon as its breath is found. Off: never. On: expected, so silent until the breath comes.
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "breath", 1 }, "Breath", StringArray { "Auto", "Off", "On" }, 0));
     addF (l, "master", "Volume", NormalisableRange<float> (0.0f, 1.5f), 0.4f, decibels);
     // ---- Blend
     addF (l, "blend", "Blend A to B", unit, 0.0f, aToB);
@@ -72,6 +73,8 @@ Layout createLayout()
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "mod_amp", 1 }, "Moves Reach Amp Curve", true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "mod_atk", 1 }, "Moves Reach Attack", true));
     skweepy::LoudnessControl::addParameters (l);      // lufs_...: the player's loudness settings, the same in every plug-in
+    // ---- added later: always at the very end, so nothing before it moves
+    addF (l, "breath_bright", "Breath Brightness", unit, 0.5f, percent);   // a wind controller only: a softer breath is a darker tone
     return l;
 }
 
@@ -85,6 +88,7 @@ Binding::Binding (AudioProcessorValueTreeState& s)
     blend = g ("blend"); blendAdv = g ("blend_adv"); xyX = g ("xy_x"); xyY = g ("xy_y"); timeAmt = g ("time_amt"); timeLen = g ("time_len");
     timeCurve = g ("time_curve"); velAmt = g ("vel_amt"); keyAmt = g ("key_amt"); keyLo = g ("key_lo"); keyHi = g ("key_hi");
     modCyc = g ("mod_cyc"); modPitch = g ("mod_pitch"); modAmp = g ("mod_amp"); modAtk = g ("mod_atk");
+    breathBright = g ("breath_bright");
 }
 
 void Binding::read (Params& p) const
@@ -99,6 +103,7 @@ void Binding::read (Params& p) const
     p.keyAmt = keyAmt->load(); p.keyLo = roundToInt (keyLo->load()); p.keyHi = roundToInt (keyHi->load());
     if (p.keyHi < p.keyLo) std::swap (p.keyLo, p.keyHi);
     p.modCyc = modCyc->load() > 0.5f; p.modPitch = modPitch->load() > 0.5f; p.modAmp = modAmp->load() > 0.5f; p.modAtk = modAtk->load() > 0.5f;
+    p.breathBright = breathBright->load();
 }
 
 } // namespace skweepy::hyb

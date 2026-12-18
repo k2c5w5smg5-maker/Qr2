@@ -159,9 +159,36 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     modMap.process (midi, numSamples);                   // MAP: what the player connected moves the values everything below reads
     binding.read (params);
     engine.setParams (params);
+    const auto wind = binding.wind();                    // the Breath menu: Auto, Off or On
     engine.setBreathUsed (binding.breathUsed());
     polyMidi.begin (params.bendRange, binding.breathUsed(), engine);
     engine.setSounds (livePtr[0].load(), livePtr[1].load());
+
+    // A wind controller plays one line (see midi/PolyMidi.h). Auto: from the moment its breath is found. On: always, and
+    // the breath is expected before any has come, so it is silent until then. Never while MPE is on, and never on Off.
+    bool windLine = false;
+    auto followWind = [&]
+    {
+        windLine = wind == Binding::windOn ? ! polyMidi.mpeActive() : polyMidi.windPlaying();
+        engine.setBreathExpected (wind == Binding::windOn && windLine);
+        engine.setWindPlaying (windLine, polyMidi.lineNote());
+    };
+    // the line's notes, as one legato voice: a tongued note starts it, a slur moves it, the breath stopping lets it go
+    auto playLine = [&]
+    {
+        for (int i = 0; i < polyMidi.numLineEvents(); ++i)
+        {
+            const auto e = polyMidi.lineEvent (i);
+            if (! e.on) { engine.windNoteOff(); continue; }
+            // A slur glides while the mouthpiece is bitten: harder = longer, up to a quarter of a second, or up to the Glide
+            // knob if that is longer. With no bite it only glides if the preset does (Mono with a Glide time).
+            float glideMs = 0.0f;
+            if (params.mono && params.glideMs > 0.5f) glideMs = params.glideMs;
+            else if (polyMidi.windGlideOn()) glideMs = polyMidi.windGlideAmount() * jmax (params.glideMs, Engine::windBiteGlideMs);
+            engine.windNoteOn (e.note, e.velocity, e.legato, glideMs);
+        }
+    };
+    followWind();
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
     float* left = buffer.getWritePointer (0);
@@ -170,7 +197,12 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     int position = 0;
     auto renderTo = [&] (int at)
     {
-        if (at > position) { polyMidi.slice (at - position, engine); engine.render (left + position, right + position, at - position); position = at; }
+        if (at <= position) return;
+        polyMidi.slice (at - position, engine);
+        followWind();
+        if (windLine) playLine();
+        engine.render (left + position, right + position, at - position);
+        position = at;
     };
     for (const auto meta : midi)
     {
@@ -180,9 +212,11 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             const auto* raw = m.getRawData();  const int size = m.getRawDataSize();
             if (size >= 1) polyMidi.handle (raw[0], size > 1 ? raw[1] : (uint8) 0, size > 2 ? raw[2] : (uint8) 0, engine);   // breath, MPE
         }
-        if (m.isNoteOn()) engine.noteOn (m.getNoteNumber(), m.getFloatVelocity(), m.getChannel() - 1);
+        followWind();
+        if (windLine) playLine();                        // a wind controller: its notes come as the one line, not as keys
+        else if (m.isNoteOn()) engine.noteOn (m.getNoteNumber(), m.getFloatVelocity(), m.getChannel() - 1);
         else if (m.isNoteOff()) engine.noteOff (m.getNoteNumber());
-        else if (m.isPitchWheel()) { if (polyMidi.bendsEveryNote (m.getChannel() - 1)) engine.setPitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f); }
+        if (m.isPitchWheel()) { if (polyMidi.bendsEveryNote (m.getChannel() - 1)) engine.setPitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f); }
         else if (m.isController())
         {
             const int cc = m.getControllerNumber();
@@ -202,6 +236,8 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
                 ch[i] = std::copysign (0.8f + 0.2f * std::tanh ((a - 0.8f) * 5.0f), ch[i]);
 
     sLevel.store (engine.level(), std::memory_order_relaxed);
+    sVoices.store (engine.numSounding(), std::memory_order_relaxed);
+    sWind.store (engine.windPlaying(), std::memory_order_relaxed);
     sPosA.store (engine.positionA(), std::memory_order_relaxed);
     sPosB.store (engine.positionB(), std::memory_order_relaxed);
     {
@@ -217,7 +253,8 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 HybProcessor::Status HybProcessor::getStatus() const
 {
     return { sLevel.load (std::memory_order_relaxed), sPosA.load (std::memory_order_relaxed), sPosB.load (std::memory_order_relaxed),
-             sTimbre.load (std::memory_order_relaxed), sMove.load (std::memory_order_relaxed), sCyc.load (std::memory_order_relaxed) };
+             sTimbre.load (std::memory_order_relaxed), sMove.load (std::memory_order_relaxed), sCyc.load (std::memory_order_relaxed),
+             sVoices.load (std::memory_order_relaxed), sWind.load (std::memory_order_relaxed) };
 }
 
 AudioProcessorEditor* HybProcessor::createEditor()   { return new HybEditor (*this); }
@@ -349,8 +386,8 @@ void HybProcessor::applyValues (const HybPreset* preset, const String& name)
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     for (auto* p : getParameters())
-        if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || withId->paramID != "breath")
-            p->setValueNotifyingHost (p->getDefaultValue());               // the breath setting is the player's: it stays
+        if (auto* withId = dynamic_cast<AudioProcessorParameterWithID*> (p); withId == nullptr || (withId->paramID != "breath" && withId->paramID != "breath_bright"))
+            p->setValueNotifyingHost (p->getDefaultValue());               // the breath settings are the player's: they stay
     if (preset != nullptr)
         for (const auto& [id, value] : preset->values)
             if (auto* p = apvts.getParameter (id))

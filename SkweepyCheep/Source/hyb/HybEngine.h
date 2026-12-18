@@ -51,6 +51,7 @@ struct Params
     float bendRange = 2.0f, vibrato = 0.3f;   // semitones: the wheel's range, the mod wheel's vibrato depth
     float gain = 0.7f;
     bool  mono = false;
+    float breathBright = 0.5f;      // a wind controller only: how much a softer breath darkens the tone (0 = not at all)
 };
 
 class Engine
@@ -66,7 +67,7 @@ public:
         morphSpec.assign ((size_t) morphSize, std::complex<double> (0.0, 0.0));
         reset();
     }
-    void reset()                                     { for (auto& v : voices) v = Voice(); numHeld = 0; breathSm = 0.0f; }
+    void reset()                                     { for (auto& v : voices) v = Voice(); numHeld = 0; breathSm = 0.0f; windVoice = -1; }
     void setParams (const Params& p)                 { params = p; }
     // The sounds stay owned by the caller, who must keep them alive while they are set here. Either may be null.
     void setSounds (const Analysis* soundA, const Analysis* soundB)
@@ -122,6 +123,52 @@ public:
     }
     void setPerNotePressure (bool on)                { perNote = on; }
     void setBreathOn (bool on)                       { breathSeen = on; }
+    // Breath is expected even before any has arrived (the Breath menu on "On"): silent until the breath comes.
+    void setBreathExpected (bool on)                 { breathForced = on; }
+
+    // ---- a wind instrument's one line (see midi/PolyMidi.h). While it plays, the line is ONE legato voice, whatever the Mono
+    // switch says: a tongued note starts it, a slur moves its pitch and restarts nothing, the breath stopping releases it.
+    // That voice also gets the lip's vibrato (at least windVibrato deep) and a tone that opens with the breath.
+    static constexpr float windVibrato = 0.35f;      // semitones at full lip, when the Vibrato knob is set lower than that
+    static constexpr float windBiteGlideMs = 250.0f; // a full bite's glide where the preset does not glide by itself (or the Glide knob, if longer)
+
+    // on: the notes of the other way of playing are let go. A key note that is already sounding the line's note is kept, and
+    // becomes the wind voice (no second attack).
+    void setWindPlaying (bool on, int lineNote = -1)
+    {
+        if (on == windOn) return;
+        windOn = on;  numHeld = 0;  windVoice = -1;
+        for (size_t i = 0; i < voices.size(); ++i)
+        {
+            Voice& v = voices[i];
+            if (on && windVoice < 0 && v.active && v.gate && v.note == lineNote) { v.wind = true;  v.glideMs = 0.0f;  windVoice = (int) i; }
+            else v.gate = false;
+        }
+    }
+    bool windPlaying() const                         { return windOn; }
+
+    // legato false: a tongued note. true: a slur; the sounding voice goes to the new note over glideMs (0: at once).
+    void windNoteOn (int note, float velocity, bool legato, float glideMs = 0.0f)
+    {
+        if (legato && windVoice >= 0)
+        {
+            Voice& v = voices[(size_t) windVoice];
+            if (v.active && v.gate && v.wind) { v.note = note;  v.targetNote = (float) note;  v.glideMs = glideMs;  return; }
+        }
+        // one line: what is left of the note before makes way quickly (its tail would come back up with the new breath)
+        for (auto& v : voices) if (v.active && v.wind) { v.gate = false;  v.choke = true; }
+        Voice* pick = nullptr;
+        for (auto& v : voices) if (! v.active) { pick = &v; break; }
+        if (pick == nullptr) { pick = &voices[0]; for (auto& v : voices) if (v.age > pick->age) pick = &v; }
+        start (*pick, note, velocity);
+        pick->curNote = (float) note;  pick->wind = true;
+        windVoice = (int) (pick - voices.data());
+    }
+    void windNoteOff()
+    {
+        if (windVoice >= 0 && voices[(size_t) windVoice].wind) voices[(size_t) windVoice].gate = false;
+    }
+    int numSounding() const                          { int n = 0;  for (const auto& v : voices) if (v.active) ++n;  return n; }
 
     // for the display: where the newest sounding note is in each sound (0..1, or -1), and the output level
     float positionA() const                          { return shownA; }
@@ -148,7 +195,7 @@ public:
         if (gainSm < 0.0f) gainSm = params.gain;
         if (sa != nullptr)
         {
-            const bool useBreath = breathAllowed && breathSeen;
+            const bool useBreath = breathAllowed && (breathSeen || breathForced);
             const float breathStep = 1.0f - std::exp (-1.0f / (0.012f * (float) sr));
             uint32_t newest = 0xffffffffu;
             const Voice* newestVoice = nullptr;
@@ -190,6 +237,9 @@ private:
         float env = 0.0f;                    // the release
         float amp = 0.0f, inc = 0.0f;        // smoothed between control ticks
         float altAcc = 0.0f;  bool useB = false, prevB = false;
+        bool wind = false, choke = false;    // a wind instrument's line; its note before, fading out fast
+        float glideMs = 0.0f;                // wind: the glide of the slur it is in
+        float lp1 = 0.0f, lp2 = 0.0f, lpA = 1.0f, lpMix = 0.0f;   // wind: the tone that opens with the breath
         float shownA = -1.0f, shownB = -1.0f;
         float bc = 0.0f, bp = 0.0f, ba = 0.0f, bt = 0.0f;   // this note's blends (cycles, pitch, amp, attack), smoothed
         int tick = 0;
@@ -322,7 +372,7 @@ private:
     void readModulators (const Voice* v, const Analysis* sa, const Analysis* sb)
     {
         auto clamp = [] (float x, float lo, float hi) { return x >= lo ? (x <= hi ? x : hi) : lo; };
-        const double turn = vibPhase + (v != nullptr ? 6.283185307179586 * 5.5 * v->seconds : 0.0);    // the phase the note's own vibrato is at
+        const double turn = (v != nullptr && v->wind ? 0.0 : vibPhase) + (v != nullptr ? 6.283185307179586 * 5.5 * v->seconds : 0.0);    // the phase the note's own vibrato is at
         modNow[modVibrato] = clamp (mod, 0.0f, 1.0f) * (float) std::sin (turn);
         if (v == nullptr || sa == nullptr || sb == nullptr) { modNow[modOverTime] = modNow[modAmpCurve] = modNow[modPitchCurve] = 0.0f; return; }
         const float x = params.timeMs > 1.0f ? clamp ((float) (v->seconds * 1000.0) / params.timeMs, 0.0f, 1.0f) : 1.0f;
@@ -336,8 +386,10 @@ private:
     {
         const Params& p = params;
         const float releaseStep = std::exp (-1.0f / (std::max (1.0f, p.releaseMs) * 0.001f * (float) sr * 0.33f));
-        const float glide = p.mono && p.glideMs > 0.5f ? 1.0f - std::exp (-(float) controlRate / (p.glideMs * 0.001f * (float) sr * 0.33f)) : 1.0f;
+        const float keyGlide = p.mono && p.glideMs > 0.5f ? 1.0f - std::exp (-(float) controlRate / (p.glideMs * 0.001f * (float) sr * 0.33f)) : 1.0f;
         const double dt = 1.0 / sr;
+        const float chokeStep = std::exp (-1.0f / (0.004f * (float) sr));
+        const float vibDepth = v.wind ? std::max (p.vibrato, windVibrato) : p.vibrato;
         const float blendStep = 1.0f - std::exp (-(float) controlRate / (0.012f * (float) sr));   // the blends glide over about 12 ms
         const bool attackOn = p.attackLevel > 0.001f;
         float breathLocal = breathSm;
@@ -345,6 +397,7 @@ private:
         {
             if (v.tick == 0)                                               // ---- control tick
             {
+                const float glide = ! v.wind ? keyGlide : v.glideMs > 0.5f ? 1.0f - std::exp (-(float) controlRate / (v.glideMs * 0.001f * (float) sr * 0.33f)) : 1.0f;
                 v.curNote += (v.targetNote - v.curNote) * glide;
                 {
                     const Blends bl = blendTargets (v);
@@ -360,13 +413,26 @@ private:
                 v.shownA = xa.pos01;  v.shownB = xb.pos01;
                 v.pa = sa.cycles.pick (xa.pos01);  v.pb = sb.cycles.pick (xb.pos01);
                 const float cents = p.pitchAmount * (xa.cents + (xb.cents - xa.cents) * v.bp);
-                const float vib = p.vibrato * mod * (float) std::sin (vibPhase + 6.283185307179586 * 5.5 * v.seconds);
+                // (A key note counts the free-running phase and its own time, so its vibrato turns at twice 5.5 Hz. It is left
+                // as it has always sounded. The wind voice counts its own time only: 5.5 Hz.)
+                const float vib = vibDepth * mod * (float) std::sin ((v.wind ? 0.0 : vibPhase) + 6.283185307179586 * 5.5 * v.seconds);
                 const size_t ch = noteChan[(size_t) (v.note & 127)];
                 v.press += ((perNote ? chanPress[ch] : 1.0f) - v.press) * 0.25f;
                 v.levelNow = perNote ? v.press * std::sqrt (v.press) : -1.0f;
                 const float semis = chanBend[ch] + v.curNote - 69.0f + bend * p.bendRange + vib + cents / 100.0f;
                 v.incTarget = std::min (0.45f, 440.0f * std::pow (2.0f, semis / 12.0f) / (float) sr);
                 v.mip = wt::Table::mipFor (v.incTarget);
+                if (v.wind)
+                {
+                    // Brightness. This synth has no filter of its own, so the wind voice gets a gentle one (two plain 6 dB
+                    // stages, no resonance): wide open at full breath, closing as the breath gets softer, never below the
+                    // note's third harmonic. With the knob at 50 % a soft breath (a quarter) brings it down to about 2 kHz.
+                    const float down = useBreath && v.levelNow < 0.0f ? 8.6f * p.breathBright * (1.0f - std::min (1.0f, breathLocal)) : 0.0f;   // octaves below 20 kHz
+                    const float hz = std::min (0.45f * (float) sr, std::max (3.0f * v.incTarget * (float) sr, 20000.0f * std::pow (2.0f, -down)));
+                    v.lpA = 1.0f - std::exp (-6.2831853f * hz / (float) sr);
+                    v.lpMix += (smooth ((down - 0.01f) / 0.75f) - v.lpMix) * 0.25f;   // the first three quarters of an octave fade it in ...
+                    if (down < 0.01f && v.lpMix < 1.0e-6f) v.lpMix = 0.0f;             // ... and at full breath nothing at all is changed
+                }
                 if (p.cycMode == cycleMorph && v.bc > 0.0005f && v.bc < 0.9995f)
                 {
                     if (! morphWave[0].empty() && (! v.morphReady || v.morphAge >= morphEvery)) buildMorph (v, sa, sb, v.bc);
@@ -444,12 +510,18 @@ private:
                 }
             }
 
-            if (! v.gate) v.env *= releaseStep;
+            if (! v.gate) v.env *= v.choke ? chokeStep : releaseStep;
             float level = v.env;
             if (v.levelNow >= 0.0f) level *= v.levelNow;                   // MPE: this note's own pressure
             else if (useBreath) { breathLocal += (breath - breathLocal) * breathStep; level *= breathLocal; }
             else level *= v.velocity;
-            out[i] += s * level;
+            if (v.wind)
+            {
+                float o = s * level;
+                v.lp1 += v.lpA * (o - v.lp1);  v.lp2 += v.lpA * (v.lp1 - v.lp2);
+                out[i] += o + v.lpMix * (v.lp2 - o);
+            }
+            else out[i] += s * level;
             v.seconds += dt;
             if (v.env < 0.0003f) { v.active = false; break; }
         }
@@ -470,7 +542,8 @@ private:
     bool perNote = false;
     int numHeld = 0;
     float bend = 0.0f, mod = 0.0f, breath = 0.0f, breathSm = 0.0f;
-    bool breathSeen = false, breathAllowed = true;
+    bool breathSeen = false, breathAllowed = true, breathForced = false, windOn = false;
+    int windVoice = -1;
     float shownA = -1.0f, shownB = -1.0f, shownLevel = 0.0f;
     float gainSm = -1.0f;
     std::array<float, numModulators> modNow {};

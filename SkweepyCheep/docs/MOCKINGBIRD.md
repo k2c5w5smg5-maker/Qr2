@@ -79,16 +79,48 @@ The display beside the rows shows the cycle being played.
 - **Loop** and **Loop From:** what a held note does at the end of the cycles: stop (Off), jump back (Forward) or turn round
   (Back and Forth). Loop From is where the loop begins.
 - **Fade In, Release, Glide, Mono, Bend, Vibrato** (the mod wheel's vibrato depth).
-- **Breath:** on Auto, breath from a wind controller sets the level as soon as it is seen. Off ignores it.
+- **Breath:** the wind controller setting. **Auto** (the default): a wind controller plays as one breath-led line from the moment
+  its breath is seen, and a keyboard plays as always. **Off:** breath is ignored, and a wind controller plays like a keyboard.
+  **On:** breath is expected, so nothing sounds until it comes.
+- **Bright:** with a wind controller, how much a softer breath darkens the tone (0 %: not at all). It does nothing for a keyboard.
 
-It plays sixteen notes at once. Mono plays one, and held notes slide without a new attack.
+Breath and Bright are your settings, not the preset's: loading a preset does not move them.
+
+It plays sixteen notes at once. Mono plays one, and held notes slide without a new attack. A wind controller always plays one.
 
 ## Wind controllers and MPE
 
 No setup is needed for a NuRAD, an EWI, a LinnStrument or any other MPE controller.
 
-- **NuRAD and EWI:** the breath is found by itself (CC 2, 11, 7, 20 or aftertouch) and sets the loudness of every note. With no
-  breath there is no sound. The pitch bend and the lip sensor (as the mod wheel) work as they do on Skweepy Cheep.
+### A NuRAD or an EWI, out of the box
+
+Plug in a NuRAD at its factory settings, load any preset and play. There is nothing to set up on either side.
+[The NuRAD page](NURAD.md) lists what the instrument sends; this is what Mockingbird does with it.
+
+| On the NuRAD | What Mockingbird does |
+|---|---|
+| Blowing (CC 2) | The loudness of the note, smoothed over about 12 ms so the 127 steps are not heard. No breath is silence. It is also the brightness: a softer breath is a darker tone. **Bright** sets how much. At full breath the preset's tone is untouched. |
+| Starting a note | The note starts: its attack sample, then the cycles from their beginning. The loudness is the breath's. The velocity still does what it does from a keyboard (Blend over Velocity). |
+| Slurring to another fingering | One line is one voice, on every preset, whatever the **Mono** switch says. A slur moves the pitch of the sounding note and starts nothing again: no second attack, and the note keeps its place in the two sounds. |
+| Stopping the breath | The note is released. |
+| Biting the mouthpiece (CC 65 and CC 5) | Slurs glide while you bite. Harder is longer: up to a quarter of a second, or up to the **Glide** knob when that is set longer. No bite, no glide, unless the preset glides by itself (Mono on, with a Glide time). |
+| Lip sensor (CC 1; CC 4 on older firmware) | Vibrato depth: 5.5 Hz, 35 cents each way at full lip. If the **Vibrato** knob is set deeper than 35 cents, the knob is the depth at full lip. |
+| Thumb pads and lever (pitch bend) | **Bend** is 2 semitones out of the box, the range the NuRAD assumes. |
+| Panic (CC 123) | Stops the note. |
+| Menu actions (CC 7 = 100, CC 11 = 127) | Nothing, unless one of them is your breath. |
+
+- **Where the setting is:** the **Breath** menu in the Play panel: Auto, Off, On. On Auto all of the above switches on by itself when
+  breath is found, and stays off for a keyboard, a piano roll or an MPE controller.
+- **Breath on another controller:** if your NuRAD sends its breath as CC 11, CC 7, CC 20 or aftertouch, it is found after two tongued
+  notes. The first of them plays like a keyboard note. 14-bit breath is understood.
+- **The brightness:** Mockingbird has no filter, so the wind voice has a gentle one of its own (12 dB per octave, no resonance). It is
+  wide open at full breath and closes as the breath gets softer, never below the note's third harmonic. With Bright at 50 % a soft
+  breath brings it down to about 2 kHz. A keyboard note does not pass through it.
+- **A keyboard with a breath controller** (CC 2) is heard as a wind instrument too, so it plays one line. For chords set Breath to Off;
+  the breath is then ignored.
+
+### MPE and keyboards
+
 - **LinnStrument and other MPE controllers:** MPE switches on when the controller announces it, or when notes arrive on several
   channels at once. Every note then has its own pitch bend (48 semitones unless the controller says otherwise) and its own
   pressure for loudness. A chord can have one finger sliding while the others stay still.
@@ -122,6 +154,7 @@ Fade Back to A).
 | Bowed (A) + Voice (B) | Over Time 100 %, Moves reach: Cycles off | The bow's tone keeps playing while the vibrato and swell become the singer's |
 | Any two | Blend 0 % to 100 % while holding a chord | One smooth change, no clicks or zipper noise |
 | Any preset | Hold 16 notes | All sound; the window shows no dropouts |
+| Any preset, on a NuRAD | Tongue a note, slur up a fifth, then bite and slur back | One voice: the slur has no new attack, and the bitten one glides |
 
 ## Limits
 

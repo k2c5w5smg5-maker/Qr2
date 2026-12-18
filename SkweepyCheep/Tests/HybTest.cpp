@@ -272,6 +272,132 @@ int main()
         check (silent < 1.0e-3f && rms (l, 0.2, 0.45) > 0.01f, "breath sets the level once a breath controller is seen");
     }
 
+    // ---- a wind instrument's one line (a NuRAD, an EWI): one legato voice whatever Mono says, the lip's vibrato, a tone that
+    // opens with the breath
+    {
+        const double rate = 44100.0;
+        Params p; p.advanced = true; p.pitchAmount = 0.0f; p.ampAmount = 0.0f;                 // a steady note to measure against
+        auto fresh = [&] (Engine& e, const Params& q) { e.prepare (rate); e.setParams (q); e.setSounds (s[organ].get(), s[organ].get()); };
+        auto run = [] (Engine& e, std::vector<float>& out, double seconds)
+        {
+            const int n = (int) (seconds * 44100.0);
+            std::vector<float> l ((size_t) n), r ((size_t) n);
+            for (int pos = 0; pos < n; pos += 64) e.render (l.data() + pos, r.data() + pos, std::min (64, n - pos));
+            out.insert (out.end(), l.begin(), l.end());
+        };
+        // the pitch around one moment: the best-matching period from 190 to 360 Hz, to a fraction of a sample
+        auto pitchAt = [] (const std::vector<float>& x, double t)
+        {
+            const int n = 882, lo = 44100 / 360, hi = 44100 / 190, from = (int) (t * 44100.0) - (n + hi) / 2;
+            auto match = [&] (int lag)
+            {
+                double c = 0.0, a = 1.0e-12, b = 1.0e-12;
+                for (int i = from; i < from + n; ++i) { c += (double) x[(size_t) i] * x[(size_t) (i + lag)]; a += (double) x[(size_t) i] * x[(size_t) i]; b += (double) x[(size_t) (i + lag)] * x[(size_t) (i + lag)]; }
+                return c / std::sqrt (a * b);
+            };
+            int best = lo; double bestV = -2.0;
+            for (int lag = lo; lag <= hi; ++lag) if (const double v = match (lag); v > bestV) { bestV = v; best = lag; }
+            const double before = match (best - 1), after = match (best + 1), bend = before - 2.0 * bestV + after;
+            return (float) (44100.0 / (best + (bend < 0.0 ? std::max (-0.5, std::min (0.5, 0.5 * (before - after) / bend)) : 0.0)));
+        };
+        auto cents = [] (float hz, float ref) { return 1200.0f * std::log2 (hz / ref); };
+        const float e4 = 329.63f;
+
+        {   // a tongued note, then a slur: the pitch moves, nothing restarts, and it is one voice even with Mono off
+            Engine e; fresh (e, p); e.setWindPlaying (true); e.setBreath (1.0f); e.setBreathOn (true);
+            std::vector<float> out;
+            e.windNoteOn (57, 0.8f, false); run (e, out, 0.5);
+            const int one = e.numSounding();
+            e.windNoteOn (64, 0.8f, true); run (e, out, 0.5);
+            const float click = rms (std::vector<float> (out.begin() + 22050, out.end()), 0.0, 0.003), body = rms (out, 0.3, 0.45);
+            check (one == 1 && e.numSounding() == 1, "wind: a slur stays one voice (Mono is off)");
+            check (std::abs (cents (pitchAt (out, 0.3), 220.0f)) < 8.0f && std::abs (cents (pitchAt (out, 0.8), e4)) < 8.0f, "wind: the slur moves the pitch to the new note");
+            check (click < body * 2.0f, "wind: a slurred note has no second attack");
+            Engine k; fresh (k, p); k.setBreathUsed (false);
+            std::vector<float> keys;
+            k.noteOn (57, 0.8f); run (k, keys, 0.1); k.noteOn (64, 0.8f); run (k, keys, 0.1);
+            check (k.numSounding() == 2, "... while two keys are two voices, as before");
+            // the breath stops: the voice is released. The next tongued note takes the line over: the tail makes way quickly
+            e.windNoteOff(); run (e, out, 0.05);
+            const int releasing = e.numSounding();
+            e.windNoteOn (60, 0.8f, false);
+            const int both = e.numSounding();
+            run (e, out, 0.06);
+            check (releasing == 1 && both == 2 && e.numSounding() == 1, "wind: a new tongued note takes the line over; what is left of the note before is gone within 60 ms");
+            e.windNoteOff(); e.windNoteOn (62, 0.8f, true);
+            check (e.numSounding() == 2, "wind: a slur with nothing sounding to slur from starts a note");
+        }
+        {   // a slur can glide (the bite): part of the way after a third of the glide time, there at the end
+            Engine e; fresh (e, p); e.setWindPlaying (true); e.setBreath (1.0f); e.setBreathOn (true);
+            std::vector<float> out;
+            e.windNoteOn (57, 0.8f, false); run (e, out, 0.4);
+            e.windNoteOn (64, 0.8f, true, 240.0f); run (e, out, 0.6);
+            const float part = cents (pitchAt (out, 0.48), 220.0f), end = cents (pitchAt (out, 0.9), 220.0f);
+            std::printf ("      wind glide of 240 ms up a fifth: %.0f cents after 80 ms, %.0f at the end\n", part, end);
+            check (part > 150.0f && part < 600.0f && std::abs (end - 700.0f) < 8.0f, "wind: a slur with a glide time passes between the two notes and arrives");
+        }
+        {   // going over to the wind line: other notes are let go, the one already on the line's note is kept
+            Engine e; fresh (e, p);
+            e.noteOn (57, 0.8f); e.noteOn (64, 0.8f); e.noteOn (67, 0.8f);
+            std::vector<float> out; run (e, out, 0.1);
+            e.setWindPlaying (true, 64); e.setBreath (1.0f); e.setBreathOn (true);
+            run (e, out, 1.2);
+            check (e.numSounding() == 1 && std::abs (cents (pitchAt (out, 1.1), e4)) < 8.0f, "wind: when the breath is found the note on the line carries on as the wind voice and the others are let go");
+            e.setWindPlaying (false); run (e, out, 1.2);
+            check (e.numSounding() == 0, "... and going back to keys lets the wind voice go");
+        }
+        {   // breath expected (the Breath menu on On): silent until it comes
+            Engine e; fresh (e, p); e.setBreathExpected (true);
+            std::vector<float> out;
+            e.noteOn (57, 1.0f); run (e, out, 0.3);
+            e.setBreath (1.0f); e.setBreathOn (true); run (e, out, 0.3);
+            check (rms (out, 0.05, 0.3) < 1.0e-6f && rms (out, 0.45, 0.6) > 0.01f, "breath expected: nothing sounds until the breath comes");
+        }
+        {   // the lip (the mod wheel's controller): the wind voice wobbles 35 cents at 5.5 Hz even with the Vibrato knob at zero
+            Params q = p; q.vibrato = 0.0f;
+            Engine e; fresh (e, q); e.setWindPlaying (true); e.setBreath (1.0f); e.setBreathOn (true); e.setMod (1.0f);
+            Engine k; fresh (k, q); k.setBreathUsed (false); k.setMod (1.0f);
+            std::vector<float> wind, keys;
+            e.windNoteOn (57, 0.8f, false); run (e, wind, 1.6);
+            k.noteOn (57, 0.8f); run (k, keys, 1.6);
+            std::vector<float> time, track; float lo = 1.0e9f, hi = -1.0e9f, keyLo = 1.0e9f, keyHi = -1.0e9f;
+            for (double t = 0.3; t < 1.5; t += 0.005)
+            {
+                const float c = cents (pitchAt (wind, t), 220.0f), kc = cents (pitchAt (keys, t), 220.0f);
+                time.push_back ((float) t); track.push_back (c); lo = std::min (lo, c); hi = std::max (hi, c); keyLo = std::min (keyLo, kc); keyHi = std::max (keyHi, kc);
+            }
+            const float hz = wobbleRate (time, track, 0.3f, 1.5f);
+            std::printf ("      lip at full, Vibrato knob at 0: the wind voice swings %.1f cents each way at %.1f Hz, a key note %.1f\n", 0.5f * (hi - lo), hz, 0.5f * (keyHi - keyLo));
+            check (std::abs (0.5f * (hi - lo) - 35.0f) < 4.0f && std::abs (hz - 5.5f) < 0.25f, "wind: full lip is 35 cents each way at 5.5 Hz, whatever the Vibrato knob says");
+            check (0.5f * (keyHi - keyLo) < 2.0f, "... and a key note still follows the Vibrato knob alone");
+        }
+        {   // the tone opens with the breath. At full breath, and with the amount at zero, nothing is changed at all
+            auto note = [&] (bool asWind, float amount, float breath)
+            {
+                Params q = p; q.breathBright = amount;
+                Engine e; e.prepare (rate); e.setParams (q); e.setSounds (s[brass].get(), s[brass].get());
+                e.setBreath (breath); e.setBreathOn (true);
+                std::vector<float> out;
+                if (asWind) { e.setWindPlaying (true); e.windNoteOn (57, 0.8f, false); } else e.noteOn (57, 0.8f);
+                run (e, out, 0.8);
+                return out;
+            };
+            auto top = [] (const std::vector<float>& x)                     // how much of the very top is in it
+            {
+                double d = 0.0, a = 1.0e-12;
+                for (size_t i = 22050; i < x.size(); ++i) { d += ((double) x[i] - x[i - 1]) * ((double) x[i] - x[i - 1]); a += (double) x[i] * x[i]; }
+                return (float) (d / a);
+            };
+            const auto keySoft = note (false, 0.5f, 0.3f), windSoftOff = note (true, 0.0f, 0.3f), windSoft = note (true, 0.5f, 0.3f), windSofter = note (true, 0.5f, 0.12f);
+            const auto keyFull = note (false, 0.5f, 1.0f), windFull = note (true, 0.5f, 1.0f);
+            check (windSoftOff == keySoft, "wind: with the brightness amount at zero the wind voice is the key voice, sample for sample");
+            check (std::vector<float> (windFull.begin() + 22050, windFull.end()) == std::vector<float> (keyFull.begin() + 22050, keyFull.end()),
+                   "wind: at full breath the tone is not touched (the same samples as a key voice)");
+            std::printf ("      top of the tone: key voice %.4f, wind voice at breath 0.3 %.4f, at 0.12 %.4f\n", top (keySoft), top (windSoft), top (windSofter));
+            check (top (windSoft) < 0.9f * top (keySoft) && top (windSofter) < 0.9f * top (windSoft), "wind: a softer breath is a darker tone");
+        }
+    }
+
     // ---- sounds that are not one clean note
     {
         std::vector<float> noise (44100); uint32_t seed = 1;

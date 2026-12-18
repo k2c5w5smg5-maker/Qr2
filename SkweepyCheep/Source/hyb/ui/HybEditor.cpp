@@ -541,8 +541,11 @@ public:
         for (auto* k : { &pitchAmt, &ampAmt, &atkLevel, &atkTrack }) curves.addAndMakeVisible (*k);
         addAndMakeVisible (play);
         for (Component* c : { (Component*) &speed, (Component*) &loopStart, (Component*) &loopMode, (Component*) &fadeIn, (Component*) &release, (Component*) &glide,
-                              (Component*) &monoFrame, (Component*) &bend, (Component*) &vibrato, (Component*) &breath })
+                              (Component*) &monoFrame, (Component*) &bend, (Component*) &vibrato, (Component*) &breath, (Component*) &bright })
             play.addAndMakeVisible (c);
+        breath.box.setTooltip ("Wind controller (NuRAD, EWI). Auto: it plays as one breath-led line as soon as its breath is found; a keyboard plays as always. "
+                               "Off: breath is ignored. On: breath is expected, so nothing sounds until it comes.");
+        bright.slider.setTooltip ("Breath Brightness: with a wind controller, how much a softer breath darkens the tone (0 %: not at all). A keyboard is not changed.");
         // Mono sits in a frame of its own, like the knobs beside it. For MAP a modulator dropped just beside the switch still
         // finds it, and one dropped on the empty panel finds nothing.
         monoFrame.addAndMakeVisible (mono);
@@ -729,7 +732,7 @@ public:
             layoutRow (body.removeFromTop (h).withSizeKeepingCentre (body.getWidth(), jmin (h, 60)), { &speed, &loopStart, &loopMode, &fadeIn, &release }, 4);
             body.removeFromTop (8);
             auto row2 = body.withSizeKeepingCentre (body.getWidth(), jmin (h, 60));
-            layoutRow (row2, { &glide, &monoFrame, &bend, &vibrato, &breath }, 4);
+            layoutRow (row2, { &glide, &monoFrame, &bend, &vibrato, &breath, &bright }, 4);
             mono.setBounds (monoFrame.getLocalBounds().withSizeKeepingCentre (jmin (monoFrame.getWidth(), 70), 24));
         }
     }
@@ -873,7 +876,7 @@ private:
     Panel play { "PLAY", kiwi::coral };
     Knob speed { state, "speed", "Speed", kiwi::coral }, loopStart { state, "loop_start", "Loop From", kiwi::coral }, fadeIn { state, "fade_in", "Fade In", kiwi::coral },
          release { state, "release", "Release", kiwi::coral }, glide { state, "glide", "Glide", kiwi::coral }, bend { state, "bend", "Bend", kiwi::coral },
-         vibrato { state, "vibrato", "Vibrato", kiwi::coral };
+         vibrato { state, "vibrato", "Vibrato", kiwi::coral }, bright { state, "breath_bright", "Bright", kiwi::coral };
     Choice loopMode { state, "loop_mode", "Loop", kiwi::coral }, breath { state, "breath", "Breath", kiwi::coral };
     Toggle mono { state, "mono", "Mono", "pill", kiwi::coral };
     Component monoFrame;

@@ -1,11 +1,13 @@
 // Runs Mockingbird (the two-sound hybrid synth) headlessly: the parameters, every factory preset, each part taken from A or B,
-// the three cycle hybrids, loaded recordings, state, user presets and the editor.
+// the three cycle hybrids, loaded recordings, state, user presets, the editor, and a NuRAD played into it with nothing set up.
 //   skweepy_hyb_check            the checks
 //   skweepy_hyb_check --png out.png [preset index] [scale]     render the editor to an image
 //                                    (SKWEEPY_SHOT_MAP set: with the MAP panel open and two routes; =drag or =drop: a modulator
 //                                    held over, or let go on, the XY pad's Movement half)
 //   skweepy_hyb_check --render score.txt out.wav     play a score through the plug-in (Kiwibird's score format, plus
 //                                                    "sound A|B <built-in name, index or audio file>")
+//   skweepy_hyb_check --keys out.f32     a keyboard performance (notes, wheels, no breath) on Init and every factory preset,
+//                                        written as raw 32-bit floats: two builds can be compared bit for bit
 #include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -290,6 +292,196 @@ namespace
         return z > a ? b.getRMSLevel (0, a, z - a) : 0.0f;
     }
 
+    // what a keyboard or a piano roll sends: notes with velocities, the pitch wheel, the mod wheel, CC 7 and CC 11 at rest, a
+    // chord, a mono line, all-notes-off. No breath data anywhere.
+    AudioBuffer<float> keyboardPerformance (HybProcessor& p)
+    {
+        Player t (p);
+        t.on (57, 100);  t.run (0.3);
+        t.pending.addEvent (MidiMessage::pitchWheel (1, 16383), 0);  t.run (0.1);
+        t.pending.addEvent (MidiMessage::pitchWheel (1, 8192), 0);  t.cc (1, 90);  t.run (0.3);
+        t.cc (7, 100);  t.cc (11, 127);  t.on (64, 60);  t.run (0.2);
+        t.off (57);  t.run (0.2);
+        t.cc (1, 0);  t.on (60, 127);  t.on (67, 30);  t.on (72, 90);  t.run (0.3);
+        for (int n : { 64, 60, 67, 72 }) t.off (n);
+        t.run (0.3);
+        setParam (p, "mono", 1.0f);
+        t.on (50, 110);  t.run (0.2);  t.on (55, 80);  t.run (0.2);  t.off (55);  t.run (0.1);  t.off (50);  t.on (62, 100);  t.run (0.1);
+        t.cc (123, 0);  t.run (0.4);
+        return t.out;
+    }
+    // ---- a made-up NuRAD ---------------------------------------------------------------------------------------------------------
+    // It sends what the real one sends at factory settings (docs/NURAD.md): breath as CC 2, a message every 6 ms while it
+    // changes, rising from about 20 ms before each note-on; a slur as the new note-on, then the old note-off 2 ms later; every
+    // note-off as a note-on with velocity 0; the bite as CC 65 = 127 then CC 5; the lip as CC 1. Each message lands on its own
+    // sample, wherever the blocks fall. Times are seconds from the start.
+    struct Nurad
+    {
+        HybProcessor& p;
+        AudioBuffer<float> out { 2, 0 };
+        std::vector<std::pair<int64, MidiMessage>> queue;        // in time order
+        size_t next = 0;
+        std::vector<int> voices;                                 // after each block: how many voices were sounding
+        std::vector<char> wind;                                  // ... whether the wind line was playing
+        std::vector<float> place;                                // ... and how far into sound A the newest note was (0..1, -1: no note)
+        int breathCc = 2, breathNow = 0;
+
+        explicit Nurad (HybProcessor& proc, int breathController = 2) : p (proc), breathCc (breathController)
+        {
+            p.setPlayConfigDetails (0, 2, sr, block);  p.prepareToPlay (sr, block);  p.reset();
+        }
+        void at (double t, const MidiMessage& m)
+        {
+            const int64 s = (int64) std::llround (t * sr);
+            auto it = queue.end();
+            while (it != queue.begin() + (std::ptrdiff_t) next && (it - 1)->first > s) --it;
+            queue.insert (it, { s, m });
+        }
+        void cc (double t, int number, int value)               { at (t, MidiMessage::controllerEvent (1, number, value)); }
+        // the breath goes from where it is to `to` between t0 and t1
+        void breath (double t0, double t1, int to)
+        {
+            const int from = breathNow;
+            int last = from;
+            for (double t = t0 + 0.006; t < t1 - 1.0e-9; t += 0.006)
+            {
+                const int v = roundToInt (from + (to - from) * (t - t0) / (t1 - t0));
+                if (v != last) { cc (t, breathCc, v);  last = v; }
+            }
+            if (to != last) cc (t1, breathCc, to);
+            breathNow = to;
+        }
+        void tongue (double t, int note, int level)             // the breath comes up, the note starts once it is past the threshold
+        {
+            breath (t - 0.02, t + 0.01, level);
+            at (t, MidiMessage::noteOn (1, note, (uint8) jlimit (1, 127, level * 2 / 3)));     // the velocity is taken from the breath so far
+        }
+        void slur (double t, int from, int to)
+        {
+            at (t, MidiMessage::noteOn (1, to, (uint8) jlimit (1, 127, breathNow)));
+            at (t + 0.002, MidiMessage::noteOn (1, from, (uint8) 0));
+        }
+        void stop (double t, int note)                          // the breath falls away, and under the threshold the note ends
+        {
+            breath (t - 0.03, t, 0);
+            at (t, MidiMessage::noteOn (1, note, (uint8) 0));
+        }
+        void bite (double t, int pressure)                      // 0: let go
+        {
+            if (pressure > 0) { cc (t, 65, 127);  cc (t, 5, pressure); }
+            else              { cc (t, 5, 0);  cc (t, 65, 0); }
+        }
+        void run (double until)
+        {
+            const int64 end = (int64) std::llround (until * sr);
+            while (out.getNumSamples() < end)
+            {
+                const int64 start = out.getNumSamples();
+                const int n = (int) jmin ((int64) block, end - start);
+                MidiBuffer midi;
+                while (next < queue.size() && queue[next].first < start + n) { midi.addEvent (queue[next].second, (int) jmax ((int64) 0, queue[next].first - start));  ++next; }
+                AudioBuffer<float> b (2, n);  b.clear();
+                p.processBlock (b, midi);
+                out.setSize (2, (int) start + n, true);
+                out.copyFrom (0, (int) start, b, 0, 0, n);  out.copyFrom (1, (int) start, b, 1, 0, n);
+                voices.push_back (p.getStatus().voices);  wind.push_back (p.getStatus().wind ? 1 : 0);  place.push_back (p.getStatus().positionA);
+            }
+        }
+        float rms (double from, double to) const                { return rmsOf (out, from, to); }
+        float peak() const                                      { return out.getNumSamples() > 0 ? out.getMagnitude (0, out.getNumSamples()) : 0.0f; }
+        int mostVoices (double from, double to) const
+        {
+            int most = 0;
+            for (size_t i = 0; i < voices.size(); ++i)
+                if (const double t = (double) (i + 1) * block / sr; t > from && t <= to) most = jmax (most, voices[i]);
+            return most;
+        }
+        bool windAt (double t) const                            { const size_t i = (size_t) jmax (0.0, t * sr / block);  return i < wind.size() && wind[i] != 0; }
+        float placeAt (double t) const                          { const size_t i = (size_t) jmax (0.0, t * sr / block);  return i < place.size() ? place[i] : -1.0f; }
+        bool finite() const
+        {
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < out.getNumSamples(); ++i) if (! std::isfinite (out.getSample (c, i))) return false;
+            return true;
+        }
+    };
+
+    // the pitch around one moment: the best-matching period between two bounds (less than an octave apart), to a fraction of a sample
+    float pitchAt (const AudioBuffer<float>& b, double t, double loHz, double hiHz, double window = 0.03)
+    {
+        const int n = roundToInt (window * sr), lagLo = (int) std::floor (sr / hiHz), lagHi = (int) std::ceil (sr / loHz);
+        const int from = roundToInt (t * sr) - (n + lagHi) / 2;
+        if (from < 0 || from + n + lagHi + 2 >= b.getNumSamples()) return 0.0f;
+        const float* x = b.getReadPointer (0) + from;
+        auto match = [x, n] (int lag)
+        {
+            double s = 0.0, e0 = 0.0, e1 = 0.0;
+            for (int i = 0; i < n; ++i) { s += (double) x[i] * x[i + lag];  e0 += (double) x[i] * x[i];  e1 += (double) x[i + lag] * x[i + lag]; }
+            return e0 > 0.0 && e1 > 0.0 ? s / std::sqrt (e0 * e1) : 0.0;
+        };
+        int best = lagLo;  double bestV = -2.0;
+        for (int lag = lagLo; lag <= lagHi; ++lag) if (const double v = match (lag); v > bestV) { bestV = v;  best = lag; }
+        const double before = match (best - 1), after = match (best + 1), bend = before - 2.0 * bestV + after;
+        const double shift = bend < 0.0 ? jlimit (-0.5, 0.5, 0.5 * (before - after) / bend) : 0.0;
+        return (float) (sr / ((double) best + shift));
+    }
+    float centsFrom (float hz, float reference)                 { return hz > 0.0f && reference > 0.0f ? 1200.0f * std::log2 (hz / reference) : 0.0f; }
+
+    // a vibrato, measured: the pitch every 5 ms between two times, then the rate (3 to 14 Hz) that fits it best and how deep it is there
+    struct Wobble { float hz = 0.0f, cents = 0.0f; };
+    Wobble wobbleOf (const AudioBuffer<float>& b, double from, double to, double loHz, double hiHz)
+    {
+        std::vector<double> c;
+        for (double t = from; t < to; t += 0.005) c.push_back (1200.0 * std::log2 (jmax (1.0f, pitchAt (b, t, loHz, hiHz, 0.02))));
+        double mean = 0.0;
+        for (double v : c) mean += v / (double) c.size();
+        Wobble w;
+        for (double f = 3.0; f <= 14.0; f += 0.05)
+        {
+            double re = 0.0, im = 0.0;
+            for (size_t i = 0; i < c.size(); ++i)
+            {
+                const double a = MathConstants<double>::twoPi * f * 0.005 * (double) i;
+                re += (c[i] - mean) * std::cos (a);  im += (c[i] - mean) * std::sin (a);
+            }
+            const float depth = (float) (2.0 * std::sqrt (re * re + im * im) / (double) c.size());
+            if (depth > w.cents) { w.cents = depth;  w.hz = (float) f; }
+        }
+        return w;
+    }
+
+    // how strong one frequency is between two times
+    float toneOf (const AudioBuffer<float>& b, double hz, double from, double to)
+    {
+        const int a = jlimit (0, b.getNumSamples(), roundToInt (from * sr)), n = jlimit (a, b.getNumSamples(), roundToInt (to * sr)) - a;
+        if (n < 16) return 0.0f;
+        const float* x = b.getReadPointer (0) + a;
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double w = 0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / (n - 1)), ph = MathConstants<double>::twoPi * hz * i / sr;
+            re += w * x[i] * std::cos (ph);  im += w * x[i] * std::sin (ph);
+        }
+        return (float) (2.0 * std::sqrt (re * re + im * im) / n);
+    }
+    // brightness: the energy of harmonics 8 to 20 over that of harmonics 1 to 3
+    float brightnessOf (const AudioBuffer<float>& b, double f0, double from, double to)
+    {
+        double low = 0.0, high = 0.0;
+        for (int k = 1; k <= 20; ++k)
+        {
+            const double a = toneOf (b, f0 * k, from, to);
+            if (k <= 3) low += a * a; else if (k >= 8) high += a * a;
+        }
+        return low > 0.0 ? (float) (high / low) : 0.0f;
+    }
+    bool sameSamples (const AudioBuffer<float>& a, const AudioBuffer<float>& b)
+    {
+        if (a.getNumSamples() != b.getNumSamples() || a.getNumChannels() != b.getNumChannels()) return false;
+        for (int c = 0; c < a.getNumChannels(); ++c)
+            if (std::memcmp (a.getReadPointer (c), b.getReadPointer (c), (size_t) a.getNumSamples() * sizeof (float)) != 0) return false;
+        return true;
+    }
+
     // ---- MAP on the screen ---------------------------------------------------------------------------------------------------------
     // every component inside one that names its parameter for MAP (setMapParam), with the id it names ("": it says it has none)
     struct Tagged { Component* control;  String id; };
@@ -322,6 +514,27 @@ int main (int argc, char** argv)
 
     if (argc == 4 && String (argv[1]) == "--render")
         return renderScore (File::getCurrentWorkingDirectory().getChildFile (argv[2]), File::getCurrentWorkingDirectory().getChildFile (argv[3]));
+
+    if (argc == 3 && String (argv[1]) == "--keys")
+    {
+        const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
+        file.deleteFile();
+        FileOutputStream out (file);
+        if (! out.openedOk()) { std::cerr << "cannot write " << file.getFullPathName() << std::endl;  return 1; }
+        HybProcessor names;
+        const int presets = (int) names.getFactoryPresets().size();
+        int64 samples = 0;
+        for (int i = -1; i < presets; ++i)
+        {
+            HybProcessor p;
+            if (i >= 0) p.loadFactoryPreset (i);
+            const auto played = keyboardPerformance (p);
+            for (int c = 0; c < 2; ++c) out.write (played.getReadPointer (c), (size_t) played.getNumSamples() * sizeof (float));
+            samples += played.getNumSamples();
+        }
+        std::cout << "wrote " << file.getFullPathName() << " (" << presets + 1 << " sounds, " << samples << " samples each side)" << std::endl;
+        return 0;
+    }
 
     if (argc >= 3 && String (argv[1]) == "--png")
     {
@@ -372,7 +585,7 @@ int main (int argc, char** argv)
         std::cout << "      " << count << " parameters (and the 7 loudness settings), " << p.getFactoryPresets().size() << " factory presets" << std::endl;
         bool four = true;
         for (const char* id : { "cyc_mix", "pitch_mix", "amp_mix", "atk_mix", "cyc_mode" }) four = four && p.apvts.getParameter (id) != nullptr;
-        check (count == 35 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
+        check (count == 36 && unique && four, "the parameters: cycles, pitch curve, amp curve and attack each have their own A-to-B control");
         bool blendIds = true;
         for (const char* id : { "blend", "blend_adv", "xy_x", "xy_y", "time_amt", "time_len", "time_curve", "vel_amt", "key_amt", "key_lo", "key_hi", "mod_cyc", "mod_pitch", "mod_amp", "mod_atk" })
             blendIds = blendIds && p.apvts.getParameter (id) != nullptr;
@@ -744,6 +957,337 @@ int main (int argc, char** argv)
 
     // wind controllers and MPE
     skweepy::checks::controllerChecks<HybProcessor> ([] (HybProcessor&) {}, [] (bool ok, const String& what) { check (ok, what); });
+
+    {   // ---- NuRAD: a factory-default wind controller, plugged in and played with nothing set up (docs/NURAD.md)
+        std::cout << "---- NuRAD: plugged in and played, nothing set up" << std::endl;
+        const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+        const float a3 = 220.0f, e4 = 329.63f;
+        const auto db = [] (float ratio) { return String (Decibels::gainToDecibels (jmax (1.0e-9f, ratio)), 1) + " dB"; };
+
+        {   // the breath is found at once, and it is the loudness of the note
+            HybProcessor p;  Nurad n (p);
+            n.run (0.05);
+            n.tongue (0.10, 57, 110);
+            n.breath (0.60, 0.63, 40);
+            n.breath (1.00, 1.03, 0);                    // the key is still down: only the breath shapes the note
+            n.breath (1.40, 1.43, 110);
+            n.stop (1.90, 57);
+            n.run (2.6);
+            const float loud = n.rms (0.30, 0.58), soft = n.rms (0.72, 1.00), none = n.rms (1.15, 1.40), back = n.rms (1.59, 1.87), after = n.rms (2.3, 2.6);
+            const float hz = pitchAt (n.out, 0.45, 200.0, 360.0);
+            say ("breath 110: " + String (loud, 4) + ", 40: " + String (soft, 4) + ", 0: " + String (none, 7) + ", 110 again: " + String (back, 4) + ", after the note: " + String (after, 7) + "; pitch " + String (hz, 1) + " Hz");
+            check (! n.windAt (0.04) && n.windAt (0.095) && n.windAt (1.2), "the breath (CC 2) is found the moment it arrives, 20 ms before the first note");
+            check (loud > 0.02f && std::abs (centsFrom (hz, a3)) < 10.0f && n.finite(), "a tongued note sounds, in tune (A3)");
+            check (soft < 0.6f * loud && soft > 0.15f * loud, "a softer breath is a softer note (" + db (soft / loud) + " for breath 40 against 110)");
+            check (none < 1.0e-5f, "no breath is silence, with the key still down");
+            check (back > 0.8f * loud, "and the note comes back with the breath");
+            check (after < 1.0e-4f, "the breath stopping ends the note");
+        }
+        {   // the 127 steps are smoothed: a jump in the breath is spread over a few milliseconds
+            HybProcessor p;  setParam (p, "amp_amt", 0.0f);             // a steady level to measure against (no tremolo)
+            Nurad n (p);
+            n.tongue (0.10, 57, 30);  n.cc (0.5, 2, 120);  n.run (0.9);
+            const auto top = [&n] (double from, double to)
+            {
+                const int a = roundToInt (from * sr);
+                return n.out.getMagnitude (0, a, roundToInt (to * sr) - a);
+            };
+            const auto jump = [&n] (double from, double to)
+            {
+                float most = 0.0f;
+                for (int i = roundToInt (from * sr); i < roundToInt (to * sr); ++i) most = jmax (most, std::abs (n.out.getSample (0, i) - n.out.getSample (0, i - 1)));
+                return most;
+            };
+            const float low = top (0.40, 0.49), high = top (0.70, 0.79), soon = top (0.5022, 0.5068), later = top (0.56, 0.5646);
+            const float way = (soon - low) / (high - low), there = (later - low) / (high - low);
+            say ("breath 30 jumps to 120: " + String (roundToInt (way * 100.0f)) + " % of the way 2 to 7 ms later, " + String (roundToInt (there * 100.0f)) + " % after 60 ms; biggest step between two samples "
+                 + String (jump (0.5, 0.52), 4) + " (in the steady loud note " + String (jump (0.7, 0.72), 4) + ")");
+            check (high > 2.5f * low && way > 0.05f && way < 0.65f && there > 0.95f, "the breath is smoothed (about 12 ms): a jump is not heard as a step, and the note still follows it at once");
+            check (jump (0.5, 0.52) <= 1.05f * jump (0.7, 0.72), "and the jump makes no click");
+        }
+
+        // one line: a tongued note, then either a slur to E4, a second tongued note, or the first note simply held
+        struct Line { AudioBuffer<float> out;  int voices = 0;  bool wind = false;  float placeBefore = 0.0f, placeAfter = 0.0f; };
+        enum { held = 0, slurred, tongued, alone };          // alone: only the second note, as the first thing played
+        const auto line = [] (int how, const std::function<void (HybProcessor&)>& setUp = {})
+        {
+            HybProcessor p;
+            if (setUp) setUp (p);
+            Nurad n (p);
+            n.tongue (0.10, 57, 100);
+            if (how == slurred) n.slur (0.60, 57, 64);
+            if (how == tongued) { n.stop (0.60, 57);  n.tongue (0.66, 64, 100); }
+            if (how == alone) { n.queue.clear();  n.breathNow = 0;  n.tongue (0.66, 64, 100); }
+            n.stop (1.30, how == held ? 57 : 64);
+            n.run (1.8);
+            return Line { n.out, n.mostVoices (0.1, 1.3), n.windAt (0.9), n.placeAt (0.59), n.placeAt (0.69) };
+        };
+        {   // a slur moves the pitch of the one voice and restarts nothing; a tongued note starts again
+            const auto hold = line (held), slur = line (slurred), tongue = line (tongued);
+            const float before = pitchAt (slur.out, 0.45, 200.0, 360.0), after = pitchAt (slur.out, 0.90, 200.0, 360.0), soon = pitchAt (slur.out, 0.63, 200.0, 360.0);
+            say ("slur A3 to E4: " + String (before, 1) + " Hz before, " + String (soon, 1) + " Hz 30 ms after, " + String (after, 1) + " Hz later; voices sounding: " + String (slur.voices));
+            check (std::abs (centsFrom (before, a3)) < 10.0f && std::abs (centsFrom (after, e4)) < 10.0f, "a slur (the new note-on, the old note-off 2 ms later) moves the pitch to the new note");
+            check (std::abs (centsFrom (soon, e4)) < 10.0f, "with no bite it is on the new note at once");
+            check (slur.voices == 1 && slur.wind, "and it is still the one voice (never two)");
+            float lowest = 1.0e9f, highest = 0.0f;
+            for (double t = 0.59; t < 0.80; t += 0.01)
+            {
+                const float r = rmsOf (slur.out, t, t + 0.01) / jmax (1.0e-9f, rmsOf (hold.out, t, t + 0.01));
+                lowest = jmin (lowest, r);  highest = jmax (highest, r);
+            }
+            // the attack: a tongued second note begins exactly as that note does when it is the first thing played (its attack
+            // sample, then the cycles from their start); a slurred one is somewhere else entirely, carrying on where the note was
+            const auto first = line (alone);
+            const int from = roundToInt (0.66 * sr), len = roundToInt (0.1 * sr);
+            const float likeFirst = correlation (tongue.out, first.out, from, len), slurLikeFirst = correlation (slur.out, first.out, from, len);
+            say ("the level through the slur, against the same note simply held: " + db (lowest) + " to " + db (highest) + " (10 ms at a time)");
+            say ("how far into the sound the note is: before the slur " + String (slur.placeBefore * 100.0f, 1) + " %, after it " + String (slur.placeAfter * 100.0f, 1) + " %; before a second tongued note "
+                 + String (tongue.placeBefore * 100.0f, 1) + " %, after it " + String (tongue.placeAfter * 100.0f, 1) + " %");
+            say ("the first 100 ms of the second note against the same note played first: tongued " + String (likeFirst, 4) + ", slurred " + String (slurLikeFirst, 4));
+            check (lowest > 0.794f && highest < 1.26f, "a slur has no dip and no burst: the level stays within 2 dB of the same note simply held");
+            check (slur.placeAfter > slur.placeBefore && std::abs (slurLikeFirst) < 0.5f, "and no second attack: the sound carries on from where it was");
+            check (tongue.placeAfter < 0.5f * tongue.placeBefore && likeFirst > 0.98f, "a tongued note has its attack: it starts the sound from the beginning, just as a first note does");
+            check (std::abs (centsFrom (pitchAt (tongue.out, 0.95, 200.0, 360.0), e4)) < 10.0f && rmsOf (tongue.out, 0.618, 0.648) < 0.1f * rmsOf (tongue.out, 0.3, 0.58),
+                   "between two tongued notes the breath stops and so does the sound");
+        }
+        {   // the preset's Mono switch does not matter: off or on, the line is one legato voice
+            const auto mono = line (slurred, [] (HybProcessor& p) { setParam (p, "mono", 1.0f);  setParam (p, "glide", 0.0f); });
+            check (mono.voices == 1 && std::abs (centsFrom (pitchAt (mono.out, 0.9, 200.0, 360.0), e4)) < 10.0f, "with Mono on the line is the same one voice");
+        }
+
+        {   // biting the mouthpiece is glide (CC 65 = 127, then CC 5 = how hard)
+            const auto glide = [] (int bite, const std::function<void (HybProcessor&)>& setUp = {})
+            {
+                HybProcessor p;
+                if (setUp) setUp (p);
+                Nurad n (p);
+                n.tongue (0.10, 57, 100);
+                if (bite > 0) n.bite (0.40, bite);
+                n.slur (0.60, 57, 64);
+                if (bite > 0) n.bite (1.20, 0);
+                n.slur (1.40, 64, 57);
+                n.stop (1.90, 57);
+                n.run (2.0);
+                return n.out;
+            };
+            const auto centsAt = [a3] (const AudioBuffer<float>& b, double t) { return centsFrom (pitchAt (b, t, 200.0, 360.0, 0.012), a3); };
+            const auto full = glide (127), half = glide (64), none = glide (0);
+            const float f20 = centsAt (full, 0.65), f30 = centsAt (full, 0.675), f40 = centsAt (full, 0.70), fEnd = centsAt (full, 1.1), h30 = centsAt (half, 0.675), n30 = centsAt (none, 0.675);
+            say ("a slur up a fifth (700 cents), full bite: " + String (f20, 0) + ", " + String (f30, 0) + ", " + String (f40, 0) + " cents after 50, 75 and 100 ms (20, 30 and 40 % of 250 ms), " + String (fEnd, 0)
+                 + " at the end; half bite: " + String (h30, 0) + " after 75 ms; no bite: " + String (n30, 0));
+            check (f20 > 100.0f && f20 < f30 && f30 < f40 && f40 < 600.0f, "with the bite on a slur glides: 20 to 40 % of the way through 250 ms the pitch is between the two notes");
+            check (std::abs (fEnd - 700.0f) < 10.0f, "and it arrives on the new note");
+            check (h30 > f30 + 60.0f && h30 < 690.0f, "a lighter bite is a shorter glide");
+            check (std::abs (n30 - 700.0f) < 10.0f, "no bite, no glide");
+            check (std::abs (centsAt (full, 1.44)) < 10.0f, "and once the bite is let go the next slur does not glide");
+            const auto knob = glide (127, [] (HybProcessor& p) { setParam (p, "glide", 600.0f); });
+            const float k75 = centsAt (knob, 0.675), k180 = centsAt (knob, 0.78);
+            check (k75 < f30 - 60.0f && k180 > 100.0f && k180 < 600.0f, "a Glide knob set longer than 250 ms is the full bite's glide time (" + String (k75, 0) + " cents after 75 ms, " + String (k180, 0) + " after 180 ms of 600)");
+            const auto own = glide (0, [] (HybProcessor& p) { setParam (p, "mono", 1.0f);  setParam (p, "glide", 200.0f); });
+            const float o60 = centsAt (own, 0.66);
+            check (o60 > 100.0f && o60 < 600.0f, "a preset that glides by itself (Mono with a Glide time) still does, with no bite (" + String (o60, 0) + " cents after 60 ms of 200)");
+        }
+
+        {   // the lip sensor is vibrato depth: about 5.5 Hz, about 35 cents each way at full lip
+            const auto lip = [] (int controller, int value, const std::function<void (HybProcessor&)>& setUp = {})
+            {
+                HybProcessor p;
+                if (setUp) setUp (p);
+                Nurad n (p);
+                n.tongue (0.10, 57, 100);
+                n.cc (1.2, controller, value);
+                n.run (3.3);
+                return std::pair<Wobble, Wobble> { wobbleOf (n.out, 0.35, 1.15, 190.0, 255.0), wobbleOf (n.out, 1.4, 3.2, 190.0, 255.0) };
+            };
+            const auto box = lip (1, 127), halfLip = lip (1, 64), old = lip (4, 127);
+            say ("lip (CC 1) at 0: " + String (box.first.cents, 1) + " cents; at 127: " + String (box.second.cents, 1) + " cents each way at " + String (box.second.hz, 2) + " Hz; at 64: " + String (halfLip.second.cents, 1)
+                 + " cents; CC 4 at 127: " + String (old.second.cents, 1) + " cents at " + String (old.second.hz, 2) + " Hz");
+            check (box.first.cents < 4.0f, "with the lip off the pitch is steady");
+            check (std::abs (box.second.hz - 5.5f) < 0.2f && std::abs (box.second.cents - 35.0f) < 5.0f, "full lip is a vibrato of 5.5 Hz, 35 cents each way, with the Vibrato knob where it is out of the box");
+            check (std::abs (halfLip.second.cents - 35.0f * 64.0f / 127.0f) < 4.0f, "half the lip is half as deep");
+            check (std::abs (old.second.hz - 5.5f) < 0.2f && std::abs (old.second.cents - 35.0f) < 5.0f, "older firmware's CC 4 does the same");
+            const auto zero = lip (1, 127, [] (HybProcessor& p) { setParam (p, "vibrato", 0.0f); }), deep = lip (1, 127, [] (HybProcessor& p) { setParam (p, "vibrato", 1.0f); });
+            say ("Vibrato knob at 0: " + String (zero.second.cents, 1) + " cents; at 1 semitone: " + String (deep.second.cents, 1) + " cents");
+            check (std::abs (zero.second.cents - 35.0f) < 5.0f, "a preset with its Vibrato knob at zero still gives the lip its 35 cents");
+            check (std::abs (deep.second.cents - 100.0f) < 10.0f, "and a knob set deeper than that is the depth at full lip");
+            // a keyboard's mod wheel is what it was: the knob's own depth (30 cents out of the box)
+            HybProcessor p;  Nurad n (p);
+            n.at (0.10, MidiMessage::noteOn (1, 57, (uint8) 100));  n.cc (0.3, 1, 127);  n.run (2.3);
+            const auto wheel = wobbleOf (n.out, 0.5, 2.2, 190.0, 255.0);
+            say ("a keyboard, mod wheel up: " + String (wheel.cents, 1) + " cents at " + String (wheel.hz, 2) + " Hz");
+            check (! n.windAt (2.0) && std::abs (wheel.cents - 30.0f) < 4.0f && std::abs (wheel.hz - 11.0f) < 0.3f, "a keyboard's mod wheel is as it was: the Vibrato knob's own 30 cents, at the rate it has always had");
+        }
+
+        {   // pitch bend, panic, and the housekeeping controllers
+            HybProcessor p;  Nurad n (p);
+            n.tongue (0.10, 57, 100);
+            n.at (0.5, MidiMessage::pitchWheel (1, 16383));
+            n.at (0.9, MidiMessage::pitchWheel (1, 0));
+            n.at (1.3, MidiMessage::pitchWheel (1, 8192));
+            n.run (1.6);
+            const float up = centsFrom (pitchAt (n.out, 0.75, 180.0, 300.0), a3), down = centsFrom (pitchAt (n.out, 1.15, 180.0, 300.0), a3), rest = centsFrom (pitchAt (n.out, 1.45, 180.0, 300.0), a3);
+            say ("pitch bend full up " + String (up, 0) + " cents, full down " + String (down, 0) + ", back at rest " + String (rest, 0));
+            check (std::abs (up - 200.0f) < 10.0f && std::abs (down + 200.0f) < 10.0f && std::abs (rest) < 10.0f, "pitch bend (the thumb pads and the lever) is two semitones either way out of the box");
+
+            const auto menu = [] (bool housekeeping)
+            {
+                HybProcessor q;  Nurad m (q);
+                m.tongue (0.10, 57, 100);
+                if (housekeeping) { m.cc (0.40, 7, 100);  m.cc (0.40, 11, 127);  m.cc (0.70, 7, 100);  m.cc (0.70, 11, 127); }
+                m.slur (0.80, 57, 64);
+                m.cc (1.20, 123, 0);                     // the NuRAD's panic, with the breath still up
+                m.run (2.2);
+                m.breath (2.2, 2.21, 0);
+                m.tongue (2.4, 60, 100);
+                m.run (2.9);
+                return m.out;
+            };
+            const auto with = menu (true), without = menu (false);
+            check (sameSamples (with, without) && rmsOf (with, 0.9, 1.15) > 0.02f, "CC 7 = 100 and CC 11 = 127 (sent after menu actions) change nothing while CC 2 is the breath: the same samples with and without them");
+            check (rmsOf (with, 1.9, 2.2) < 1.0e-4f, "CC 123 (panic) stops the note, breath or no breath");
+            check (rmsOf (with, 2.6, 2.9) > 0.02f, "and the next tongued note plays again");
+        }
+
+        {   // a NuRAD set to send its breath as CC 11: found after two tongued notes
+            HybProcessor p;  Nurad n (p, 11);
+            n.tongue (0.10, 57, 100);  n.stop (0.40, 57);
+            n.tongue (0.60, 59, 100);  n.stop (0.90, 59);
+            n.tongue (1.10, 60, 100);
+            n.breath (1.50, 1.53, 0);
+            n.breath (1.90, 1.93, 100);
+            n.slur (2.20, 60, 64);
+            n.stop (2.60, 64);
+            n.run (3.0);
+            say ("breath on CC 11: first note " + String (n.rms (0.15, 0.35), 4) + " (played as a key), third note " + String (n.rms (1.2, 1.48), 4) + ", breath at 0 " + String (n.rms (1.65, 1.9), 7) + ", back " + String (n.rms (2.0, 2.2), 4));
+            check (n.rms (0.15, 0.35) > 0.02f && ! n.windAt (0.35), "breath on CC 11: the first note plays like a key (nothing is known yet)");
+            check (n.windAt (0.62) && n.windAt (1.3), "it is found at the second tongued note");
+            check (n.rms (1.2, 1.48) > 0.02f && n.rms (1.65, 1.9) < 1.0e-5f && n.rms (2.0, 2.2) > 0.02f, "from then on CC 11 is the loudness: no breath is silence");
+            check (n.mostVoices (1.25, 2.6) == 1 && std::abs (centsFrom (pitchAt (n.out, 2.4, 200.0, 360.0), e4)) < 10.0f, "and the line is one legato voice");
+        }
+
+        {   // the same with a fixed velocity: the NuRAD then sends the note-on first and the breath just after it, so the breath is
+            // found while the second note is already sounding as a key. That note is kept: it becomes the wind voice.
+            HybProcessor p;  Nurad n (p, 11);
+            const auto fixed = [&n] (double t, int note, int level) { n.at (t, MidiMessage::noteOn (1, note, (uint8) 100));  n.breath (t + 0.002, t + 0.03, level); };
+            fixed (0.10, 57, 100);  n.stop (0.25, 57);
+            fixed (0.90, 59, 100);
+            n.slur (1.30, 59, 64);
+            n.breath (1.70, 1.73, 0);
+            n.run (2.2);
+            say ("fixed velocity, breath on CC 11 after the note-on: voices from the second note on " + String (n.mostVoices (0.9, 1.7)) + ", level " + String (n.rms (1.0, 1.28), 4) + ", breath at 0 " + String (n.rms (1.85, 2.15), 7));
+            check (! n.windAt (0.89) && n.windAt (0.96), "with a fixed velocity the breath comes just after the note-on: it is found during the second note");
+            check (n.mostVoices (0.9, 1.7) == 1 && n.rms (1.0, 1.28) > 0.02f, "the note that was already sounding carries on as the wind voice: no second voice, no second attack");
+            check (std::abs (centsFrom (pitchAt (n.out, 1.5, 200.0, 360.0), e4)) < 10.0f && n.rms (1.85, 2.15) < 1.0e-5f, "and from there it is the one breath-led line (a slur moves it, no breath is silence)");
+        }
+
+        {   // the Breath menu: Auto, Off, On
+            HybProcessor p;
+            auto* menu = dynamic_cast<AudioParameterChoice*> (p.apvts.getParameter ("breath"));
+            check (menu != nullptr && menu->choices == StringArray { "Auto", "Off", "On" } && menu->getIndex() == 0, "the Breath menu is Auto, Off, On, and Auto out of the box");
+
+            // Off: the same NuRAD stream plays like a keyboard
+            setParam (p, "breath", 1.0f);
+            Nurad n (p);
+            n.tongue (0.10, 57, 110);
+            n.breath (0.60, 0.63, 40);
+            n.breath (1.00, 1.03, 0);
+            n.slur (1.40, 57, 64);
+            n.stop (1.90, 64);
+            n.run (2.6);
+            const float loud = n.rms (0.30, 0.58), soft = n.rms (0.72, 1.00), none = n.rms (1.10, 1.38);
+            say ("Breath on Off: breath 110 " + String (loud, 4) + ", 40 " + String (soft, 4) + ", 0 " + String (none, 4) + "; voices at the slur " + String (n.mostVoices (1.4, 1.5)));
+            check (! n.windAt (0.5) && ! n.windAt (1.5) && loud > 0.02f && std::abs (soft / loud - 1.0f) < 0.15f && std::abs (none / loud - 1.0f) < 0.15f,
+                   "Breath on Off: the notes sound by their velocity, whatever the breath does");
+            check (n.mostVoices (1.4, 1.5) == 2 && n.rms (2.4, 2.6) < 1.0e-4f, "and every note has its own voice, as from a keyboard (two sound together at the slur)");
+
+            // On: breath is expected before any has come
+            HybProcessor q;  setParam (q, "breath", 2.0f);
+            Nurad m (q);
+            m.at (0.10, MidiMessage::noteOn (1, 57, (uint8) 100));
+            m.run (0.6);
+            const float waiting = m.rms (0.15, 0.6);
+            m.breath (0.60, 0.63, 100);
+            m.run (1.1);
+            say ("Breath on On: a key with no breath " + String (waiting, 7) + ", then with breath " + String (m.rms (0.8, 1.08), 4));
+            check (m.windAt (0.02) && waiting < 1.0e-6f, "Breath on On: nothing sounds until the breath comes");
+            check (m.rms (0.8, 1.08) > 0.02f, "and when it comes the note is there");
+
+            // Auto and no breath data: a keyboard is not touched. (Against the build before this work the same performance was
+            // compared file against file, bit for bit: skweepy_hyb_check --keys.)
+            bool same = true, sound = true;
+            for (int preset : { -1, 0, 12, 15 })
+            {
+                HybProcessor a, b, c;
+                for (auto* x : { &a, &b, &c }) if (preset >= 0) x->loadFactoryPreset (preset);
+                setParam (b, "breath", 1.0f);
+                setParam (c, "breath_bright", 1.0f);
+                const auto ka = keyboardPerformance (a), kb = keyboardPerformance (b), kc = keyboardPerformance (c);
+                same = same && sameSamples (ka, kb) && sameSamples (ka, kc);
+                sound = sound && ka.getRMSLevel (0, 0, ka.getNumSamples()) > 0.01f;
+            }
+            check (same && sound, "Breath on Auto and no breath data: a keyboard performance is the same, sample for sample, as with Breath on Off, and the Bright knob does not touch it");
+
+            // the two breath settings are the player's: a preset does not move them, and an old project's Off is still Off
+            HybProcessor r;  setParam (r, "breath", 2.0f);  setParam (r, "breath_bright", 0.8f);
+            r.loadFactoryPreset (3);
+            check (std::abs (getParam (r, "breath") - 2.0f) < 1.0e-6f && std::abs (getParam (r, "breath_bright") - 0.8f) < 1.0e-4f, "loading a preset leaves the Breath menu and the Bright knob where the player put them");
+            HybProcessor saved;  setParam (saved, "breath", 1.0f);
+            MemoryBlock state;  saved.getStateInformation (state);
+            HybProcessor opened;  opened.setStateInformation (state.getData(), (int) state.getSize());
+            auto* openedMenu = dynamic_cast<AudioParameterChoice*> (opened.apvts.getParameter ("breath"));
+            check (openedMenu != nullptr && openedMenu->getCurrentChoiceName() == "Off", "a project saved with Breath on Off opens on Off");
+        }
+
+        {   // the breath also brightens the tone (there is no filter to open, so the wind voice has a gentle one of its own)
+            const auto tone = [] (float knob, int breath)
+            {
+                HybProcessor p;  p.setBuiltIn (0, 4);                   // Brass: harmonics up to the twentieth
+                setParam (p, "breath_bright", knob);
+                Nurad n (p);
+                n.tongue (0.10, 57, breath);
+                n.run (0.95);
+                return std::pair<float, float> { brightnessOf (n.out, 220.0, 0.5, 0.9), n.rms (0.5, 0.9) };
+            };
+            const auto full = tone (0.5f, 127), soft = tone (0.5f, 40), softer = tone (0.5f, 20), flatFull = tone (0.0f, 127), flatSoft = tone (0.0f, 40), deep = tone (1.0f, 40);
+            say ("brightness (harmonics 8 to 20 over 1 to 3), Bright at 50 %: breath 127 " + String (full.first, 5) + ", 40 " + String (soft.first, 5) + " (" + db (std::sqrt (soft.first / full.first)) + "), 20 " + String (softer.first, 5)
+                 + "; at 0 %: " + String (flatFull.first, 5) + " and " + String (flatSoft.first, 5) + "; at 100 %, breath 40: " + String (deep.first, 5));
+            check (soft.first < 0.7f * full.first && softer.first < 0.8f * soft.first, "a softer breath is a darker tone, a stronger one brighter (Bright at its 50 %)");
+            check (std::abs (full.first / flatFull.first - 1.0f) < 0.02f && std::abs (full.second / flatFull.second - 1.0f) < 0.01f, "at full breath nothing is taken away: the preset's own tone");
+            check (std::abs (flatSoft.first / flatFull.first - 1.0f) < 0.05f, "with Bright at 0 % the tone is the same at any breath");
+            check (deep.first < 0.6f * soft.first, "and Bright at 100 % darkens a soft breath further");
+        }
+
+        {   // every factory preset under the same NuRAD line: a tongued note, two slurs, a stop, another note, then the breath taken away
+            HybProcessor p;
+            int good = 0, total = 0;
+            StringArray bad;
+            for (int i = -1; i < (int) p.getFactoryPresets().size(); ++i)
+            {
+                if (i >= 0) p.loadFactoryPreset (i); else p.initPatch();
+                Nurad n (p);
+                n.tongue (0.10, 57, 110);
+                n.slur (0.45, 57, 64);
+                n.slur (0.75, 64, 60);
+                n.stop (1.05, 60);
+                n.tongue (1.20, 67, 90);
+                n.breath (1.50, 1.53, 0);                // the key stays down
+                n.at (1.90, MidiMessage::noteOn (1, 67, (uint8) 0));
+                n.run (2.1);
+                float loudest = 0.0f;
+                for (double t = 0.1; t < 1.0; t += 0.05) loudest = jmax (loudest, n.rms (t, t + 0.05));
+                const float second = n.rms (1.25, 1.5), silent = n.rms (1.65, 1.9), peak = n.peak();
+                const int voices = n.mostVoices (0.1, 1.05);
+                const String name = i >= 0 ? String (p.getFactoryPresets()[(size_t) i].name) : String ("Init");
+                const bool ok = n.finite() && n.windAt (0.5) && loudest > 0.01f && second > 0.005f && peak < 0.99f && silent < 1.0e-4f && voices == 1;
+                say (name.paddedRight (' ', 26) + "loudest " + String (loudest, 3) + "  second note " + String (second, 3) + "  peak " + String (peak, 3) + "  breath at 0 " + String (silent, 7) + "  voices in the line " + String (voices)
+                     + (ok ? "" : "   <-- not right"));
+                ++total;
+                if (ok) ++good; else bad.add (name);
+            }
+            check (total >= 11 && good == total, "Init and all " + String (total - 1) + " factory presets play the NuRAD line: they sound, stay under full scale, are one voice, and are silent with no breath"
+                                                     + (bad.isEmpty() ? String() : "; not: " + bad.joinIntoString (", ")));
+        }
+    }
 
     temp.deleteRecursively();
     {   // the loudness controls
@@ -1126,7 +1670,7 @@ int main (int argc, char** argv)
                     for (int i = 0; i < m.numParams(); ++i)
                         if (! m.paramId (i).startsWith ("lufs_")) { ++own;  if (reached.count (i) == 0) missingOwn.add (m.paramId (i)); }
                     say ("the main screen: a modulator dropped on each of " + String (triedMain) + " controls reaches " + String (onMain) + " parameters");
-                    check (missingOwn.isEmpty() && own == 35, "every one of Mockingbird's " + String (own) + " own parameters has a control on the main screen that a drop reaches"
+                    check (missingOwn.isEmpty() && own == 36, "every one of Mockingbird's " + String (own) + " own parameters has a control on the main screen that a drop reaches"
                                                                  + (missingOwn.isEmpty() ? String() : "; none for: " + missingOwn.joinIntoString (" ")));
 
                     louds[0]->mouseUp (click (*louds[0]));                              // the loudness panel: its seven settings are parameters too

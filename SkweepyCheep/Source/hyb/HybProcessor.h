@@ -68,7 +68,12 @@ public:
     void setSynchronousAnalysis (bool s)                                      { synchronous = s; }
     static juce::String fileWildcard()                                        { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"; }
 
-    struct Status { float level = 0.0f, positionA = -1.0f, positionB = -1.0f, timbre = -1.0f, movement = -1.0f, cycles = -1.0f; };   // timbre/movement: the newest note's blend, -1 none
+    struct Status
+    {
+        float level = 0.0f, positionA = -1.0f, positionB = -1.0f, timbre = -1.0f, movement = -1.0f, cycles = -1.0f;   // timbre/movement: the newest note's blend, -1 none
+        int voices = 0;                 // how many voices are sounding
+        bool wind = false;              // a wind controller is playing its one line
+    };
     Status getStatus() const;
 
     // ---- presets
@@ -131,6 +136,8 @@ private:
     juce::File userFolder;
     std::vector<float> monoScratch;
     std::atomic<float> sLevel { 0.0f }, sPosA { -1.0f }, sPosB { -1.0f }, sTimbre { -1.0f }, sMove { -1.0f }, sCyc { -1.0f };
+    std::atomic<int> sVoices { 0 };
+    std::atomic<bool> sWind { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HybProcessor)
 };

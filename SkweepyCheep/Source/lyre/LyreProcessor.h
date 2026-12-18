@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../LoudnessControl.h"
+#include "../ModMap.h"
 #include "LyreEngine.h"
 #include "LyreParameters.h"
 #include "LyrePresets.h"
@@ -45,6 +46,7 @@ public:
 
     // ---- for the editor ----
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::map::ModMap modMap;           // MAP: the controllers and modulators the player connected to parameters (before everything that reads one)
     skweepy::LoudnessControl loudness;
 
     struct Status
@@ -119,6 +121,7 @@ private:
     std::map<juce::String, int> indexOf;
 
     std::atomic<float> sBpm { 120.0f }, sIn { 0.0f }, sOut { 0.0f };
+    float mapIn = 0.0f, mapInFall = 0.0f;                      // MAP's Input Level: how loud the sound coming in is, and how fast that falls back per sample
     std::atomic<bool> sPlaying { false };
     std::array<std::atomic<float>, numSlots> sActivity;
 

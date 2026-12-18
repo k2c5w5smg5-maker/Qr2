@@ -1,5 +1,5 @@
 // Runs Magpipes headlessly: parameters, every oscillator mode, insert, filter, route and effect, breath, the performers,
-// state, user presets and every factory preset.
+// state, user presets, every factory preset, the loudness controls and the MAP (controllers and modulators onto any parameter).
 //   skweepy_magpipes_check                        the checks
 //   skweepy_magpipes_check --png out.png [preset index] [scale] [pop-up]   render the editor to an image (pop-up -1: the main screen)
 //   skweepy_magpipes_check --render score.txt out.wav                       play a score through the plug-in
@@ -13,6 +13,7 @@
 
 #include "star/StarProcessor.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "star/ui/StarEditor.h"
 
@@ -577,6 +578,64 @@ int main (int argc, char** argv)
         StarProcessor p;
         loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: controllers and modulators onto any parameter (the filter's cutoff is the one listened to)
+        mapcheck::Options o;
+        o.param = pid::fil ("cutoff");
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<StarProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<StarProcessor> (check, o);
+    }
+    {   // MAP, Magpipes' own modulators: the amp envelope, the eight modulators, the performers and the trackers, as the matrix sees them
+        StarProcessor p;
+        auto& m = p.modMap;
+        const int first = 1 + numMod, firstTrack = first + numPerf, n = firstTrack + numTrack;
+        bool named = m.numOwnSources() == n;
+        for (int i = 0; i < n && named; ++i)
+            named = m.source (i).name == String (sourceNames()[(size_t) (sAmpEnv + i)]) && m.source (i).bipolar == (i >= 1 && i < firstTrack);
+        check (named, "the map lists Amp Env, Mod 1-8, Performer 1-3 and Tracker 1-4 under the matrix's names (" + String (m.numOwnSources()) + " sources; the modulators and performers swing both ways)");
+
+        for (int k = 0; k < numPerf; ++k) setParam (p, pid::perf (k, "on"), 1.0f);
+        setParam (p, pid::perf (1, "bipolar"), 1.0f);  setParam (p, pid::perf (1, "pattern"), 7.0f);  setParam (p, pid::perf (2, "pattern"), 4.0f);
+        setParam (p, pid::mod (5, "bipolar"), 0.0f);                                 // modulator 6: a one-way LFO
+        Player t (p);
+        std::vector<float> lo ((size_t) n, 9.0f), hi ((size_t) n, -9.0f);
+        bool same = true;
+        float lowKey = 0.0f;
+        t.on (48);
+        for (int b = 0; b < roundToInt (2.0 * sr) / block; ++b)
+        {
+            if (b == roundToInt (sr) / block) { lowKey = m.sourceValue (firstTrack);  t.on (84); }
+            t.run ((double) block / sr);
+            const auto st = p.getStatus();
+            for (int i = 0; i < numMod; ++i) same = same && std::abs (m.sourceValue (1 + i) - st.mod[(size_t) i]) < 1.0e-9f;
+            for (int i = 0; i < n; ++i) { lo[(size_t) i] = jmin (lo[(size_t) i], m.sourceValue (i));  hi[(size_t) i] = jmax (hi[(size_t) i], m.sourceValue (i)); }
+        }
+        const float highKey = m.sourceValue (firstTrack);
+        bool inside = true, moved = true;
+        for (int i = 0; i < n; ++i)
+        {
+            std::cout << "      " << m.source (i).name.paddedRight (' ', 14) << String (lo[(size_t) i], 3).paddedLeft (' ', 7) << " to " << String (hi[(size_t) i], 3).paddedLeft (' ', 7) << std::endl;
+            inside = inside && lo[(size_t) i] >= (m.source (i).bipolar ? -1.0001f : -0.0001f) && hi[(size_t) i] <= 1.0001f;
+            if (i < firstTrack) moved = moved && hi[(size_t) i] - lo[(size_t) i] > 0.05f;
+        }
+        check (same, "the modulators the map is handed are the ones the screen shows (the newest note's)");
+        check (inside && moved && t.finite(), "with the performers on, every envelope, modulator and performer moves and stays inside its listed range");
+        check (lo[(size_t) first] >= -0.0001f && lo[(size_t) first + 1] < -0.5f && lo[6] >= -0.0001f && lo[5] < -0.5f,
+               "a performer or an LFO set one-way reports 0..1, set bipolar -1..+1");
+        check (std::abs (lowKey - 48.0f / 127.0f) < 0.01f && std::abs (highKey - 84.0f / 127.0f) < 0.01f,
+               "Tracker 1 follows the newest key (" + String (lowKey, 3) + " for C2, " + String (highKey, 3) + " for C5)");
+    }
+    {   // MAP: one of Magpipes' own LFOs, connected in the MAP instead of the matrix, moves the filter
+        StarProcessor p;
+        auto& m = p.modMap;
+        setParam (p, "fil_cutoff", 500.0f);  setParam (p, "mod5_type", (float) mtLfo);  setParam (p, "mod5_rate", 4.0f);
+        const int route = m.addModRoute (5, m.indexOf ("fil_cutoff"), 0.3f);         // source 5: Mod 5
+        Player t (p);  t.on (36);  t.run (1.0);
+        float lo = 1.0f, hi = 0.0f;
+        for (int k = 2; k < 18; ++k) { const float r = t.out.getRMSLevel (0, k * 2400, 2400); lo = jmin (lo, r);  hi = jmax (hi, r); }
+        std::cout << "      " << m.source (5).name << " to the cutoff through the MAP: 50 ms level swings " << String (lo, 3) << " to " << String (hi, 3) << std::endl;
+        check (route >= 0 && m.source (5).name == "Mod 5" && hi > lo * 1.5f && t.finite() && std::abs (getParam (p, "fil_cutoff") - 500.0f) < 0.5f,
+               "Mod 5 routed in the MAP moves the filter, and the cutoff knob stays at 500 Hz");
     }
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

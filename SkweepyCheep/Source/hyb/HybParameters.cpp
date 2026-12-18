@@ -77,7 +77,7 @@ Layout createLayout()
 
 Binding::Binding (AudioProcessorValueTreeState& s)
 {
-    auto g = [&s] (const char* id) { auto* a = s.getRawParameterValue (id); jassert (a != nullptr); return a; };
+    auto g = [&s] (const char* id) { auto* a = skweepy::map::raw (s, id); jassert (a != nullptr); return a; };
     cycMix = g ("cyc_mix"); cycMode = g ("cyc_mode"); pitchMix = g ("pitch_mix"); pitchAmt = g ("pitch_amt"); ampMix = g ("amp_mix"); ampAmt = g ("amp_amt");
     atkMix = g ("atk_mix"); atkLevel = g ("atk_level"); atkTrack = g ("atk_track"); speed = g ("speed"); loopStart = g ("loop_start"); loopMode = g ("loop_mode");
     fadeIn = g ("fade_in"); release = g ("release"); glide = g ("glide"); mono = g ("mono"); bend = g ("bend"); vibrato = g ("vibrato"); breath = g ("breath");

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../LoudnessControl.h"
+#include "../ModMap.h"
 #include "StutEngine.h"
 #include "StutParameters.h"
 #include "StutPresets.h"
@@ -45,6 +46,7 @@ public:
 
     // ---- for the editor ----
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::map::ModMap modMap;           // MAP: the controllers and modulators the player connected to parameters (before everything that reads one)
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 
@@ -114,6 +116,7 @@ private:
     std::vector<float> monoScratch;
 
     std::atomic<float> sBpm { 120.0f }, sIn { 0.0f };
+    float mapIn = 0.0f, mapInFall = 0.0f;                      // MAP's Input Level: how loud the sound coming in is, and how fast that falls back per sample
     std::atomic<bool> sPlaying { false };
     std::atomic<float> sCycle { 0.0f }, sRepeat { 0.0f }, sSlice { 0.0f }, sCycleSeconds { 0.0f }, sLevel { 0.0f };
     std::atomic<int> sRepeatIndex { 0 };

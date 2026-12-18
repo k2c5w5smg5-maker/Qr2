@@ -16,6 +16,7 @@
 #include "song/SongProcessor.h"
 #include "song/SongFile.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "song/ui/SongEditor.h"
 
@@ -726,6 +727,40 @@ int main (int argc, char** argv)
         loudcheck::setReal (p.apvts, "sound", 1.0f);
         loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { const float sound = p.apvts.getRawParameterValue ("sound")->load();  p.loadFactoryPreset (1);  loudcheck::setReal (p.apvts, "sound", sound); }, false };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: modulators onto any parameter (no MIDI comes in, so no controllers; a tone goes in and the Sound Level is the one listened to)
+        mapcheck::Options o;
+        o.param = "sound_db";
+        o.synth = false;
+        o.midi = false;
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<SongProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<SongProcessor> (check, o);
+    }
+    {   // MAP in the notes that go out: LFO A, a 1 Hz square, on Transpose turns the same sung note into an octave up, then an octave down
+        SongProcessor p;
+        set (p, "sound", 0);
+        auto& m = p.modMap;
+        const int transpose = m.indexOf ("transpose");
+        check (m.numOwnSources() == 0 && m.numSources() == 2 && ! m.takesMidi(), "the MAP sources are LFO A and LFO B: Songbird has no modulators of its own, and takes no MIDI");
+        m.setLfo (0, 1.0f, 4, 0);
+        m.addModRoute (0, transpose, 0.5f);
+        std::vector<float> in;
+        Singer s;
+        s.vibrato = 0.0f;
+        silence (in, 0.1);
+        for (int i = 0; i < 4; ++i) s.sing (in, 60.0f, 0.25, 0.25);     // one note in each half second: the square is up for the first, down for the next
+        p.setRateAndBufferSizeDetails (sr, block);                      // as a host does: the map LFOs keep time by the processor's sample rate
+        const auto r = run (p, in);
+        const auto got = notesOn (r);
+        check (got == std::vector<int> ({ 72, 48, 72, 48 }) && allReleased (r), "a route onto Transpose moves the notes sent: C sung four times plays " + list (got) + ", all let go");
+        const float knob = p.apvts.getRawParameterValue ("transpose")->load(), heard = m.heardValue (transpose);
+        check (std::abs (knob) < 1.0e-6f && std::abs (std::abs (heard) - 12.0f) < 1.0e-6f && p.currentParams().transpose == 0,
+               "the Transpose knob itself stays at 0 (heard " + String (roundToInt (heard)) + "), and a recording turned into MIDI is read with the knob's value, not the swing");
+        std::vector<float> one (4800, 0.0f);
+        s.sing (one, 60.0f, 0.5, 0.2);
+        double rate = sr;
+        const auto file = transcribe (one, rate, p.currentParams());
+        check (file.notes.size() == 1 && file.notes[0].note == 60, "so the recording's C stays a C while the route is on");
     }
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

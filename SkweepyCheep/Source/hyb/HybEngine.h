@@ -128,6 +128,15 @@ public:
     float positionB() const                          { return shownB; }
     float level() const                              { return shownLevel; }
 
+    // for the MAP panel: the movement inside the newest sounding note, as of the last render. With no note they are at rest,
+    // but the vibrato goes on turning.
+    //   Over Time     0..1    how far along its Blend over Time trip the note is (its Time and Curve; the Amount is not in it)
+    //   Vibrato      -1..+1   the vibrato's swing, as deep as the mod wheel (or the lip sensor) has it
+    //   Amp Curve     0..1    the loudness movement where the note is now, between A's and B's by its blend, dying away with the release
+    //   Pitch Curve  -1..+1   the pitch movement there (a quarter tone either way is the full swing)
+    enum Modulator { modOverTime = 0, modVibrato, modAmpCurve, modPitchCurve, numModulators };
+    float modulatorNow (int i) const                 { return i >= 0 && i < numModulators ? modNow[(size_t) i] : 0.0f; }
+
     void render (float* left, float* right, int numSamples)
     {
         float peak = 0.0f;
@@ -142,15 +151,18 @@ public:
             const bool useBreath = breathAllowed && breathSeen;
             const float breathStep = 1.0f - std::exp (-1.0f / (0.012f * (float) sr));
             uint32_t newest = 0xffffffffu;
+            const Voice* newestVoice = nullptr;
             for (auto& v : voices)
             {
                 if (! v.active) continue;
                 renderVoice (v, *sa, *sb, left, numSamples, useBreath, breathStep);
                 ++v.age;
-                if (v.active && v.age < newest) { newest = v.age; shownA = v.shownA; shownB = v.shownB; shown = { v.bc, v.bp, v.ba, v.bt }; }
+                if (v.active && v.age < newest) { newest = v.age; shownA = v.shownA; shownB = v.shownB; shown = { v.bc, v.bp, v.ba, v.bt }; newestVoice = &v; }
             }
+            readModulators (newestVoice, sa, sb);
             if (useBreath) for (int i = 0; i < numSamples; ++i) breathSm += (breath - breathSm) * breathStep;
         }
+        else readModulators (nullptr, nullptr, nullptr);
         const float gainStep = 1.0f - std::exp (-1.0f / (0.01f * (float) sr));
         for (int i = 0; i < numSamples; ++i)
         {
@@ -306,6 +318,20 @@ private:
 
     static float smooth (float x)                    { x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; return x * x * (3.0f - 2.0f * x); }
 
+    // what the newest note's modulators are doing (see modulatorNow): worked out once per render, from where that note is now
+    void readModulators (const Voice* v, const Analysis* sa, const Analysis* sb)
+    {
+        auto clamp = [] (float x, float lo, float hi) { return x >= lo ? (x <= hi ? x : hi) : lo; };
+        const double turn = vibPhase + (v != nullptr ? 6.283185307179586 * 5.5 * v->seconds : 0.0);    // the phase the note's own vibrato is at
+        modNow[modVibrato] = clamp (mod, 0.0f, 1.0f) * (float) std::sin (turn);
+        if (v == nullptr || sa == nullptr || sb == nullptr) { modNow[modOverTime] = modNow[modAmpCurve] = modNow[modPitchCurve] = 0.0f; return; }
+        const float x = params.timeMs > 1.0f ? clamp ((float) (v->seconds * 1000.0) / params.timeMs, 0.0f, 1.0f) : 1.0f;
+        modNow[modOverTime] = clamp (std::pow (x, std::pow (4.0f, params.timeCurve)), 0.0f, 1.0f);
+        const At xa = lookup (*sa, v->ha.t), xb = lookup (*sb, v->hb.t);
+        modNow[modAmpCurve] = clamp ((xa.amp + (xb.amp - xa.amp) * v->ba) * v->env, 0.0f, 1.0f);
+        modNow[modPitchCurve] = clamp ((xa.cents + (xb.cents - xa.cents) * v->bp) / 50.0f, -1.0f, 1.0f);
+    }
+
     void renderVoice (Voice& v, const Analysis& sa, const Analysis& sb, float* out, int numSamples, bool useBreath, float breathStep)
     {
         const Params& p = params;
@@ -447,6 +473,7 @@ private:
     bool breathSeen = false, breathAllowed = true;
     float shownA = -1.0f, shownB = -1.0f, shownLevel = 0.0f;
     float gainSm = -1.0f;
+    std::array<float, numModulators> modNow {};
 public:
     // for the display: the blends of the newest sounding note (cycles, pitch, amp, attack), or -1 when nothing plays
     Blends shownBlends() const                       { return shown; }

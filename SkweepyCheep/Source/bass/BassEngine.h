@@ -393,6 +393,13 @@ public:
     float crossoverLowHz() const        { return fLow; }
     float crossoverHighHz() const       { return fHigh; }
 
+    // ---- for the MAP panel: the modulators as of the last render. With no note sounding the LFO and the envelopes are at rest (0);
+    // the wobble goes on turning in time, whether or not any of its three amounts is up (the twelve drawn envelopes: envValue)
+    float wobbleSwing() const           { return std::cos (2.0f * pi * (float) wobPhase); }                                      // -1..+1: +1 at the top of the swing
+    float lfoSwing (int k) const        { return eng[(size_t) k].ampEnv.isActive() ? eng[(size_t) k].lfoValue : 0.0f; }         // -1..+1
+    float ampEnvNow (int k) const       { return eng[(size_t) k].ampEnv.current(); }                                             // 0..1
+    float filterEnvNow (int k) const    { return eng[(size_t) k].ampEnv.isActive() ? eng[(size_t) k].filterEnv.current() : 0.0f; }   // 0..1
+
     void render (float* left, float* right, int numSamples)
     {
         auto slide = [this] (float ms) { return ms <= 0.5f ? 1.0f : 1.0f - std::exp (-1.0f / (0.001f * ms * (float) sr / 4.6f)); };

@@ -205,7 +205,7 @@ Layout createLayout()
 // ----------------------------------------------------------------------------------------------------------------------------
 const std::atomic<float>* Binding::get (const String& id)
 {
-    auto* p = apvts.getRawParameterValue (id);
+    auto* p = skweepy::map::raw (apvts, id);
     jassert (p != nullptr);
     return p;
 }

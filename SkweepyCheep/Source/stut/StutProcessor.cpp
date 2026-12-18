@@ -20,11 +20,15 @@ namespace
         return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Woodpecker/Presets");
        #endif
     }
+
+    // Woodpecker's own modulator as the MAP panel lists it: how loud the sound coming in is
+    std::vector<skweepy::map::Source> mapSources()   { return { { "Input Level", false } }; }
 }
 
 StutProcessor::StutProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true).withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SKWEEPY_WOODPECKER", createLayout()),
+      modMap (*this, apvts, mapSources()),
       binding (apvts),
       factory (presets::factory())
 {
@@ -64,6 +68,7 @@ void StutProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.setParams (params);
     engine.prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
+    mapIn = 0.0f;  mapInFall = (float) std::exp (-1.0 / (0.15 * sampleRate));
     loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
 }
 
@@ -76,6 +81,18 @@ void StutProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch) buffer.clear (ch, 0, numSamples);
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
+    if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
+    const bool mono = buffer.getNumChannels() < 2;
+    float* left = buffer.getWritePointer (0);
+    float* right = mono ? monoScratch.data() : buffer.getWritePointer (1);
+    if (mono) std::copy (left, left + numSamples, right);
+    float in = 0.0f;
+    for (int i = 0; i < numSamples; ++i) in = std::max (in, std::max (std::abs (left[i]), std::abs (right[i])));
+    sIn.store (std::max (in, sIn.load (std::memory_order_relaxed) * 0.9f), std::memory_order_relaxed);
+    mapIn = std::max (std::min (in, 1.0f), mapIn * std::pow (mapInFall, (float) numSamples));     // up at once, back down over about 150 ms whatever the block size
+    modMap.setSource (0, mapIn);                            // MAP: the level of this very block, so a route from it moves with the sound
+
+    modMap.process (midi, numSamples);                      // MAP: what the player connected moves the values everything below reads
     binding.read (params);
     engine.setParams (params);
     double bpm = 120.0, ppq = 0.0;  bool playing = false;
@@ -89,15 +106,6 @@ void StutProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         }
     engine.setTransport (bpm, playing, ppq);
     sBpm.store ((float) bpm, std::memory_order_relaxed);  sPlaying.store (playing, std::memory_order_relaxed);
-
-    if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
-    const bool mono = buffer.getNumChannels() < 2;
-    float* left = buffer.getWritePointer (0);
-    float* right = mono ? monoScratch.data() : buffer.getWritePointer (1);
-    if (mono) std::copy (left, left + numSamples, right);
-    float in = 0.0f;
-    for (int i = 0; i < numSamples; ++i) in = std::max (in, std::max (std::abs (left[i]), std::abs (right[i])));
-    sIn.store (std::max (in, sIn.load (std::memory_order_relaxed) * 0.9f), std::memory_order_relaxed);
 
     int position = 0;
     for (const auto meta : midi)
@@ -468,6 +476,7 @@ void StutProcessor::getStateInformation (MemoryBlock& dest)
     auto state = apvts.copyState();
     state.setProperty ("presetName", getCurrentPresetName(), nullptr);
     writeControllers (state);
+    modMap.save (state);                                    // the MAP routes are saved with the project, not with presets
     if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -477,7 +486,9 @@ void StutProcessor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
-    loadTree (ValueTree::fromXml (*xml));
+    const auto tree = ValueTree::fromXml (*xml);
+    modMap.load (tree);                                     // the MAP routes of the project (none saved: none)
+    loadTree (tree);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();

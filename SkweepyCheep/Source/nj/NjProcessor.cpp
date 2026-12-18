@@ -36,6 +36,17 @@ namespace
         for (int k = 0; k < lyre::numKnobs; ++k)
             v.push_back ({ fxKnobId (slot, k), info.k[k].kind == lyre::Kind::none ? 0.5f : lyre::knobNorm (info.k[k], info.k[k].def) });
     }
+
+    // Nightjar's own modulators as the MAP panel lists them, named as on the modulation page: the two LFOs and the two free
+    // envelopes of the newest sounding voice
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        std::vector<skweepy::map::Source> s;
+        for (int l = 0; l < numLfos; ++l) s.push_back ({ modSrcName (srcLfo1 + l), true });
+        s.push_back ({ modSrcName (srcModEnv), false });
+        s.push_back ({ modSrcName (srcPitchEnv), true });                // its levels run from -1 to +1
+        return s;
+    }
 }
 
 ValueList parseValues (const String& text)
@@ -63,6 +74,7 @@ std::vector<NjPreset> makeFactoryPresets()
 NjProcessor::NjProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SKWEEPY_NIGHTJAR", createLayout()),
+      modMap (*this, apvts, mapSources()),
       binding (apvts),
       factory (makeFactoryPresets())
 {
@@ -70,6 +82,7 @@ NjProcessor::NjProcessor()
     for (const auto& p : paramDefs()) apvts.addParameterListener (p.id, this);
     morphOnIndex = paramIndex ("morph_on");  morphXIndex = paramIndex ("morph_x");  morphYIndex = paramIndex ("morph_y");
     for (const auto& p : paramDefs()) params.push_back (dynamic_cast<RangedAudioParameter*> (apvts.getParameter (p.id)));
+    for (const auto& p : paramDefs()) knobs.push_back (apvts.getRawParameterValue (p.id));
     for (auto& a : sOp) a.store (0.0f);
     for (auto& c : ccMap) c.store (-1);
     for (auto& c : ccPending) c.store (-1.0f);
@@ -99,6 +112,12 @@ void NjProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 void NjProcessor::reset()        { engine.reset(); }
 
+void NjProcessor::readKnobs (Values& v) const
+{
+    v.resize (knobs.size());
+    for (size_t i = 0; i < knobs.size(); ++i) v[i] = knobs[i]->load();
+}
+
 void NjProcessor::blend (Values& v, float x, float y) const
 {
     const auto& d = paramDefs();
@@ -119,6 +138,7 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     buffer.clear();
     keyboard.processNextMidiBuffer (midi, 0, numSamples, true);
 
+    modMap.process (midi, numSamples);                     // MAP: what the player connected moves the values everything below reads
     binding.read (values);
     // a mapped CC's newest value wins until the message thread has handed it to the parameter (then the parameter holds it anyway)
     for (size_t cc = 0; cc < ccPending.size(); ++cc)
@@ -210,6 +230,10 @@ void NjProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     renderTo (numSamples);
     midi.clear();
+    // MAP: the newest voice's LFOs and envelopes, for the next block
+    for (int l = 0; l < numLfos; ++l) modMap.setSource (l, jlimit (-1.0f, 1.0f, engine.lfoNow (l)));
+    modMap.setSource (numLfos, jlimit (0.0f, 1.0f, engine.modEnvNow()));
+    modMap.setSource (numLfos + 1, jlimit (-1.0f, 1.0f, engine.pitchEnvNow()));
     if (buffer.getNumChannels() == 1) for (int i = 0; i < numSamples; ++i) left[i] = 0.5f * (left[i] + right[i]);
 
     sOut.store (engine.outputLevel(), std::memory_order_relaxed);
@@ -225,7 +249,7 @@ bool NjProcessor::insertEnvPoint (int env, float atMs, float level)
 {
     if (! isPositiveAndBelow (env, numEnvs)) return false;
     const String p = envPrefix (env);
-    auto get = [this, &p] (const String& s) { return binding.get (paramIndex (p + s)); };
+    auto get = [this, &p] (const String& s) { return knob (paramIndex (p + s)); };
     auto put = [this, &p] (const String& s, float x) { setParam (paramIndex (p + s), x); };
     const int n = jlimit (2, envPoints, roundToInt (get ("_points")));
     if (n >= envPoints) return false;
@@ -251,7 +275,7 @@ bool NjProcessor::removeEnvPoint (int env, int point)
 {
     if (! isPositiveAndBelow (env, numEnvs)) return false;
     const String p = envPrefix (env);
-    auto get = [this, &p] (const String& s) { return binding.get (paramIndex (p + s)); };
+    auto get = [this, &p] (const String& s) { return knob (paramIndex (p + s)); };
     auto put = [this, &p] (const String& s, float x) { setParam (paramIndex (p + s), x); };
     const int n = jlimit (2, envPoints, roundToInt (get ("_points")));
     if (n <= 2 || point < 1 || point >= n) return false;
@@ -294,13 +318,21 @@ int NjProcessor::ccForParam (int paramIndex) const
 
 void NjProcessor::serviceMidi()
 {
+    // while the MAP panel waits for the player to touch a control, a gesture is a touch: a controller moving its parameter then
+    // sets the value with no gesture round it, so the panel does not take it for the player's hand
+    const bool picking = modMap.isPicking();
     for (size_t cc = 0; cc < ccPending.size(); ++cc)
     {
         float pv = ccPending[cc].load();
         if (pv < 0.0f) continue;
         const int target = ccMap[cc].load();
         if (auto* prm = target >= 0 ? params[(size_t) target] : nullptr)
-            if (std::abs (prm->getValue() - pv) > 1.0e-6f) { prm->beginChangeGesture();  prm->setValueNotifyingHost (pv);  prm->endChangeGesture(); }
+            if (std::abs (prm->getValue() - pv) > 1.0e-6f)
+            {
+                if (! picking) prm->beginChangeGesture();
+                prm->setValueNotifyingHost (pv);
+                if (! picking) prm->endChangeGesture();
+            }
         ccPending[cc].compare_exchange_strong (pv, -1.0f);         // a newer value that came meanwhile stays for the next round
     }
 }
@@ -342,7 +374,7 @@ void NjProcessor::applyValues (const ValueList& list, const String& name)
         if (i >= 0) v[(size_t) i] = value;
     }
     // the morph and its position belong to the player, not to the sound
-    for (int keep : { morphOnIndex, morphXIndex, morphYIndex }) v[(size_t) keep] = binding.get (keep);
+    for (int keep : { morphOnIndex, morphXIndex, morphYIndex }) v[(size_t) keep] = knob (keep);
     for (size_t i = 0; i < d.size(); ++i) setParam ((int) i, v[i]);
     {
         const ScopedLock sl (lock);
@@ -389,7 +421,7 @@ Result NjProcessor::saveUserPreset (const String& name)
     ValueTree t ("NIGHTJAR_PRESET");
     t.setProperty ("name", clean, nullptr);
     const auto& d = paramDefs();
-    for (size_t i = 0; i < d.size(); ++i) t.setProperty (d[i].id, binding.get ((int) i), nullptr);
+    for (size_t i = 0; i < d.size(); ++i) t.setProperty (d[i].id, knob ((int) i), nullptr);
     std::unique_ptr<XmlElement> xml (t.createXml());
     if (xml == nullptr || ! xml->writeTo (folder.getChildFile (clean + presetExtension))) return Result::fail ("Cannot write the preset.");
     {
@@ -445,7 +477,7 @@ void NjProcessor::storeCorner (int corner)
 {
     if (! isPositiveAndBelow (corner, 4)) return;
     Values v;
-    binding.read (v);
+    readKnobs (v);
     const ScopedLock sl (lock);
     corners[(size_t) corner] = v;
 }
@@ -513,7 +545,7 @@ void NjProcessor::randomiseSection (int section, int64 seed)
 {
     Random r (seed);
     Values v;
-    binding.read (v);
+    readKnobs (v);
     Patch P { v };
     auto carrier = [&P] (int k) { return P.on (k) && P.get (opPrefix (k) + "_out") > 0.05f; };
     switch (section)
@@ -680,7 +712,7 @@ void NjProcessor::mutate (float amount, int64 seed)
     if (amount <= 0.0f) return;
     Random r (seed);
     Values v;
-    binding.read (v);
+    readKnobs (v);
     const auto& d = paramDefs();
     static const StringArray keep { "volume", "tune", "bend", "glide", "poly", "unison", "transpose", "vmode" };   // the player's, not the sound's
     for (size_t i = 0; i < d.size(); ++i)
@@ -763,7 +795,7 @@ void NjProcessor::makePlayable (Values& v, Random&)
 void NjProcessor::commit (const Values& v)
 {
     for (size_t i = 0; i < v.size() && i < params.size(); ++i)
-        if (std::abs (v[i] - binding.get ((int) i)) > 1.0e-6f) setParam ((int) i, v[i]);
+        if (std::abs (v[i] - knob ((int) i)) > 1.0e-6f) setParam ((int) i, v[i]);
 }
 
 // ---- state -------------------------------------------------------------------------------------------------------------------------
@@ -784,6 +816,7 @@ void NjProcessor::getStateInformation (MemoryBlock& dest)
     for (size_t cc = 0; cc < ccMap.size(); ++cc)
         if (const int t = ccMap[cc].load(); t >= 0) map.add (String ((int) cc) + "=" + paramDefs()[(size_t) t].id);
     state.setProperty ("midiMap", map.joinIntoString (";"), nullptr);
+    modMap.save (state);                                             // the MAP routes are saved with the project, not with presets
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -795,6 +828,7 @@ void NjProcessor::setStateInformation (const void* data, int size)
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);
     loading.store (true);
     const auto tree = ValueTree::fromXml (*xml);
+    modMap.load (tree);                                              // the MAP routes of the project (none saved: none)
     apvts.replaceState (tree);
     {
         const ScopedLock sl (lock);

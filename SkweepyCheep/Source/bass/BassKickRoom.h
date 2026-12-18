@@ -15,6 +15,8 @@
 #include <cmath>
 #include <complex>
 
+#include "../ModMap.h"
+
 namespace skweepy::bass
 {
 
@@ -49,14 +51,16 @@ public:
         l.add (std::make_unique<AudioParameterBool> (ParameterID { "kr_lows", 1 }, "Duck Lows Only", true));
     }
 
+    // The settings are read as heard (skweepy::map::raw), so a controller or a modulator the player mapped onto one is followed.
     void attach (juce::AudioProcessorValueTreeState& s)
     {
         state = &s;
-        on = s.getRawParameterValue ("kr_on");           punch = s.getRawParameterValue ("kr_punch");
-        follow = s.getRawParameterValue ("kr_follow");   dip = s.getRawParameterValue ("kr_dip");
-        mud = s.getRawParameterValue ("kr_mud");         trigger = s.getRawParameterValue ("kr_trigger");
-        duck = s.getRawParameterValue ("kr_duck");       release = s.getRawParameterValue ("kr_release");
-        lows = s.getRawParameterValue ("kr_lows");
+        auto get = [&s] (const char* id) { return skweepy::map::raw (s, id); };
+        on = get ("kr_on");           punch = get ("kr_punch");
+        follow = get ("kr_follow");   dip = get ("kr_dip");
+        mud = get ("kr_mud");         trigger = get ("kr_trigger");
+        duck = get ("kr_duck");       release = get ("kr_release");
+        lows = get ("kr_lows");
         jassert (on && punch && follow && dip && mud && trigger && duck && release && lows);
     }
     juce::AudioProcessorValueTreeState* getState() const   { return state; }

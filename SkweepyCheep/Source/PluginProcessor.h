@@ -10,6 +10,7 @@
 
 #include "EditorHost.h"
 #include "LoudnessControl.h"
+#include "ModMap.h"
 #include "Parameters.h"
 #include "PresetManager.h"
 #include "dsp/SynthEngine.h"
@@ -170,9 +171,12 @@ private:
     void setParameterFromUi (const juce::String& paramId, float realValue);
     void handleAsyncUpdate() override;                 // tells the host the project has unsaved changes
     void consumeMidi (juce::MidiBuffer&, int numSamples); // play MIDI without rendering (empty blocks, bypass)
+    void feedMapSources();                             // hands the engine's modulators to the MAP after a block
 
     juce::AudioProcessorValueTreeState apvts;
 public:
+    skweepy::map::ModMap modMap;     // MAP: the controllers and modulators the player connected to parameters (before everything that reads one)
+    skweepy::map::ModMap* getModMap() override   { return &modMap; }
     LoudnessControl loudness;        // the loudness meter, auto level, trim and true-peak limiter at the very end
     LoudnessControl* getLoudness() override   { return &loudness; }
 private:

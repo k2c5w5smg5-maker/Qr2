@@ -11,7 +11,10 @@
 
 #include "wt/WtProcessor.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
 #include "wt/ui/WtEditor.h"
 
 using namespace juce;
@@ -247,6 +250,24 @@ int main (int argc, char** argv)
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
+        if (std::getenv ("SKWEEPY_SHOT_MAP") != nullptr)                         // the MAP panel, with two routes in its list
+        {
+            auto& m = p.modMap;
+            for (int i = 0; i < m.numOwnSources(); ++i)
+                if (m.source (i).name == "LFO 1") m.addModRoute (i, m.indexOf (pid::osc (0, "pos")), 0.35f);
+            m.addMidiRoute (74, m.indexOf ("f1_cut"));
+            Player t (p);                                                        // a held chord, so the modulators' meters have something to show
+            t.on (48);  t.on (55);  t.run (0.37);
+            skweepy::ui::MapButton::openAllIn (*ed);
+            // SKWEEPY_SHOT_MAP=drag: LFO A held over oscillator A's Level knob; =drop: let go there
+            const String how (std::getenv ("SKWEEPY_SHOT_MAP"));
+            if (auto* b = skweepy::ui::MapButton::findIn (*ed))
+                if (auto* panel = b->getPanel())
+                {
+                    if (how == "drag") panel->dragTo (m.numOwnSources(), { 86, 262 });
+                    if (how == "drop") panel->dropAt (m.numOwnSources(), { 86, 262 });
+                }
+        }
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -435,6 +456,17 @@ int main (int argc, char** argv)
         WtProcessor p;
         loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: controllers and modulators onto any parameter (the wavetable position of oscillator A is the one listened to)
+        mapcheck::Options o;
+        o.param = pid::osc (0, "pos");
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<WtProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<WtProcessor> (check, o);
+    }
+    {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one
+        WtProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        mapcheck::checkMapUi (*ed, p.modMap, check);
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

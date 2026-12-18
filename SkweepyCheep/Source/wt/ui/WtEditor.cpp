@@ -2,6 +2,7 @@
 
 #include "../WtProcessor.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 
 using namespace juce;
 
@@ -113,10 +114,11 @@ class WtEditor::Content : public Component
 {
 public:
     Content (WtEditor& e, WtProcessor& p) : editor (e), proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard),
-                                            loudness (*this, p.loudness, kiwi::green)
+                                            loudness (*this, p.loudness, kiwi::green), mapButton (*this, p.modMap, kiwi::green)
     {
         buildHeader();
         addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
         for (int i = 0; i < 4; ++i)
         {
             static const char* names[] = { "OSC", "MOD", "FX", "GLOBAL" };
@@ -219,6 +221,8 @@ public:
         right.removeFromRight (10);
         loudness.setBounds (right.removeFromRight (100).withSizeKeepingCentre (100, 28));
         auto pre = head.withSizeKeepingCentre (jmin (head.getWidth(), 420), 32);
+        // the MAP pill, in the gap between the preset bar and the loudness pill
+        mapButton.setBounds (Rectangle<int> (pre.getRight(), loudness.getY(), loudness.getX() - pre.getRight(), 28).withSizeKeepingCentre (52, 28));
         prevButton.setBounds (pre.removeFromLeft (32));
         nextButton.setBounds (pre.removeFromRight (32));
         pre.reduce (4, 0);
@@ -723,6 +727,7 @@ private:
     std::array<Panel*, numOsc> oscPanels {};
     sleek::Keyboard keyboard;
     skweepy::ui::LoudnessButton loudness;
+    skweepy::ui::MapButton mapButton;
     std::vector<Animated*> animated;
     std::unique_ptr<FileChooser> chooser;
     File lastFolder;

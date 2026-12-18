@@ -302,6 +302,7 @@ struct Voice
     std::array<Env, numEnvs> env {};
     std::array<float, numLfos> lfoPhase {}, lfoHold {}, lfoPrev {};
     std::array<float, numLfos> lfoAge {}, rateMod {};
+    std::array<float, numLfos> lfoOut {};                // what each LFO last gave the mod matrix (delay and fade included)
     std::array<lyre::dsp::Svf, 4> zf {};                 // Z: two filters, each one or two stages
     lyre::dsp::Svf xf;
     uint32_t noise = 1;
@@ -324,6 +325,7 @@ public:
     {
         for (auto& v : voices) v = Voice {};
         for (auto& f : fx) f.reset();
+        modNow = {};
         held.clear();  arpNotes.clear();  arpChord.clear();  arpPos = 0;  arpStep = 0;  arpNext = -1.0;  arpOffAt = -1.0;  arpPlaying = -1;  clockBeat = 0.0;  monoStack.clear();
     }
 
@@ -372,6 +374,11 @@ public:
         bpmNow = std::max (20.0, tr.bpm);
         globalMorph (n, s, perf, tr);
         for (auto& v : voices) if (v.active) renderVoice (v, L, R, n, s, tr);
+        // what the newest voice's LFOs and free envelopes are doing now; with no voice sounding they are at rest
+        const Voice* newest = nullptr;
+        for (auto& v : voices) if (v.active && (newest == nullptr || v.age < newest->age)) newest = &v;
+        if (newest != nullptr) modNow = { newest->lfoOut[0], newest->lfoOut[1], newest->env[envMod].level, newest->env[envPitch].level };
+        else modNow = {};
         const float g = std::pow (10.0f, s.volumeDb / 20.0f) * 0.35f;
         float pk = 0;
         for (int i = 0; i < n; ++i) { L[i] *= g;  R[i] *= g;  pk = std::max (pk, std::max (std::abs (L[i]), std::abs (R[i]))); }
@@ -393,6 +400,11 @@ public:
         return m;
     }
 
+    // ---- for the MAP panel: the modulators of the newest sounding voice, as of the last block ----
+    float lfoNow (int l) const   { return l >= 0 && l < numLfos ? modNow[(size_t) l] : 0.0f; }     // -1..+1
+    float modEnvNow() const      { return modNow[numLfos]; }                                       // 0..1
+    float pitchEnvNow() const    { return modNow[numLfos + 1]; }                                   // -1..+1
+
 private:
     double sr = 48000.0;
     std::array<Voice, maxVoices> voices {};
@@ -404,6 +416,7 @@ private:
     int nextId = 1, arpPos = 0, arpStep = 0, arpPlaying = -1, s_arpShown = -1;
     double arpNext = 0.0, arpOffAt = -1.0, clockBeat = 0.0;
     float level = 0, morphX = 0, morphY = 0;
+    std::array<float, numLfos + 2> modNow {};            // LFO 1, LFO 2, the mod envelope, the pitch envelope
     std::array<float, numLfos> gLfoPhase {};
     uint32_t rng = 22222;
     Perf perfNow;
@@ -638,6 +651,7 @@ private:
         std::array<float, numModSrcs> src {};
         src[srcLfo1] = lfoValue (v, 0, s.lfo[0], n, tr);
         src[srcLfo2] = lfoValue (v, 1, s.lfo[1], n, tr);
+        v.lfoOut = { src[srcLfo1], src[srcLfo2] };
         src[srcModEnv] = v.env[envMod].level;
         src[srcWheel] = perfNow.wheel;  src[srcAfter] = perfNow.after;  src[srcBreath] = perfNow.breath;  src[srcExpr] = perfNow.expr;
         src[srcVel] = v.vel;  src[srcKey] = (v.note - 60) / 60.0f;  src[srcRandom] = v.rnd;  src[srcPitchEnv] = v.env[envPitch].level;

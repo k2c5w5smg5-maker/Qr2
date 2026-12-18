@@ -23,6 +23,13 @@ namespace
         return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Mockingbird/Presets");
        #endif
     }
+
+    // Mockingbird's own modulators as the MAP panel lists them: the movement inside the newest sounding note, in the order of
+    // Engine::Modulator
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        return { { "Over Time", false }, { "Vibrato", true }, { "Amp Curve", false }, { "Pitch Curve", true } };
+    }
 }
 
 // ---- the background analysis -------------------------------------------------------------------------------------------------
@@ -99,6 +106,7 @@ namespace
 HybProcessor::HybProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SKWEEPY_MOCKINGBIRD", createLayout()),
+      modMap (*this, apvts, mapSources()),
       binding (apvts),
       factory (factoryPresets())
 {
@@ -148,6 +156,7 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
     blocksStarted.fetch_add (1);                         // before the sounds are read: see install()
+    modMap.process (midi, numSamples);                   // MAP: what the player connected moves the values everything below reads
     binding.read (params);
     engine.setParams (params);
     engine.setBreathUsed (binding.breathUsed());
@@ -184,6 +193,7 @@ void HybProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     renderTo (numSamples);
     midi.clear();
+    for (int i = 0; i < Engine::numModulators; ++i) modMap.setSource (i, engine.modulatorNow (i));   // MAP: the newest note's movement, for the next block
 
     // big chords: above 0.8 the output bends over smoothly and never passes 1
     for (float* ch : { left, right })
@@ -496,6 +506,7 @@ bool HybProcessor::deleteUserPreset (const String& name)
 void HybProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = fullState();
+    modMap.save (state);                                 // the MAP routes are saved with the project, not with presets
     state.setProperty ("presetName", getCurrentPresetName(), nullptr);
     if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
@@ -506,7 +517,9 @@ void HybProcessor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
-    restore (ValueTree::fromXml (*xml));
+    const auto state = ValueTree::fromXml (*xml);
+    modMap.load (state);                                 // the MAP routes of the project (none saved: none); taken out of the tree before it becomes the parameters' state
+    restore (state);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();

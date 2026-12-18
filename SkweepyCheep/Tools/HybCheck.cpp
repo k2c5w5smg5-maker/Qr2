@@ -13,6 +13,7 @@
 
 #include "hyb/HybProcessor.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "hyb/ui/HybEditor.h"
 
@@ -700,6 +701,96 @@ int main (int argc, char** argv)
         HybProcessor p;
         loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: controllers and modulators onto any parameter (the Blend slider is the one listened to)
+        mapcheck::Options o;
+        o.param = "blend";
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<HybProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<HybProcessor> (check, o);
+    }
+    {   // MAP: Mockingbird's own four modulators, each doing what its name says (A = Organ: steady; B = Bowed: vibrato in its pitch curve)
+        HybProcessor p;
+        p.setBuiltIn (0, 5);  p.setBuiltIn (1, 1);
+        setParam (p, "pitch_mix", 1.0f);  setParam (p, "time_len", 500.0f);
+        auto& m = p.modMap;
+        StringArray names;
+        for (int i = 0; i < m.numOwnSources(); ++i) names.add (m.source (i).name + (m.source (i).bipolar ? " (-1..+1)" : " (0..1)"));
+        check (names == StringArray { "Over Time (0..1)", "Vibrato (-1..+1)", "Amp Curve (0..1)", "Pitch Curve (-1..+1)" }, "the MAP sources of its own: " + names.joinIntoString (", "));
+        enum { overTime = 0, vibrato, ampCurve, pitchCurve };
+
+        struct Span { float lo = 1.0e9f, hi = -1.0e9f;  void add (float v) { lo = jmin (lo, v);  hi = jmax (hi, v); } };
+        Player t (p);
+        const double oneBlock = (double) block / sr;
+        auto watch = [&] (double seconds, std::array<Span, 4>& span, bool* rising = nullptr)
+        {
+            float last = m.sourceValue (overTime);
+            for (int b = 0; b < roundToInt (seconds / oneBlock); ++b)
+            {
+                t.run (oneBlock);
+                for (int i = 0; i < 4; ++i) span[(size_t) i].add (m.sourceValue (i));
+                if (rising != nullptr && m.sourceValue (overTime) < last) *rising = false;
+                last = m.sourceValue (overTime);
+            }
+        };
+        auto show = [] (const char* when, const std::array<Span, 4>& s)
+        {
+            std::cout << "      " << String (when).paddedRight (' ', 26) << "Over Time " << String (s[0].lo, 3) << ".." << String (s[0].hi, 3) << "  Vibrato " << String (s[1].lo, 3) << ".." << String (s[1].hi, 3)
+                      << "  Amp Curve " << String (s[2].lo, 3) << ".." << String (s[2].hi, 3) << "  Pitch Curve " << String (s[3].lo, 3) << ".." << String (s[3].hi, 3) << std::endl;
+        };
+
+        std::array<Span, 4> silent, early, held, wheel, half, released, after;
+        watch (0.2, silent);
+        show ("before any note", silent);
+        bool rest = true;
+        for (auto& s : silent) rest = rest && std::abs (s.lo) < 1.0e-6f && std::abs (s.hi) < 1.0e-6f;
+        check (rest, "with no note played all four are at rest");
+
+        bool rising = true;
+        t.on (57);
+        watch (0.25, early, &rising);
+        const float halfWay = m.sourceValue (overTime);
+        watch (0.75, held, &rising);
+        show ("a held note, first 0.25 s", early);  show ("the next 0.75 s", held);
+        check (rising && early[overTime].lo < 0.03f && std::abs (halfWay - 0.5f) < 0.03f && std::abs (held[overTime].hi - 1.0f) < 1.0e-6f && std::abs (m.sourceValue (overTime) - 1.0f) < 1.0e-6f,
+               "Over Time climbs from 0 to 1 across the Blend Time (0.5 s: " + String (halfWay, 3) + " after 0.25 s) and stays there");
+        check (std::abs (early[vibrato].lo) < 1.0e-6f && std::abs (early[vibrato].hi) < 1.0e-6f && std::abs (held[vibrato].lo) < 1.0e-6f && std::abs (held[vibrato].hi) < 1.0e-6f, "Vibrato is still while the mod wheel is down");
+        check (held[ampCurve].hi > 0.5f && held[ampCurve].hi <= 1.0f && held[ampCurve].lo > 0.0f, "Amp Curve follows the loudness movement of the note");
+        const Span& bow = held[pitchCurve];
+        check (bow.lo < -0.2f && bow.hi > 0.2f && bow.lo >= -1.0f && bow.hi <= 1.0f, "Pitch Curve swings both ways with the bowed string's vibrato (21 cents each way in the recording: "
+                                                                                       + String (bow.lo * 50.0f, 1) + " to " + String (bow.hi * 50.0f, 1) + " cents)");
+
+        t.cc (1, 127);
+        watch (0.5, wheel);
+        t.cc (1, 64);
+        watch (0.5, half);
+        show ("mod wheel up", wheel);  show ("mod wheel half-way", half);
+        check (wheel[vibrato].lo < -0.97f && wheel[vibrato].hi > 0.97f && wheel[vibrato].lo >= -1.0f && wheel[vibrato].hi <= 1.0f, "Vibrato swings -1 to +1 with the mod wheel all the way up");
+        check (std::abs (half[vibrato].hi - 64.0f / 127.0f) < 0.03f && std::abs (half[vibrato].lo + 64.0f / 127.0f) < 0.03f, "and half as far with the wheel half-way");
+
+        // the same vibrato, routed: Vibrato x 0.25 onto the Blend slider at 50% moves what is heard by a quarter of its range each way
+        setParam (p, "blend", 0.5f);
+        const int blend = m.indexOf ("blend");
+        t.cc (1, 127);
+        const int route = m.addModRoute (vibrato, blend, 0.25f);
+        Span heardBlend;
+        for (int b = 0; b < roundToInt (0.5 / oneBlock); ++b) { t.run (oneBlock);  heardBlend.add (m.heardValue (blend)); }
+        check (route >= 0 && std::abs (heardBlend.lo - 0.25f) < 0.02f && std::abs (heardBlend.hi - 0.75f) < 0.02f && std::abs (getParam (p, "blend") - 0.5f) < 1.0e-6f,
+               "Vibrato x 0.25 onto Blend at 50%: heard from " + String (heardBlend.lo, 3) + " to " + String (heardBlend.hi, 3) + ", the slider itself still at 50%");
+        m.removeRoute (route);
+        t.cc (1, 0);
+
+        t.off (57);
+        const float atRelease = m.sourceValue (ampCurve);
+        watch (0.1, released);
+        const float soonAfter = m.sourceValue (ampCurve);
+        watch (2.0, after);
+        std::array<Span, 4> gone;
+        watch (0.1, gone);
+        show ("after the key is released", after);
+        bool restAgain = true;
+        for (auto& s : gone) restAgain = restAgain && std::abs (s.lo) < 1.0e-6f && std::abs (s.hi) < 1.0e-6f;
+        check (soonAfter < atRelease && soonAfter > 0.0f && restAgain && t.finite(),
+               "Amp Curve dies away with the release (" + String (atRelease, 3) + ", then " + String (soonAfter, 3) + " 0.1 s later), and with the note gone all four are at rest again");
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

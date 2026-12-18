@@ -20,12 +20,23 @@ namespace
         return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Bittern/Presets");
        #endif
     }
+
+    // Bittern's own modulators as the MAP panel lists them, by the names the screen gives them: the wobble, the LFO, the amp and
+    // filter envelopes under the hood, and the twelve drawn envelopes
+    enum MapSource { srcWobble = 0, srcLfo, srcAmpEnv, srcFilterEnv, srcFirstDrawn };
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        std::vector<skweepy::map::Source> s { { "WOBBLE", true }, { "LFO", true }, { "AMP ENVELOPE", false }, { "FILTER ENVELOPE", false } };
+        for (int e = 0; e < numEnvs; ++e) s.push_back ({ envName (e), false });
+        return s;
+    }
 }
 
 BassProcessor::BassProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)
                                        .withInput ("Kick", AudioChannelSet::stereo(), false)),      // optional sidechain: the kick the 808 ducks under
       apvts (*this, nullptr, "SKWEEPY_BITTERN", createLayout()),
+      modMap (*this, apvts, mapSources()),
       binding (apvts),
       factory (presets::factory())
 {
@@ -105,6 +116,7 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     buffer.clear();
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
+    modMap.process (midi, numSamples);                      // MAP: what the player connected moves the values everything below reads
     if (shapeVersion.load (std::memory_order_relaxed) != shapeVersionPlayed) pushShapes();
     binding.read (params);
     engine.setParams (params);
@@ -158,6 +170,11 @@ void BassProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         router.advance (numSamples - position);
     }
     midi.clear();
+    modMap.setSource (srcWobble, engine.wobbleSwing());                     // MAP: where the modulators are now, for the next block
+    modMap.setSource (srcLfo, engine.lfoSwing (0));
+    modMap.setSource (srcAmpEnv, engine.ampEnvNow (0));
+    modMap.setSource (srcFilterEnv, engine.filterEnvNow (0));
+    for (int e = 0; e < numEnvs; ++e) modMap.setSource (srcFirstDrawn + e, engine.envValue (e));
     if (! stutOn) stutTail = std::max (0, stutTail - numSamples);
     {
         const auto st = stutter.status();
@@ -534,6 +551,7 @@ void BassProcessor::getStateInformation (MemoryBlock& dest)
     auto state = apvts.copyState();
     state.setProperty ("presetName", getCurrentPresetName(), nullptr);
     writeShapes (state);
+    modMap.save (state);                                    // the MAP routes are saved with the project, not with presets
     if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -543,7 +561,9 @@ void BassProcessor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
-    loadTree (ValueTree::fromXml (*xml));
+    const auto tree = ValueTree::fromXml (*xml);
+    modMap.load (tree);                                     // the MAP routes of the project (none saved: none)
+    loadTree (tree);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();

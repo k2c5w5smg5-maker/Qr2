@@ -13,6 +13,7 @@
 #include <iostream>
 
 #include "ErrorLogCheck.h"
+#include "MapCheck.h"
 #include "nj/NjProcessor.h"
 #include "ui/LoudnessPanel.h"
 #include "nj/ui/NjEditor.h"
@@ -854,6 +855,94 @@ int main (int argc, char** argv)
         std::cout << "      output tap: " << p.outputTap().count() << " samples written; spectrum peak at " << hz << " Hz, " << db[peak] << " dB" << std::endl;
         check (got == 4096 && p.outputTap().count() >= 14000, "the output tap fills as the plug-in plays");
         check (std::abs (hz - 440.0) < 15.0 && db[peak] > -40.0f && db[peak] < 3.0f, "the spectrum of A4 peaks at 440 Hz");
+    }
+
+    {   // MAP: controllers and modulators onto any parameter (operator A's feedback is the one listened to)
+        mapcheck::Options o;
+        o.param = matrixId (0, 0);
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<NjProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<NjProcessor> (check, o);
+    }
+
+    {   // MAP beside Nightjar's own MIDI learn, presets and morph corners: these work on the knobs, not on the values as heard
+        NjProcessor p;
+        p.setUserPresetFolder (temp.getChildFile ("map presets"));
+        p.initPatch();
+        auto& m = p.modMap;
+        const int out = paramIndex ("a_out"), cut = paramIndex ("z_cut1");
+        setParam (p, "a_out", 0.5f);
+        const int route = m.addModRoute (m.numOwnSources(), m.indexOf ("a_out"), 1.0f);     // map LFO A, the whole range
+        m.setLfo (0, 3.0f, 0, 0);
+        p.mapCc (21, cut);                                                                // Nightjar's own learn, on another knob
+        Player t (p);
+        t.on (60);
+        float lo = 1.0f, hi = 0.0f;
+        for (int i = 0; i < 40; ++i) { t.run (0.01);  lo = jmin (lo, m.heardValue (m.indexOf ("a_out")));  hi = jmax (hi, m.heardValue (m.indexOf ("a_out"))); }
+        for (int i = 0; i < 100 && std::abs (m.heardValue (m.indexOf ("a_out")) - 0.5f) < 0.2f; ++i) t.run (0.01);   // stop where the LFO has it well away from the knob
+        const float heardNow = m.heardValue (m.indexOf ("a_out"));
+        std::cout << "      LFO A x 1.00 on a_out at 0.5: heard " << lo << " to " << hi << ", now " << heardNow << "; the parameter " << getParam (p, "a_out") << std::endl;
+        check (route >= 0 && lo < 0.1f && hi > 0.9f && std::abs (getParam (p, "a_out") - 0.5f) < 1.0e-6f, "a MAP route swings operator A's output while its knob stays at 0.5");
+
+        check (p.saveUserPreset ("Mapped").wasOk(), "a user preset saves while a route is working");
+        p.storeCorner (0);
+        MemoryBlock state;
+        p.getStateInformation (state);
+        const auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        const auto corner = StringArray::fromTokens (xml != nullptr ? xml->getStringAttribute ("corner0") : String(), ",", "");
+        setParam (p, "a_out", 0.9f);
+        check (p.loadUserPreset ("Mapped") && std::abs (getParam (p, "a_out") - 0.5f) < 1.0e-4f, "the preset holds the knob (0.5), not the value the route had it at (" + String (heardNow, 3) + ")");
+        check (corner.size() == (int) paramDefs().size() && std::abs (corner[out].getFloatValue() - 0.5f) < 1.0e-4f, "and so does a morph corner stored then");
+        check (m.numRoutes() == 1 && m.route (route).kind == skweepy::map::mod, "loading the preset leaves the route alone");
+        p.deleteUserPreset ("Mapped");
+
+        // both kinds of mapping in one saved song
+        NjProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        check (q.paramForCc (21) == cut && q.modMap.numRoutes() == 1 && q.modMap.route (0).param == q.modMap.indexOf ("a_out")
+               && std::abs (q.modMap.lfoRate (0) - 3.0f) < 1.0e-6f, "the song brings back Nightjar's own MIDI map and the MAP routes, each as it was");
+
+        // Nightjar's own learn still moves its knob at once and passes it on, with the MAP panel waiting for a touch or not
+        t.clear();
+        t.cc (21, 127);  t.run (0.02);
+        p.serviceMidi();
+        const float open = getParam (p, "z_cut1");
+        m.setPicking (true);
+        t.cc (21, 0);  t.run (0.02);
+        p.serviceMidi();
+        const int touched = m.takeTouched();
+        m.setPicking (false);
+        std::cout << "      CC 21 on z_cut1 (Nightjar's own learn): 127 gives " << open << " Hz, 0 gives " << getParam (p, "z_cut1") << " Hz" << std::endl;
+        check (open > 19000.0f && getParam (p, "z_cut1") < 25.0f, "a controller learnt the old way still moves its parameter");
+        check (touched < 0, "and with the MAP panel waiting for a touch, that move is not taken for the player's hand");
+        check (t.finite(), "the sound stays finite through it");
+
+        // the four modulators the MAP panel lists follow their settings: a square LFO, a pitch envelope with a shape (flat in the
+        // Init sound), and all of them at rest once no voice sounds
+        NjProcessor e;
+        e.initPatch();
+        setParam (e, "lfo1_wave", 4.0f);
+        setParam (e, "ep_l0", -0.8f);  setParam (e, "ep_t1", 300.0f);  setParam (e, "ep_l1", 0.6f);
+        auto& me = e.modMap;
+        StringArray names;
+        for (int i = 0; i < me.numOwnSources(); ++i) names.add (me.source (i).name);
+        const int lfo1 = names.indexOf ("LFO 1"), lfo2 = names.indexOf ("LFO 2"), modEnv = names.indexOf ("Mod Envelope"), pitchEnv = names.indexOf ("Pitch Envelope");
+        check (names.size() == 4 && lfo1 >= 0 && lfo2 >= 0 && modEnv >= 0 && pitchEnv >= 0, "Nightjar's modulators in the MAP panel: " + names.joinIntoString (", "));
+        Player u (e);
+        u.on (60);
+        float pLo = 9.0f, pHi = -9.0f, mHi = 0.0f;  bool square = true;
+        for (int i = 0; i < 100; ++i)
+        {
+            u.run (0.01);
+            pLo = jmin (pLo, me.sourceValue (pitchEnv));  pHi = jmax (pHi, me.sourceValue (pitchEnv));  mHi = jmax (mHi, me.sourceValue (modEnv));
+            if (std::abs (std::abs (me.sourceValue (lfo1)) - 1.0f) > 1.0e-6f) square = false;
+        }
+        std::cout << "      pitch envelope -0.8 to 0.6 in 300 ms: reported " << pLo << " to " << pHi << "; mod envelope up to " << mHi << std::endl;
+        check (pLo < -0.7f && pLo >= -0.8f && std::abs (pHi - 0.6f) < 1.0e-4f && mHi > 0.95f && mHi <= 1.0f, "the pitch and mod envelopes report the shape they were given");
+        check (square, "LFO 1 set to a square reports -1 or +1 and nothing between");
+        u.off (60);  u.run (3.0);
+        float rest = 0.0f;
+        for (int i = 0; i < 4; ++i) rest = jmax (rest, std::abs (me.sourceValue (i)));
+        check (e.activeVoices() == 0 && rest < 1.0e-9f, "with no voice sounding all four are at rest");
     }
 
     {   // the editor

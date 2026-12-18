@@ -14,6 +14,7 @@
 
 #include "stut/StutProcessor.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "stut/ui/StutEditor.h"
 
@@ -509,6 +510,89 @@ int main (int argc, char** argv)
         StutProcessor p;
         loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); }, false };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: controllers and modulators onto any parameter (an effect: a tone goes in; the Mix knob is the one listened to)
+        mapcheck::Options o;
+        o.param = "mix";
+        o.synth = false;
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<StutProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<StutProcessor> (check, o);
+    }
+    {   // MAP: Woodpecker's own modulator is the level of the sound coming in
+        struct Seen { float quiet = -1.0f, first = -1.0f, heardFirst = -1.0f, top = -1.0f, loud = -1.0f, knob = -1.0f;  double fall = -1.0;  bool clean = true; };
+        const auto listen = [] (int blockSize)
+        {
+            StutProcessor p;
+            auto& m = p.modMap;
+            const int mix = m.indexOf ("mix");
+            setParam (p, "mix", 0.2f);
+            m.addModRoute (0, mix, 0.5f);
+            p.setPlayConfigDetails (2, 2, sr, blockSize);
+            p.prepareToPlay (sr, blockSize);
+            p.setTransportForTests (bpm, true, 0.0);
+            Seen seen;
+            long long at = 0;
+            const auto run = [&] (float level)                 // one block of a tone that starts at its peak (level 0: silence)
+            {
+                AudioBuffer<float> b (2, blockSize);
+                for (int i = 0; i < blockSize; ++i, ++at)
+                {
+                    const float v = level * std::cos (MathConstants<float>::twoPi * 220.0f * (float) at / (float) sr);
+                    b.setSample (0, i, v);  b.setSample (1, i, v);
+                }
+                MidiBuffer midi;
+                p.processBlock (b, midi);
+                seen.clean = seen.clean && finite (b);
+            };
+            for (int i = 0; i * blockSize < (int) (0.25 * sr); ++i) run (0.0f);
+            seen.quiet = m.sourceValue (0);
+            at = 0;
+            run (0.5f);
+            seen.first = m.sourceValue (0);  seen.heardFirst = m.heardValue (mix);
+            for (int i = 0; i * blockSize < (int) (0.25 * sr); ++i) run (0.5f);
+            const float top = m.sourceValue (0);               // where it stands when the sound stops (between two peaks of the tone it has begun to fall)
+            int blocks = 0;
+            while (m.sourceValue (0) > top / MathConstants<float>::euler && blocks * blockSize < (int) sr) { run (0.0f);  ++blocks; }
+            seen.top = top;  seen.fall = (double) blocks * blockSize / sr;
+            run (3.0f);
+            seen.loud = m.sourceValue (0);
+            seen.knob = getParam (p, "mix");
+            return seen;
+        };
+        StutProcessor named;
+        check (named.modMap.numOwnSources() == 1 && named.modMap.source (0).name == "Input Level" && ! named.modMap.source (0).bipolar,
+               "the MAP source of its own: Input Level (0..1)");
+        const auto small = listen (64), large = listen (512);
+        std::cout << "      Input Level with a tone at half scale: " << String (small.first, 3) << " in its first block (64 samples), " << String (large.first, 3)
+                  << " (512); when the tone stops it stands at " << String (small.top, 3) << " and " << String (large.top, 3) << ", and is down to 1/e of that after "
+                  << String (small.fall * 1000.0, 1) << " ms and " << String (large.fall * 1000.0, 1) << " ms" << std::endl;
+        check (small.quiet == 0.0f && large.quiet == 0.0f && std::abs (small.first - 0.5f) < 0.001f && std::abs (large.first - 0.5f) < 0.001f,
+               "Input Level is 0 in silence and is the peak of the sound as soon as it comes in");
+        check (std::abs (small.heardFirst - 0.45f) < 0.001f && std::abs (large.heardFirst - 0.45f) < 0.001f && std::abs (small.knob - 0.2f) < 1.0e-6f,
+               "a route from it is heard in that very block (Mix 20 % + 0.50 x 0.5 = " + String (small.heardFirst, 3) + "), and the Mix knob stays put");
+        check (small.top > 0.47f && large.top > 0.47f && small.fall >= 0.15 && small.fall <= 0.15 + 65.0 / sr && large.fall >= 0.15 && large.fall <= 0.15 + 513.0 / sr,
+               "it holds through the tone and falls back over 150 ms once the sound stops, the same at 64 and at 512 samples a block (to the block)");
+        check (small.loud == 1.0f && large.loud == 1.0f && small.clean && large.clean, "sound over full scale reads as 1, never more");
+    }
+    {   // MAP and the user presets: a preset saved with routes in use does not carry them, and loading it leaves them alone
+        const auto folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_stut_check_map_" + String (Time::getMillisecondCounter()));
+        StutProcessor p;
+        p.setUserPresetFolder (folder);
+        auto& m = p.modMap;
+        m.addModRoute (0, m.indexOf ("depth"), -0.4f);
+        m.addMidiRoute (74, m.indexOf ("lp_amt"));
+        MemoryBlock state;
+        p.getStateInformation (state);
+        p.setStateInformation (state.getData(), (int) state.getSize());
+        const auto before = mapcheck::describe (m);
+        setParam (p, "swing", 0.25f);
+        const bool savedOk = p.saveUserPreset ("Mapped").wasOk();
+        const auto text = folder.getChildFile ("Mapped.woodpecker").loadFileAsString();
+        check (savedOk && text.contains ("swing") && ! text.contains ("MODMAP") && m.numRoutes() == 2, "a user preset saved while routes are in use has no routes in it");
+        p.initPatch();
+        check (p.loadUserPreset ("Mapped") && std::abs (getParam (p, "swing") - 0.25f) < 1.0e-4f && mapcheck::describe (m) == before,
+               "and loading a user preset leaves the routes as they are (" + String (m.numRoutes()) + " routes)");
+        folder.deleteRecursively();
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

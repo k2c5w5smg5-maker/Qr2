@@ -275,7 +275,7 @@ Binding::Binding (AudioProcessorValueTreeState& state)
 {
     for (const auto& d : paramDefs())
     {
-        auto* a = state.getRawParameterValue (d.id);
+        auto* a = skweepy::map::raw (state, d.id);
         jassert (a != nullptr);
         values.push_back (a);
     }

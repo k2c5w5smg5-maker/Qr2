@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../LoudnessControl.h"
+#include "../ModMap.h"
 #include "../midi/MidiRouter.h"
 #include "BassEngine.h"
 #include "BassKickRoom.h"
@@ -49,6 +50,7 @@ public:
 
     // ---- for the editor ----
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::map::ModMap modMap;           // MAP: the controllers and modulators the player connected to parameters (before everything that reads one)
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     KickRoom kickRoom;                     // room for the kick: the 808-vs-kick EQ and the kick duck (sidechain "Kick" input or every beat)
     juce::MidiKeyboardState keyboardState;

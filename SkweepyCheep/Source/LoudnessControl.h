@@ -15,6 +15,7 @@
 #include <atomic>
 
 #include "ErrorLog.h"
+#include "ModMap.h"
 #include "dsp/Loudness.h"
 
 namespace skweepy
@@ -50,13 +51,13 @@ public:
     void attach (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState& state)
     {
         processor = &p;  apvts = &state;
-        autoLevel = state.getRawParameterValue ("lufs_auto");
-        target    = state.getRawParameterValue ("lufs_target");
-        speed     = state.getRawParameterValue ("lufs_speed");
-        boost     = state.getRawParameterValue ("lufs_boost");
-        trim      = state.getRawParameterValue ("lufs_trim");
-        limit     = state.getRawParameterValue ("lufs_limit");
-        ceiling   = state.getRawParameterValue ("lufs_ceiling");
+        autoLevel = map::raw (state, "lufs_auto");
+        target    = map::raw (state, "lufs_target");
+        speed     = map::raw (state, "lufs_speed");
+        boost     = map::raw (state, "lufs_boost");
+        trim      = map::raw (state, "lufs_trim");
+        limit     = map::raw (state, "lufs_limit");
+        ceiling   = map::raw (state, "lufs_ceiling");
         jassert (autoLevel && target && speed && boost && trim && limit && ceiling);
         log.open (p.getName(), &p);
     }

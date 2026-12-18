@@ -22,11 +22,21 @@ namespace
         return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Kiwibird/Presets");
        #endif
     }
+
+    // Kiwibird's own modulators as the MAP panel lists them: the envelopes and LFOs of the newest sounding voice
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        std::vector<skweepy::map::Source> s;
+        for (int i = 0; i < numEnv; ++i) s.push_back ({ "Env " + String (i + 1), false });
+        for (int i = 0; i < numLfo; ++i) s.push_back ({ "LFO " + String (i + 1), true });
+        return s;
+    }
 }
 
 WtProcessor::WtProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SKWEEPY_WAVETABLE", createLayout()),
+      modMap (*this, apvts, mapSources()),
       binding (apvts),
       factory (presets::factory())
 {
@@ -97,6 +107,8 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     buffer.clear();
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
+    modMap.process (midi, numSamples);                      // MAP: what the player connected moves the values everything below reads
+    engine.watchModulators ((unsigned) modMap.ownSourcesRouted());   // an envelope or LFO the MAP uses runs even when no slot reads it
     binding.read (engine.params);
     engine.params.delayOn = false;                          // the delay is in the effects rack now
     binding.readFx (fxParams);
@@ -129,6 +141,8 @@ void WtProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     polyMidi.slice (numSamples - position, engine);
     if (position < numSamples) engine.render (left + position, right + position, numSamples - position);
     midi.clear();
+    for (int i = 0; i < numEnv; ++i) modMap.setSource (i, engine.envelopeNow (i));               // MAP: the newest voice's modulators, for the next block
+    for (int i = 0; i < numLfo; ++i) modMap.setSource (numEnv + i, engine.lfoNow (i));
     fxRack.process (left, right, numSamples);
 
     const float wet = binding.reverbAmount();
@@ -363,7 +377,9 @@ void WtProcessor::readUserTables (XmlElement& xml)
 // ---- state ------------------------------------------------------------------------------------------------------------------------
 void WtProcessor::getStateInformation (MemoryBlock& dest)
 {
-    auto xml = apvts.copyState().createXml();
+    auto state = apvts.copyState();
+    modMap.save (state);                                    // the MAP routes are saved with the project, not with presets
+    auto xml = state.createXml();
     if (xml == nullptr) return;
     xml->setAttribute ("presetName", getCurrentPresetName());
     xml->setAttribute ("modified", modified.load() ? 1 : 0);
@@ -377,8 +393,10 @@ void WtProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     readUserTables (*xml);
+    const auto state = ValueTree::fromXml (*xml);
+    modMap.load (state);                                    // the MAP routes of the project (none saved: none)
     loading.store (true);
-    apvts.replaceState (ValueTree::fromXml (*xml));
+    apvts.replaceState (state);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (xml->getIntAttribute ("modified", 0) != 0);

@@ -51,6 +51,20 @@ namespace
         return bank;
     }
 
+    // Skweepy Cheep's own modulators as the MAP panel lists them: the LFO, the vibrato, and the newest note's amp envelope
+    // and grid envelopes (I, II, III: the oscillator each set belongs to, as on the screen). The order is the one
+    // feedMapSources() hands their values over in.
+    constexpr int mapLfo = 0, mapVibrato = 1, mapAmpEnv = 2, mapFirstEnv = 3;
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        std::vector<skweepy::map::Source> s { { "LFO", true }, { "Vibrato", true }, { "Amp Env", false } };
+        const char* romans[] = { "I", "II", "III" };
+        for (int k = 0; k < numOscillators; ++k)
+            for (int e = 0; e < numEnvelopes; ++e)
+                s.push_back ({ String (romans[k]) + " Env " + String (e + 1), false });
+        return s;
+    }
+
     constexpr int readChunk = 32768;
     constexpr double minSampleRate = 1000.0, maxSampleRateAllowed = 384000.0;
 
@@ -173,7 +187,8 @@ struct SkweepyProcessor::Index
 
 SkweepyProcessor::SkweepyProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, paramsType, createParameterLayout())
+      apvts (*this, nullptr, paramsType, createParameterLayout()),
+      modMap (*this, apvts, mapSources())
 {
     loudness.attach (*this, apvts);
     formats.registerBasicFormats();
@@ -188,7 +203,7 @@ SkweepyProcessor::SkweepyProcessor()
         {
             Slot s;
             s.param = ranged;
-            s.raw = apvts.getRawParameterValue (ranged->paramID);
+            s.raw = skweepy::map::raw (apvts, ranged->paramID);
             const bool loudnessSetting = LoudnessControl::isOwnId (ranged->paramID);        // the player's, not the sound's
             s.mappable = dynamic_cast<AudioParameterFloat*> (ranged) != nullptr && ! ranged->paramID.startsWith ("macro") && ! loudnessSetting;
             slots.push_back (s);
@@ -426,6 +441,7 @@ void SkweepyProcessor::reset()
 void SkweepyProcessor::processBlockBypassed (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     // keep following the player so nothing is stuck when the plug-in is switched back on
+    modMap.process (midi, buffer.getNumSamples());
     updateEngineParameters();
     if (resetRequested.exchange (false))
         router.allNotesOff (engine);
@@ -441,6 +457,9 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 
     if (resetRequested.exchange (false))
         router.allNotesOff (engine);
+
+    modMap.process (midi, numSamples);                      // MAP: what the player connected moves the values everything below reads
+    engine.watchLfo (((modMap.ownSourcesRouted() >> mapLfo) & 1u) != 0);   // an LFO the MAP uses runs with its switch off too
 
     if (numChannels == 0 || numSamples == 0)
     {
@@ -498,6 +517,7 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         router.advance (numSamples - position);
     }
     midi.clear();
+    feedMapSources();
 
     // reverb (skipped entirely while its knob is at zero)
     const float wet = value (ix->reverb);
@@ -551,6 +571,17 @@ void SkweepyProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     for (int ch = 2; ch < numChannels; ++ch)
         buffer.clear (ch, 0, numSamples);
     loudness.process (buffer);
+}
+
+// MAP: where the engine's modulators stand at the end of this block, for the routes of the next one
+void SkweepyProcessor::feedMapSources()
+{
+    modMap.setSource (mapLfo, engine.lfoNow());
+    modMap.setSource (mapVibrato, engine.vibratoNow());
+    modMap.setSource (mapAmpEnv, engine.ampEnvelopeNow());
+    for (int k = 0; k < numOscillators; ++k)
+        for (int e = 0; e < numEnvelopes; ++e)
+            modMap.setSource (mapFirstEnv + k * numEnvelopes + e, engine.envelopeNow (k, e));
 }
 
 // ---- editor ---------------------------------------------------------------------------------
@@ -1100,6 +1131,7 @@ void SkweepyProcessor::getStateInformation (MemoryBlock& destData)
     state.setProperty (scaleId, editorScale.load(), nullptr);
     state.appendChild (captureSound(), nullptr);
     state.appendChild (presets->saveSession(), nullptr);
+    modMap.save (state);                                    // the MAP routes are saved with the project, not with presets
 
     MemoryOutputStream stream (destData, false);
     state.writeToStream (stream);
@@ -1133,6 +1165,7 @@ void SkweepyProcessor::setStateInformation (const void* data, int sizeInBytes)
     editorScale.store (jlimit (0.5f, 2.5f, (float) state.getProperty (scaleId, 1.0f)));
     applySound (state.getChildWithName (soundType));
     presets->restoreSession (state.getChildWithName ("SESSION"));
+    modMap.load (state);                                    // the MAP routes of the project (none saved: none)
 }
 
 } // namespace skweepy

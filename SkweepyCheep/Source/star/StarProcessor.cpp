@@ -22,11 +22,28 @@ namespace
         return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Skweepy/Magpipes/Presets");
        #endif
     }
+
+    // Magpipes' own modulators as the MAP panel lists them: the amp envelope, the eight modulators, the three performers and the
+    // four trackers of the newest sounding voice, under the names the matrix gives them and in the engine's own order
+    constexpr int numMapSources = 1 + numMod + numPerf + numTrack;
+    static_assert (sAmpEnv + numMapSources == sMacro1 && numMapSources <= skweepy::map::maxOwnSources, "the sources handed to the MAP are the ones from Amp Env up to the last tracker");
+    std::vector<skweepy::map::Source> mapSources()
+    {
+        std::vector<skweepy::map::Source> s;
+        for (int i = 0; i < numMapSources; ++i)
+        {
+            const int src = sAmpEnv + i;
+            // the amp envelope and the trackers stay in 0..1; a modulator set to an LFO, or a performer set to bipolar, swings both ways
+            s.push_back ({ String (sourceNames()[(size_t) src]), src >= sMod1 && src < sTrack1 });
+        }
+        return s;
+    }
 }
 
 StarProcessor::StarProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, &undoManager, "SKWEEPY_MAGPIE", createLayout()),     // the name it was first saved under: kept so older sessions still load
+      modMap (*this, apvts, mapSources()),
       engine (std::make_unique<Engine>()),
       binding (apvts),
       factory (presets::factory())
@@ -122,6 +139,7 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     buffer.clear();
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
 
+    modMap.process (midi, numSamples);                      // MAP: what the player connected moves the values everything below reads
     auto& P = engine->params;
     binding.read (P);
     for (int p = 0; p < numPerf; ++p)
@@ -158,6 +176,7 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     polyMidi.slice (numSamples - position, *engine);
     if (position < numSamples) engine->render (left + position, right + position, numSamples - position);
     midi.clear();
+    for (int i = 0; i < numMapSources; ++i) modMap.setSource (i, engine->sourceNow (sAmpEnv + i));    // MAP: the newest voice's modulators, for the next block
 
     statusLevel.store (engine->currentLevel(), std::memory_order_relaxed);
     statusBreath.store (engine->breathNow(), std::memory_order_relaxed);
@@ -388,7 +407,9 @@ void StarProcessor::readExtras (XmlElement& xml)
 
 void StarProcessor::getStateInformation (MemoryBlock& dest)
 {
-    auto xml = apvts.copyState().createXml();
+    auto state = apvts.copyState();
+    modMap.save (state);                                    // the MAP routes are saved with the project, not with presets
+    auto xml = state.createXml();
     if (xml == nullptr) return;
     xml->setAttribute ("presetName", getCurrentPresetName());
     xml->setAttribute ("modified", modified.load() ? 1 : 0);
@@ -402,8 +423,10 @@ void StarProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     readExtras (*xml);
+    const auto state = ValueTree::fromXml (*xml);
+    modMap.load (state);                                    // the MAP routes of the project (none saved: none)
     loading.store (true);
-    apvts.replaceState (ValueTree::fromXml (*xml));
+    apvts.replaceState (state);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (xml->getIntAttribute ("modified", 0) != 0);

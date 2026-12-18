@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../LoudnessControl.h"
+#include "../ModMap.h"
 #include "SongEngine.h"
 #include "SongParameters.h"
 #include "SongPresets.h"
@@ -47,6 +48,12 @@ public:
     void setStateInformation (const void*, int) override;
 
     juce::AudioProcessorValueTreeState apvts;
+private:
+    // The settings as the knobs show them, for a recording turned into MIDI. It is made before the MAP exists, so it keeps the
+    // address of each parameter's own value: a route swings what is heard live, not what a recording is read with.
+    Binding knobs;
+public:
+    skweepy::map::ModMap modMap;           // MAP: the modulators the player connected to parameters (before everything that reads one)
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
 
     // ---- for the editor and the tests ----
@@ -74,7 +81,7 @@ public:
 
     juce::String midiOutName() const;
     double songTempo() const                                  { return hostBpm.load(); }   // the host's tempo (120 until it says)
-    Params currentParams() const                              { Params q;  binding.read (q);  return q; }   // the settings as they stand now                        // where the MIDI goes, in words
+    Params currentParams() const                              { Params q;  knobs.read (q);  return q; }   // the settings as they stand now                        // where the MIDI goes, in words
 
     // ---- presets ----
     const std::vector<SongPreset>& getFactoryPresets() const  { return factory; }

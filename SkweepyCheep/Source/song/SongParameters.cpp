@@ -116,7 +116,7 @@ Layout createLayout()
 
 Binding::Binding (AudioProcessorValueTreeState& s)
 {
-    auto g = [&s] (const String& id) { auto* a = s.getRawParameterValue (id); jassert (a != nullptr); return a; };
+    auto g = [&s] (const String& id) { auto* a = skweepy::map::raw (s, id); jassert (a != nullptr); return a; };
     mode = g ("mode"); inputDb = g ("input_db"); thresholdDb = g ("threshold_db"); lowNote = g ("low_note"); highNote = g ("high_note");
     tracking = g ("tracking"); root = g ("root"); scale = g ("scale"); stickiness = g ("stickiness"); octave = g ("octave"); transpose = g ("transpose");
     noteOnMs = g ("note_on_ms"); releaseMs = g ("release_ms"); legato = g ("legato"); accents = g ("accents"); velSens = g ("vel_sens"); fixedVel = g ("fixed_vel");

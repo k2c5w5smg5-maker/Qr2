@@ -25,6 +25,8 @@ namespace
 SongProcessor::SongProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true).withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SKWEEPY_SONGBIRD", createLayout()),
+      knobs (apvts),
+      modMap (*this, apvts, {}, false),                     // no MIDI comes in, and no modulators of its own: the two map LFOs move its settings
       binding (apvts),
       factory (presets::factory())
 {
@@ -111,6 +113,7 @@ void SongProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     sIn.store (jmax (peak, sIn.load (std::memory_order_relaxed) * 0.9f), std::memory_order_relaxed);
 
+    modMap.process (midi, n);                               // MAP: what the player connected moves the values everything below reads
     binding.read (params);
     engine.setParams (params);
     events.clear();
@@ -213,6 +216,7 @@ void SongProcessor::getStateInformation (MemoryBlock& dest)
     auto state = apvts.copyState();
     writePads (state);
     state.setProperty ("preset", getCurrentPresetName(), nullptr);
+    modMap.save (state);                                    // the MAP routes are saved with the project, not with setups
     if (const auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -222,6 +226,7 @@ void SongProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
     auto tree = ValueTree::fromXml (*xml);
+    modMap.load (tree);                                     // the MAP routes of the project (none saved: none)
     loading.store (true);
     apvts.replaceState (tree);
     readPads (tree);

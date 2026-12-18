@@ -483,6 +483,12 @@ public:
     float currentLevel() const           { return levelMeter; }
     float modWheelNow() const            { return modV; }
 
+    // ---- for the MAP panel: the envelopes and LFOs of the newest sounding voice, as of the last render -----------------------------
+    // bit i set: that modulator runs even when no slot of the matrix reads it (bits 0-3 the envelopes, 4-7 the LFOs)
+    void watchModulators (unsigned mask)  { watchMask = mask; }
+    float envelopeNow (int i) const      { return i >= 0 && i < numEnv ? modNow[i] : 0.0f; }             // 0..1
+    float lfoNow (int i) const           { return i >= 0 && i < numLfo ? modNow[numEnv + i] : 0.0f; }    // -1..+1 (0..1 when the LFO is set one-way)
+
     // ---- audio ---------------------------------------------------------------------------------------------------------------------
     void render (float* left, float* right, int numSamples)
     {
@@ -509,6 +515,8 @@ public:
             for (int i = 0; i < numLfo; ++i) if (q.src == sLfo1 + i || q.aux == sLfo1 + i) c.lfoUsed[i] = true;
             for (int i = 1; i < numEnv; ++i) if (q.src == sEnv1 + i || q.aux == sEnv1 + i) c.envUsed[i] = true;
         }
+        for (int i = 0; i < numLfo; ++i) if ((watchMask >> (numEnv + i)) & 1u) c.lfoUsed[i] = true;        // the MAP panel reads these
+        for (int i = 1; i < numEnv; ++i) if ((watchMask >> i) & 1u) c.envUsed[i] = true;
         const float slow = detail::coefFor (sr, 8.0f, 1.0f);
         c.glideCoef = p.glideMs > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) p.glideMs / 3.0 * sr)) : 1.0;
         c.bassGlideCoef = p.bass.glide > 0.5f ? 1.0 - std::exp (-1.0 / (0.001 * (double) p.bass.glide / 3.0 * osRate)) : 1.0;
@@ -539,6 +547,13 @@ public:
             levelMeter += (std::max (std::abs (left[i]), std::abs (right[i])) - levelMeter) * 0.0015f;
         }
         for (auto& v : voices) v.flush();
+
+        // what the newest voice's envelopes and LFOs are doing now; with no voice the free-running LFOs go on and the rest is at rest
+        const Voice* newest = nullptr;
+        for (auto& v : voices) if (v.active && (newest == nullptr || v.age > newest->age)) newest = &v;
+        for (int i = 0; i < numEnv; ++i) modNow[i] = newest != nullptr ? newest->modNow[i] : 0.0f;
+        for (int i = 0; i < numLfo; ++i)
+            modNow[numEnv + i] = newest != nullptr ? newest->modNow[numEnv + i] : (c.lfoUsed[i] && p.lfo[i].mode == 0 ? c.glfo[i] : 0.0f);
     }
 
 private:
@@ -584,6 +599,7 @@ private:
         bool fOn[numFilters] = {};
         uint32_t rng = 1u;
         std::array<float, numDests> lastD {};
+        float modNow[numEnv + numLfo] = {};                                     // the envelopes and LFOs as the matrix last saw them
 
         void prepare (double sr, double osRate, uint32_t seed)
         {
@@ -601,6 +617,7 @@ private:
             for (auto& n : noiseL) n = 0.0f;
             for (auto& n : noiseR) n = 0.0f;
             lastD.fill (0.0f);
+            for (auto& m : modNow) m = 0.0f;
         }
         void configure (const Params& p, double sr)
         {
@@ -639,6 +656,7 @@ private:
                     osc[k].last = 0.0f;
                 }
                 prevAmp = 0.0f;  lastD.fill (0.0f);
+                for (auto& m : modNow) m = 0.0f;
             }
             active = true;
         }
@@ -676,6 +694,8 @@ private:
             const int ch = c.noteChan[note & 127];
             src[sModWheel] = std::max (c.mod, c.chanSlide[ch]);  src[sBend] = c.bendNorm;  bip[sBend] = true;
             src[sAftertouch] = std::max (c.at, c.chanPress[ch]);  src[sRandom] = rnd;  bip[sRandom] = true;
+            for (int i = 0; i < numEnv; ++i) modNow[i] = src[sEnv1 + i];
+            for (int i = 0; i < numLfo; ++i) modNow[numEnv + i] = src[sLfo1 + i];
             press += ((c.perNote ? c.chanPress[ch] : 1.0f) - press) * 0.25f;
 
             // ---- the modulation matrix -----------------------------------------------------------------------------------------
@@ -1014,6 +1034,8 @@ private:
     float bassLp1 = 0.0f, bassLp2 = 0.0f, bassDcx = 0.0f;
     Decimator2x decL, decR;
     PingPongDelay delay;
+    unsigned watchMask = 0;
+    float modNow[numEnv + numLfo] = {};
     std::atomic<const Table*> userTable[numOsc] { nullptr, nullptr, nullptr };
 };
 

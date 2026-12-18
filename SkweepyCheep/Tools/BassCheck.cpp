@@ -14,6 +14,7 @@
 
 #include "bass/BassProcessor.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
 #include "ui/LoudnessPanel.h"
 #include "bass/ui/BassEditor.h"
 #include "bass/ui/KickRoomPanel.h"
@@ -1810,6 +1811,31 @@ int main (int argc, char** argv)
         BassProcessor p;
         loudcheck::Rig rig { p, p.apvts, p.loudness, [&p] { p.loadFactoryPreset (1); } };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: controllers and modulators onto any parameter (the filter cutoff is the one listened to). CC 20 can be the breath
+        // here, so the controllers tried are 102 and the eight after it, which Bittern has no use of its own for
+        mapcheck::Options o;
+        o.param = bid (0, "cut");
+        o.cc = 102;
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<BassProcessor&> (p).loadFactoryPreset (1); };
+        mapcheck::checkMap<BassProcessor> (check, o);
+    }
+    {   // the kick room and the stutter read their settings as heard too: a controller switches each on before its own switch has moved
+        BassProcessor p;
+        Player t (p);
+        p.modMap.addMidiRoute (102, p.modMap.indexOf ("kr_on"));
+        p.modMap.addMidiRoute (103, p.modMap.indexOf ("stut_on"));
+        t.on (36);  t.run (0.5);
+        const bool offFirst = ! p.kickRoom.isActive() && ! p.getStatus().stutEngaged;
+        t.cc (102, 127);  t.cc (103, 127);
+        bool repeating = false;
+        for (int i = 0; i < 20; ++i) { t.run (0.05);  repeating = repeating || p.getStatus().stutEngaged; }
+        const bool switchesStill = getParam (p, "kr_on") < 0.5f && getParam (p, "stut_on") < 0.5f;
+        check (offFirst && p.kickRoom.isActive() && repeating && switchesStill && t.finite(),
+               "a controller mapped to the kick room's switch and to the stutter's turns both on at once, while the two switches themselves have not moved yet");
+        p.modMap.serviceMidi();
+        check (getParam (p, "kr_on") > 0.5f && getParam (p, "stut_on") > 0.5f, "and then the two switches themselves go on (the host and the screen see them)");
+        t.off (36);  t.run (0.2);
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

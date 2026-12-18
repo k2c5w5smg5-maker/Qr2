@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "../LoudnessControl.h"
+#include "../ModMap.h"
 #include "../midi/PolyMidi.h"
 #include "WtEngine.h"
 #include "WtFx.h"
@@ -48,6 +49,7 @@ public:
 
     // ---- for the editor ------------------------------------------------------------------------------------------------------------
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::map::ModMap modMap;           // MAP: the controllers and modulators the player connected to parameters (before everything that reads one)
     skweepy::LoudnessControl loudness;     // the loudness meter, auto level, trim and true-peak limiter at the very end
     juce::MidiKeyboardState keyboardState;
 

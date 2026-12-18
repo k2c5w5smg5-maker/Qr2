@@ -14,6 +14,7 @@ namespace skweepy
 {
 
 class LoudnessControl;
+namespace map { class ModMap; }
 
 // Preset library + A/B compare. All calls are made on the message thread.
 class PresetController
@@ -54,6 +55,7 @@ public:
     virtual juce::MidiKeyboardState& getKeyboardState() = 0;             // on-screen keyboard feeds the synth through this
     virtual PresetController& getPresets() = 0;
     virtual LoudnessControl* getLoudness()   { return nullptr; }       // the loudness meter and settings, when there is a processor
+    virtual skweepy::map::ModMap* getModMap() { return nullptr; }      // MAP: the controllers and modulators connected to parameters, when there is a processor
 
     // ---- live status, polled by the editor at ~30 Hz ---------------------
     struct Status

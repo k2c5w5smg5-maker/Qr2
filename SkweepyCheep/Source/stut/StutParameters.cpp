@@ -84,7 +84,7 @@ Layout createLayout()
 
 Binding::Binding (AudioProcessorValueTreeState& s)
 {
-    auto g = [&s] (const String& id) { auto* a = s.getRawParameterValue (id); jassert (a != nullptr); return a; };
+    auto g = [&s] (const String& id) { auto* a = skweepy::map::raw (s, id); jassert (a != nullptr); return a; };
     on = g ("on"); trigger = g ("trigger"); stutter = g ("stutter"); stutterMs = g ("stutter_ms"); stutterSync = g ("stutter_sync");
     refresh = g ("refresh"); refreshMs = g ("refresh_ms"); refreshSync = g ("refresh_sync"); depth = g ("depth"); freeze = g ("freeze");
     swing = g ("swing"); roll = g ("roll"); pitch = g ("pitch"); reverse = g ("reverse"); stop = g ("stop"); mix = g ("mix"); volume = g ("volume");

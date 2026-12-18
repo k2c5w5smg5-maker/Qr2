@@ -10,6 +10,7 @@
 #include "FactoryPresets.h"
 #include "PluginProcessor.h"
 #include "LoudnessCheck.h"
+#include "MapCheck.h"
 #include "ui/Controls.h"
 #include "ui/celestial/AngelParts.h"
 #include "ui/celestial/AngelTouch.h"
@@ -1001,6 +1002,101 @@ int main (int argc, char** argv)
         SkweepyProcessor p;
         loudcheck::Rig rig { p, p.getParameters(), p.loudness, [&p] { p.getPresets().loadFactoryPreset (1); } };
         loudcheck::checkLoudness (rig, check);
+    }
+    {   // MAP: controllers and modulators onto any parameter (the Ophan's level is the one listened to)
+        mapcheck::Options o;
+        o.param = skweepy::oscParam (1, "Level");
+        o.cc = 102;                                         // CC 20 can be a breath controller here; 102 to 110 have no use of their own
+        o.loadPreset = [] (AudioProcessor& p) { static_cast<SkweepyProcessor&> (p).getPresets().loadFactoryPreset (1); };
+        mapcheck::checkMap<SkweepyProcessor> (check, o);
+    }
+    {   // MAP, Skweepy Cheep's own modulators: the LFO and the vibrato behave for the MAP as they do for the sound
+        namespace map = skweepy::map;
+        const auto sourceCalled = [] (map::ModMap& m, const char* name)
+        {
+            for (int i = 0; i < m.numOwnSources(); ++i) if (m.source (i).name == name) return i;
+            return -1;
+        };
+        // what a source did over a stretch of playing
+        struct Swing { float lo = 1.0e9f, hi = -1.0e9f; };
+        const auto watch = [] (SkweepyProcessor& p, Player& t, int source, double seconds)
+        {
+            Swing s;
+            for (int b = 0; b * block < (int) (seconds * sr); ++b)
+            {
+                t.run ((double) block / sr);
+                const float v = p.modMap.sourceValue (source);
+                s.lo = jmin (s.lo, v);  s.hi = jmax (s.hi, v);
+            }
+            return s;
+        };
+
+        {
+            SkweepyProcessor p;
+            auto& m = p.modMap;
+            StringArray names;
+            for (int i = 0; i < m.numOwnSources(); ++i) names.add (m.source (i).name);
+            std::cout << "      own modulators: " << names.joinIntoString (", ") << std::endl;
+            check (static_cast<skweepy::EditorHost&> (p).getModMap() == &m, "the editor reaches the plug-in's MAP through its host");
+            check (m.numOwnSources() == 15 && sourceCalled (m, "LFO") == 0 && sourceCalled (m, "Vibrato") == 1 && sourceCalled (m, "Amp Env") == 2
+                   && sourceCalled (m, "I Env 1") == 3 && sourceCalled (m, "III Env 4") == 14,
+                   "its own modulators: the LFO, the vibrato, the amp envelope and each oscillator's four envelopes");
+        }
+
+        // the LFO: switched off it is at rest; mapped, it runs for the MAP while its own knobs stay silent
+        const auto lfoRun = [&] (bool mapped, Swing& swing, float& heardMost)
+        {
+            SkweepyProcessor p;
+            Player t (p);
+            auto& m = p.modMap;
+            setParam (p, "lfoToPitch", 1.0f);              // would be heard at once if the switch did not hold it back
+            setParam (p, "lfoRate", 3.0f);
+            if (mapped) m.addModRoute (sourceCalled (m, "LFO"), m.indexOf ("delayFeedback"), 0.4f);     // the delay is off: nothing of it is heard
+            p.getKeyboardState().noteOn (1, 57, 0.8f);
+            swing = Swing();
+            heardMost = 0.0f;
+            const int fb = m.indexOf ("delayFeedback");
+            for (int b = 0; b * block < (int) sr; ++b)
+            {
+                t.run ((double) block / sr);
+                const float v = m.sourceValue (sourceCalled (m, "LFO"));
+                swing.lo = jmin (swing.lo, v);  swing.hi = jmax (swing.hi, v);
+                heardMost = jmax (heardMost, std::abs (m.heardValue (fb) - getParam (p, "delayFeedback")));
+            }
+            return t.out;
+        };
+        Swing offSwing, mappedSwing;
+        float offHeard = 0.0f, mappedHeard = 0.0f;
+        const auto plain = lfoRun (false, offSwing, offHeard), withRoute = lfoRun (true, mappedSwing, mappedHeard);
+        bool same = plain.getNumSamples() == withRoute.getNumSamples();
+        for (int ch = 0; same && ch < 2; ++ch)
+            for (int i = 0; same && i < plain.getNumSamples(); ++i)
+                same = ! (plain.getSample (ch, i) < withRoute.getSample (ch, i) || withRoute.getSample (ch, i) < plain.getSample (ch, i));
+        std::cout << "      LFO switched off: " << String (offSwing.lo, 3) << " to " << String (offSwing.hi, 3) << " with no route; mapped, "
+                  << String (mappedSwing.lo, 3) << " to " << String (mappedSwing.hi, 3) << ", moving Delay Feedback by up to " << String (mappedHeard, 3) << std::endl;
+        check (std::abs (offSwing.lo) < 1.0e-6f && std::abs (offSwing.hi) < 1.0e-6f && offHeard < 1.0e-6f, "the LFO switched off, with no route from it, is at rest");
+        check (mappedSwing.lo < -0.9f && mappedSwing.hi > 0.9f && mappedSwing.lo >= -1.0f && mappedSwing.hi <= 1.0f && mappedHeard > 0.1f,
+               "mapped, the LFO runs for the MAP with its switch off");
+        check (same && plain.getMagnitude (0, plain.getNumSamples()) > 0.05f,
+               "and its own knobs stay silent while it is switched off: the note sounds sample for sample as it does with no route");
+
+        {   // the vibrato comes in with the mod wheel, for the MAP as for the pitch
+            SkweepyProcessor p;
+            Player t (p);
+            auto& m = p.modMap;
+            const int vib = sourceCalled (m, "Vibrato");
+            m.addModRoute (vib, m.indexOf ("delayFeedback"), 0.0f);
+            p.getKeyboardState().noteOn (1, 57, 0.8f);
+            const auto wheelDown = watch (p, t, vib, 0.5);
+            setParam (p, "modWheel", 1.0f);
+            t.run (0.3);
+            const auto wheelUp = watch (p, t, vib, 0.5);
+            std::cout << "      Vibrato: " << String (wheelDown.lo, 3) << " to " << String (wheelDown.hi, 3) << " with the wheel down, "
+                      << String (wheelUp.lo, 3) << " to " << String (wheelUp.hi, 3) << " with it up" << std::endl;
+            check (std::abs (wheelDown.lo) < 1.0e-3f && std::abs (wheelDown.hi) < 1.0e-3f && wheelUp.lo < -0.9f && wheelUp.hi > 0.9f
+                   && wheelUp.lo >= -1.0f && wheelUp.hi <= 1.0f && t.finite(),
+                   "the vibrato reaches the MAP as far as the mod wheel has brought it in");
+        }
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

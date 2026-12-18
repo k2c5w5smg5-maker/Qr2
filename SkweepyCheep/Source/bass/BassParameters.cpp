@@ -207,7 +207,7 @@ StringArray performanceParameterIds()
 
 Binding::A Binding::get (const String& id)
 {
-    auto* a = apvts.getRawParameterValue (id);
+    auto* a = skweepy::map::raw (apvts, id);
     return a;
 }
 

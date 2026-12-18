@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../ModMap.h"
 #include "../stut/StutEngine.h"
 
 namespace skweepy::bass
@@ -54,17 +55,19 @@ struct Stutter
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "stut_mix", 1 }, "Stutter Mix", unit, 1.0f, attr (percent)));
     }
 
-    // the parameters, read once a block into Woodpecker's settings
+    // the parameters, read once a block into Woodpecker's settings. They are read as heard (skweepy::map::raw), so a controller
+    // or a modulator the player mapped onto one is followed
     class Reader
     {
     public:
         void attach (juce::AudioProcessorValueTreeState& s)
         {
-            on = s.getRawParameterValue ("stut_on");  follow = s.getRawParameterValue ("stut_follow");  len = s.getRawParameterValue ("stut_len");
-            refresh = s.getRawParameterValue ("stut_refresh");  depth = s.getRawParameterValue ("stut_depth");  swing = s.getRawParameterValue ("stut_swing");
-            roll = s.getRawParameterValue ("stut_roll");  pitch = s.getRawParameterValue ("stut_pitch");  reverse = s.getRawParameterValue ("stut_reverse");
-            stop = s.getRawParameterValue ("stut_stop");  gate = s.getRawParameterValue ("stut_gate");  freeze = s.getRawParameterValue ("stut_freeze");
-            mix = s.getRawParameterValue ("stut_mix");
+            auto get = [&s] (const char* id) { return skweepy::map::raw (s, id); };
+            on = get ("stut_on");  follow = get ("stut_follow");  len = get ("stut_len");
+            refresh = get ("stut_refresh");  depth = get ("stut_depth");  swing = get ("stut_swing");
+            roll = get ("stut_roll");  pitch = get ("stut_pitch");  reverse = get ("stut_reverse");
+            stop = get ("stut_stop");  gate = get ("stut_gate");  freeze = get ("stut_freeze");
+            mix = get ("stut_mix");
         }
         bool isOn() const                                  { return on != nullptr && on->load (std::memory_order_relaxed) > 0.5f; }
         void read (stut::Params& p) const

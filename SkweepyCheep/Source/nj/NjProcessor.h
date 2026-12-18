@@ -10,6 +10,7 @@
 #include <atomic>
 
 #include "../LoudnessControl.h"
+#include "../ModMap.h"
 #include "NjDx7.h"
 #include "NjEngine.h"
 #include "NjParameters.h"
@@ -49,6 +50,7 @@ public:
     void setStateInformation (const void*, int) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    skweepy::map::ModMap modMap;           // MAP: the controllers and modulators the player connected to parameters (before everything that reads one)
     skweepy::LoudnessControl loudness;
 
     // ---- presets ----
@@ -124,6 +126,10 @@ private:
     void commit (const Values& v);                                // sets every parameter that differs from v
     static void makePlayable (Values& v, juce::Random& r);
     void setParam (int index, float real);
+    // where the player left each knob. The binding gives every value as heard, with the MAP routes on it; presets, the morph
+    // corners, the randomiser and the envelope points work on the knobs themselves.
+    float knob (int index) const                                  { return knobs[(size_t) index]->load(); }
+    void readKnobs (Values& v) const;
     void blend (Values& v, float x, float y) const;
 
     Engine engine;
@@ -147,6 +153,7 @@ private:
     double testBpm = 120.0, testPpq = 0.0;
     int morphOnIndex = -1, morphXIndex = -1, morphYIndex = -1;
     std::vector<juce::RangedAudioParameter*> params;              // by table index
+    std::vector<std::atomic<float>*> knobs;                       // by table index: each parameter's own value
     std::array<std::atomic<int>, 128> ccMap;                      // CC -> parameter index, -1 none
     std::array<std::atomic<float>, 128> ccPending;                // the newest 0..1 value of each mapped CC not yet passed on; -1 none
     std::atomic<int> learnTarget { -1 }, learnt { -1 };

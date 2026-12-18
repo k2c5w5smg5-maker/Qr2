@@ -62,7 +62,7 @@ Layout createLayout()
 
 Binding::Binding (AudioProcessorValueTreeState& st)
 {
-    auto g = [&st] (const String& id) { auto* a = st.getRawParameterValue (id); jassert (a != nullptr); return a; };
+    auto g = [&st] (const String& id) { auto* a = skweepy::map::raw (st, id); jassert (a != nullptr); return a; };
     on = g ("on");  input = g ("input");  output = g ("output");  mix = g ("mix");
     for (int s = 0; s < numSlots; ++s)
     {

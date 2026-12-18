@@ -163,6 +163,7 @@ public:
         lfoFade = 1.0f;
         lfoPhase = 0.0;
         modLfoPhase = 0.0;  modLfoOut = 0.0f;  modLfoHeld = 0.0f;  modLfoPrevPhase = 0.0;
+        mapLfoOut = 0.0f;  mapVibrato = 0.0f;
         for (auto& l : levelSm) l = 0.0f;
         primed = false;
         cutoffLog = -1.0f;
@@ -344,6 +345,21 @@ public:
         return n;
     }
 
+    // ---- the modulators, for the MAP panel -----------------------------------
+    // Where each one stands after the last render, as the sound hears it: the LFO with its delay and the wheel's hold on it,
+    // the vibrato as far as the wheel has brought it in (both -1..1), and the newest note's envelopes (0..1; they stay
+    // where the note left them).
+    float lfoNow() const                           { return mapLfoOut; }
+    float vibratoNow() const                       { return mapVibrato; }
+    float ampEnvelopeNow() const                   { return voices[lead].ampEnv.current(); }
+    float envelopeNow (int osc, int env) const
+    {
+        return osc >= 0 && osc < numOscs && env >= 0 && env < envsPerOsc ? voices[lead].envs[osc][env].current() : 0.0f;
+    }
+    // The player mapped the LFO to something: it then runs for the MAP panel with its switch off too (the switch still
+    // decides whether the LFO's own knobs, to cutoff, pitch, volume, pulse width and growl, do anything).
+    void watchLfo (bool mapped)                    { lfoWatched = mapped; }
+
     // ---- audio ---------------------------------------------------------------
     void render (float* left, float* right, int numSamples)
     {
@@ -488,14 +504,18 @@ public:
 
             lfoPhase += lfoInc;
             if (lfoPhase >= 1.0) lfoPhase -= 1.0;
-            const float vibrato = std::sin ((float) (twoPi * lfoPhase)) * p.vibratoDepth * 0.01f * mod;
+            const float vibratoWave = std::sin ((float) (twoPi * lfoPhase));
+            const float vibrato = vibratoWave * p.vibratoDepth * 0.01f * mod;
+            mapVibrato = vibratoWave * mod;
 
             modLfoPhase += modLfoInc;
             if (modLfoPhase >= 1.0) modLfoPhase -= std::floor (modLfoPhase);
             if (lfoFade < 1.0f) lfoFade = std::min (1.0f, lfoFade + 1.0f / (0.001f * std::max (1.0f, p.lfoDelayMs) * (float) sr));
             const float wheelLfo = 1.0f - clamp01 (p.modToLfo) * (1.0f - mod);    // the wheel brings the LFO in
-            const float lfo = p.lfoOn ? lfoValue (p.lfoShape) * lfoFade * lfoFade * wheelLfo : 0.0f;   // -1..1
+            const float lfoWave = (p.lfoOn || lfoWatched) ? lfoValue (p.lfoShape) * lfoFade * lfoFade * wheelLfo : 0.0f;   // -1..1
+            const float lfo = p.lfoOn ? lfoWave : 0.0f;
             modLfoOut += (lfo - modLfoOut) * lfoSlew;
+            mapLfoOut += (lfoWave - mapLfoOut) * lfoSlew;
             const float lfoUni = 0.5f + 0.5f * modLfoOut;                       // 0..1
 
             c.pitchOffset = 12.0f * (float) p.octave + bend + vibrato + modLfoOut * p.lfoToPitch * 12.0f;
@@ -982,6 +1002,8 @@ private:
     double lfoPhase = 0.0;
     double modLfoPhase = 0.0, modLfoPrevPhase = 0.0, hostBpm = 120.0, hostPpq = -1.0;
     float  modLfoOut = 0.0f, modLfoHeld = 0.0f;
+    float  mapLfoOut = 0.0f, mapVibrato = 0.0f;    // what the MAP panel is told: the LFO (also with its switch off, while mapped) and the vibrato
+    bool   lfoWatched = false;
     uint32_t lfoRng = 0x5eed1234u;
 
     float lfoValue (LfoShape shape)

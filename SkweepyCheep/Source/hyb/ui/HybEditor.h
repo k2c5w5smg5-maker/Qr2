@@ -2,6 +2,8 @@
 // the cycles' pitch curve and amp curve), Blend (one A-to-B blend moved by time, velocity, the keyboard and an XY pad), the
 // Advanced per-part controls (which sound each of the four parts comes from), and a keyboard.
 // Audio files can be dropped on either sound. Laid out at one size and scaled as a whole.
+// The MAP pill in the header opens the map panel: click a control to pick it, or drag a modulator onto it. While it is open
+// the XY pad is two targets (Movement above, Timbre below), because it drives two parameters.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>

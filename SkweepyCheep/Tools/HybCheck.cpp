@@ -2,6 +2,8 @@
 // the three cycle hybrids, loaded recordings, state, user presets and the editor.
 //   skweepy_hyb_check            the checks
 //   skweepy_hyb_check --png out.png [preset index] [scale]     render the editor to an image
+//                                    (SKWEEPY_SHOT_MAP set: with the MAP panel open and two routes; =drag or =drop: a modulator
+//                                    held over, or let go on, the XY pad's Movement half)
 //   skweepy_hyb_check --render score.txt out.wav     play a score through the plug-in (Kiwibird's score format, plus
 //                                                    "sound A|B <built-in name, index or audio file>")
 #include "ControllerChecks.h"
@@ -14,7 +16,9 @@
 #include "hyb/HybProcessor.h"
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
 #include "hyb/ui/HybEditor.h"
 
 using namespace juce;
@@ -285,6 +289,31 @@ namespace
         const int a = jlimit (0, b.getNumSamples(), roundToInt (from * sr)), z = jlimit (a, b.getNumSamples(), roundToInt (to * sr));
         return z > a ? b.getRMSLevel (0, a, z - a) : 0.0f;
     }
+
+    // ---- MAP on the screen ---------------------------------------------------------------------------------------------------------
+    // every component inside one that names its parameter for MAP (setMapParam), with the id it names ("": it says it has none)
+    struct Tagged { Component* control;  String id; };
+    void collectTagged (Component& in, std::vector<Tagged>& out, const Component* skip)
+    {
+        for (auto* c : in.getChildren())
+        {
+            if (c == skip) continue;
+            if (c->getProperties().contains (skweepy::ui::mapParamProperty)) out.push_back ({ c, c->getProperties()[skweepy::ui::mapParamProperty].toString() });
+            collectTagged (*c, out, skip);
+        }
+    }
+    Component* taggedWith (Component& in, const String& id, int which = 0)
+    {
+        std::vector<Tagged> all;
+        collectTagged (in, all, nullptr);
+        for (const auto& t : all) if (t.id == id && which-- == 0) return t.control;
+        return nullptr;
+    }
+    MouseEvent pressOn (Component& c)
+    {
+        const auto at = c.getLocalBounds().getCentre().toFloat();
+        return mapcheck::screen::mouse (c, at, at, false);
+    }
 }
 
 int main (int argc, char** argv)
@@ -302,6 +331,26 @@ int main (int argc, char** argv)
         ed->setSize (ed->getWidth(), ed->getHeight());
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
+        if (std::getenv ("SKWEEPY_SHOT_MAP") != nullptr)                         // the MAP panel, with two routes in its list
+        {
+            auto& m = p.modMap;
+            m.addModRoute (m.numOwnSources(), m.indexOf ("xy_x"), 0.35f);        // LFO A sweeps the pad's Timbre
+            m.addMidiRoute (74, m.indexOf ("blend"));
+            Player t (p);                                                        // a held note with the mod wheel up, so the modulators' meters have something to show
+            t.cc (1, 100);  t.on (57);  t.run (0.37);
+            skweepy::ui::MapButton::openAllIn (*ed);
+            // SKWEEPY_SHOT_MAP=drag: LFO B held over the top half of the XY pad (Movement); =drop: let go there
+            const String how (std::getenv ("SKWEEPY_SHOT_MAP"));
+            if (auto* b = skweepy::ui::MapButton::findIn (*ed))
+                if (auto* panel = b->getPanel())
+                    if (auto* half = taggedWith (*ed, "xy_y"))
+                    {
+                        auto* host = panel->getParentComponent();
+                        const auto at = host->getLocalPoint (half, half->getLocalBounds().getCentre());
+                        if (how == "drag") panel->dragTo (m.numOwnSources() + 1, at);
+                        if (how == "drop") panel->dropAt (m.numOwnSources() + 1, at);
+                    }
+        }
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -791,6 +840,313 @@ int main (int argc, char** argv)
         for (auto& s : gone) restAgain = restAgain && std::abs (s.lo) < 1.0e-6f && std::abs (s.hi) < 1.0e-6f;
         check (soonAfter < atRelease && soonAfter > 0.0f && restAgain && t.finite(),
                "Amp Curve dies away with the release (" + String (atRelease, 3) + ", then " + String (soonAfter, 3) + " 0.1 s later), and with the note gone all four are at rest again");
+    }
+    {   // MAP on the screen: the pill, the panel, picking a control, dragging a modulator onto one
+        HybProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        mapcheck::checkMapUi (*ed, p.modMap, check);
+    }
+    {   // MAP on the screen, Mockingbird's own controls: the pill's place in the header, the XY pad (two parameters, so two
+        // targets), the A-to-B rows with their A and B buttons, Mono in its frame, and every parameter reached by a drop
+        using namespace mapcheck::screen;
+        using skweepy::ui::MapButton;
+        std::cout << "---- mapping, on the screen: Mockingbird's own controls" << std::endl;
+        const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+        HybProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto& m = p.modMap;
+        const auto value = [&m] (const String& id) { return m.param (m.indexOf (id))->getValue(); };
+        const auto allValues = [&m] { std::vector<float> v;  for (int i = 0; i < m.numParams(); ++i) v.push_back (m.param (i)->getValue());  return v; };
+        const auto unmoved = [] (const std::vector<float>& a, const std::vector<float>& b)
+        {
+            bool ok = a.size() == b.size();
+            for (size_t i = 0; ok && i < a.size(); ++i) ok = std::abs (a[i] - b[i]) < 1.0e-6f;
+            return ok;
+        };
+        Witness witness;
+        for (auto* q : p.getParameters()) q->addListener (&witness);
+
+        auto* pill = MapButton::findIn (*ed);
+        std::vector<skweepy::ui::LoudnessButton*> louds;
+        collect (*ed, louds, nullptr);
+        check (pill != nullptr && louds.size() == 1, "the editor has one MAP pill and one loudness pill");
+        if (pill != nullptr && louds.size() == 1)
+        {
+            // ---- the pill's place: in the header, right beside the loudness pill, over nothing else
+            auto* host = pill->getParentComponent();
+            const auto pillAt = pill->getBounds(), loud = louds[0]->getBounds();
+            StringArray under;
+            for (auto* c : host->getChildren())
+                if (c != pill && c->isVisible() && c->getBounds().intersects (pillAt)) under.add (c->getName().isNotEmpty() ? c->getName() : String (typeid (*c).name()));
+            say ("the MAP pill is at " + pillAt.toString() + ", the loudness pill at " + loud.toString());
+            check (pillAt.getWidth() == 52 && pillAt.getHeight() == 28 && pillAt.getCentreY() == loud.getCentreY() && loud.getX() - pillAt.getRight() >= 4 && loud.getX() - pillAt.getRight() <= 12,
+                   "the MAP pill is 52 x 28, level with the loudness pill and right beside it (" + String (loud.getX() - pillAt.getRight()) + " px apart)");
+            check (under.isEmpty() && pillAt.getY() >= 8 && pillAt.getBottom() <= 60 - 8, "it lies in the header and over no other control" + (under.isEmpty() ? String() : " (it touches " + under.joinIntoString (", ") + ")"));
+
+            // ---- the controls that name their parameter
+            std::vector<Tagged> tagged;
+            collectTagged (*ed, tagged, nullptr);
+            int named = 0, none = 0;
+            StringArray ids, bad;
+            for (const auto& t : tagged)
+            {
+                if (t.id.isEmpty()) { ++none;  continue; }
+                ++named;
+                ids.add (t.id);
+                if (m.indexOf (t.id) < 0 || p.apvts.getParameter (t.id) == nullptr) bad.add (t.id);
+            }
+            say (String (named) + " controls name their parameter: " + ids.joinIntoString (" ") + "; " + String (none) + " buttons say they are no parameter's");
+            check (named == 9 && bad.isEmpty(), "every control that names its parameter names a real one (the five A-to-B rows, the two halves of the XY pad and its two captions)"
+                                                    + (bad.isEmpty() ? String() : ": not real: " + bad.joinIntoString (" ")));
+            check (none == 8, "the eight buttons that open a menu or a dialog (presets, Save, the sounds, Load file) say they are no parameter's");
+
+            // ---- with the panel closed the XY pad is a pad: the two MAP targets let the mouse through, and a drag moves both parameters
+            auto* movementHalf = taggedWith (*ed, "xy_y");
+            auto* timbreHalf = taggedWith (*ed, "xy_x");
+            auto* pad = movementHalf != nullptr ? movementHalf->getParentComponent() : nullptr;
+            check (movementHalf != nullptr && timbreHalf != nullptr && pad != nullptr && timbreHalf->getParentComponent() == pad, "the XY pad has a Movement half and a Timbre half for MAP");
+            if (pad != nullptr && timbreHalf != nullptr)
+            {
+                const auto top = host->getLocalPoint (movementHalf, movementHalf->getLocalBounds().getCentre()), low = host->getLocalPoint (timbreHalf, timbreHalf->getLocalBounds().getCentre());
+                const bool through = host->getComponentAt (top) == pad && host->getComponentAt (low) == pad;
+                witness.reset();
+                const auto from = pad->getLocalBounds().getCentre().toFloat(), to = from + Point<float> (30.0f, -25.0f);
+                pad->mouseDown (mouse (*pad, from, from, false));
+                pad->mouseDrag (mouse (*pad, to, from, true));
+                pad->mouseUp (mouse (*pad, to, from, true));
+                const float x = value ("xy_x"), y = value ("xy_y");
+                say ("panel closed, the pad dragged up and to the right of its middle: Timbre " + String (x, 3) + ", Movement " + String (y, 3));
+                check (through && x > 0.6f && x < 0.95f && y > 0.6f && y < 0.95f && witness.begins == 2 && witness.ends == 2,
+                       "with the MAP panel closed the pad is a pad: the mouse goes through the two halves, and a drag moves Timbre and Movement");
+            }
+
+            // ---- with the panel closed a click on A or B is an edit, made as one gesture
+            auto* blendRow = taggedWith (*ed, "blend");
+            std::vector<TextButton*> ab;
+            if (blendRow != nullptr) collect (*blendRow, ab, nullptr);
+            check (blendRow != nullptr && ab.size() == 2 && ab[0]->getButtonText() == "A" && ab[1]->getButtonText() == "B", "the Blend row has its A and B buttons");
+            if (ab.size() == 2)
+            {
+                witness.reset();
+                ab[1]->onClick();
+                check (std::abs (value ("blend") - 1.0f) < 1.0e-6f && witness.begins == 1 && witness.ends == 1, "with the MAP panel closed a click on B sends Blend all the way to B, as one gesture");
+                ab[0]->onClick();
+                check (std::abs (value ("blend")) < 1.0e-6f, "and a click on A sends it back");
+            }
+
+            // ---- the panel open
+            pill->mouseUp (click (*pill));
+            auto* panel = pill->getPanel();
+            check (panel != nullptr && m.isPicking(), "the MAP panel opens");
+            if (panel != nullptr && pad != nullptr && timbreHalf != nullptr && ab.size() == 2)
+            {
+                const auto centreOf = [&] (Component& c) { return host->getLocalPoint (&c, c.getLocalBounds().getCentre()); };
+                const auto clearOf = [&] (Point<int> at)                             // the card is in the way: move it, as the player would
+                {
+                    if (panel->getBounds().contains (at)) panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+                    return ! panel->getBounds().contains (at);
+                };
+                const int lfoA = m.numOwnSources(), lfoB = lfoA + 1;
+                say ("the panel: " + panel->getBounds().toString() + ", " + String (panel->numChips()) + " modulators");
+
+                // ---- click to pick, on the custom controls
+                {
+                    const auto top = centreOf (*movementHalf), low = centreOf (*timbreHalf);
+                    clearOf (top);  clearOf (low);
+                    check (host->getComponentAt (top) == movementHalf && host->getComponentAt (low) == timbreHalf && panel->controlAt (top) == movementHalf && panel->controlAt (low) == timbreHalf,
+                           "with the panel open the XY pad is two targets: Movement above, Timbre below");
+                    struct Half { Component* c;  const char* id; };
+                    for (const auto& h : { Half { movementHalf, "xy_y" }, Half { timbreHalf, "xy_x" } })
+                    {
+                        const auto before = allValues();
+                        witness.reset();
+                        h.c->mouseDown (pressOn (*h.c));
+                        panel->tick();
+                        const bool picked = panel->pickedParam() == m.indexOf (h.id) && m.isHeld (m.indexOf (h.id)) && witness.begins == 1;
+                        const String said = panel->statusText();
+                        h.c->mouseUp (pressOn (*h.c));
+                        panel->tick();
+                        check (picked && witness.ends == 1 && ! m.isHeld (m.indexOf (h.id)) && witness.changed.empty() && unmoved (before, allValues()) && said.contains ("picked"),
+                               "a press on the pad's " + m.paramName (m.indexOf (h.id)) + " half picks that one parameter and moves nothing; it says: \"" + said + "\"");
+                    }
+
+                    {   // the pad itself (what little of it shows between its targets) moves nothing while the panel is open
+                        const auto before = allValues();
+                        witness.reset();
+                        const auto from = pad->getLocalBounds().getCentre().toFloat(), to = from + Point<float> (30.0f, -25.0f);
+                        pad->mouseDown (mouse (*pad, from, from, false));
+                        pad->mouseDrag (mouse (*pad, to, from, true));
+                        pad->mouseUp (mouse (*pad, to, from, true));
+                        panel->tick();
+                        check (witness.begins == 0 && witness.ends == 0 && witness.changed.empty() && unmoved (before, allValues()), "and the pad's dot cannot be moved by mistake while the panel is open");
+                    }
+
+                    // A and B: the click is a gesture, so it is seen even when the slider is at that end already, and the value is put back
+                    panel->tick();
+                    const auto before = allValues();
+                    ab[1]->onClick();
+                    const bool went = std::abs (value ("blend") - 1.0f) < 1.0e-6f;
+                    panel->tick();
+                    const bool pickedB = panel->pickedParam() == m.indexOf ("blend");
+                    panel->tick();
+                    const bool backB = unmoved (before, allValues());
+                    check (went && pickedB && backB, "with the panel open a click on B picks Blend: the click reaches the slider, and its value is put back (" + String (value ("blend"), 3) + ")");
+                    const auto routeTo = [&m] (int source, const char* id)
+                    {
+                        for (int i = 0; i < skweepy::map::maxRoutes; ++i)
+                            if (m.route (i).kind == skweepy::map::mod && m.route (i).source == source && m.route (i).param == m.indexOf (id)) return i;
+                        return -1;
+                    };
+                    panel->clickSource (lfoB);                                           // Blend is picked: a click on a modulator connects it
+                    check (routeTo (lfoB, "blend") >= 0 && m.numRoutes() == 1 && panel->pickedParam() < 0, "and a click on a modulator after that connects it to Blend");
+                    panel->clickSource (lfoA);                                           // the other way round: the modulator first, then A
+                    const bool lit = panel->litSource() == lfoA;
+                    ab[0]->onClick();                                                    // Blend is at A already: nothing changes, and the click is seen all the same
+                    panel->tick();
+                    check (lit && routeTo (lfoA, "blend") >= 0 && m.numRoutes() == 2 && panel->litSource() < 0 && unmoved (before, allValues()),
+                           "a modulator clicked first, then A (the slider is at A already): the click is seen all the same, and LFO A is connected to Blend");
+                    m.clear();
+                    panel->tick();
+                }
+
+                // ---- a modulator dropped on the custom controls (the per-part rows are dimmed until Advanced is on: a drop reaches them all the same)
+                {
+                    struct Spot { String what;  Component* in;  Point<int> at;  const char* id;  int source; };
+                    std::vector<Spot> spots;
+                    spots.push_back ({ "the XY pad's Movement half", movementHalf, movementHalf->getLocalBounds().getCentre(), "xy_y", lfoA });
+                    spots.push_back ({ "the XY pad's Timbre half", timbreHalf, timbreHalf->getLocalBounds().getCentre(), "xy_x", lfoB });
+                    if (auto* name = taggedWith (*ed, "xy_y", 1)) spots.push_back ({ "the pad's MOVEMENT caption", name, name->getLocalBounds().getCentre(), "xy_y", 0 });
+                    if (auto* name = taggedWith (*ed, "xy_x", 1)) spots.push_back ({ "the pad's TIMBRE caption", name, name->getLocalBounds().getCentre(), "xy_x", 1 });
+                    spots.push_back ({ "the Blend row's name", blendRow, { 40, blendRow->getHeight() / 2 }, "blend", 0 });
+                    spots.push_back ({ "the Blend row's B button", ab[1], ab[1]->getLocalBounds().getCentre(), "blend", 1 });
+                    int rowNumber = 0;
+                    for (const char* id : { "cyc_mix", "pitch_mix", "amp_mix", "atk_mix" })
+                        if (auto* row = taggedWith (*ed, id))
+                        {
+                            std::vector<TextButton*> buttons;
+                            collect (*row, buttons, nullptr);
+                            if (buttons.size() != 2) continue;
+                            auto* b = buttons[(size_t) (rowNumber & 1)];
+                            if (rowNumber < 2) spots.push_back ({ String ("the dimmed ") + id + " row's " + b->getButtonText() + " button", b, b->getLocalBounds().getCentre(), id, 2 + (rowNumber & 1) });
+                            else               spots.push_back ({ String ("the dimmed ") + id + " row's name", row, { 30, row->getHeight() / 2 }, id, lfoA });
+                            ++rowNumber;
+                        }
+                    int good = 0;
+                    StringArray failed;
+                    const auto before = allValues();
+                    witness.reset();
+                    for (const auto& s : spots)
+                    {
+                        const auto at = host->getLocalPoint (s.in, s.at);
+                        clearOf (at);
+                        panel->dragTo (s.source, at);
+                        const bool outlined = panel->isDragging() && ! panel->outlined().isEmpty() && panel->outlined().contains (at);
+                        const int r = panel->dropAt (s.source, at);
+                        const auto v = m.route (r);
+                        const bool ok = outlined && r >= 0 && v.kind == skweepy::map::mod && v.source == s.source && v.param == m.indexOf (s.id) && panel->selectedRoute() == r && ! panel->isDragging();
+                        if (ok) ++good; else failed.add (s.what);
+                        say (m.source (s.source).name + " dropped on " + s.what + ": " + (r >= 0 ? "\"" + panel->statusText() + "\"" : String ("no route")));
+                    }
+                    check (spots.size() == 10 && good == (int) spots.size(), "a modulator dropped on a custom control makes a route to its parameter (" + String (good) + " of " + String ((int) spots.size())
+                                                                                + ": both halves of the pad, its captions, the rows' names, their A and B buttons)" + (failed.isEmpty() ? String() : "; not: " + failed.joinIntoString (", ")));
+                    check (witness.changed.empty() && witness.begins == 0 && unmoved (before, allValues()), "and nothing is moved to find them: they name their parameter");
+                    panel->tick();
+                    check (panel->numRows() == good && m.numRoutes() == good, "the list shows the " + String (good) + " routes");
+                    m.clear();
+                    panel->tick();
+                }
+
+                // ---- where a drop finds nothing, and Mono's frame
+                {
+                    std::vector<ToggleButton*> toggles;
+                    collect (*ed, toggles, panel);
+                    ToggleButton* mono = nullptr;
+                    for (auto* t : toggles) if (t->getButtonText() == "Mono") mono = t;
+                    auto* frame = mono != nullptr ? mono->getParentComponent() : nullptr;
+                    auto* playPanel = frame != nullptr ? frame->getParentComponent() : nullptr;
+                    check (playPanel != nullptr && playPanel != host && dynamic_cast<skweepy::wt::Panel*> (playPanel) != nullptr, "Mono sits in a frame of its own inside the Play panel");
+                    if (playPanel != nullptr && playPanel != host)
+                    {
+                        const auto beside = host->getLocalPoint (frame, Point<int> (3, 3));
+                        const auto title = host->getLocalPoint (playPanel, Point<int> (playPanel->getWidth() / 2, 12)), corner = host->getLocalPoint (playPanel, Point<int> (3, playPanel->getHeight() - 3));
+                        clearOf (beside);  clearOf (title);  clearOf (corner);
+                        const bool besideOk = ! mono->getBounds().contains (Point<int> (3, 3)) && panel->controlAt (beside) == mono;
+                        const int r = panel->dropAt (lfoA, beside);
+                        check (besideOk && r >= 0 && m.route (r).param == m.indexOf ("mono") && ! mono->getToggleState(), "a modulator dropped just beside the Mono switch finds Mono, and leaves it off");
+                        check (panel->controlAt (title) == nullptr && panel->controlAt (corner) == nullptr, "one dropped on the empty Play panel finds nothing");
+                        m.clear();
+                    }
+                    int quiet = 0, buttons = 0;
+                    Point<int> last;
+                    for (const auto& t : tagged)
+                        if (t.id.isEmpty())
+                        {
+                            ++buttons;
+                            last = centreOf (*t.control);
+                            clearOf (last);
+                            if (panel->controlAt (last) == nullptr) ++quiet;
+                        }
+                    const int routes = m.numRoutes();
+                    const bool noRoute = buttons > 0 && panel->dropAt (lfoA, last) < 0 && m.numRoutes() == routes && panel->litSource() == lfoA;
+                    panel->clickSource (lfoA);
+                    check (quiet == buttons && noRoute && panel->litSource() < 0, "the buttons that are no parameter's are not outlined under a dragged modulator, and a drop on one makes no route (" + String (quiet) + " of " + String (buttons) + ")");
+                }
+
+                // ---- every parameter: is there a control on the screen that a dropped modulator reaches?
+                {
+                    std::set<int> reached;
+                    int tried = 0;
+                    const auto onScreen = [&ed] (Component* c)                           // visible, and so is everything it sits in
+                    {
+                        for (; c != nullptr && c != ed.get(); c = c->getParentComponent()) if (! c->isVisible()) return false;
+                        return c != nullptr;
+                    };
+                    const auto sweep = [&] (Component& root)
+                    {
+                        std::vector<Component*> all;
+                        collect (root, all, panel);
+                        for (auto* c : all)
+                        {
+                            const bool control = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr
+                                                 || c->getProperties().contains (skweepy::ui::mapParamProperty);
+                            if (! control || ! onScreen (c)) continue;
+                            const auto at = centreOf (*c);
+                            if (! host->getLocalBounds().contains (at) || ! clearOf (at)) continue;
+                            ++tried;
+                            const int r = panel->dropAt (lfoA, at);
+                            if (r >= 0) { reached.insert (m.route (r).param);  m.removeRoute (r); }
+                            else if (panel->litSource() >= 0) panel->clickSource (panel->litSource());
+                        }
+                    };
+                    const auto before = allValues();
+                    sweep (*ed);
+                    const int onMain = (int) reached.size(), triedMain = tried;
+                    StringArray missingOwn;
+                    int own = 0;
+                    for (int i = 0; i < m.numParams(); ++i)
+                        if (! m.paramId (i).startsWith ("lufs_")) { ++own;  if (reached.count (i) == 0) missingOwn.add (m.paramId (i)); }
+                    say ("the main screen: a modulator dropped on each of " + String (triedMain) + " controls reaches " + String (onMain) + " parameters");
+                    check (missingOwn.isEmpty() && own == 35, "every one of Mockingbird's " + String (own) + " own parameters has a control on the main screen that a drop reaches"
+                                                                 + (missingOwn.isEmpty() ? String() : "; none for: " + missingOwn.joinIntoString (" ")));
+
+                    louds[0]->mouseUp (click (*louds[0]));                              // the loudness panel: its seven settings are parameters too
+                    panel->toFront (false);
+                    sweep (*ed);
+                    louds[0]->mouseUp (click (*louds[0]));
+                    StringArray missing;
+                    for (int i = 0; i < m.numParams(); ++i) if (reached.count (i) == 0) missing.add (m.paramId (i));
+                    std::cout << "      PARAMETERS REACHED BY A DROP: " << (int) reached.size() << " of " << m.numParams() << " (" << onMain << " on the main screen, "
+                              << (int) reached.size() - onMain << " in the loudness panel)" << (missing.isEmpty() ? String ("; none is without a control") : "; no control for: " + missing.joinIntoString (" ")) << std::endl;
+                    check (missing.isEmpty() && (int) reached.size() == m.numParams(), "with the loudness panel open its settings are reached too: " + String ((int) reached.size()) + " of " + String (m.numParams()) + " parameters");
+                    check (unmoved (before, allValues()) && m.numRoutes() == 0, "after all those drops every parameter is where it was, and no route is left");
+                }
+
+                pill->mouseUp (click (*pill));
+                check (! pill->isOpen() && ! m.isPicking() && host->getComponentAt (centreOf (*movementHalf)) == pad, "the panel closes, and the XY pad is a pad again");
+            }
+        }
+        for (auto* q : p.getParameters()) q->removeListener (&witness);
+        m.clear();
     }
     std::cout << (failures == 0 ? "ALL PASSED" : String (failures) + " FAILED") << std::endl;
     return failures == 0 ? 0 : 1;

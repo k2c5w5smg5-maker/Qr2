@@ -900,8 +900,9 @@ public:
     // Opens the panel of every pill inside a window (the check tools use it to take a picture of the panel).
     static void openAllIn (juce::Component& c)
     {
-        for (auto* child : c.getChildren())
+        for (int i = 0; i < c.getNumChildComponents(); ++i)          // by number: opening a panel adds a child, often to c itself
         {
+            auto* child = c.getChildComponent (i);
             if (auto* b = dynamic_cast<MapButton*> (child)) { if (! b->isOpen()) b->open(); }
             else openAllIn (*child);
         }

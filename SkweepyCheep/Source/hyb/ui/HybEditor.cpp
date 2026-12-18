@@ -2,6 +2,7 @@
 
 #include "../HybProcessor.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 
 using namespace juce;
 
@@ -243,18 +244,20 @@ namespace
     };
 
     // ---- one "which sound?" row: the part's name, A, a slider, B -------------------------------------------------------------
+    // For MAP the whole row is its slider's parameter: a modulator dropped on the name, on A or on B lands on it too.
     class SourceRow final : public Component
     {
     public:
-        SourceRow (APVTS& s, const String& id, const String& partName) : slider (s, id, kiwi::green), part (partName)
+        SourceRow (APVTS& s, const String& id, const String& partName) : slider (s, id, kiwi::green), part (partName), param (s.getParameter (id))
         {
+            skweepy::ui::setMapParam (*this, id);
             addAndMakeVisible (slider);
             aButton.setButtonText ("A");  bButton.setButtonText ("B");
             aButton.setColour (TextButton::textColourOffId, slotColour (0));
             bButton.setColour (TextButton::textColourOffId, slotColour (1));
             aButton.setTooltip (part + " from sound A");  bButton.setTooltip (part + " from sound B");
-            aButton.onClick = [this] { slider.setValue (0.0, sendNotificationSync); };
-            bButton.onClick = [this] { slider.setValue (1.0, sendNotificationSync); };
+            aButton.onClick = [this] { jump (0.0); };
+            bButton.onClick = [this] { jump (1.0); };
             addAndMakeVisible (aButton);  addAndMakeVisible (bButton);
         }
         void paint (Graphics& g) override
@@ -273,8 +276,40 @@ namespace
         }
         BarSlider slider;
     private:
+        // A or B: all the way, as one gesture. A host records it as one move, and with the MAP panel open the click is seen as
+        // a pick of this parameter (even when the slider is there already), so the panel can put the value back.
+        void jump (double to)
+        {
+            if (param != nullptr) param->beginChangeGesture();
+            slider.setValue (to, sendNotificationSync);
+            if (param != nullptr) param->endChangeGesture();
+        }
         String part;
+        RangedAudioParameter* param = nullptr;
         TextButton aButton, bButton;
+    };
+
+    // ---- a part of the XY pad, for MAP. The pad drives two parameters, so while the MAP panel is open it is two targets, one
+    // above the other: Movement (Y) and Timbre (X). Each axis' caption beside the pad is a target for its parameter too. A
+    // modulator can be dropped on any of them, and a press picks that one parameter (it is held while the mouse is down; nothing
+    // moves). With the panel closed the mouse goes straight through to the pad.
+    class PadSpot final : public Component, public SettableTooltipClient
+    {
+    public:
+        PadSpot (HybProcessor& p, const String& id, const String& what) : proc (p), param (p.apvts.getParameter (id))
+        {
+            skweepy::ui::setMapParam (*this, id);
+            setTooltip ("MAP is open: click here to pick the pad's " + what + ", or drop a modulator here");
+        }
+        ~PadSpot() override                                  { letGo(); }
+        bool hitTest (int, int) override                     { return proc.modMap.isPicking(); }
+        void mouseDown (const MouseEvent&) override          { if (param != nullptr && ! held) { held = true;  param->beginChangeGesture(); } }
+        void mouseUp (const MouseEvent&) override            { letGo(); }
+    private:
+        void letGo()                                         { if (held) { held = false;  param->endChangeGesture(); } }
+        HybProcessor& proc;
+        RangedAudioParameter* param = nullptr;
+        bool held = false;
     };
 
     // ---- the XY pad: X moves the timbre (cycles and attack) from A to B, Y the movement (pitch and amp curves). The ring is where
@@ -289,11 +324,21 @@ namespace
             ax.sendInitialUpdate();  ay.sendInitialUpdate();
             setTooltip ("XY pad. Left to right: the timbre (cycles and attack) goes from A to B. Bottom to top: the movement (pitch and amp curves) goes from A to B. "
                         "The ring shows where the newest note is now. Double-click to go back to A.");
+            for (auto* spot : { &movementHalf, &timbreHalf, &movementName, &timbreName }) addAndMakeVisible (*spot);
         }
         void tick()
         {
             const auto st = proc.getStatus();
             if (std::abs (st.timbre - liveX) > 0.002f || std::abs (st.movement - liveY) > 0.002f) { liveX = st.timbre; liveY = st.movement; repaint(); }
+            if (proc.modMap.isPicking() != mapOpen) { mapOpen = ! mapOpen;  repaint(); }
+        }
+        void resized() override
+        {
+            const auto r = pad();
+            movementHalf.setBounds (r.withBottom (r.getCentreY()));
+            timbreHalf.setBounds (r.withTop (r.getCentreY()));
+            movementName.setBounds (getLocalBounds().withRight (r.getX()).withY (r.getY()).withBottom (r.getBottom()));
+            timbreName.setBounds (getLocalBounds().withTop (r.getBottom()).withX (r.getX()).withRight (r.getRight()));
         }
         void paint (Graphics& g) override
         {
@@ -320,6 +365,20 @@ namespace
                 g.addTransform (AffineTransform::rotation (-MathConstants<float>::halfPi, r.getX() - 8.0f, r.getCentreY()));
                 g.drawText ("MOVEMENT  >", Rectangle<float> (r.getX() - 8.0f - r.getHeight() / 2, r.getCentreY() - 7.0f, r.getHeight(), 14.0f), Justification::centred);
             }
+            if (proc.modMap.isPicking())                 // MAP is open: the pad is two targets, each with its name
+            {
+                const float mid = r.getCentreY();
+                const Rectangle<float> halves[] = { r.withBottom (mid).reduced (3.0f, 2.5f), r.withTop (mid).reduced (3.0f, 2.5f) };
+                static const char* names[] = { "MOVEMENT (Y)", "TIMBRE (X)" };
+                for (int i = 0; i < 2; ++i)
+                {
+                    g.setColour (kiwi::bgDeep.withAlpha (0.55f));  g.fillRoundedRectangle (halves[i], 4.0f);
+                    g.setColour (kiwi::amber.withAlpha (0.85f));   g.drawRoundedRectangle (halves[i], 4.0f, 1.2f);
+                    g.setFont (kiwi::caps (10.0f));
+                    g.setColour (kiwi::text);
+                    g.drawText (names[i], halves[i], Justification::centred);
+                }
+            }
             if (liveX >= 0.0f)
             {
                 g.setColour (kiwi::text.withAlpha (0.7f));
@@ -329,9 +388,14 @@ namespace
             g.setColour (kiwi::green.withAlpha (0.25f));  g.fillEllipse (Rectangle<float> (22, 22).withCentre (dot));
             g.setColour (kiwi::green);  g.fillEllipse (Rectangle<float> (11, 11).withCentre (dot));
         }
-        void mouseDown (const MouseEvent& e) override        { ax.beginGesture();  ay.beginGesture();  moveTo (e.position); }
-        void mouseDrag (const MouseEvent& e) override        { moveTo (e.position); }
-        void mouseUp (const MouseEvent&) override            { ax.endGesture();  ay.endGesture(); }
+        void mouseDown (const MouseEvent& e) override
+        {
+            if (proc.modMap.isPicking()) return;         // MAP is open: the pad is its targets, and a press between them moves nothing
+            moving = true;
+            ax.beginGesture();  ay.beginGesture();  moveTo (e.position);
+        }
+        void mouseDrag (const MouseEvent& e) override        { if (moving) moveTo (e.position); }
+        void mouseUp (const MouseEvent&) override            { if (moving) { moving = false;  ax.endGesture();  ay.endGesture(); } }
         void mouseDoubleClick (const MouseEvent&) override   { ax.setValueAsCompleteGesture (0.0f);  ay.setValueAsCompleteGesture (0.0f); }
     private:
         Rectangle<int> pad() const                           { return getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (14).reduced (1); }
@@ -350,7 +414,20 @@ namespace
         ParameterAttachment ax, ay;
         RangedAudioParameter* px;
         RangedAudioParameter* py;
+        PadSpot movementHalf { proc, "xy_y", "Movement (up and down)" }, timbreHalf { proc, "xy_x", "Timbre (left to right)" },
+                movementName { proc, "xy_y", "Movement (up and down)" }, timbreName { proc, "xy_x", "Timbre (left to right)" };
         float liveX = -1.0f, liveY = -1.0f;
+        bool mapOpen = false, moving = false;
+    };
+
+    // ---- a panel with words drawn over its controls (the captions of the Blend panel's groups). They are the panel's own, so a
+    // card floating over the editor (loudness, MAP) covers them like everything else under it.
+    class CaptionPanel final : public Panel
+    {
+    public:
+        using Panel::Panel;
+        std::function<void (Graphics&)> captions;
+        void paintOverChildren (Graphics& g) override        { if (captions) captions (g); }
     };
 
     class Meter final : public Component, public SettableTooltipClient
@@ -383,9 +460,10 @@ class HybEditor::Content : public Component
 {
 public:
     Content (HybProcessor& p) : proc (p), state (p.apvts), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard),
-                                loudness (*this, p.loudness, kiwi::amber)
+                                loudness (*this, p.loudness, kiwi::amber), mapButton (*this, p.modMap, kiwi::amber)
     {
         addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
         // header
         prevButton.setButtonText ("<");  nextButton.setButtonText (">");
         prevButton.onClick = [this] { proc.loadAdjacentPreset (-1); };
@@ -397,6 +475,8 @@ public:
         saveButton.setTooltip ("Save the hybrid (with its two sounds) as one of your presets");
         saveButton.onClick = [this] { askToSave(); };
         level.setTooltip ("Output level");
+        // MAP: these buttons open a menu or a dialog, they are no parameter's. A modulator dragged over them finds nothing.
+        for (auto* b : { &prevButton, &nextButton, &presetButton, &saveButton }) skweepy::ui::setMapParam (*b, {});
         for (Component* c : { (Component*) &prevButton, (Component*) &nextButton, (Component*) &presetButton, (Component*) &saveButton, (Component*) &master, (Component*) &level })
             addAndMakeVisible (c);
 
@@ -412,6 +492,8 @@ public:
             s.load.setButtonText ("Load file...");
             s.load.setTooltip ("Load a recording of one held note (WAV, AIFF, FLAC, OGG, MP3; up to 8 seconds are used)");
             s.load.onClick = [this, k] { chooseFile (k); };
+            skweepy::ui::setMapParam (s.pick, {});        // MAP: a menu of sounds and a file dialog, no parameter's
+            skweepy::ui::setMapParam (s.load, {});
             addAndMakeVisible (*s.panel);
             s.panel->addAndMakeVisible (*s.view);
             s.panel->addAndMakeVisible (s.pick);
@@ -420,6 +502,7 @@ public:
 
         // Blend
         addAndMakeVisible (blendPanel);
+        blendPanel.captions = [this] (Graphics& g) { paintBlendCaptions (g); };
         blendRow.slider.setTooltip ("Blend: one control from sound A to sound B for every part at once (cycles, pitch curve, amp curve, attack)");
         for (Component* c : { (Component*) &blendRow, (Component*) &advanced, (Component*) &xy, (Component*) &timeAmt, (Component*) &timeLen, (Component*) &timeCurve,
                               (Component*) &velAmt, (Component*) &keyAmt, (Component*) &keyLo, (Component*) &keyHi,
@@ -458,8 +541,11 @@ public:
         for (auto* k : { &pitchAmt, &ampAmt, &atkLevel, &atkTrack }) curves.addAndMakeVisible (*k);
         addAndMakeVisible (play);
         for (Component* c : { (Component*) &speed, (Component*) &loopStart, (Component*) &loopMode, (Component*) &fadeIn, (Component*) &release, (Component*) &glide,
-                              (Component*) &mono, (Component*) &bend, (Component*) &vibrato, (Component*) &breath })
+                              (Component*) &monoFrame, (Component*) &bend, (Component*) &vibrato, (Component*) &breath })
             play.addAndMakeVisible (c);
+        // Mono sits in a frame of its own, like the knobs beside it. For MAP a modulator dropped just beside the switch still
+        // finds it, and one dropped on the empty panel finds nothing.
+        monoFrame.addAndMakeVisible (mono);
         mono.setTooltip ("One note at a time; held notes slide (Glide) without a new attack");
 
         keyboard.setAvailableRange (24, 96);
@@ -559,6 +645,9 @@ public:
         right.removeFromRight (8);
         master.setBounds (right.removeFromRight (64).withY (2).withHeight (headerH - 4));
         loudness.setBounds (head.removeFromRight (104).withSizeKeepingCentre (100, 28));
+        head.removeFromRight (6);
+        mapButton.setBounds (head.removeFromRight (52).withSizeKeepingCentre (52, 28));       // MAP, right beside the loudness pill
+        head.removeFromRight (10);
         auto pre = head.withSizeKeepingCentre (jmin (head.getWidth(), 400), 32);
         prevButton.setBounds (pre.removeFromLeft (32));
         nextButton.setBounds (pre.removeFromRight (32));
@@ -640,31 +729,32 @@ public:
             layoutRow (body.removeFromTop (h).withSizeKeepingCentre (body.getWidth(), jmin (h, 60)), { &speed, &loopStart, &loopMode, &fadeIn, &release }, 4);
             body.removeFromTop (8);
             auto row2 = body.withSizeKeepingCentre (body.getWidth(), jmin (h, 60));
-            layoutRow (row2, { &glide, &mono, &bend, &vibrato, &breath }, 4);
-            mono.setBounds (mono.getBounds().withSizeKeepingCentre (jmin (mono.getWidth(), 70), 24));
+            layoutRow (row2, { &glide, &monoFrame, &bend, &vibrato, &breath }, 4);
+            mono.setBounds (monoFrame.getLocalBounds().withSizeKeepingCentre (jmin (monoFrame.getWidth(), 70), 24));
         }
     }
 
 private:
     static constexpr int headerH = 60, keyboardH = 76, blendH = 152;
 
-    void paintOverChildren (Graphics& g) override
+    // the captions over the three groups of Blend knobs, and the label of the target switches (drawn by the Blend panel, in its
+    // own coordinates)
+    void paintBlendCaptions (Graphics& g)
     {
-        // the captions over the three groups of Blend knobs, and the label of the target switches
         g.setFont (kiwi::caps (10.0f));
         g.setColour (kiwi::textDim);
         static const char* names[] = { "OVER TIME", "VELOCITY", "NOTE RANGE" };
         for (size_t i = 0; i < groupLabels.size(); ++i)
         {
-            const auto b = groupLabels[i] + blendPanel.getPosition();
+            const auto b = groupLabels[i];
             g.drawText (names[i], b, Justification::centred);
             g.setColour (kiwi::outline);
             g.fillRect (b.getX() + 6, b.getBottom(), b.getWidth() - 12, 1);
             g.setColour (kiwi::textDim);
         }
-        const auto t = toCyc.getBounds() + blendPanel.getPosition();
-        g.drawText ("MOVES REACH", Rectangle<int> (blendPanel.getX() + blendPanel.bodyArea().getX(), t.getY(), 90, t.getHeight()), Justification::centredLeft);
-        const auto a = advanced.getBounds() + blendPanel.getPosition();
+        const auto t = toCyc.getBounds();
+        g.drawText ("MOVES REACH", Rectangle<int> (blendPanel.bodyArea().getX(), t.getY(), 90, t.getHeight()), Justification::centredLeft);
+        const auto a = advanced.getBounds();
         g.setFont (kiwi::font (11.5f));
         g.drawText (advancedOn ? "each part set on its own below" : "one blend for every part", Rectangle<int> (a.getRight() + 10, a.getY(), 240, a.getHeight()), Justification::centredLeft);
     }
@@ -756,7 +846,7 @@ private:
     Meter level { proc };
     std::array<SoundUi, 2> sounds;
 
-    Panel blendPanel { "BLEND: FROM SOUND A TO SOUND B", kiwi::sky };
+    CaptionPanel blendPanel { "BLEND: FROM SOUND A TO SOUND B", kiwi::sky };
     SourceRow blendRow { state, "blend", "Blend" };
     Toggle advanced { state, "blend_adv", "Advanced", "pill", kiwi::sky };
     XYPad xy { proc, state };
@@ -786,9 +876,11 @@ private:
          vibrato { state, "vibrato", "Vibrato", kiwi::coral };
     Choice loopMode { state, "loop_mode", "Loop", kiwi::coral }, breath { state, "breath", "Breath", kiwi::coral };
     Toggle mono { state, "mono", "Mono", "pill", kiwi::coral };
+    Component monoFrame;
 
     sleek::Keyboard keyboard;
     skweepy::ui::LoudnessButton loudness;
+    skweepy::ui::MapButton mapButton;
     std::unique_ptr<FileChooser> chooser;
 };
 

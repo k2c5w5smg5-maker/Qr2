@@ -406,6 +406,25 @@ public:
     int performerStep (int i) const              { return i >= 0 && i < numPerf ? perf[i].step : 0; }
     int patternNow (int i) const                 { return remotePattern >= 0 ? remotePattern : (i >= 0 && i < numPerf ? params.perf[(size_t) i].pattern : 0); }
 
+    // The player's hands and the newest sounding voice, for the screen. These only read. Call them on the audio thread, after render.
+    float bendNow() const                        { return bend; }                  // the pitch wheel as the pitch hears it, -1..+1
+    float wheelNow() const                       { return wheel; }                 // the mod wheel, 0..1
+    float aftertouchNow() const                                                    // pressure, 0..1: the newest note's own where each note has its own
+    {
+        const auto* v = newestVoice();
+        return v != nullptr && perNotePressure ? chPressure[v->channel & 15] : at;
+    }
+    int newestKey() const                        { const auto* v = newestVoice();  return v != nullptr ? v->note : -1; }          // MIDI note; -1: nothing sounds
+    float newestVelocity() const                 { const auto* v = newestVoice();  return v != nullptr ? v->velocity : 0.0f; }    // 0..1; 0: nothing sounds
+    // The matrix sums of the newest sounding voice, one per destination, in the units the engine adds them in
+    // (octaves for the cutoff, semitones for a pitch). All zero when nothing sounds. `out` holds numDests values.
+    void destsNow (float* out) const
+    {
+        const auto* v = newestVoice();
+        for (int d = 0; d < numDests; ++d) out[d] = v != nullptr ? v->dest[d] : 0.0f;
+    }
+    float macroNow (int i) const                 { return i >= 0 && i < numMacro ? params.macro[(size_t) i] : 0.0f; }             // as this block used it
+
     // ---- sound ---------------------------------------------------------------------------------------------------------------------
     void render (float* left, float* right, int numSamples)
     {
@@ -527,6 +546,13 @@ private:
             for (int i = 0; i < 4; ++i) { if (std::abs (nodeL[i]) < 1.0e-20f) nodeL[i] = 0.0f;  if (std::abs (nodeR[i]) < 1.0e-20f) nodeR[i] = 0.0f; }
         }
     };
+
+    const Voice* newestVoice() const                                               // the voice that started last and still sounds
+    {
+        const Voice* newest = nullptr;
+        for (const auto& v : voices) if (v.active && (newest == nullptr || v.age > newest->age)) newest = &v;
+        return newest;
+    }
 
     bool isRemote (int note) const
     {

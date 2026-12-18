@@ -62,6 +62,8 @@ StarProcessor::StarProcessor()
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
+    for (int i = 0; i < numMacro; ++i)                      // nothing has played yet: the macros as heard are the macros as set
+        statusMacro[(size_t) i].store (apvts.getRawParameterValue (pid::macro (i))->load());
 }
 
 StarProcessor::~StarProcessor()
@@ -80,6 +82,7 @@ void StarProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     polyMidi.prepare (sampleRate);
     binding.read (engine->params);
+    publishMacros (engine->params);
     engine->prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
     loudness.prepare (sampleRate, getTotalNumOutputChannels(), samplesPerBlock);
@@ -218,7 +221,24 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     statusWind.store (engine->windActive(), std::memory_order_relaxed);
     for (int i = 0; i < numPerf; ++i) { statusStep[(size_t) i].store (engine->performerStep (i), std::memory_order_relaxed);  statusPattern[(size_t) i].store (engine->patternNow (i), std::memory_order_relaxed); }
     for (int i = 0; i < numMod; ++i) statusMod[(size_t) i].store (engine->sourceNow (sMod1 + i), std::memory_order_relaxed);
+    // the player's hands, the newest note and what the matrix adds to each destination for it: only read, for the screen
+    statusBend.store (engine->bendNow(), std::memory_order_relaxed);
+    statusWheel.store (engine->wheelNow(), std::memory_order_relaxed);
+    statusAftertouch.store (engine->aftertouchNow(), std::memory_order_relaxed);
+    statusVelocity.store (engine->newestVelocity(), std::memory_order_relaxed);
+    statusKey.store (engine->newestKey(), std::memory_order_relaxed);
+    {
+        float dests[numDests];
+        engine->destsNow (dests);
+        for (int d = 0; d < numDests; ++d) statusDest[(size_t) d].store (dests[d], std::memory_order_relaxed);
+    }
+    publishMacros (P);
     loudness.process (buffer);
+}
+
+void StarProcessor::publishMacros (const Params& params)
+{
+    for (int i = 0; i < numMacro; ++i) statusMacro[(size_t) i].store (params.macro[(size_t) i], std::memory_order_relaxed);
 }
 
 StarProcessor::Status StarProcessor::getStatus() const
@@ -229,8 +249,16 @@ StarProcessor::Status StarProcessor::getStatus() const
     for (int i = 0; i < numPerf; ++i) { s.step[(size_t) i] = statusStep[(size_t) i].load (std::memory_order_relaxed);  s.pattern[(size_t) i] = statusPattern[(size_t) i].load (std::memory_order_relaxed); }
     for (int i = 0; i < numMod; ++i) s.mod[(size_t) i] = statusMod[(size_t) i].load (std::memory_order_relaxed);
     for (int i = 0; i < numMacro; ++i) s.macro[(size_t) i] = apvts.getRawParameterValue (pid::macro (i))->load (std::memory_order_relaxed);
+    s.bend = statusBend.load (std::memory_order_relaxed);  s.wheel = statusWheel.load (std::memory_order_relaxed);
+    s.aftertouch = statusAftertouch.load (std::memory_order_relaxed);
+    s.velocity = statusVelocity.load (std::memory_order_relaxed);  s.key = statusKey.load (std::memory_order_relaxed);
+    for (int d = 0; d < numDests; ++d) s.dest[(size_t) d] = statusDest[(size_t) d].load (std::memory_order_relaxed);
+    for (int i = 0; i < numMacro; ++i) s.macroHeard[(size_t) i] = statusMacro[(size_t) i].load (std::memory_order_relaxed);
     return s;
 }
+
+float StarProcessor::getDestNow (int dest) const       { return isPositiveAndBelow (dest, numDests) ? statusDest[(size_t) dest].load (std::memory_order_relaxed) : 0.0f; }
+float StarProcessor::getMacroHeard (int macro) const   { return isPositiveAndBelow (macro, numMacro) ? statusMacro[(size_t) macro].load (std::memory_order_relaxed) : 0.0f; }
 
 AudioProcessorEditor* StarProcessor::createEditor()   { return new StarEditor (*this); }
 

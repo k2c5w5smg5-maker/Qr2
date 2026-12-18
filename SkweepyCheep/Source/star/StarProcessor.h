@@ -58,9 +58,20 @@ public:
         bool wind = false;
         std::array<int, numPerf> step {}, pattern {};
         std::array<float, numMod> mod {};
-        std::array<float, numMacro> macro {};
+        std::array<float, numMacro> macro {};              // each macro's own value (the knob)
+        // What the player's hands are doing, as the engine hears it. Read-only.
+        float bend = 0.0f;                                 // the pitch wheel, -1..+1
+        float wheel = 0.0f, aftertouch = 0.0f;             // the mod wheel and the pressure, 0..1
+        float velocity = 0.0f;                             // the newest sounding note's velocity, 0..1 (0: nothing sounds)
+        int key = -1;                                      // the newest sounding note, as a MIDI note (-1: nothing sounds)
+        // The newest sounding voice's matrix sums, one per destination (index: Dest in StarTypes.h), in the units the
+        // engine adds them in: destScale() says which. All zero when nothing sounds.
+        std::array<float, numDests> dest {};
+        std::array<float, numMacro> macroHeard {};         // each macro as the last block used it: its own value with the MAP added
     };
     Status getStatus() const;
+    float getDestNow (int dest) const;                 // one entry of Status::dest, without reading the rest
+    float getMacroHeard (int macro) const;             // one entry of Status::macroHeard
 
     // presets
     const std::vector<StarPreset>& getFactoryPresets() const  { return factory; }
@@ -123,6 +134,11 @@ private:
     std::atomic<bool> statusWind { false };
     std::array<std::atomic<int>, numPerf> statusStep {}, statusPattern {};
     std::array<std::atomic<float>, numMod> statusMod {};
+    std::atomic<float> statusBend { 0.0f }, statusWheel { 0.0f }, statusAftertouch { 0.0f }, statusVelocity { 0.0f };
+    std::atomic<int> statusKey { -1 };
+    std::array<std::atomic<float>, numDests> statusDest {};
+    std::array<std::atomic<float>, numMacro> statusMacro {};
+    void publishMacros (const Params&);                 // the macros as the engine has them, for the screen
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarProcessor)
 };

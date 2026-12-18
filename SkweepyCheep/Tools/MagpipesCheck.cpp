@@ -270,6 +270,7 @@ int main (int argc, char** argv)
     editorChecks();
     temp.deleteRecursively();
     loudnessAndMapChecks();
+    statusChecks();                                         // A1: what the engine shows the screen
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

@@ -1,6 +1,6 @@
 // The Magpipes check tool: the checks of the sound and the parameters. Every oscillator mode, insert, filter, route and effect,
 // breath, the performers, state, user presets, every factory preset, the loudness controls and the MAP as the engine hears it,
-// and a NuRAD played into it (nuradChecks, at the end).
+// and a NuRAD played into it (nuradChecks), and what the engine shows the screen (statusChecks, at the end).
 // Track A (the engine) adds its checks here. The editor's checks are in MagpipesCheckUi.h.
 #pragma once
 
@@ -953,6 +953,144 @@ inline void nuradChecks()
         std::cout << "      " << firsts.size() << " presets, one from each family: tongued C3 at breath 120 then two slurs, rms from " << String (quietest, 3) << ", highest peak " << String (loudest, 2) << std::endl;
         if (! bad.isEmpty()) std::cout << "      problems: " << bad.joinIntoString ("; ") << std::endl;
         check (firsts.size() == 20 && bad.isEmpty(), "20 factory presets of different kinds all sound under the NuRAD stream on one voice, stay under full scale, and are silent at breath 0");
+    }
+}
+
+// ---- A1: what the screen needs to see ----------------------------------------------------------------------------------------------
+// Status carries the pitch wheel, the mod wheel, the pressure, the newest sounding note, what the matrix adds to each
+// destination for that note, and the macros as the engine used them. All of it is only read: the sound does not change.
+inline void statusChecks()
+{
+    std::cout << "---- A1: what the screen needs to see" << std::endl;
+    const auto about = [] (float a, float b, float tolerance = 0.002f) { return std::abs (a - b) <= tolerance; };
+    const double oneBlock = (double) block / sr;
+
+    {   // the pitch wheel, the mod wheel and the pressure
+        StarProcessor p;  Player t (p);
+        t.run (0.05);
+        const auto rest = p.getStatus();
+        check (about (rest.bend, 0.0f, 0.0f) && about (rest.wheel, 0.0f, 0.0f) && about (rest.aftertouch, 0.0f, 0.0f) && about (rest.velocity, 0.0f, 0.0f) && rest.key == -1,
+               "before anything is played the wheels and the pressure read 0 and there is no key (-1)");
+        auto send = [&p, &t] (const MidiMessage& m) { t.pending.addEvent (m, 0);  t.run (0.1);  return p.getStatus(); };
+
+        const float up = send (MidiMessage::pitchWheel (1, 16383)).bend, down = send (MidiMessage::pitchWheel (1, 0)).bend;
+        const float half = send (MidiMessage::pitchWheel (1, 12288)).bend;
+        const auto mid = send (MidiMessage::pitchWheel (1, 8192));
+        std::cout << "      pitch wheel full up " << String (up, 4) << ", full down " << String (down, 4) << ", half up " << String (half, 4) << ", centre " << String (mid.bend, 4) << std::endl;
+        check (about (up, 8191.0f / 8192.0f) && about (down, -1.0f) && about (half, 0.5f) && about (mid.bend, 0.0f) && about (mid.wheel, 0.0f, 0.0f) && about (mid.aftertouch, 0.0f, 0.0f),
+               "the pitch wheel reads back from -1 to +1, and moves nothing else");
+
+        const float full = send (MidiMessage::controllerEvent (1, 1, 127)).wheel;
+        const auto part = send (MidiMessage::controllerEvent (1, 1, 64));
+        std::cout << "      mod wheel (CC 1) at 127 " << String (full, 4) << ", at 64 " << String (part.wheel, 4) << std::endl;
+        check (about (full, 1.0f) && about (part.wheel, 64.0f / 127.0f) && about (part.bend, 0.0f) && about (part.aftertouch, 0.0f, 0.0f),
+               "the mod wheel (CC 1) reads back from 0 to 1, and moves nothing else");
+
+        const auto pressed = send (MidiMessage::channelPressureChange (1, 100));
+        const float key = send (MidiMessage::aftertouchChange (1, 60, 50)).aftertouch;
+        const auto let = send (MidiMessage::channelPressureChange (1, 0));
+        std::cout << "      channel pressure 100 " << String (pressed.aftertouch, 4) << ", key pressure 50 " << String (key, 4) << ", pressure 0 " << String (let.aftertouch, 4) << std::endl;
+        check (about (pressed.aftertouch, 100.0f / 127.0f) && about (key, 50.0f / 127.0f) && about (let.aftertouch, 0.0f) && about (pressed.wheel, 64.0f / 127.0f) && about (pressed.bend, 0.0f)
+                   && ! pressed.wind && pressed.key == -1 && t.rms (0.9) < 1.0e-6f,
+               "channel pressure and key pressure read back from 0 to 1; the wheel stays where it was and nothing sounds");
+        check (about (send (MidiMessage::controllerEvent (1, 1, 0)).wheel, 0.0f), "the mod wheel goes back to 0");
+    }
+
+    {   // the newest note: its key and its velocity
+        StarProcessor p;
+        setParam (p, "amp_release", 50.0f);
+        Player t (p);
+        t.on (52, 90);   t.run (0.1);       const auto first = p.getStatus();
+        t.on (64, 30);   t.run (0.1);       const auto second = p.getStatus();
+        t.off (64);      t.run (oneBlock);  const auto tail = p.getStatus();       // let go, still sounding
+        t.run (0.3);                        const auto under = p.getStatus();      // its tail is over: the note held under it
+        t.off (52);      t.run (oneBlock);  const auto lastTail = p.getStatus();
+        t.run (0.3);                        const auto end = p.getStatus();
+        std::cout << "      keys: " << first.key << " (velocity " << String (first.velocity, 3) << "), then " << second.key << " (" << String (second.velocity, 3) << "), in its tail " << tail.key
+                  << ", after it " << under.key << " (" << String (under.velocity, 3) << "), in the last tail " << lastTail.key << ", at the end " << end.key << std::endl;
+        check (first.key == 52 && about (first.velocity, 90.0f / 127.0f, 1.0e-5f) && first.voices == 1, "a note's key and velocity read back (E2 at 90)");
+        check (second.key == 64 && about (second.velocity, 30.0f / 127.0f, 1.0e-5f) && second.voices == 2, "a second note is the newest: its key and velocity are shown");
+        check (tail.key == 64 && tail.voices == 2 && under.key == 52 && about (under.velocity, 90.0f / 127.0f, 1.0e-5f) && under.voices == 1,
+               "a let-go note stays the newest while its tail sounds, then the note still held is shown");
+        check (lastTail.key == 52 && lastTail.voices == 1 && end.key == -1 && about (end.velocity, 0.0f, 0.0f) && end.voices == 0,
+               "after the release and the tail the key is -1 again and the velocity 0");
+    }
+
+    {   // what the matrix adds to each destination, for the newest voice
+        auto lfo = [] (StarProcessor& p, bool routed)
+        {
+            setParam (p, "fil_cutoff", 500.0f);  setParam (p, "mod5_type", (float) mtLfo);  setParam (p, "mod5_rate", 4.0f);
+            if (routed) { setParam (p, "m01_src", (float) (sMod1 + 4));  setParam (p, "m01_dst", (float) dCutoff);  setParam (p, "m01_amt", 0.6f); }
+        };
+        auto largest = [] (const StarProcessor::Status& st, int skip) { float m = 0.0f;  for (int d = 0; d < numDests; ++d) if (d != skip) m = jmax (m, std::abs (st.dest[(size_t) d]));  return m; };
+        const int blocksIn = roundToInt (sr) / block;                               // a second
+
+        StarProcessor p;  lfo (p, true);
+        Player t (p);
+        float before = 0.0f;
+        for (int b = 0; b < blocksIn / 4; ++b) { t.run (oneBlock);  before = jmax (before, largest (p.getStatus(), -1)); }
+        t.on (36);
+        float lo = 9.0e9f, hi = -9.0e9f, others = 0.0f, apart = 0.0f, single = 0.0f;
+        int turns = 0;  float last = 0.0f, lastStep = 0.0f;
+        for (int b = 0; b < blocksIn; ++b)
+        {
+            t.run (oneBlock);
+            const auto st = p.getStatus();
+            const float c = st.dest[(size_t) dCutoff];
+            lo = jmin (lo, c);  hi = jmax (hi, c);
+            others = jmax (others, largest (st, dCutoff));
+            apart = jmax (apart, std::abs (c - st.mod[4] * 0.6f * destScale (dCutoff)));        // the sum is the LFO times the row's amount, in octaves
+            single = jmax (single, std::abs (c - p.getDestNow (dCutoff)));
+            if (b > 0) { const float step = c - last;  if (step * lastStep < 0.0f) ++turns;  if (step < 0.0f || step > 0.0f) lastStep = step; }
+            last = c;
+        }
+        t.off (36);  t.run (1.0);
+        const float after = largest (p.getStatus(), -1);
+        std::cout << "      LFO > cutoff at 60 %: Status dest[cutoff] swings " << String (lo, 2) << " to " << String (hi, 2) << " octaves and turns " << turns
+                  << " times in a second; furthest from LFO x amount " << String (apart, 6) << "; every other destination " << String (others, 6) << std::endl;
+        check (hi - lo > 8.0f && hi <= 4.81f && lo >= -4.81f && turns >= 6 && turns <= 9, "an LFO routed in the matrix onto the cutoff makes Status dest[cutoff] move while a note is held");
+        check (apart < 1.0e-4f && single < 1.0e-9f && others < 1.0e-9f, "that sum is the LFO times the row's amount, in the cutoff's own units, and no other destination moves");
+        check (before < 1.0e-9f && after < 1.0e-9f && p.getStatus().key == -1, "with no voice sounding every destination reads 0");
+
+        StarProcessor q;  lfo (q, false);
+        Player u (q);  u.on (36);
+        float unrouted = 0.0f, lfoSwing = 0.0f;
+        for (int b = 0; b < blocksIn / 2; ++b) { u.run (oneBlock);  const auto st = q.getStatus();  unrouted = jmax (unrouted, std::abs (st.dest[(size_t) dCutoff]));  lfoSwing = jmax (lfoSwing, std::abs (st.mod[4])); }
+        check (unrouted < 1.0e-9f && lfoSwing > 0.9f && q.getStatus().key == 36, "with no route the same LFO leaves Status dest[cutoff] at 0");
+    }
+
+    {   // the macros as heard
+        StarProcessor p;
+        auto& m = p.modMap;
+        setParam (p, "macro1", 0.25f);  setParam (p, "macro3", 0.5f);  setParam (p, "macro16", 0.8f);
+        setParam (p, "mod5_type", (float) mtLfo);  setParam (p, "mod5_rate", 4.0f);
+        setParam (p, "m01_src", (float) (sMacro1 + 2));  setParam (p, "m01_dst", (float) dCutoff);  setParam (p, "m01_amt", 0.5f);
+        Player t (p);
+        t.on (48);  t.run (0.1);
+        const auto plain = p.getStatus();
+        bool asSet = true;
+        for (int i = 0; i < numMacro; ++i) asSet = asSet && about (plain.macroHeard[(size_t) i], plain.macro[(size_t) i], 0.0f) && about (p.getMacroHeard (i), plain.macro[(size_t) i], 0.0f);
+        check (asSet && about (plain.macroHeard[0], 0.25f, 1.0e-6f) && about (plain.macroHeard[2], 0.5f, 1.0e-6f) && about (plain.macroHeard[15], 0.8f, 1.0e-6f) && about (plain.macroHeard[1], 0.0f, 0.0f),
+               "with nothing mapped onto them the sixteen macros as heard are the macros as set");
+
+        const int route = m.addModRoute (5, m.indexOf ("macro3"), 0.4f);         // source 5: Mod 5, the LFO
+        float lo = 9.0f, hi = -9.0f, own = 0.0f, rest = 0.0f, apart = 0.0f;
+        for (int b = 0; b < roundToInt (sr) / block; ++b)
+        {
+            t.run (oneBlock);
+            const auto st = p.getStatus();
+            lo = jmin (lo, st.macroHeard[2]);  hi = jmax (hi, st.macroHeard[2]);
+            own = jmax (own, jmax (std::abs (st.macro[2] - 0.5f), std::abs (getParam (p, "macro3") - 0.5f)));
+            rest = jmax (rest, jmax (std::abs (st.macroHeard[0] - 0.25f), std::abs (st.macroHeard[15] - 0.8f)));
+            apart = jmax (apart, std::abs (st.dest[(size_t) dCutoff] - st.macroHeard[2] * 0.5f * destScale (dCutoff)));   // the matrix used the value as heard
+        }
+        m.removeRoute (route);  t.run (0.1);
+        const float back = p.getStatus().macroHeard[2];
+        std::cout << "      Mod 5 > Macro 3 through the MAP at 40 %: heard " << String (lo, 3) << " to " << String (hi, 3) << ", the knob stays within " << String (own, 6)
+                  << " of 0.5; the matrix sum from the macro is within " << String (apart, 6) << " of the heard value's" << std::endl;
+        check (route >= 0 && hi - lo > 0.6f && lo >= 0.0f && hi <= 1.0f && own < 1.0e-6f, "a MAP route onto a macro shows in the macro as heard, and the macro's own value stays put");
+        check (rest < 1.0e-6f && apart < 1.0e-4f, "the other macros are untouched, and the matrix works from the macro as heard");
+        check (about (back, 0.5f, 1.0e-6f) && t.finite(), "with the route removed the macro as heard is the macro as set again");
     }
 }
 

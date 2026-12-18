@@ -6,6 +6,7 @@
 
 #include "BitternLook.h"
 #include "../BassProcessor.h"
+#include "../../ui/MapPanel.h"
 
 namespace skweepy::bass::ui
 {
@@ -42,13 +43,55 @@ using Panel = Owning<Group>;
 
 inline bool differs (float a, float b, float by = 1.0e-4f)  { return std::abs (a - b) > by; }
 
+// ---- MAP ---------------------------------------------------------------------------------------------------------------------------
+// With the MAP panel open: takes hold of a parameter and lets go, so the panel picks it. Nothing moves. False: the panel is closed.
+inline bool pickForMap (BassProcessor& p, const String& id)
+{
+    if (! p.modMap.isPicking()) return false;
+    if (auto* q = p.apvts.getParameter (id)) { q->beginChangeGesture();  q->endChangeGesture(); }
+    return true;
+}
+
+// Every knob inside a component names its parameter, so a modulator dropped on it finds its target with nothing moved: not even
+// by the last bit of a value that its own scale cannot give back exactly.
+inline void nameKnobsForMap (Component& in)
+{
+    for (auto* c : in.getChildren())
+    {
+        if (auto* k = dynamic_cast<Knob*> (c)) skweepy::ui::setMapParam (k->slider, k->paramId());
+        nameKnobsForMap (*c);
+    }
+}
+
+// A part of a picture that stands for one parameter while the MAP panel is open: a modulator can be dropped on it, and a click
+// picks it (the parameter is held while the mouse is down; nothing moves). With the panel closed the mouse goes straight through
+// to the picture under it.
+class MapSpot final : public Component
+{
+public:
+    MapSpot (BassProcessor& p, const String& id) : proc (p), param (p.apvts.getParameter (id))   { skweepy::ui::setMapParam (*this, id); }
+    ~MapSpot() override                                    { letGo(); }
+    std::function<bool()> when;                            // if set: the spot is only there while this is true (a loop marker)
+    bool hitTest (int, int) override                       { return proc.modMap.isPicking() && (when == nullptr || when()); }
+    void mouseDown (const MouseEvent&) override            { if (param != nullptr && ! held) { held = true;  param->beginChangeGesture(); } }
+    void mouseUp (const MouseEvent&) override              { letGo(); }
+private:
+    void letGo()                                           { if (held) { held = false;  param->endChangeGesture(); } }
+    BassProcessor& proc;
+    RangedAudioParameter* param = nullptr;
+    bool held = false;
+};
+
 // ====================================================================================================================================
 // One envelope, drawn. Drag to draw it; with Warp on, a drag bends the whole shape; with Loop on, the two markers at the bottom set
 // where it loops. The filled shape is what plays (the modifiers included); the thin line is what was drawn.
+// For MAP the display stands for the envelope's amount, and each loop marker for its own parameter. With the MAP panel open a
+// click picks one of them and draws nothing: a drawn shape is not a parameter, so the panel could not put it back.
 class EnvDisplay final : public Component, public Ticking, public SettableTooltipClient
 {
 public:
-    EnvDisplay (BassProcessor& p, int envIndex) : proc (p), state (p.apvts), env (envIndex)
+    EnvDisplay (BassProcessor& p, int envIndex)
+        : proc (p), state (p.apvts), env (envIndex), startSpot (p, envId (envIndex, "ls")), endSpot (p, envId (envIndex, "le"))
     {
         loopOn = state.getParameter (envId (env, "loop"));
         loopStart = dynamic_cast<RangedAudioParameter*> (state.getParameter (envId (env, "ls")));
@@ -56,6 +99,12 @@ public:
         shape = proc.getShape (env);
         modifyShape (shape, shown, mods);
         setTooltip ("Draw the envelope with the mouse. WARP: a drag bends the whole shape. LOOP: drag the two markers at the bottom.");
+        skweepy::ui::setMapParam (*this, envId (env, "amt"));
+        for (auto* s : { &startSpot, &endSpot })
+        {
+            s->when = [this] { return loopOn != nullptr && loopOn->getValue() > 0.5f; };      // the markers are only there with Loop on
+            addAndMakeVisible (*s);
+        }
     }
 
     bool warpMode = false;
@@ -85,7 +134,9 @@ public:
         const float o = other->convertFrom0to1 (other->getValue());
         const float v = jlimit (0.0f, 1.0f, end ? jmax (x, o + 0.02f) : jmin (x, o - 0.02f));
         p->setValueNotifyingHost (p->convertTo0to1 (v));
+        placeSpots();
     }
+    void resized() override                                { placeSpots(); }
 
     void tick() override
     {
@@ -106,6 +157,7 @@ public:
         if (reshape || differs (pos, drawnPos) || loop != drawnLoop || differs (ls, drawnLs) || differs (le, drawnLe) || live != drawnLive)
         {
             drawnPos = pos;  drawnLoop = loop;  drawnLs = ls;  drawnLe = le;  drawnLive = live;
+            placeSpots();
             repaint();
         }
     }
@@ -196,6 +248,12 @@ public:
     {
         const auto n = norm (e.position);
         grabbed = -1;
+        if (proc.modMap.isPicking())                       // MAP is open: the click picks the envelope's amount
+        {
+            picked = state.getParameter (envId (env, "amt"));
+            if (picked != nullptr) picked->beginChangeGesture();
+            return;
+        }
         if (drawnLoop && e.position.y > (float) getHeight() - 16.0f)
         {
             const float reach = 10.0f / jmax (1.0f, plotArea().getWidth());
@@ -219,11 +277,21 @@ public:
     void mouseUp (const MouseEvent&) override
     {
         if (grabbed >= 0) if (auto* p = grabbed == 1 ? loopEnd : loopStart) p->endChangeGesture();
+        if (picked != nullptr) picked->endChangeGesture();
+        picked = nullptr;
         grabbed = -1;
         dragging = false;
     }
 
 private:
+    // the two loop markers' handles, for MAP: where they are now
+    void placeSpots()
+    {
+        const auto b = plotArea();
+        const float ls = loopStart != nullptr ? loopStart->getValue() : 0.0f, le = loopEnd != nullptr ? loopEnd->getValue() : 1.0f;
+        startSpot.setBounds (roundToInt (b.getX() + b.getWidth() * ls) - 8, getHeight() - 16, 16, 16);
+        endSpot.setBounds (roundToInt (b.getX() + b.getWidth() * le) - 8, getHeight() - 16, 16, 16);
+    }
     Rectangle<float> plotArea() const                      { return getLocalBounds().toFloat().reduced (5.0f, 6.0f); }
     Point<float> norm (Point<float> p) const
     {
@@ -259,6 +327,8 @@ private:
     RangedAudioParameter* loopOn = nullptr;
     RangedAudioParameter* loopStart = nullptr;
     RangedAudioParameter* loopEnd = nullptr;
+    RangedAudioParameter* picked = nullptr;                // held for MAP while the mouse is down
+    MapSpot startSpot, endSpot;
     Shape shape {}, shown {}, start {};
     Modifiers mods;
     Point<float> from, last;
@@ -302,6 +372,7 @@ public:
         knobs[4]->setTooltip (pitch ? "How far the pitch moves, in semitones" : "How much this envelope does. At zero it is off.");
 
         warp.setClickingTogglesState (true);
+        skweepy::ui::setMapParam (warp, {});               // MAP: Warp is a way of drawing, not a parameter: it is left alone
         warp.setTooltip ("Warp: a drag on the display bends the whole shape instead of drawing");
         warp.onClick = [this] { display.warpMode = warp.getToggleState();  display.repaint(); };
         display.onChange = [this] { refresh(); };
@@ -430,20 +501,25 @@ private:
 // ====================================================================================================================================
 // The crossover: where the sound is cut into lows, the middle (which the band filter works on) and highs. The two lines are the
 // crossover frequencies as they are for the note that plays; drag them to move the fixed frequencies.
+// For MAP each line has its side of the picture: a modulator dropped there, or a click with the MAP panel open, goes to that line's
+// fixed frequency (the same side a drag would take hold of).
 class CrossoverView final : public Component, public Ticking, public SettableTooltipClient
 {
 public:
-    explicit CrossoverView (BassProcessor& p) : proc (p)
+    explicit CrossoverView (BassProcessor& p) : proc (p), lowSide (p, "x_lfreq"), highSide (p, "x_hfreq")
     {
         low = dynamic_cast<RangedAudioParameter*> (p.apvts.getParameter ("x_lfreq"));
         high = dynamic_cast<RangedAudioParameter*> (p.apvts.getParameter ("x_hfreq"));
         setTooltip ("The three bands. The lines follow the note by the two ratios, or stay at the two frequencies, as MIX is set. Drag a line to move its frequency.");
+        addAndMakeVisible (lowSide);
+        addAndMakeVisible (highSide);
     }
     void tick() override
     {
         const auto st = proc.getStatus();
-        if (differs (st.lowHz, lowHz, 0.5f) || differs (st.highHz, highHz, 2.0f)) { lowHz = st.lowHz;  highHz = st.highHz;  repaint(); }
+        if (differs (st.lowHz, lowHz, 0.5f) || differs (st.highHz, highHz, 2.0f)) { lowHz = st.lowHz;  highHz = st.highHz;  placeSides();  repaint(); }
     }
+    void resized() override                                { placeSides(); }
     void paint (Graphics& g) override
     {
         const auto& pal = palOf (*this);
@@ -512,6 +588,12 @@ public:
     }
     void mouseUp (const MouseEvent&) override              { if (grabbed != nullptr) grabbed->endChangeGesture();  grabbed = nullptr; }
 private:
+    void placeSides()                                      // the picture is shared out half way between the two lines
+    {
+        const int mid = jlimit (0, getWidth(), roundToInt ((xFor (lowHz) + xFor (highHz)) * 0.5f));
+        lowSide.setBounds (0, 0, mid, getHeight());
+        highSide.setBounds (mid, 0, getWidth() - mid, getHeight());
+    }
     Rectangle<float> area() const                          { return getLocalBounds().toFloat().reduced (6.0f, 5.0f).withTrimmedBottom (11.0f); }
     float xFor (double f) const
     {
@@ -522,6 +604,7 @@ private:
     RangedAudioParameter* low = nullptr;
     RangedAudioParameter* high = nullptr;
     RangedAudioParameter* grabbed = nullptr;
+    MapSpot lowSide, highSide;
     float lowHz = 150.0f, highHz = 1200.0f;
 };
 
@@ -571,11 +654,16 @@ inline double filterMagnitude (int type, double f, double fc, double res)
 
 // The big square filter editor. Across: the cutoff (20 Hz - 20 kHz). Up: the resonance. The curve is the filter's response; the
 // bright line is where the cutoff is right now (envelope, breath, LFO and key tracking included) while a note plays.
+// For MAP the picture stands for the cutoff, and each of the three readings at its top (Cutoff, Res, Drive) for its own parameter.
+// With the MAP panel open a click picks one of them and moves nothing.
 class FilterEditor final : public Component, public Ticking, public SettableTooltipClient
 {
 public:
-    FilterEditor (BassProcessor& p, int synth) : state (p.apvts), proc (p), k (synth)
+    FilterEditor (BassProcessor& p, int synth)
+        : state (p.apvts), proc (p), k (synth), spots { { { p, bid (synth, "cut") }, { p, bid (synth, "res") }, { p, bid (synth, "drive") } } }
     {
+        skweepy::ui::setMapParam (*this, bid (k, "cut"));
+        for (auto& s : spots) addAndMakeVisible (s);
         cut = dynamic_cast<RangedAudioParameter*> (state.getParameter (bid (k, "cut")));
         res = dynamic_cast<RangedAudioParameter*> (state.getParameter (bid (k, "res")));
         drive = dynamic_cast<RangedAudioParameter*> (state.getParameter (bid (k, "drive")));
@@ -659,13 +747,24 @@ public:
         g.drawText (String (filterTypeNames()[(size_t) t]).toUpperCase(), Rectangle<float> (b.getX() + 8, b.getY() + 6, 260, 16), Justification::centredLeft);
         g.setColour (pal.line.withAlpha (0.75f));
         g.setFont (labelFont (pal, 12.0f));
-        g.drawText ("Cutoff " + paramText (state, bid (k, "cut")) + "   Res " + paramText (state, bid (k, "res")) + "   Drive " + paramText (state, bid (k, "drive")),
-                    Rectangle<float> (b.getX() + 8, b.getY() + 22, b.getWidth() - 16, 14), Justification::centredLeft);
+        static const char* names[] { "Cutoff ", "Res ", "Drive " };
+        static const char* ids[] { "cut", "res", "drive" };
+        for (int i = 0; i < 3; ++i) g.drawText (names[i] + paramText (state, bid (k, ids[i])), readingArea (i), Justification::centredLeft);
         drawScreenEdge (g, pal, full, 10.0f);
+    }
+    void resized() override
+    {
+        for (int i = 0; i < 3; ++i) spots[(size_t) i].setBounds (readingArea (i).toNearestInt().expanded (0, 3));
     }
 
     void mouseDown (const MouseEvent& e) override
     {
+        if (proc.modMap.isPicking())                       // MAP is open: the click picks the cutoff
+        {
+            picked = true;
+            cut->beginChangeGesture();
+            return;
+        }
         cut->beginChangeGesture();  res->beginChangeGesture();
         dragging = true;
         setFrom (e.position);
@@ -674,12 +773,14 @@ public:
     void mouseDrag (const MouseEvent& e) override           { if (dragging) setFrom (e.position); }
     void mouseUp (const MouseEvent&) override
     {
+        if (picked) { picked = false;  cut->endChangeGesture(); }
         if (! dragging) return;
         dragging = false;
         cut->endChangeGesture();  res->endChangeGesture();
     }
     void mouseDoubleClick (const MouseEvent&) override
     {
+        if (proc.modMap.isPicking()) return;
         for (auto* p : { cut, res, drive }) { p->beginChangeGesture();  p->setValueNotifyingHost (p->getDefaultValue());  p->endChangeGesture(); }
         if (onUser) onUser();
     }
@@ -693,6 +794,12 @@ public:
 
 private:
     Rectangle<float> plotArea() const                      { return getLocalBounds().toFloat().reduced (10.0f, 10.0f).withTrimmedBottom (14.0f); }
+    Rectangle<float> readingArea (int i) const             // the three readings under the filter's name, side by side
+    {
+        const auto b = plotArea();
+        const float w = jmin (112.0f, (b.getWidth() - 16.0f) / 3.0f);
+        return { b.getX() + 8.0f + w * (float) i, b.getY() + 22.0f, w, 14.0f };
+    }
     float xFor (double f) const
     {
         const auto b = plotArea();
@@ -728,7 +835,8 @@ private:
     RangedAudioParameter* drive = nullptr;
     RangedAudioParameter* type = nullptr;
     std::array<float, 5> last {};
-    bool dragging = false;
+    std::array<MapSpot, 3> spots;
+    bool dragging = false, picked = false;
 };
 
 // ====================================================================================================================================

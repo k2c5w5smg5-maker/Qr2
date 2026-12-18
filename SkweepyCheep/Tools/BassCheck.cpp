@@ -2,7 +2,9 @@
 // legato from a wind controller, state, user presets and the editor.
 //   skweepy_bass_check            the checks
 //   skweepy_bass_check --png out.png [preset index] [scale] [page]          render the editor to an image
-//                                         (page 0 Oscillator, 1 Filters, 2 Wavetable, 3 Play)
+//                                         (page 0 Oscillator, 1 Filters, 2 Wavetable, 3 Play, 4 Stutter)
+//                                         SKWEEPY_SHOT_MAP=1 opens the MAP panel with two routes in it; =drag holds a modulator
+//                                         over a knob, =drop lets it go there
 //   skweepy_bass_check --render score.txt out.wav     play a score through the plug-in (the same score format as Kiwibird's)
 #include "ControllerChecks.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -15,7 +17,9 @@
 #include "bass/BassProcessor.h"
 #include "LoudnessCheck.h"
 #include "MapCheck.h"
+#include "MapUiCheck.h"
 #include "ui/LoudnessPanel.h"
+#include "ui/MapPanel.h"
 #include "bass/ui/BassEditor.h"
 #include "bass/ui/KickRoomPanel.h"
 
@@ -1413,6 +1417,369 @@ static void editorChecks()
     }
 }
 
+
+// ---- MAP on the screen: the pill and its panel, and the controls that are Bittern's own kind ------------------------------------------
+// (the rows of choices, the engine and the seed, the envelope displays and their loop markers, the crossover, the square filter editor)
+namespace mapscreen
+{
+    using skweepy::ui::MapButton;
+    using skweepy::ui::MapPanel;
+    using skweepy::ui::mapParamProperty;
+
+    bool tagged (const Component& c)                       { return c.getProperties().contains (mapParamProperty); }
+    String tagOf (const Component& c)                      { return c.getProperties()[mapParamProperty].toString(); }
+    bool shows (const Component& c, const Component& top)
+    {
+        for (auto* q = &c; q != nullptr && q != &top; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return c.getWidth() > 0 && c.getHeight() > 0;
+    }
+    // the controls of Bittern's own kinds that name this parameter for MAP, in the order they were made (a picture comes before the
+    // spots on it). The knobs and line sliders name their parameter too: they are sliders, and are looked at on their own.
+    std::vector<Component*> named (Component& ed, const String& id)
+    {
+        std::vector<Component*> all, out;
+        collect (ed, all);
+        for (auto* c : all)
+            if (tagged (*c) && tagOf (*c) == id && dynamic_cast<MapButton*> (c) == nullptr && dynamic_cast<Slider*> (c) == nullptr) out.push_back (c);
+        return out;
+    }
+    Component* namedOne (Component& ed, const String& id, int which = 0)
+    {
+        const auto v = named (ed, id);
+        return which < (int) v.size() ? v[(size_t) which] : nullptr;
+    }
+    // every parameter on its 0..1 scale, and the twelve drawn shapes: what a pick or a drop must leave alone
+    struct Everything
+    {
+        std::vector<float> values;  std::array<Shape, numEnvs> shapes;
+        explicit Everything (BassProcessor& p)
+        {
+            for (auto* q : p.getParameters()) values.push_back (q->getValue());
+            for (int e = 0; e < numEnvs; ++e) shapes[(size_t) e] = p.getShape (e);
+        }
+        bool operator== (const Everything& o) const        { return values == o.values && shapes == o.shapes; }
+    };
+}
+
+static void mapScreenChecks()
+{
+    using namespace mapscreen;
+    using mapcheck::screen::click;
+    {   // the pill, the panel, picking a control, dragging a modulator onto one (CC 20 can be the breath here: 102 is tried)
+        BassProcessor p;
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        mapcheck::checkMapUi (*ed, p.modMap, check, 102);
+    }
+
+    std::cout << "---- mapping, on the screen: Bittern's own controls" << std::endl;
+    BassProcessor p;
+    auto& m = p.modMap;
+    std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+    auto* be = dynamic_cast<BassEditor*> (ed.get());
+    auto* pill = MapButton::findIn (*ed);
+    check (be != nullptr && pill != nullptr, "the editor has its MAP pill");
+    if (be == nullptr || pill == nullptr) return;
+    const auto engineNow = [&p] { return roundToInt (p.apvts.getRawParameterValue ("core_engine")->load()); };
+    const int engineAtStart = engineNow();
+
+    {   // where the pill is: beside the loudness pill, clear of its neighbours
+        std::vector<skweepy::ui::LoudnessButton*> loud;  std::vector<KickRoomButton*> kick;
+        collect (*ed, loud);  collect (*ed, kick);
+        const auto at = pill->getBounds();
+        bool clear = true;
+        for (auto* c : pill->getParentComponent()->getChildren())
+            if (c != pill && c->isVisible() && c->getBounds().intersects (at)) clear = false;
+        const bool beside = loud.size() == 1 && kick.size() == 1 && loud[0]->getY() == at.getY() && loud[0]->getHeight() == at.getHeight()
+                            && at.getX() >= loud[0]->getRight() && at.getX() - loud[0]->getRight() <= 12 && kick[0]->getX() >= at.getRight();
+        std::cout << "      the MAP pill: " << at.toString() << "; the loudness pill: " << (loud.size() == 1 ? loud[0]->getBounds().toString() : String ("?"))
+                  << "; the kick room pill: " << (kick.size() == 1 ? kick[0]->getBounds().toString() : String ("?")) << std::endl;
+        check (at.getWidth() >= 48 && at.getHeight() == 28 && beside && clear, "the MAP pill sits between the loudness pill and the kick room pill, the same height, touching nothing");
+    }
+
+    {   // every control that names a parameter names a real one
+        std::vector<Component*> all;
+        collect (*ed, all);
+        int sliders = 0, own = 0, none = 0;  StringArray bad, ids;
+        for (auto* c : all)
+        {
+            if (! tagged (*c)) continue;
+            const auto id = tagOf (*c);
+            if (id.isEmpty()) ++none;
+            else if (m.indexOf (id) < 0) bad.add (id);
+            else { ++(dynamic_cast<Slider*> (c) != nullptr ? sliders : own);  ids.addIfNotAlreadyThere (id); }
+        }
+        std::cout << "      " << sliders + own << " controls name their parameter (" << ids.size() << " different parameters): " << sliders << " knobs and line sliders, "
+                  << own << " of Bittern's own kinds; " << none << " say they are no parameter's" << std::endl;
+        // Bittern's own kinds: 12 envelope displays and their 24 loop markers, 3 rows of choices, the engine, the seed and the die,
+        // the crossover's 2 sides, the filter editor and its 3 readings
+        check (bad.isEmpty() && own == numEnvs * 3 + 12 && sliders >= 140 && none == numEnvs,
+               "every control that names a parameter for MAP names one that is there" + (bad.isEmpty() ? String() : " (not there: " + bad.joinIntoString (" ") + ")"));
+    }
+
+    {   // a knob or a line slider names the parameter it really moves. Tried in a window of its own, which is thrown away: each one
+        // is moved to its far end, and the parameter that changed must be the one it names
+        BassProcessor other;
+        std::unique_ptr<AudioProcessorEditor> window (other.createEditor());
+        std::vector<Slider*> all;
+        collect (*window, all);
+        mapcheck::screen::Witness witness;
+        for (auto* q : other.getParameters()) q->addListener (&witness);
+        int named = 0, right = 0, plain = 0;  StringArray wrong;
+        for (auto* sl : all)
+        {
+            if (! tagged (*sl)) { ++plain;  continue; }
+            ++named;
+            auto* q = other.apvts.getParameter (tagOf (*sl));
+            witness.reset();
+            sl->setValue (mapcheck::screen::farEnd (*sl), sendNotificationSync);
+            if (q != nullptr && witness.changed.size() == 1 && witness.changed[0] == q->getParameterIndex()) ++right; else wrong.addIfNotAlreadyThere (tagOf (*sl));
+        }
+        for (auto* q : other.getParameters()) q->removeListener (&witness);
+        check (named >= 140 && right == named && plain == 0, "every knob and line slider names the parameter it really moves (" + String (right) + " of " + String (named) + ")"
+                                                                 + (wrong.isEmpty() ? String() : "; not: " + wrong.joinIntoString (" ")));
+    }
+
+    be->setAdvanced (true);
+    be->showPage (BassEditor::pageOscillator);
+    const String loopId = envId (envGain, "loop"), startId = envId (envGain, "ls"), amountId = envId (envGain, "amt");
+    if (auto* q = p.apvts.getParameter (loopId)) q->setValueNotifyingHost (1.0f);            // Loop on: the two markers are there
+    be->moveLoopMarker (envGain, false, 0.3f);
+    be->moveLoopMarker (envGain, true, 0.7f);
+
+    // ---- closed: the spots on the pictures let the mouse through, and the controls do what they always did
+    {
+        auto* spot = namedOne (*ed, startId);
+        auto* display = namedOne (*ed, amountId);
+        auto* content = pill->getParentComponent();
+        const bool through = spot != nullptr && display != nullptr && content->getComponentAt (content->getLocalPoint (spot, spot->getLocalBounds().getCentre())) == display;
+        const auto before = p.getShape (envGain);
+        if (display != nullptr) { display->mouseDown (click (*display));  display->mouseUp (click (*display)); }
+        const bool drew = p.getShape (envGain) != before;
+        p.setShape (envGain, before, p.getShapeLibraryIndex (envGain));
+        check (through && drew && ! m.isPicking(), "with the MAP panel closed the envelope display draws as before, and the mouse goes through the marker's MAP spot to it");
+    }
+
+    pill->mouseUp (click (*pill));
+    auto* panel = pill->getPanel();
+    check (panel != nullptr && m.isPicking(), "the MAP panel opens");
+    if (panel == nullptr) return;
+    auto* host = panel->getParentComponent();
+    const int lfoB = m.numOwnSources() + 1;
+    const auto centreOf = [&] (Component& c) { return host->getLocalPoint (&c, c.getLocalBounds().getCentre()); };
+    const auto clearOf = [&] (Point<int> at)                // the card is in the way: move it, as the player would
+    {
+        if (panel->getBounds().contains (at)) panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+        return ! panel->getBounds().contains (at);
+    };
+
+    // ---- a modulator dropped on each kind of Bittern's own controls finds its parameter, and moves nothing
+    {
+        struct Try { int page;  String id;  int which;  const char* what; };
+        const std::vector<Try> tries {
+            { BassEditor::pageOscillator, "gmode", 0, "the glide's row of choices" },
+            { BassEditor::pageOscillator, "oct_shift", 0, "the octave jump's row of choices" },
+            { BassEditor::pageOscillator, "core_engine", 0, "the engine" },
+            { BassEditor::pageOscillator, "seed", 0, "the seed" },
+            { BassEditor::pageOscillator, "seed", 1, "the die" },
+            { BassEditor::pageOscillator, amountId, 0, "an envelope's display (its amount)" },
+            { BassEditor::pageOscillator, startId, 0, "a loop marker" },
+            { BassEditor::pageFilters, "x_lfreq", 0, "the crossover's low side" },
+            { BassEditor::pageFilters, "x_hfreq", 0, "the crossover's high side" },
+            { BassEditor::pageWavetable, bid (0, "cut"), 0, "the filter editor (its cutoff)" },
+            { BassEditor::pageWavetable, bid (0, "res"), 0, "the filter editor's Res reading" },
+            { BassEditor::pageWavetable, bid (0, "drive"), 0, "the filter editor's Drive reading" },
+            { BassEditor::pageStutter, "stut_follow", 0, "the stutter's row of choices" } };
+        int good = 0;  StringArray done, failed;
+        for (const auto& t : tries)
+        {
+            be->showPage (t.page);
+            auto* c = namedOne (*ed, t.id, t.which);
+            bool ok = c != nullptr && shows (*c, *ed) && clearOf (centreOf (*c));
+            if (ok)
+            {
+                const Everything before (p);
+                panel->dragTo (lfoB, centreOf (*c));
+                const bool outlined = panel->outlined() == host->getLocalArea (c, c->getLocalBounds());
+                const int r = panel->dropAt (lfoB, centreOf (*c));
+                ok = outlined && r >= 0 && m.route (r).kind == skweepy::map::mod && m.route (r).source == lfoB && m.route (r).param == m.indexOf (t.id) && m.numRoutes() == 1
+                     && Everything (p) == before && panel->statusText().contains (" now moves ");
+                m.clear();
+            }
+            if (ok) { ++good;  done.add (t.what); } else failed.add (t.what);
+        }
+        std::cout << "      dropped LFO B on: " << done.joinIntoString (", ") << std::endl;
+        check (good == (int) tries.size(), "a modulator dropped on each of Bittern's own kinds of control is connected to that control's parameter, with nothing moved ("
+                                               + String (good) + " of " + String ((int) tries.size()) + (failed.isEmpty() ? String() : "; not: " + failed.joinIntoString (", ")) + ")");
+
+        // Warp is a way of drawing, not a parameter: a probe leaves it alone, and a drop on it connects nothing
+        be->showPage (BassEditor::pageOscillator);
+        std::vector<TextButton*> buttons;
+        collect (*ed, buttons);
+        int warps = 0, left = 0;
+        for (auto* b : buttons)
+            if (b->getButtonText() == "WARP")
+            {
+                ++warps;
+                const bool was = b->getToggleState();
+                if (tagged (*b) && tagOf (*b).isEmpty() && panel->probe (*b) < 0 && b->getToggleState() == was) ++left;
+                if (shows (*b, *ed) && clearOf (centreOf (*b)) && panel->dropAt (lfoB, centreOf (*b)) >= 0) --left;
+            }
+        check (warps == numEnvs && left == warps && m.numRoutes() == 0, "the twelve WARP switches are no parameter's: a probe does not flip them, and a drop on one connects nothing");
+        m.clear();
+        if (panel->litSource() >= 0) panel->clickSource (panel->litSource());      // (a drop that found nothing leaves the modulator lit)
+    }
+
+    // ---- with the panel open a click on one of them is a pick: the panel names the parameter, and nothing is left changed
+    {
+        const auto pickedIs = [&] (const String& id) { panel->tick();  return panel->pickedParam() == m.indexOf (id) && m.indexOf (id) >= 0; };
+        const auto press = [&] (Component* c, const String& id, const Everything& before)      // the mouse goes down on it, and up
+        {
+            if (c == nullptr || ! shows (*c, *ed)) return false;
+            c->mouseDown (click (*c));
+            const bool picked = pickedIs (id), untouched = Everything (p) == before;
+            c->mouseUp (click (*c));
+            panel->tick();
+            return picked && untouched && Everything (p) == before;
+        };
+
+        be->showPage (BassEditor::pageOscillator);
+        {   // a row of choices: the lit one (nothing changes), and another (it changes, and is put back)
+            auto* row = namedOne (*ed, "gmode");
+            Button* lit = nullptr;  Button* other = nullptr;
+            if (row != nullptr)
+                for (auto* c : row->getChildren())
+                    if (auto* b = dynamic_cast<Button*> (c)) { if (b->getToggleState()) lit = b; else other = b; }
+            const Everything before (p);
+            mapcheck::screen::Witness witness;
+            for (auto* q : p.getParameters()) q->addListener (&witness);
+            if (lit != nullptr && lit->onClick) lit->onClick();
+            const bool sameOne = witness.begins == 1 && witness.ends == 1 && Everything (p) == before && pickedIs ("gmode");
+            if (other != nullptr && other->onClick) other->onClick();
+            const bool moved = ! (Everything (p) == before);
+            const bool another = pickedIs ("gmode");
+            for (auto* q : p.getParameters()) q->removeListener (&witness);
+            check (lit != nullptr && other != nullptr && sameOne && moved && another && Everything (p) == before && lit->getToggleState(),
+                   "a click on a row of choices picks its parameter, on the choice that is lit too, and the choice is put back");
+        }
+        {   // the engine: picked, and no engine is set up
+            auto* stepper = dynamic_cast<skweepy::bass::ui::Stepper*> (namedOne (*ed, "core_engine"));
+            const Everything before (p);
+            bool arrows = false, name = false;
+            if (stepper != nullptr)
+            {
+                stepper->next.onClick();
+                arrows = pickedIs ("core_engine") && Everything (p) == before;
+                stepper->name.onClick();
+                name = pickedIs ("core_engine") && Everything (p) == before;
+            }
+            check (arrows && name && engineNow() == engineAtStart && engineAtStart > 0 && ! PopupMenu::dismissAllActiveMenus(),
+                   "a click on the engine picks it and sets up nothing (still " + be->shownEngineName() + "); no menu opens");
+        }
+        {   // the seed and the die: they move the seed, which is put back
+            auto* die = dynamic_cast<Button*> (namedOne (*ed, "seed", 1));
+            auto* stepper = dynamic_cast<skweepy::bass::ui::Stepper*> (namedOne (*ed, "seed", 0));
+            const Everything before (p);
+            const bool atZero = roundToInt (p.apvts.getRawParameterValue ("seed")->load()) == 0;      // (the die rolls 1 to 999: never the seed it starts from here)
+            bool rolled = false, stepped = false;
+            if (die != nullptr && die->onClick) { die->onClick();  rolled = ! (Everything (p) == before) && pickedIs ("seed") && Everything (p) == before; }
+            if (stepper != nullptr) { stepper->next.onClick();  stepped = ! (Everything (p) == before) && pickedIs ("seed") && Everything (p) == before; }
+            check (atZero && rolled && stepped, "a click on the die or on the seed's arrows picks the seed, and the seed is put back");
+        }
+        {   // an envelope's display and one of its loop markers
+            const Everything before (p);
+            const bool display = press (namedOne (*ed, amountId), amountId, before);
+            auto* spot = namedOne (*ed, startId);
+            const bool found = spot != nullptr && clearOf (centreOf (*spot)) && host->getComponentAt (centreOf (*spot)) == spot;      // (the mouse finds the marker, not the display under it)
+            const bool marker = press (spot, startId, before);
+            check (display && found && marker, "a click on an envelope's display picks the envelope's amount and draws nothing; a click on a loop marker picks that marker and leaves it where it is"
+                                                   + String (display && found && marker ? "" : display ? (found ? " (the marker is not picked)" : " (the marker is not found)") : " (the display is not picked)"));
+        }
+        be->showPage (BassEditor::pageFilters);
+        {
+            const Everything before (p);
+            const bool low = press (namedOne (*ed, "x_lfreq"), "x_lfreq", before), high = press (namedOne (*ed, "x_hfreq"), "x_hfreq", before);
+            check (low && high, "a click on either side of the crossover picks that side's frequency, and the line stays where it is");
+        }
+        be->showPage (BassEditor::pageWavetable);
+        {   // the filter editor, its readings, and a knob under the hood: none of them makes the engine read Custom
+            const Everything before (p);
+            const bool picture = press (namedOne (*ed, bid (0, "cut"), 0), bid (0, "cut"), before);
+            const bool res = press (namedOne (*ed, bid (0, "res")), bid (0, "res"), before), drive = press (namedOne (*ed, bid (0, "drive")), bid (0, "drive"), before);
+            check (picture && res && drive, "a click on the filter editor picks the cutoff and moves neither cutoff nor resonance; its Res and Drive readings pick those");
+
+            std::vector<skweepy::bass::ui::Knob*> knobs;
+            collect (*ed, knobs);
+            skweepy::bass::ui::Knob* level = nullptr;
+            for (auto* k : knobs) if (k->paramId() == bid (0, "level")) level = k;
+            bool knob = false;
+            if (level != nullptr)
+            {
+                auto* q = p.apvts.getParameter (bid (0, "level"));
+                q->beginChangeGesture();
+                if (level->slider.onDragStart) level->slider.onDragStart();
+                level->slider.setValue (mapcheck::screen::farEnd (level->slider), sendNotificationSync);
+                const bool moved = ! (Everything (p) == before), picked = pickedIs (bid (0, "level"));
+                q->endChangeGesture();
+                panel->tick();
+                knob = moved && picked && Everything (p) == before;
+            }
+            check (knob && engineNow() == engineAtStart, "a knob under the hood that is picked is put back, and the engine still reads " + be->shownEngineName() + ", not Custom");
+        }
+    }
+
+    // ---- how many of Bittern's parameters have a control on the screen that a drop reaches: every page, and the two cards
+    {
+        std::vector<bool> reached ((size_t) m.numParams(), false);
+        int drops = 0;
+        std::array<float, numEnvs> loopWas {};                  // Loop on in every envelope, as the player would: its two markers are only there then
+        for (int e = 0; e < numEnvs; ++e)
+            if (auto* q = p.apvts.getParameter (envId (e, "loop"))) { loopWas[(size_t) e] = q->getValue();  q->setValueNotifyingHost (1.0f); }
+        panel->tick();
+        const Everything before (p);
+        const auto sweep = [&]
+        {
+            std::vector<Component*> all;
+            mapcheck::screen::collect (static_cast<Component&> (*ed), all, panel);
+            for (auto* c : all)
+            {
+                auto* b = dynamic_cast<Button*> (c);
+                const bool usual = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr || (b != nullptr && b->getClickingTogglesState() && b->getRadioGroupId() == 0);
+                if ((! usual && ! tagged (*c)) || dynamic_cast<MapButton*> (c) != nullptr || ! shows (*c, *ed)) continue;
+                const auto at = centreOf (*c);
+                if (! host->getLocalBounds().contains (at) || ! clearOf (at)) continue;
+                const int r = panel->dropAt (lfoB, at);
+                ++drops;
+                if (r >= 0) reached[(size_t) m.route (r).param] = true;
+                m.clear();
+                if (panel->litSource() >= 0) panel->clickSource (panel->litSource());
+            }
+        };
+        for (int k = 0; k < BassEditor::numPages; ++k) { be->showPage (k);  sweep(); }
+        be->showPage (BassEditor::pageOscillator);
+
+        std::vector<KickRoomButton*> kick;  std::vector<skweepy::ui::LoudnessButton*> loud;
+        collect (*ed, kick);  collect (*ed, loud);
+        bool onTop = true;
+        const auto frontmost = [&] { return host->getChildComponent (host->getNumChildComponents() - 1) == panel; };
+        for (auto* k : kick) { k->open();  onTop = onTop && k->isOpen() && frontmost();  sweep();  k->close(); }
+        for (auto* l : loud) { l->open();  onTop = onTop && l->isOpen() && frontmost();  sweep();  l->close(); }
+        check (kick.size() == 1 && loud.size() == 1 && onTop, "the kick room and loudness cards open under the MAP card, so its title bar can always be reached to drag it aside");
+
+        int n = 0;  StringArray without;
+        for (int i = 0; i < m.numParams(); ++i) { if (reached[(size_t) i]) ++n; else without.add (m.paramId (i)); }
+        std::cout << "      " << drops << " drops, on every page and on the two cards: " << n << " of " << m.numParams() << " parameters have a control a drop reaches" << std::endl;
+        std::cout << "      " << (without.isEmpty() ? String ("none is without one") : "without one (" + String (without.size()) + "): " + without.joinIntoString (" ")) << std::endl;
+        check (n == m.numParams() && Everything (p) == before && m.numRoutes() == 0,
+               "every parameter has a control that takes a dropped modulator (" + String (n) + " of " + String (m.numParams()) + "), and all those drops left every parameter and shape as it was");
+        for (int e = 0; e < numEnvs; ++e)
+            if (auto* q = p.apvts.getParameter (envId (e, "loop"))) q->setValueNotifyingHost (loopWas[(size_t) e]);
+        panel->tick();
+    }
+
+    pill->mouseUp (click (*pill));
+    check (! pill->isOpen() && ! m.isPicking() && m.isEmpty(), "the panel closes, and the map is as it was found");
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
@@ -1465,6 +1832,29 @@ int main (int argc, char** argv)
         const float scale = argc >= 5 ? String (argv[4]).getFloatValue() : 1.0f;
         if (std::getenv ("SKWEEPY_SHOT_LUFS") != nullptr) skweepy::ui::LoudnessButton::openAllIn (*ed);
         if (std::getenv ("SKWEEPY_SHOT_KICKROOM") != nullptr) skweepy::bass::KickRoomButton::openAllIn (*ed);
+        if (std::getenv ("SKWEEPY_SHOT_MAP") != nullptr)               // the MAP panel, with two routes in its list
+        {
+            auto& m = p.modMap;
+            for (int i = 0; i < m.numOwnSources(); ++i)
+                if (m.source (i).name == "LFO") m.addModRoute (i, m.indexOf (bid (0, "cut")), 0.35f);
+            m.addMidiRoute (102, m.indexOf ("mod_depth"));
+            Player t (p);                                              // a held note, so the modulators' meters have something to show
+            t.on (36);  t.run (0.37);
+            skweepy::ui::MapButton::openAllIn (*ed);
+            // SKWEEPY_SHOT_MAP=drag: LFO A held over the first envelope's Amount knob; =drop: let go there
+            const String how (std::getenv ("SKWEEPY_SHOT_MAP"));
+            std::vector<skweepy::bass::ui::Knob*> knobs;
+            collect (*ed, knobs);
+            if (auto* b = skweepy::ui::MapButton::findIn (*ed))
+                if (auto* panel = b->getPanel())
+                    for (auto* k : knobs)
+                        if (k->paramId() == envId (envGain, "amt"))
+                        {
+                            const auto at = panel->getParentComponent()->getLocalPoint (k, k->getLocalBounds().getCentre());
+                            if (how == "drag") panel->dragTo (m.numOwnSources(), at);
+                            if (how == "drop") panel->dropAt (m.numOwnSources(), at);
+                        }
+        }
         auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
         const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
         file.deleteFile();
@@ -1820,6 +2210,7 @@ int main (int argc, char** argv)
         o.loadPreset = [] (AudioProcessor& p) { static_cast<BassProcessor&> (p).loadFactoryPreset (1); };
         mapcheck::checkMap<BassProcessor> (check, o);
     }
+    mapScreenChecks();
     {   // the kick room and the stutter read their settings as heard too: a controller switches each on before its own switch has moved
         BassProcessor p;
         Player t (p);

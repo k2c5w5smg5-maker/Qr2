@@ -1,6 +1,7 @@
 #include "BassEditor.h"
 #include "BassViews.h"
 #include "../../ui/LoudnessPanel.h"
+#include "../../ui/MapPanel.h"
 #include "KickRoomPanel.h"
 
 using namespace juce;
@@ -26,18 +27,39 @@ namespace
         String text;
     };
 
+    // MAP: a row of choices names its parameter, so a modulator can be dropped on it. With the MAP panel open a click on the choice
+    // that is already lit picks the parameter too (that click changes nothing, so the panel would not see it otherwise).
+    Segmented& mapped (Segmented& s, BassProcessor& p, const String& id)
+    {
+        skweepy::ui::setMapParam (s, id);
+        s.onChange = [&p, id] { pickForMap (p, id); };
+        return s;
+    }
+    // MAP: a line slider names its parameter too (the knobs are named all at once, when the window is made)
+    LineSlider& mapped (LineSlider& s, const String& id)
+    {
+        skweepy::ui::setMapParam (s.slider, id);
+        return s;
+    }
+
     // ---- the core: which engine, which seed, how wide ----------------------------------------------------------------------------
     class CorePanel final : public Panel
     {
     public:
         explicit CorePanel (BassProcessor& p)
             : Panel ("CORE"), proc (p), engine (make<Stepper>()), seed (make<Stepper>()), dice (make<SignButton> (SignButton::die)),
-              width (make<LineSlider> (p.apvts, "width", "width")), view (make<CoreView> (p))
+              width (mapped (make<LineSlider> (p.apvts, "width", "width"), "width")), view (make<CoreView> (p))
         {
             engine.setTooltip ("The engine: the kind of bass this is. Each one sets up the wavetable synth under the hood (ADVANCED shows it).");
-            engine.onStep = [this] (int d) { stepEngine (d); };
+            // MAP: the engine, the seed and the die name their parameters. With the MAP panel open a click on the engine only picks
+            // it: a new engine sets up the whole synth, which the panel could not put back.
+            skweepy::ui::setMapParam (engine, "core_engine");
+            skweepy::ui::setMapParam (seed, "seed");
+            skweepy::ui::setMapParam (dice, "seed");
+            engine.onStep = [this] (int d) { if (! pickForMap (proc, "core_engine")) stepEngine (d); };
             engine.onOpen = [this]
             {
+                if (pickForMap (proc, "core_engine")) return;
                 PopupMenu m;
                 const auto names = engineRecipeNames();
                 const int now = current();
@@ -125,11 +147,11 @@ namespace
     public:
         explicit GlidePanel (BassProcessor& p)
             : Panel ("PITCH GLIDE"),
-              octWord (make<Word> ("octave")), oct (make<Segmented> (p.apvts, "oct_shift", StringArray { "-1", "0", "+1" })),
-              octRise (make<LineSlider> (p.apvts, "oct_rise", "rise")), octFall (make<LineSlider> (p.apvts, "oct_fall", "fall")),
-              glideWord (make<Word> ("glide")), mode (make<Segmented> (p.apvts, "gmode", StringArray { "OFF", "ALWAYS", "LEGATO" })),
-              rise (make<LineSlider> (p.apvts, "glide", "rise")), fall (make<LineSlider> (p.apvts, "glide_fall", "fall")),
-              mix (make<LineSlider> (p.apvts, "glide_mix", "mix"))
+              octWord (make<Word> ("octave")), oct (mapped (make<Segmented> (p.apvts, "oct_shift", StringArray { "-1", "0", "+1" }), p, "oct_shift")),
+              octRise (mapped (make<LineSlider> (p.apvts, "oct_rise", "rise"), "oct_rise")), octFall (mapped (make<LineSlider> (p.apvts, "oct_fall", "fall"), "oct_fall")),
+              glideWord (make<Word> ("glide")), mode (mapped (make<Segmented> (p.apvts, "gmode", StringArray { "OFF", "ALWAYS", "LEGATO" }), p, "gmode")),
+              rise (mapped (make<LineSlider> (p.apvts, "glide", "rise"), "glide")), fall (mapped (make<LineSlider> (p.apvts, "glide_fall", "fall"), "glide_fall")),
+              mix (mapped (make<LineSlider> (p.apvts, "glide_mix", "mix"), "glide_mix"))
         {
             oct.setTooltip ("Octave jump: moves the whole sound an octave down or up, over the two times beside it");
             mode.setTooltip ("Glide: off, on every note, or only when notes overlap (legato)");
@@ -303,7 +325,7 @@ namespace
         SynthPage (BassProcessor& p, int k)
         {
             auto id = [k] (const char* w) { return bid (k, w); };
-            auto edited = [&p] { p.markCustom(); };
+            auto edited = [&p] { if (! p.modMap.isPicking()) p.markCustom(); };       // (with the MAP panel open a touch is a pick, not an edit)
             auto section = [&] (const String& name, int cols) -> Section& { auto& s = make<Section> (p, name, cols);  s.onEdit = edited;  return s; };
 
             auto& osc = section ("WAVETABLE", 6);
@@ -516,7 +538,7 @@ namespace
             freeze = &main.make<ParamButton> (p.apvts, "stut_freeze", "FREEZE");
             freeze->setTooltip ("Stops grabbing: the piece it holds repeats until you let go");
             followWord = &main.make<Word> ("follows");
-            follow = &main.make<Segmented> (p.apvts, "stut_follow", StringArray { "BEAT", "NOTE" });
+            follow = &mapped (main.make<Segmented> (p.apvts, "stut_follow", StringArray { "BEAT", "NOTE" }), p, "stut_follow");
             follow->setTooltip ("BEAT: the repeats lock to the song's bars. NOTE: they start again with every note, and only while it is held.");
             length = &main.make<Knob> (p.apvts, "stut_len", "stutter");
             length->setTooltip ("How long the repeated piece is: 1/64 up to 1 bar, at the song's tempo");
@@ -593,10 +615,12 @@ public:
         : editor (ed), proc (p), keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), levelMeter (p, false), breathMeter (p, true), exportTile (p),
           modDepth (p.apvts, "mod_depth", "depth"), modOffset (p.apvts, "mod_offset", "offset"), modSmooth (p.apvts, "mod_smooth", "smooth"), modContrast (p.apvts, "mod_contrast", "contrast"),
           sync (p.apvts, "ev_sync", "FREE", "SYNC"), bend (p.apvts, "bend", "bend"), velocity (p.apvts, "vel_sens", "velocity"), gain (p.apvts, "master", "gain"),
-          loudness (*this, p.loudness, nightPalette().accent), kickRoom (*this, p.kickRoom, nightPalette().accent)
+          mapButton (*this, p.modMap, nightPalette().accent), loudness (*this, p.loudness, nightPalette().accent),
+          kickRoom (*this, p.kickRoom, nightPalette().accent)
     {
         modules.fill (nullptr);
         addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
         addAndMakeVisible (kickRoom);
         pages[pageOscillator] = std::make_unique<OscPage> (p, modules);
         pages[pageFilters] = std::make_unique<FiltersPage> (p, modules);
@@ -645,7 +669,23 @@ public:
                               (Component*) &modSmooth, (Component*) &modContrast, (Component*) &sync, (Component*) &bend, (Component*) &velocity, (Component*) &gain,
                               (Component*) &levelMeter, (Component*) &breathMeter, (Component*) &exportTile, (Component*) &keyboard })
             addAndMakeVisible (c);
+        nameKnobsForMap (*this);                               // MAP: every knob, on every page, says which parameter it is
         refreshPresetName();
+    }
+    ~Content() override                                    { closing = true; }
+
+    // The MAP card stays in front of the loudness and kick room cards, which open in the same place: its title bar can always be
+    // reached, to drag it off the control the player wants.
+    void childrenChanged() override
+    {
+        auto* card = closing ? nullptr : mapButton.getPanel();
+        if (card == nullptr || card->getParentComponent() != this) return;
+        for (int i = getIndexOfChildComponent (card) + 1; i < getNumChildComponents(); ++i)
+            if (dynamic_cast<KickRoomPanel*> (getChildComponent (i)) != nullptr || dynamic_cast<skweepy::ui::LoudnessPanel*> (getChildComponent (i)) != nullptr)
+            {
+                card->toFront (false);
+                return;
+            }
     }
 
     void refreshPresetName()                               { preset.setText (proc.getCurrentPresetName() + (proc.isModified() ? " *" : "")); }
@@ -704,10 +744,11 @@ public:
     void resized() override
     {
         const int w = getWidth();
-        preset.setBounds (246, 17, 340, 34);
-        saveButton.setBounds (594, 17, 70, 34);
-        loudness.setBounds (686, 20, 112, 28);
-        kickRoom.setBounds (806, 20, 120, 28);
+        preset.setBounds (246, 17, 300, 34);
+        saveButton.setBounds (554, 17, 70, 34);
+        loudness.setBounds (640, 20, 112, 28);
+        mapButton.setBounds (758, 20, 52, 28);
+        kickRoom.setBounds (816, 20, 120, 28);
         exportTile.setBounds (w - 12 - 84, 12, 84, 46);
         breathMeter.setBounds (exportTile.getX() - 20, 12, 10, 46);
         levelMeter.setBounds (breathMeter.getX() - 14, 12, 10, 46);
@@ -792,6 +833,7 @@ private:
 
     BassEditor& editor;
     BassProcessor& proc;
+    bool closing = false;                                       // the window is being taken down: the pills are no longer asked anything
     std::array<EnvModule*, numEnvs> modules {};
     std::array<std::unique_ptr<Sheet>, numPages> pages;
     std::array<TextButton, numPages> tabs;
@@ -803,6 +845,7 @@ private:
     Knob modDepth, modOffset, modSmooth, modContrast;
     ParamButton sync;
     Knob bend, velocity, gain;
+    skweepy::ui::MapButton mapButton;                           // (before the other two pills: it is asked about when their cards close)
     skweepy::ui::LoudnessButton loudness;
     skweepy::bass::KickRoomButton kickRoom;
     Rectangle<int> modArea;

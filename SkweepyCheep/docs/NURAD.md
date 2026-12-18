@@ -69,8 +69,36 @@ Cheep's MPE support is for MPE controllers and hosts:
   per-note pressure acts as breath, and slide (CC 74) brightens the filter.
 - With **Poly** on, every key has its own voice with its own bend and pressure, so one finger can slide while the rest of a
   chord stays still. With Poly off the newest note sounds.
-- **Kiwibird**, **Mockingbird** and **Magpipes** read wind controllers and MPE the same way, with a voice per note. **Bittern** has one
-  voice: in MPE the newest note sounds, with its own bend, pressure and slide.
+- **Kiwibird**, **Mockingbird** and **Magpipes** read MPE the same way, with a voice per note. **Bittern** has one
+  voice: in MPE the newest note sounds, with its own bend, pressure and slide. **Nightjar** has no MPE.
+
+## The other plug-ins
+
+Every plug-in in the set reads a factory-default NuRAD with nothing to set up. The synths find the breath the same way Skweepy Cheep
+does and play the instrument's line as **one legato voice**, whatever voice mode the preset has: a tongued note starts it, a slur
+moves the pitch without a new attack, the breath stopping lets it go. Pitch bend is 2 semitones and CC 123 stops everything in all
+of them. CC 7 and CC 11 after a menu action change nothing unless one of them is the breath.
+
+| Plug-in | Breath | Bite | Lip | Where the setting is |
+|---|---|---|---|---|
+| **Skweepy Cheep** | Loudness and brightness | Glide on slurs | Vibrato | Breath Source: Auto |
+| **Bittern** | Loudness and brightness | Glide on slurs | Vibrato | Breath Source: Auto |
+| **Kiwibird** | Loudness, and it opens the low-pass filters that are on (Breath bright, 50 %). The bass oscillator follows the line. | Slurs glide up to the Glide time, or 250 ms where that is 0 | Vibrato, 5.5 Hz, up to 35 cents each way, on top of the Mod Wheel source | GLOBAL page > Wind controller: Auto / Off / On. Kept across presets. |
+| **Mockingbird** | Loudness, and a gentle low-pass of its own that is wide open at full breath (Bright, 50 %) | Slurs glide up to 250 ms, or the Glide knob if that is longer | Vibrato, 5.5 Hz, 35 cents each way | Play panel > Breath: Auto / Off / On |
+| **Magpipes** | Loudness. Brightness comes from the preset's own Breath > Cutoff row (every factory preset has one); a sound without one gets Breath > bright, 2 octaves by default. | Slurs glide up to 250 ms, or the preset's own Glide time | Vibrato, 5.5 Hz, up to 35 cents each way (Lip > vibrato) | Voices, unison and NuRAD pop-up > Wind controller: Auto / Off / On |
+| **Nightjar** | Loudness and brightness: less FM and feedback, and Z's filters close (breath bright, 50 %). With the arpeggiator on, the fingered note is its held note. | Slurs glide up to 250 ms; a preset's own glide time wins | Vibrato, 5.5 Hz, up to 35 cents each way | VOICE page > wind controller: Auto / Off / On. Kept across presets. |
+| **Woodpecker**, **Lyrebird** | Effects: nothing changes by itself. Breath, Lip, Bite and Bend are modulators in MAP, ready to drag onto any control. | In MAP | In MAP | MAP |
+| **Songbird** | Not a sound maker: it turns a voice into MIDI, and sends its loudness as breath (CC 2) so it drives these synths the way a NuRAD does. | | | |
+
+**Auto** means the wind behaviour switches on when breath is found and stays off for a keyboard, a piano roll or an MPE controller.
+**Off** plays the same notes as a keyboard would. **On** expects breath from the start, so the synth is silent until you blow.
+
+Two things to know about Auto in the synths with many voices:
+
+- Once breath has been seen, it stays found, and no breath means silence. To play the same synth from a keyboard afterwards, set the
+  wind setting to **Off**.
+- A keyboard that sends CC 2, or an expression pedal or aftertouch that moves right as two notes in a row begin, is heard as a wind
+  controller, and chords become one line. **Off** gives the chords back.
 
 ## Things the NuRAD can do that a one-voice synth cannot
 

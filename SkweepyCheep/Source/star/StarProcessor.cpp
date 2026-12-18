@@ -48,6 +48,15 @@ StarProcessor::StarProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    // A parameter with a skewed scale and steps (the PM ratios) starts one bit away from the value its own scale gives back.
+    // Put it on that value now. Then a control that is moved and put back (MAP does this) leaves exactly what was there.
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
+            if (auto* raw = apvts.getRawParameterValue (r->getParameterID()))
+            {
+                const float at = r->getValue(), own = r->convertFrom0to1 (at);
+                if (own < raw->load() || raw->load() < own) { r->setValueNotifyingHost (at < 0.5f ? 1.0f : 0.0f);  r->setValueNotifyingHost (at); }
+            }
     loudness.attach (*this, apvts);
     resetPerformerPatterns();
     for (auto* p : getParameters())

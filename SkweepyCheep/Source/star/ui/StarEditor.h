@@ -3,6 +3,7 @@
 // UNDO and REDO on the left and the output on the right. Everything else is on one screen: a tile for each part of the synth (the
 // eight oscillators, PM and noise, the inserts, filter, amp, routing, modulators, performers, matrix, effects and voices), each opening
 // a pop-up with every control of that part; then the sixteen macros and a keyboard.
+// A parameter that has no control on any of these gets one on a MORE sheet (StarMore.h). Today there is no such parameter.
 // Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
 #pragma once
 
@@ -45,12 +46,18 @@ public:
     // what the mouse does, without it (for the check tool)
     void showPage (int page);                          // opens that pop-up (pageNames() order); -1 closes it
     int currentPage() const;                           // the open pop-up, or -1 for the main screen
+    int pageCount() const;                             // the eleven pop-ups, and after them the MORE sheets (none when every parameter has its place)
+    juce::StringArray pageParameters() const;          // the parameters the main screen, the eleven pop-ups, the deck and the pills hold
+    juce::StringArray moreParameters() const;          // the parameters that have their control on a MORE sheet
+    void pretendUnclaimedForTests (const juce::StringArray& ids);   // makes the MORE sheets again, as if no page claimed these parameters
     static const juce::StringArray& pageNames();
     juce::String shownPresetName() const;
     int countControls() const;                         // controls tied to a parameter, on the screen and in every pop-up
     juce::StringArray controlledParameters() const;    // their parameter ids
     void selectModulator (int slot);
     void selectPerformer (int perf);
+    void selectOscillator (int osc);
+    juce::Rectangle<int> patchCell (int dst, int src) const;   // a cell of the routing pop-up's patch grid, in the editor's coordinates
     void drawStep (int step, float value);             // as if the step's bar were dragged to this height
     void refreshForTests();
 

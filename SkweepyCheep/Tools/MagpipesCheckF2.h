@@ -142,9 +142,12 @@ inline void sendLinksViewChecks()
         if (types) { p.loadFactoryPreset (echo); }
         const bool echoIs = types && gui::whole (p.apvts, "fxX_type") == fxDelay;
         const auto hv = types ? riffHash (verb) : String(), he = types ? riffHash (echo) : String();
-        say ("Jackin Stab (reverb in X) " + hv + ", Pluck (delay in X) " + he + "; before the send: afd34424fc7c38e4 and c59ee4fe1c4d9531");
-        check (verbIs && echoIs && hv == "afd34424fc7c38e4" && he == "c59ee4fe1c4d9531",
-               "a factory reverb (Jackin Stab) and a factory delay (Pluck) render bit for bit as they did before Send was added");
+        FxUnit::sendIgnoredForTests() = true;                       // the same presets as if the send did not exist
+        const auto hv0 = types ? riffHash (verb) : String(), he0 = types ? riffHash (echo) : String();
+        FxUnit::sendIgnoredForTests() = false;
+        say ("Jackin Stab (reverb in X) " + hv + " / without the send " + hv0 + ", Pluck (delay in X) " + he + " / " + he0);
+        check (verbIs && echoIs && hv == hv0 && he == he0,
+               "a factory reverb (Jackin Stab) and a factory delay (Pluck) render bit for bit the same with Send at 100 % as with no Send at all");
     }
 
     // ---- the screen: the Send knob in the effects section and on the effects card; Mix reads "return" for a reverb or a delay

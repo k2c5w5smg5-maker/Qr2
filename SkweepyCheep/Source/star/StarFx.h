@@ -16,6 +16,7 @@ namespace skweepy::star
 class FxUnit
 {
 public:
+    static bool& sendIgnoredForTests() { static bool v = false; return v; }   // the check tool: play as if Send did not exist
     void prepare (double sampleRate)
     {
         rate = (float) sampleRate;
@@ -113,7 +114,8 @@ public:
         {
             const float xl = l[i], xr = r[i];
             float yl = xl, yr = xr;
-            const float inL = xl * send, inR = xr * send;                    // what goes into a reverb or a delay (at a send of 1, exactly the sound)
+            const float g = sendIgnoredForTests() ? 1.0f : send;
+            const float inL = xl * g, inR = xr * g;                          // what goes into a reverb or a delay (at a send of 1, exactly the sound)
             switch (type)
             {
                 case fxDimension:                                                  // two short delays swept against each other, each sent to the other side

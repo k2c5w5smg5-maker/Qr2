@@ -76,6 +76,12 @@ struct EnvParams                     // the amp envelope
     float curve = 0.5f;              // 0 linear .. 1 very curved
     float velocity = 0.6f;           // how much the level follows how hard a note is played
     float pan = 0.0f;                // -1..1
+    // added later: each default leaves an older sound as it was
+    float level = 1.0f;              // 0..1: the loudness, after the envelope
+    float delay = 0.0f;              // ms before the attack starts
+    float peak = 1.0f;               // 0..1: where the attack ends (the decay falls from here to the sustain)
+    float ashape = 0.0f;             // -1..1: the attack's curve, as an offset from Curve (which shapes the decay and release)
+    float hold2 = 0.0f;              // ms: after the key is let go the envelope goes on as if it were held this long, then releases
 };
 
 struct ModParams                     // one of the eight modulators: an envelope, an exciter, an LFO or a random LFO
@@ -95,6 +101,16 @@ struct ModParams                     // one of the eight modulators: an envelope
     int shape2 = 1;                  // switcher: the second wave
     float morph = 0.0f;              // switcher: 0 the first wave .. 1 the second
     int every = 0;                   // switcher: 0 blend by Morph, else swap waves every this many cycles
+    // added later: each default leaves an older sound as it was
+    float level = 1.0f;              // 0..1: scales what the modulator gives, of every kind
+    float peak = 1.0f;               // envelope: where the attack ends
+    float ashape = 0.0f;             // envelope: the attack's curve, as an offset from Curve
+    float hold2 = 0.0f;              // envelope: ms it goes on after the key is let go (one shot: after the decay) before it releases
+    int trig = mtrGate;              // envelope: modTrigNames(). Loop also plays when `loop` is on (the older switch)
+    bool reset = true;               // envelope: a new note starts it from zero (off: from where it is)
+    bool noteOff = false;            // envelope: it waits at zero and starts when the key is let go
+                                     // `global` on an envelope or exciter: one envelope for all notes. Every new note starts it again;
+                                     // it lets go when no key is held
 };
 
 struct PerfParams                    // a performer: a drawn pattern of sixteen steps, twelve of them to choose from

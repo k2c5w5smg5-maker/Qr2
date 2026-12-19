@@ -113,6 +113,11 @@ inline const StrList& fxRouteNames()   { static const StrList n { "X > Y > Z", "
 // ---- modulators ------------------------------------------------------------------------------------------------------------------
 enum ModType { mtEnv = 0, mtExciter, mtLfo, mtRandom, mtSwitcher, numModTypes };
 inline const StrList& modTypeNames()   { static const StrList n { "Envelope", "Exciter", "LFO", "Random LFO", "Switcher LFO" }; return n; }
+// what starts and ends an envelope. Gate: it holds at the sustain level while the key is down. One Shot: it runs through
+// to the end of the decay, holds for its second hold, then lets go, whatever the key does. Loop: attack and decay again and
+// again while the key is down. (An Exciter is always a one shot.)
+enum ModTrig { mtrGate = 0, mtrOneShot, mtrLoop, numModTrigs };
+inline const StrList& modTrigNames()   { static const StrList n { "Gate", "One Shot", "Loop" }; return n; }
 inline const StrList& perfRateNames()  { static const StrList n { "1/32", "1/16 T", "1/16", "1/8 T", "1/8", "1/4 T", "1/4", "1/2", "1 bar" }; return n; }
 inline double perfRateBeats (int i)    { static const double b[] { 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 2.0, 4.0 }; return i >= 0 && i < 9 ? b[i] : 0.25; }
 inline const StrList& perfTrigNames()  { static const StrList n { "Song", "Note", "Free" }; return n; }

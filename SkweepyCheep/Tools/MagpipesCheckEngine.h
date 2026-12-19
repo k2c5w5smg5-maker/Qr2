@@ -1576,4 +1576,268 @@ inline void oscPmNoiseChecks()
     }
 }
 
+// ---- A4: the envelopes: level, delay, peak, attack shape, second hold, trigger, reset, note off, and one envelope for all notes ----
+namespace a4
+{
+    // an engine on its own, played one control period (8 output samples) at a time, with one source read after each
+    struct Rig
+    {
+        static constexpr int step = 8;
+        std::unique_ptr<Engine> e = std::make_unique<Engine>();
+        Rig()                                    { e->prepare (sr); }
+        Params& p()                              { return e->params; }
+        // run for `secs` and keep source `s` after every control period: of voice slot `voice`, or (-1) of the newest voice, as the screen sees it
+        std::vector<float> run (double secs, int s, int voice = -1)
+        {
+            std::vector<float> out;
+            float l[step], r[step];
+            const int n = roundToInt (secs * sr / step);
+            for (int i = 0; i < n; ++i) { e->render (l, r, step);  out.push_back (voice < 0 ? e->sourceNow (s) : e->voiceSourceNow (voice, s)); }
+            return out;
+        }
+    };
+    inline constexpr double periodMs = 1000.0 * Rig::step / sr;
+    inline bool exact (float a, float b)               { return std::abs (a - b) <= 0.0f; }   // the very same number
+    inline float most (const std::vector<float>& v)   { float m = -1.0e9f;  for (auto x : v) m = jmax (m, x);  return m; }
+    inline float least (const std::vector<float>& v)  { float m = 1.0e9f;  for (auto x : v) m = jmin (m, x);  return m; }
+    // the first control period at which the trace falls under `x` (-1: never)
+    inline int firstUnder (const std::vector<float>& v, float x)   { for (size_t i = 0; i < v.size(); ++i) if (v[i] < x) return (int) i;  return -1; }
+    inline void env (ModParams& m, float a, float d, float sus, float r, float curve = 0.0f)
+    {
+        m.type = mtEnv;  m.delay = 0.0f;  m.attack = a;  m.hold = 0.0f;  m.decay = d;  m.sustain = sus;  m.release = r;  m.curve = curve;  m.velocity = 0.0f;
+    }
+    // the first and last sample of a take louder than `x`, in ms (-1: none)
+    inline double firstLoud (const AudioBuffer<float>& a, float x)
+    {
+        for (int i = 0; i < a.getNumSamples(); ++i) if (std::abs (a.getSample (0, i)) > x || std::abs (a.getSample (1, i)) > x) return 1000.0 * i / sr;
+        return -1.0;
+    }
+    inline double lastLoud (const AudioBuffer<float>& a, float x)
+    {
+        for (int i = a.getNumSamples() - 1; i >= 0; --i) if (std::abs (a.getSample (0, i)) > x || std::abs (a.getSample (1, i)) > x) return 1000.0 * i / sr;
+        return -1.0;
+    }
+}
+
+inline void envelopeChecks()
+{
+    std::cout << "---- A4: envelopes" << std::endl;
+    using namespace a3;
+    using namespace a4;
+    using Set = std::function<void (StarProcessor&)>;
+    const auto setTo = [] (const String& id, float v) -> Set { return [id, v] (StarProcessor& p) { setParam (p, id, v); }; };
+    const auto both = [] (Set a, Set b) -> Set { return [a, b] (StarProcessor& p) { if (a) a (p);  if (b) b (p); }; };
+
+    {   // the new parameters come after every older one, with defaults that leave a sound as it was, and each reaches its place in the engine
+        StarProcessor p;
+        StringArray ids;
+        for (auto* prm : p.getParameters()) if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm)) ids.add (w->paramID);
+        StringArray added { "amp_level", "amp_delay", "amp_peak", "amp_ashape", "amp_hold2" };
+        for (int k = 0; k < numMod; ++k) for (auto* w : { "peak", "ashape", "hold2", "level", "trig", "reset", "noteoff" }) added.add (pid::mod (k, w));
+        const int last = ids.indexOf ("glideon");
+        bool after = last >= 0;
+        for (const auto& id : added) after = after && ids.indexOf (id) > last;
+        check (after && added.size() == 61, "the 61 new envelope parameters come after every older one");
+
+        Params q;
+        Binding (p.apvts).read (q);
+        const Params plain;
+        bool defaults = exact (q.amp.level, 1.0f) && exact (q.amp.delay, 0.0f) && exact (q.amp.peak, 1.0f) && exact (q.amp.ashape, 0.0f) && exact (q.amp.hold2, 0.0f);
+        for (const auto& m : q.mod) defaults = defaults && exact (m.peak, 1.0f) && exact (m.ashape, 0.0f) && exact (m.hold2, 0.0f) && exact (m.level, 1.0f) && m.trig == mtrGate && m.reset && ! m.noteOff;
+        defaults = defaults && exact (plain.amp.level, 1.0f) && exact (plain.amp.peak, 1.0f) && exact (plain.mod[0].level, 1.0f) && plain.mod[0].reset;
+        check (defaults, "and start where an older sound is unchanged: level and peak 100 %, no delay, attack shape 0, no second hold, Gate, Reset on, Note Off off");
+
+        setParam (p, "amp_level", 0.3f);  setParam (p, "amp_delay", 120.0f);  setParam (p, "amp_peak", 0.4f);  setParam (p, "amp_ashape", -0.5f);  setParam (p, "amp_hold2", 250.0f);
+        for (int k = 0; k < numMod; ++k)
+        {
+            setParam (p, pid::mod (k, "peak"), 0.1f * (float) k);  setParam (p, pid::mod (k, "ashape"), 0.6f - 0.1f * (float) k);  setParam (p, pid::mod (k, "hold2"), 100.0f + 10.0f * (float) k);
+            setParam (p, pid::mod (k, "level"), 0.9f - 0.1f * (float) k);  setParam (p, pid::mod (k, "trig"), (float) (k % numModTrigs));
+            setParam (p, pid::mod (k, "reset"), (float) (k & 1));  setParam (p, pid::mod (k, "noteoff"), (float) ((k >> 1) & 1));
+        }
+        Binding (p.apvts).read (q);
+        const auto close = [] (float a, float b) { return std::abs (a - b) < 1.0e-3f * jmax (1.0f, std::abs (b)); };
+        bool reach = close (q.amp.level, 0.3f) && close (q.amp.delay, 120.0f) && close (q.amp.peak, 0.4f) && close (q.amp.ashape, -0.5f) && close (q.amp.hold2, 250.0f);
+        for (int k = 0; k < numMod; ++k)
+        {
+            const auto& m = q.mod[(size_t) k];
+            reach = reach && close (m.peak, 0.1f * (float) k) && close (m.ashape, 0.6f - 0.1f * (float) k) && close (m.hold2, 100.0f + 10.0f * (float) k)
+                    && close (m.level, 0.9f - 0.1f * (float) k) && m.trig == k % numModTrigs && m.reset == ((k & 1) != 0) && m.noteOff == (((k >> 1) & 1) != 0);
+        }
+        check (reach, "each new parameter reaches its own place in the engine (amp and all eight modulators)");
+    }
+
+    {   // Peak: where the attack ends
+        float top[2], ampTop[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            Rig r;
+            env (r.p().mod[0], 5.0f, 100.0f, 0.0f, 100.0f, 0.5f);  r.p().mod[0].peak = i == 0 ? 1.0f : 0.5f;
+            r.p().amp.sustain = 0.2f;  r.p().amp.peak = i == 0 ? 1.0f : 0.5f;
+            r.e->noteOn (48, 0.8f);
+            top[i] = most (r.run (0.4, sMod1));
+            Rig r2;
+            r2.p().amp.sustain = 0.2f;  r2.p().amp.peak = i == 0 ? 1.0f : 0.5f;
+            r2.e->noteOn (48, 0.8f);
+            ampTop[i] = most (r2.run (0.4, sAmpEnv));
+        }
+        check (std::abs (top[1] - 0.5f * top[0]) < 0.005f && top[0] > 0.99f, "Peak at 50 % halves a modulation envelope's highest value (" + String (top[0], 3) + " to " + String (top[1], 3) + ")");
+        check (std::abs (ampTop[1] - 0.5f * ampTop[0]) < 0.005f && ampTop[0] > 0.99f, "and the amp envelope's (" + String (ampTop[0], 3) + " to " + String (ampTop[1], 3) + ")");
+        bool c1 = true, c2 = true;
+        const Set pluck = setTo ("amp_sustain", 0.0f);
+        const auto full = take (pluck, note (48), &c1), half = take (both (pluck, setTo ("amp_peak", 0.5f)), note (48), &c2);
+        const float ratio = half.getMagnitude (0, half.getNumSamples()) / jmax (1.0e-9f, full.getMagnitude (0, full.getNumSamples()));
+        check (c1 && c2 && std::abs (ratio - 0.5f) < 0.01f, "Amp Peak at 50 % with no sustain halves a played note's peak (x " + String (ratio, 3) + ")");
+    }
+
+    {   // Level: scales what the modulator gives, an envelope's and an LFO's; Amp Level scales the loudness
+        float top[2], swing[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            Rig r;
+            env (r.p().mod[0], 5.0f, 100.0f, 0.3f, 100.0f, 0.5f);  r.p().mod[0].level = i == 0 ? 1.0f : 0.5f;
+            r.p().mod[1].type = mtLfo;  r.p().mod[1].rate = 8.0f;  r.p().mod[1].level = i == 0 ? 1.0f : 0.5f;
+            r.e->noteOn (48, 0.8f);
+            top[i] = most (r.run (0.4, sMod1));
+            Rig r2;
+            r2.p().mod[1].type = mtLfo;  r2.p().mod[1].rate = 8.0f;  r2.p().mod[1].level = i == 0 ? 1.0f : 0.5f;
+            r2.e->noteOn (48, 0.8f);
+            const auto lfo = r2.run (0.4, sMod1 + 1);
+            swing[i] = most (lfo) - least (lfo);
+        }
+        check (std::abs (top[1] - 0.5f * top[0]) < 1.0e-4f && std::abs (swing[1] - 0.5f * swing[0]) < 1.0e-3f && swing[0] > 1.9f,
+               "Level at 50 % halves an envelope (" + String (top[0], 3) + " to " + String (top[1], 3) + ") and an LFO's swing (" + String (swing[0], 3) + " to " + String (swing[1], 3) + ")");
+        bool c1 = true, c2 = true;
+        const auto full = take (nullptr, note (48), &c1), half = take (setTo ("amp_level", 0.5f), note (48), &c2);
+        const float ratio = half.getRMSLevel (0, 0, half.getNumSamples()) / jmax (1.0e-9f, full.getRMSLevel (0, 0, full.getNumSamples()));
+        check (c1 && c2 && std::abs (ratio - 0.5f) < 0.01f, "Amp Level at 50 % halves a played note (x " + String (ratio, 3) + ")");
+    }
+
+    {   // Attack Shape: changes the attack and leaves the decay alone
+        std::vector<float> t[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            Rig r;
+            env (r.p().mod[0], 100.0f, 200.0f, 0.2f, 100.0f, 0.3f);  r.p().mod[0].ashape = i == 0 ? 0.0f : 0.6f;
+            r.e->noteOn (48, 0.8f);
+            t[i] = r.run (0.3, sMod1);
+        }
+        const int mid = roundToInt (50.0 / periodMs), decay = roundToInt (150.0 / periodMs);
+        const float apart = std::abs (t[0][(size_t) mid] - t[1][(size_t) mid]), later = std::abs (t[0][(size_t) decay] - t[1][(size_t) decay]);
+        check (apart > 0.05f && later < 1.0e-5f, "Attack Shape bends the attack (halfway: " + String (t[0][(size_t) mid], 3) + " against " + String (t[1][(size_t) mid], 3)
+                                                 + ") and leaves the decay as it was (difference " + String (later, 6) + ")");
+    }
+
+    {   // Hold 2: after the key is let go the envelope goes on this long, then releases
+        const auto letGo = [] (bool amp, float hold2) -> double
+        {
+            Rig r;
+            env (r.p().mod[0], 1.0f, 20.0f, 0.6f, 50.0f);  r.p().mod[0].hold2 = amp ? 0.0f : hold2;
+            r.p().amp.attack = 1.0f;  r.p().amp.decay = 20.0f;  r.p().amp.sustain = 0.6f;  r.p().amp.release = amp ? 50.0f : 2000.0f;  r.p().amp.hold2 = amp ? hold2 : 0.0f;
+            r.e->noteOn (48, 0.8f);
+            r.run (0.2, sMod1);
+            r.e->noteOff (48);
+            const int i = firstUnder (r.run (0.8, amp ? sAmpEnv : sMod1, 0), 0.55f);
+            return i < 0 ? -1.0 : i * periodMs;
+        };
+        const double m0 = letGo (false, 0.0f), m1 = letGo (false, 200.0f), a0 = letGo (true, 0.0f), a1 = letGo (true, 300.0f);
+        check (m0 >= 0.0 && std::abs ((m1 - m0) - 200.0) < 1.0, "Hold 2 at 200 ms holds a modulation envelope 200 ms longer after the key is let go (" + String (m1 - m0, 1) + " ms)");
+        check (a0 >= 0.0 && std::abs ((a1 - a0) - 300.0) < 1.0, "and Amp Hold 2 at 300 ms the amp envelope (" + String (a1 - a0, 1) + " ms)");
+        const auto play = [] (Player& t) { t.on (48);  t.run (0.3);  t.off (48);  t.run (1.0); };
+        bool c1 = true, c2 = true;
+        const double end0 = lastLoud (take (nullptr, play, &c1), 1.0e-3f), end1 = lastLoud (take (setTo ("amp_hold2", 300.0f), play, &c2), 1.0e-3f);
+        check (c1 && c2 && end0 > 0.0 && std::abs ((end1 - end0) - 300.0) < 15.0, "a played note with Amp Hold 2 at 300 ms ends 300 ms later (" + String (end1 - end0, 1) + " ms)");
+    }
+
+    {   // the trigger: one shot lets go by itself; Loop is the older Loop switch
+        float held[2], gone[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            Rig r;
+            env (r.p().mod[0], 1.0f, 50.0f, 0.5f, 50.0f);  r.p().mod[0].hold2 = 100.0f;  r.p().mod[0].trig = i == 0 ? mtrGate : mtrOneShot;
+            r.p().amp.sustain = 0.8f;
+            r.e->noteOn (48, 0.8f);
+            const auto t = r.run (0.6, sMod1);
+            held[i] = t[(size_t) roundToInt (120.0 / periodMs)];
+            gone[i] = t[(size_t) roundToInt (400.0 / periodMs)];
+        }
+        check (std::abs (held[1] - 0.5f) < 1.0e-4f && exact (gone[1], 0.0f) && std::abs (gone[0] - 0.5f) < 1.0e-4f,
+               "One Shot holds at the sustain for its second hold, then lets go with the key still down (Gate stays at " + String (gone[0], 2) + ")");
+        const Set routed = [] (StarProcessor& p)
+        {
+            setParam (p, "mod1_attack", 40.0f);  setParam (p, "mod1_decay", 60.0f);  setParam (p, "mod1_sustain", 0.2f);
+            setParam (p, "m01_src", (float) sMod1);  setParam (p, "m01_dst", (float) dCutoff);  setParam (p, "m01_amt", 0.5f);  setParam (p, "fil_cutoff", 400.0f);
+        };
+        bool c1 = true, c2 = true;
+        const auto gate = take (routed, note (48, 0.6)), oldLoop = take (both (routed, setTo ("mod1_loop", 1.0f)), note (48, 0.6), &c1),
+                   newLoop = take (both (routed, setTo ("mod1_trig", (float) mtrLoop)), note (48, 0.6), &c2);
+        check (c1 && c2 && diff (gate, newLoop) > heard && exact (diff (oldLoop, newLoop), 0.0f),
+               "Trigger Loop loops (difference " + String (diff (gate, newLoop), 4) + ") just as the older Loop switch does (difference " + String (diff (oldLoop, newLoop), 6) + ")");
+    }
+
+    {   // Note Off: the envelope gives zero until the key is let go
+        Rig r;
+        env (r.p().mod[0], 10.0f, 100.0f, 0.0f, 100.0f);  r.p().mod[0].noteOff = true;
+        r.p().amp.release = 2000.0f;
+        r.e->noteOn (48, 0.8f);
+        const auto down = r.run (0.3, sMod1);
+        r.e->noteOff (48);
+        const auto up = r.run (0.3, sMod1);
+        check (exact (most (down), 0.0f) && exact (least (down), 0.0f) && most (up) > 0.99f && up.back() < 0.01f,
+               "Note Off gives zero while the key is down (highest " + String (most (down), 3) + "), then runs once when it is let go (highest " + String (most (up), 3) + ")");
+        Rig q;                                                         // a second note restarts the wait
+        env (q.p().mod[0], 10.0f, 100.0f, 0.0f, 100.0f);  q.p().mod[0].noteOff = true;  q.p().voiceMode = 1;  q.p().amp.release = 2000.0f;
+        q.e->noteOn (48, 0.8f);  q.run (0.1, sMod1);  q.e->noteOff (48);  q.run (0.02, sMod1);
+        q.e->noteOn (50, 0.8f);
+        const auto again = q.run (0.2, sMod1);
+        check (exact (most (again), 0.0f), "and a new note waits at zero again (highest " + String (most (again), 3) + ")");
+    }
+
+    {   // Reset off: a new note carries on from where the envelope is
+        float before[2], after[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            Rig r;
+            r.p().voiceMode = 1;                                       // one voice: the second note starts it again
+            env (r.p().mod[0], 200.0f, 100.0f, 1.0f, 100.0f);  r.p().mod[0].reset = i == 0;
+            r.e->noteOn (48, 0.8f);
+            before[i] = r.run (0.1, sMod1).back();
+            r.e->noteOn (50, 0.8f);
+            after[i] = r.run (2.0 * periodMs / 1000.0, sMod1).back();
+        }
+        check (before[0] > 0.3f && after[0] < 0.01f, "Reset on starts a new note's envelope from zero (" + String (before[0], 3) + " to " + String (after[0], 3) + ")");
+        check (before[1] > 0.3f && std::abs (after[1] - before[1]) < 0.01f, "Reset off carries on from the current level (" + String (before[1], 3) + " to " + String (after[1], 3) + ")");
+    }
+
+    {   // one envelope for all notes (Shared By All Notes on an envelope)
+        const auto twoNotes = [] (bool shared, float& gap, float& stillHeld, float& afterAll, float& otherVoice)
+        {
+            // two notes 150 ms apart; the engine is deterministic, so the same stretch is played twice to read each voice
+            const auto begin = [shared] (Rig& r)
+            {
+                env (r.p().mod[0], 300.0f, 100.0f, 1.0f, 100.0f);  r.p().mod[0].global = shared;
+                r.p().amp.release = 2000.0f;
+                r.e->noteOn (48, 0.8f);  r.run (0.15, sMod1);
+                r.e->noteOn (55, 0.8f);  r.run (2.0 * periodMs / 1000.0, sMod1);
+            };
+            Rig r, r2;
+            begin (r);  begin (r2);
+            const auto a = r.run (0.2, sMod1, 0), b = r2.run (0.2, sMod1, 1);
+            gap = 0.0f;
+            for (size_t i = 0; i < a.size() && i < b.size(); ++i) gap = jmax (gap, std::abs (a[i] - b[i]));
+            r.run (0.4, sMod1);
+            r.e->noteOff (48);
+            stillHeld = r.run (0.2, sMod1, 1).back();
+            r.e->noteOff (55);
+            afterAll = r.run (0.3, sMod1, 1).back();
+            otherVoice = r.e->voiceSourceNow (0, sAmpEnv);            // the voices still sound (a long amp release)
+        };
+        float gap = 0.0f, held = 0.0f, afterAll = 0.0f, sounding = 0.0f, ownGap = 0.0f, h2 = 0.0f, a2 = 0.0f, s2 = 0.0f;
+        twoNotes (true, gap, held, afterAll, sounding);
+        twoNotes (false, ownGap, h2, a2, s2);
+        check (gap < 1.0e-6f && ownGap > 0.2f, "a shared envelope gives two notes the same value (largest gap " + String (gap, 6) + "; each note's own: " + String (ownGap, 3) + ")");
+        check (std::abs (held - 1.0f) < 1.0e-4f && afterAll < 0.01f && sounding > 0.01f,
+               "it holds while any key is down (" + String (held, 3) + ") and lets go once all are up (" + String (afterAll, 3) + "), while the notes still sound");
+    }
+}
+
 } // namespace magcheck

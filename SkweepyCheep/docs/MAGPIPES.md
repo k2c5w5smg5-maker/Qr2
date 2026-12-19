@@ -78,7 +78,12 @@ the cutoff swings at audio rate from the **fm from** source (any oscillator, noi
 metal.
 
 ### Amp envelope
-Attack, hold, decay, sustain, release, curve, velocity and **pan**, with its shape drawn above.
+Attack, hold, decay, sustain, release, curve, velocity and **pan**, with its shape drawn above. Also:
+- **Level**: the loudness after the envelope.
+- **Delay**: a wait before the attack starts.
+- **Peak**: how high the attack climbs. The decay falls from there to the sustain.
+- **Attack shape**: the attack's own curve, as an offset from **curve** (which then shapes the decay and the release).
+- **Hold 2**: after the key is let go, the envelope goes on as if it were still held for this long, then releases.
 
 ### Routing
 - **Signal flow**, one of seven:
@@ -104,6 +109,11 @@ Attack, hold, decay, sustain, release, curve, velocity and **pan**, with its sha
 Eight modulators, chosen on the left; each lamp shows how far its modulator is moving now. A modulator can be one of:
 - **Envelope**: delay, attack, hold, decay, sustain, release, curve and velocity, played **ONCE** or on a **LOOP**.
 - **Exciter**: an envelope with no sustain, for plucks and hits.
+- An envelope also has **peak**, **attack shape** and **hold 2** (as on the amp envelope) and a **level** that scales what it gives (this
+  works on every kind of modulator). **Trigger**: **Gate** holds at the sustain while the key is down; **One Shot** runs to the end of the
+  decay, holds for hold 2 and lets go by itself; **Loop** starts the attack again and again while the key is down. **RESET** off makes a
+  new note go on from where the envelope is, in place of from zero. **NOTE OFF** makes it wait at zero and start when the key is let go.
+  With **GLOBAL** on, one envelope serves all notes: every new note starts it again, and it lets go when no key is held.
 - **LFO**: sine, triangle, two saws, square, random or smooth random. Its rate is free or synced to the song. It has phase, fade in,
   jitter and smooth.
 - **Random LFO**: smooth wandering.

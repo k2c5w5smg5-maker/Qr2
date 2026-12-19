@@ -270,6 +270,24 @@ namespace
         }
         B.f ("pitchfine", "Pitch Fine", Range (-100.0f, 100.0f), 0.0f, cents, [] (Params& p, float x) { p.pitchFine = x; });
         B.b ("glideon", "Glide On", true, [] (Params& p, float x) { p.glideOn = yes (x); });
+        // added later again (the envelopes). Each default leaves an older sound as it was.
+        B.f (pid::amp ("level"), "Amp Level", unit, 1.0f, percent, [] (Params& p, float x) { p.amp.level = x; });
+        B.f (pid::amp ("delay"), "Amp Delay", skewed (0.0f, 5000.0f, 300.0f), 0.0f, millis, [] (Params& p, float x) { p.amp.delay = x; });
+        B.f (pid::amp ("peak"), "Amp Peak", unit, 1.0f, percent, [] (Params& p, float x) { p.amp.peak = x; });
+        B.f (pid::amp ("ashape"), "Amp Attack Shape", bipolarUnit, 0.0f, signedPercent, [] (Params& p, float x) { p.amp.ashape = x; });
+        B.f (pid::amp ("hold2"), "Amp Hold After Release", skewed (0.0f, 2000.0f, 150.0f), 0.0f, millis, [] (Params& p, float x) { p.amp.hold2 = x; });
+        for (int k = 0; k < numMod; ++k)
+        {
+            const size_t z = (size_t) k;
+            const String n = "Mod " + String (k + 1) + " ";
+            B.f (pid::mod (k, "peak"), n + "Peak", unit, 1.0f, percent, [z] (Params& p, float x) { p.mod[z].peak = x; });
+            B.f (pid::mod (k, "ashape"), n + "Attack Shape", bipolarUnit, 0.0f, signedPercent, [z] (Params& p, float x) { p.mod[z].ashape = x; });
+            B.f (pid::mod (k, "hold2"), n + "Hold After Release", skewed (0.0f, 2000.0f, 150.0f), 0.0f, millis, [z] (Params& p, float x) { p.mod[z].hold2 = x; });
+            B.f (pid::mod (k, "level"), n + "Level", unit, 1.0f, percent, [z] (Params& p, float x) { p.mod[z].level = x; });
+            B.c (pid::mod (k, "trig"), n + "Trigger", list (modTrigNames()), mtrGate, [z] (Params& p, float x) { p.mod[z].trig = whole (x); });
+            B.b (pid::mod (k, "reset"), n + "Reset", true, [z] (Params& p, float x) { p.mod[z].reset = yes (x); });
+            B.b (pid::mod (k, "noteoff"), n + "Starts At Note Off", false, [z] (Params& p, float x) { p.mod[z].noteOff = yes (x); });
+        }
         return std::move (B.v);
     }
 }

@@ -30,44 +30,72 @@ namespace detail
     inline float bow (float x, float c)          { return x * (1.0f - c) + c * x * x * x; }             // 0..1 > 0..1, more curved with c
     inline float bow4 (float x, float c)         { const float x2 = x * x; return x * (1.0f - c) + c * x2 * x2; }
 
-    // delay, attack, hold, decay, sustain, release; run once per control period
+    // one envelope's settings, as tick() reads them
+    struct EnvSet
+    {
+        enum { gate = 0, loop, stop, fall };     // when the decay ends: hold at the sustain level while the key is down; attack again;
+                                                 // drop to zero at once (the exciter); go on to the second hold and the release (one shot)
+        float delay = 0.0f, attack = 2.0f, hold = 0.0f, decay = 300.0f, sustain = 0.0f, release = 200.0f;   // ms; sustain 0..1
+        float curve = 0.5f, aCurve = 0.5f;       // the decay's and release's curve; the attack's
+        float peak = 1.0f;                       // where the attack ends
+        float hold2 = 0.0f;                      // ms it waits once let go (or, as a one shot, after the decay) before it releases
+        int after = gate;
+    };
+
+    // delay, attack, hold, decay, sustain, second hold, release; run once per control period
     struct Env
     {
         enum { idle = 0, delay, attack, hold, decay, sustain, release };
         int st = idle;
         float t = 0.0f, v = 0.0f, from = 0.0f;
-        void on (bool fromZero)                  { st = delay; t = 0.0f; if (fromZero) v = 0.0f; from = v; }
-        void off()                               { if (st != idle && st != release) { st = release; t = 0.0f; from = v; } }
-        void kill()                              { st = idle; t = v = from = 0.0f; }
-        bool done() const                        { return st == idle; }
-        float tick (float dMs, float aMs, float hMs, float decMs, float sus, float rMs, float curve, float dt, bool loop, bool oneShot)
+        bool letGo = false;                      // let go, but the second hold has not run out yet
+        float tLetGo = 0.0f;
+        void on (bool fromZero)                  { st = delay; t = 0.0f; if (fromZero) v = 0.0f; from = v; letGo = false; }
+        void off (float hold2Ms = 0.0f)
         {
-            if (st == delay)   { t += dt;  if (t >= dMs) { st = attack; t = 0.0f; from = v; } }
+            if (st == idle || st == release) return;
+            if (hold2Ms > 0.0f) { if (! letGo) { letGo = true; tLetGo = 0.0f; } }
+            else { st = release; t = 0.0f; from = v; letGo = false; }
+        }
+        void kill()                              { st = idle; t = v = from = 0.0f; letGo = false; }
+        bool done() const                        { return st == idle; }
+        float tick (const EnvSet& e, float dt)
+        {
+            if (letGo)
+            {
+                tLetGo += dt;
+                if (tLetGo >= e.hold2) { letGo = false; if (st != idle && st != release) { st = release; t = 0.0f; from = v; } }
+            }
+            if (st == delay)   { t += dt;  if (t >= e.delay) { st = attack; t = 0.0f; from = v; } }
             if (st == attack)
             {
-                t += dt / std::max (0.1f, aMs);
-                if (t >= 1.0f) { v = 1.0f; st = hold; t = 0.0f; }
-                else v = from + (1.0f - from) * (1.0f - bow (1.0f - t, curve));
+                t += dt / std::max (0.1f, e.attack);
+                if (t >= 1.0f) { v = e.peak; st = hold; t = 0.0f; }
+                else v = from + (e.peak - from) * (1.0f - bow (1.0f - t, e.aCurve));
             }
-            if (st == hold)    { t += dt;  if (t >= hMs) { st = decay; t = 0.0f; } }
+            if (st == hold)    { t += dt;  if (t >= e.hold) { st = decay; t = 0.0f; } }
             if (st == decay)
             {
-                t += dt / std::max (0.1f, decMs);
+                t += dt / std::max (0.1f, e.decay);
                 if (t >= 1.0f)
                 {
-                    v = sus;
-                    if (oneShot)   { st = idle; v = 0.0f; }
-                    else if (loop) { st = attack; t = 0.0f; from = v; }
-                    else st = sustain;
+                    v = e.sustain;
+                    if (e.after == EnvSet::stop)       { st = idle; v = 0.0f; }
+                    else if (e.after == EnvSet::loop)  { st = attack; t = 0.0f; from = v; }
+                    else
+                    {
+                        st = sustain;
+                        if (e.after == EnvSet::fall && ! letGo) { letGo = true; tLetGo = 0.0f; }   // a one shot lets go by itself
+                    }
                 }
-                else v = sus + (1.0f - sus) * bow4 (1.0f - t, curve);
+                else v = e.sustain + (e.peak - e.sustain) * bow4 (1.0f - t, e.curve);
             }
-            else if (st == sustain) v = sus;
+            else if (st == sustain) v = e.sustain;
             if (st == release)
             {
-                t += dt / std::max (0.1f, rMs);
+                t += dt / std::max (0.1f, e.release);
                 if (t >= 1.0f) { v = 0.0f; st = idle; }
-                else v = from * bow4 (1.0f - t, curve);
+                else v = from * bow4 (1.0f - t, e.curve);
             }
             return v;
         }
@@ -78,6 +106,8 @@ namespace detail
         Env env;
         float phase = 0.0f, fade = 0.0f, cur = 0.0f, next = 0.0f, speed = 1.0f, out = 0.0f;
         int cycles = 0;                          // switcher: whole cycles since it started
+        bool waiting = false;                    // an envelope that starts at note off: the key is still down
+        bool startedAtOff = false;               // ... and it has started: letting go again does not stop it
     };
     inline float lfoWave (int shape, float ph, const ModState& m)
     {
@@ -99,8 +129,14 @@ namespace detail
         if (p.type == mtEnv || p.type == mtExciter)
         {
             const bool ex = p.type == mtExciter;
-            const float v = m.env.tick (p.delay, p.attack, p.hold, p.decay, ex ? 0.0f : p.sustain, p.release, ex ? std::min (1.0f, p.curve + 0.3f) : p.curve, dtMs, p.loop && ! ex, ex);
-            return m.out = v * (1.0f - p.velocity + p.velocity * velocity);
+            EnvSet e;
+            e.delay = p.delay;  e.attack = p.attack;  e.hold = p.hold;  e.decay = p.decay;  e.sustain = ex ? 0.0f : p.sustain;  e.release = p.release;
+            e.curve = ex ? std::min (1.0f, p.curve + 0.3f) : p.curve;
+            e.aCurve = clamp01 (e.curve + p.ashape);
+            e.peak = p.peak;  e.hold2 = p.hold2;
+            e.after = ex ? EnvSet::stop : (p.loop || p.trig == mtrLoop) ? EnvSet::loop : (p.trig == mtrOneShot || p.noteOff) ? EnvSet::fall : EnvSet::gate;
+            const float v = m.env.tick (e, dtMs);
+            return m.out = v * (1.0f - p.velocity + p.velocity * velocity) * p.level;
         }
         const double beats = wt::lfoSyncBeats (p.sync);
         float hz = beats > 0.0 ? (float) (bpm / (60.0 * beats)) : p.rate;
@@ -130,12 +166,30 @@ namespace detail
         else
             v = lfoWave (p.shape, m.phase, m);
         m.fade = p.fadeIn > 0.5f ? std::min (1.0f, m.fade + dtMs / p.fadeIn) : 1.0f;
-        return m.out = (p.bipolar ? v : 0.5f + 0.5f * v) * m.fade;
+        return m.out = (p.bipolar ? v : 0.5f + 0.5f * v) * m.fade * p.level;
+    }
+    inline bool isEnvelope (const ModParams& p)  { return p.type == mtEnv || p.type == mtExciter; }
+    // a note starts: an envelope from zero (Reset off: from where it is), or, if it starts at note off, it waits at zero
+    inline void envStart (ModState& m, const ModParams& p, bool fromZero)
+    {
+        m.waiting = isEnvelope (p) && p.noteOff;
+        m.startedAtOff = false;
+        if (m.waiting) { m.env.kill();  m.out = 0.0f; }
+        else m.env.on (fromZero && p.reset);
     }
     inline void modStart (ModState& m, const ModParams& p, dsp::Rng& rng, bool fromZero)
     {
-        m.env.on (fromZero);
+        envStart (m, p, fromZero);
         if (p.retrig) { m.phase = p.phase - std::floor (p.phase);  m.fade = 0.0f;  m.cycles = 0;  m.cur = rng.next();  m.next = rng.next();  m.speed = 1.0f; }
+    }
+
+    // the key is let go: an envelope releases (after its second hold), one that waits for this starts, a one shot goes on
+    inline void modRelease (ModState& m, const ModParams& p)
+    {
+        if (! isEnvelope (p)) return;
+        if (m.waiting)           { m.waiting = false;  m.startedAtOff = true;  m.env.on (p.reset); }
+        else if (m.startedAtOff) return;
+        else if (p.type == mtEnv && p.trig != mtrOneShot) m.env.off (p.hold2);
     }
 
     // a wavetable oscillator while it plays
@@ -265,7 +319,7 @@ public:
     {
         for (auto& v : voices) v.kill();
         decL.reset();  decR.reset();  fx.reset();
-        held.clear();  sustain = false;  anyGate = false;
+        held.clear();  sustain = false;  anyGate = false;  sharedVelocity = 1.0f;
         bend = bendTarget = wheel = wheelTarget = at = atTarget = breath = breathTarget = 0.0f;
         for (auto& g : gmod) g = detail::ModState();
         for (auto& p : perf) p = PerfState();
@@ -308,7 +362,7 @@ public:
         lastNote = (float) note;
         if (wasSilent)                                                             // the first note after silence restarts what is shared
         {
-            for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
+            for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && ! detail::isEnvelope (params.mod[(size_t) i]) && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
             for (int i = 0; i < numPerf; ++i) if (params.perf[(size_t) i].trig == 1) perf[i].beats = 0.0;
         }
     }
@@ -372,7 +426,7 @@ public:
             const bool glideNow = own && params.glideAlways && v.active;
             windGlideCoef = glideCoefFor (own ? glideMs() : 0.0f);
             start (v, note, detail::clamp01 (velocity01), 0, glideNow ? v.pitch : (float) note);
-            for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
+            for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && ! detail::isEnvelope (params.mod[(size_t) i]) && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
             for (int i = 0; i < numPerf; ++i) if (params.perf[(size_t) i].trig == 1) perf[i].beats = 0.0;
         }
         lastNote = (float) note;
@@ -427,6 +481,11 @@ public:
         for (int d = 0; d < numDests; ++d) out[d] = v != nullptr ? v->dest[d] : 0.0f;
     }
     float macroNow (int i) const                 { return i >= 0 && i < numMacro ? params.macro[(size_t) i] : 0.0f; }             // as this block used it
+    // one source as one voice slot has it (0 for a silent slot). Only reads; for the check tool.
+    float voiceSourceNow (int voice, int s) const
+    {
+        return voice >= 0 && voice < maxVoices && s >= 0 && s < numSources && voices[voice].active ? voices[voice].src[s] : 0.0f;
+    }
 
     // ---- sound ---------------------------------------------------------------------------------------------------------------------
     void render (float* left, float* right, int numSamples)
@@ -592,6 +651,9 @@ private:
         v.note = note;  v.channel = channel;  v.velocity = vel;  v.pitch = fromPitch;  v.age = ++ageCounter;
         v.amp.on (fresh);
         for (int i = 0; i < numMod; ++i) detail::modStart (v.mod[i], params.mod[(size_t) i], v.rng, true);
+        // a shared (mono) envelope: every new note starts it again
+        anyGate = true;  sharedVelocity = vel;
+        for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && detail::isEnvelope (params.mod[(size_t) i])) detail::envStart (gmod[i], params.mod[(size_t) i], true);
         v.rnd[0] = v.rng.next();  v.rnd[1] = v.rng.next();
         if (fresh)
         {
@@ -617,8 +679,8 @@ private:
     void release (Voice& v)
     {
         v.gate = false;
-        v.amp.off();
-        for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].type == mtEnv) v.mod[i].env.off();
+        v.amp.off (params.amp.hold2);
+        for (int i = 0; i < numMod; ++i) if (! params.mod[(size_t) i].global) detail::modRelease (v.mod[i], params.mod[(size_t) i]);
     }
 
     // ---- once per block ---------------------------------------------------------------------------------------------------------------
@@ -690,10 +752,24 @@ private:
         songBeats = hostPpq >= 0.0 ? hostPpq + beatsInBlock : songBeats + beatsPerTick;
         beatsInBlock += beatsPerTick;
 
+        // the shared envelopes let go once no key holds a voice (a held pedal keeps the voices held)
+        if (anyGate)
+        {
+            bool down = false;
+            for (auto& v : voices) down = down || (v.active && v.gate);
+            if (! down)
+            {
+                anyGate = false;
+                for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global) detail::modRelease (gmod[i], params.mod[(size_t) i]);
+            }
+        }
         for (auto& s : gsrc) s = 0.0f;
         for (int i = 0; i < numMod; ++i)
-            if (params.mod[(size_t) i].global && params.mod[(size_t) i].type >= mtLfo)
-                gsrc[sMod1 + i] = detail::modTick (gmod[i], params.mod[(size_t) i], grng, dtMs, hostBpm, gdest[dModRate0 + i], 1.0f);
+        {
+            const auto& mp = params.mod[(size_t) i];
+            if (mp.global)
+                gsrc[sMod1 + i] = detail::modTick (gmod[i], mp, grng, dtMs, hostBpm, gdest[dModRate0 + i], detail::isEnvelope (mp) ? sharedVelocity : 1.0f);
+        }
         for (int i = 0; i < numPerf; ++i) gsrc[sPerf1 + i] = performer (i, beatsPerTick);
         for (int i = 0; i < numMacro; ++i) gsrc[sMacro1 + i] = params.macro[(size_t) i];
         gsrc[sModWheel] = wheel;  gsrc[sBend] = bend;  gsrc[sAftertouch] = at;  gsrc[sBreath] = breath;
@@ -777,7 +853,14 @@ private:
         v.pitch += ((float) v.note - v.pitch) * (first ? 0.0f : line ? windGlideCoef : glideCoef);
 
         // the amp envelope ends the voice
-        const float ampEnv = first ? v.amp.v : v.amp.tick (0.0f, P.amp.attack, P.amp.hold, P.amp.decay, P.amp.sustain, P.amp.release, P.amp.curve, dtMs, false, false);
+        float ampEnv = v.amp.v;
+        if (! first)
+        {
+            detail::EnvSet e;
+            e.delay = P.amp.delay;  e.attack = P.amp.attack;  e.hold = P.amp.hold;  e.decay = P.amp.decay;  e.sustain = P.amp.sustain;  e.release = P.amp.release;
+            e.curve = P.amp.curve;  e.aCurve = detail::clamp01 (P.amp.curve + P.amp.ashape);  e.peak = P.amp.peak;  e.hold2 = P.amp.hold2;
+            ampEnv = v.amp.tick (e, dtMs);
+        }
         if (! first && v.amp.done()) { v.active = false; return; }
 
         // sources
@@ -787,7 +870,7 @@ private:
         for (int i = 0; i < numMod; ++i)
         {
             const auto& mp = P.mod[(size_t) i];
-            if (mp.global && mp.type >= mtLfo) continue;
+            if (mp.global) continue;                                           // shared: worked out once, in controlTick
             s[sMod1 + i] = first ? v.mod[i].out : detail::modTick (v.mod[i], mp, v.rng, dtMs, hostBpm, v.dest[dModRate0 + i], v.velocity);
         }
         s[sVelocity] = v.velocity;
@@ -957,7 +1040,7 @@ private:
         v.fbAmt = detail::clampf (P.feedback + d[dFeedback], 0.0f, 1.0f) * 1.1f;
 
         // loudness and place
-        float g = ampEnv * (1.0f - P.amp.velocity + P.amp.velocity * v.velocity) * detail::clampf (1.0f + d[dAmp], 0.0f, 2.0f) * 0.4f;
+        float g = ampEnv * P.amp.level * (1.0f - P.amp.velocity + P.amp.velocity * v.velocity) * detail::clampf (1.0f + d[dAmp], 0.0f, 2.0f) * 0.4f;
         if (windActive()) g *= 1.0f - P.breathLevel + P.breathLevel * breath * std::sqrt (std::max (0.0f, breath));
         const float pan = detail::clampf (P.amp.pan + d[dPan], -1.0f, 1.0f);
         const float gl = g * detail::sinC (0.25f + (pan + 1.0f) * 0.125f) * 1.4142f, gr = g * detail::sinC ((pan + 1.0f) * 0.125f) * 1.4142f;
@@ -1134,7 +1217,8 @@ private:
     int routeOrder[4] = { 0, 1, 3, 2 };
     Voice voices[maxVoices];
     std::vector<Held> held;
-    bool sustain = false, anyGate = false, perNotePressure = false, breathFound = false;
+    bool sustain = false, anyGate = false, perNotePressure = false, breathFound = false;   // anyGate: a note has started the shared envelopes and not all keys are up
+    float sharedVelocity = 1.0f;                                                   // the velocity of the note that last started the shared envelopes
     uint64_t ageCounter = 0;
     float bend = 0.0f, bendTarget = 0.0f, wheel = 0.0f, wheelTarget = 0.0f, at = 0.0f, atTarget = 0.0f, breath = 0.0f, breathTarget = 0.0f, lastNote = -1.0f;
     float chBend[16] = {}, chPressure[16] = {}, chSlide[16] = {};

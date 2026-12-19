@@ -25,7 +25,8 @@ jobs:
       matrix:
         include:
           - { name: macOS,   os: macos-latest }
-          - { name: Windows, os: windows-latest }
+          # Windows is left out for now (the player builds for Mac only); put this line back to build it again:
+          # - { name: Windows, os: windows-latest }
           - { name: Linux,   os: ubuntu-latest }
 
     steps:

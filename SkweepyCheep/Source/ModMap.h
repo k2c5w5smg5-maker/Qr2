@@ -36,7 +36,7 @@ namespace skweepy::map
 {
 
 inline constexpr int maxRoutes = 32, maxOwnSources = 40, numLfos = 2, pressureCc = 128, numCc = 129;
-enum Kind { none = 0, midi = 1, mod = 2 };
+enum Kind { none = 0, midi = 1, mod = 2, claimed = 3 };       // claimed: a route being filled in, not yet in use
 
 struct Source { juce::String name;  bool bipolar = false; };          // bipolar: -1..+1 (an LFO); otherwise 0..1 (an envelope)
 
@@ -125,9 +125,9 @@ public:
         if (hasMidi)
             for (const auto meta : midiIn)
             {
-                const auto m = meta.getMessage();
-                if (m.isController())            controller (m.getControllerNumber(), (float) m.getControllerValue() / 127.0f);
-                else if (m.isChannelPressure())  controller (pressureCc, (float) m.getChannelPressureValue() / 127.0f);
+                // read from the bytes: getMessage() would allocate for a long message (system exclusive)
+                if (meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0xb0)       controller (meta.data[1] & 0x7f, (float) (meta.data[2] & 0x7f) / 127.0f);
+                else if (meta.numBytes == 2 && (meta.data[0] & 0xf0) == 0xd0)  controller (pressureCc, (float) (meta.data[1] & 0x7f) / 127.0f);
             }
 
         double bpm = 120.0, ppq = -1.0;
@@ -147,7 +147,7 @@ public:
         for (auto& r : routes)
         {
             const int kind = r.kind.load (std::memory_order_relaxed), p = r.param.load (std::memory_order_relaxed);
-            if (kind == none || p < 0 || p >= (int) n) continue;
+            if ((kind != midi && kind != mod) || p < 0 || p >= (int) n) continue;
             int j = 0;
             while (j < used && t[j].param != p) ++j;
             if (j == used) t[used++] = { p, 0.0f, -1.0f };
@@ -197,10 +197,11 @@ public:
         RouteView v;
         if (r < 0 || r >= maxRoutes) return v;
         const auto& q = routes[(size_t) r];
-        v.kind = q.kind.load();  v.source = q.source.load();  v.param = q.param.load();  v.cc = q.cc.load();  v.amount = q.amount.load();
+        v.kind = q.kind.load();  if (v.kind == claimed) v.kind = none;
+        v.source = q.source.load();  v.param = q.param.load();  v.cc = q.cc.load();  v.amount = q.amount.load();
         return v;
     }
-    int numRoutes() const        { int c = 0;  for (auto& r : routes) c += r.kind.load() != none ? 1 : 0;  return c; }
+    int numRoutes() const        { int c = 0;  for (auto& r : routes) { const int k = r.kind.load();  c += k == midi || k == mod ? 1 : 0; }  return c; }
     int revision() const         { return rev.load(); }                 // goes up whenever the routes change: the panel redraws
 
     // a modulator to a parameter; the same pair again gives the route it already has. -1: no free route
@@ -209,7 +210,7 @@ public:
         if (! ok (paramIndex) || sourceIndex < 0 || sourceIndex >= (int) sources.size()) return -1;
         for (int r = 0; r < maxRoutes; ++r)
             if (routes[(size_t) r].kind.load() == mod && routes[(size_t) r].source.load() == sourceIndex && routes[(size_t) r].param.load() == paramIndex) return r;
-        const int r = freeRoute();
+        const int r = claimRoute();
         if (r < 0) return -1;
         auto& q = routes[(size_t) r];
         q.source.store (sourceIndex);  q.param.store (paramIndex);  q.cc.store (-1);  q.amount.store (juce::jlimit (-1.0f, 1.0f, amount));  q.pending.store (-1.0f);
@@ -232,7 +233,8 @@ public:
     // MIDI learn: the next controller that moves is mapped to this parameter (-1 stops waiting)
     void startLearn (int paramIndex)   { learnt.store (-1);  learnParam.store (ok (paramIndex) && hasMidi ? paramIndex : -1); }
     int learning() const               { return learnParam.load(); }
-    int takeLearnt()                   { return learnt.exchange (-1); }      // the controller just learnt, once; -1 if none
+    int takeLearnt()                   { return learnt.exchange (-1); }      // the controller just learnt, once; -1 if none; learnFull if there was no route left for it
+    static constexpr int learnFull = -2;
 
     // the map LFOs
     float lfoRate (int l) const        { return lfo[l & 1].rate.load(); }
@@ -296,7 +298,7 @@ public:
         for (auto& r : routes)
         {
             const int kind = r.kind.load(), p = r.param.load();
-            if (kind == none || ! ok (p)) continue;
+            if ((kind != midi && kind != mod) || ! ok (p)) continue;
             juce::ValueTree c ("ROUTE");
             c.setProperty ("to", params[(size_t) p].param->paramID, nullptr);
             c.setProperty ("amount", r.amount.load(), nullptr);
@@ -374,14 +376,29 @@ public:
             const int p = r.param.load();
             if (v < 0.0f || ! ok (p)) continue;
             auto* q = params[(size_t) p].param;
-            servicing.store (true);                              // the controller moved it, not the player's hand: not a touch to pick
-            if (std::abs (q->getValue() - v) > 1.0e-6f) q->setValueNotifyingHost (v);
-            servicing.store (false);
+            if (std::abs (q->getValue() - v) > 1.0e-6f)
+            {
+                const bool open = gestureOpen[(size_t) p].load();    // the player holds the control too: that gesture is the one the host sees
+                servicing.store (true);                              // the controller moved it, not the player's hand: not a touch to pick
+                if (! open) q->beginChangeGesture();                 // hosts that record only inside a gesture then record the controller
+                q->setValueNotifyingHost (v);
+                if (! open) q->endChangeGesture();
+                servicing.store (false);
+            }
             r.pending.compare_exchange_strong (v, -1.0f);
         }
     }
 
     static juce::Identifier treeType()   { return "MODMAP"; }
+
+    // While one of these lives, a parameter change is the plug-in's own doing (a controller it learnt by itself moving a
+    // control), not the player's hand: MAP does not take it for a pick. Message thread.
+    struct NotAPick
+    {
+        explicit NotAPick (ModMap& m) : map (m), was (m.servicing.exchange (true)) {}
+        ~NotAPick()   { map.servicing.store (was); }
+        ModMap& map;  const bool was;
+    };
 
 private:
     struct Param { juce::RangedAudioParameter* param;  std::atomic<float>* raw; };
@@ -427,7 +444,16 @@ private:
     };
 
     bool ok (int i) const    { return i >= 0 && i < (int) params.size(); }
-    int freeRoute() const    { for (int r = 0; r < maxRoutes; ++r) if (routes[(size_t) r].kind.load() == none) return r;  return -1; }
+    // takes a free route for the caller alone (the message thread and MIDI learn on the audio thread may both want one at once)
+    int claimRoute()
+    {
+        for (int r = 0; r < maxRoutes; ++r)
+        {
+            int free = none;
+            if (routes[(size_t) r].kind.compare_exchange_strong (free, claimed)) return r;
+        }
+        return -1;
+    }
     void changed()           { rev.fetch_add (1); }
 
     int setMidi (int cc, int paramIndex, float amount)           // any thread: atomics only
@@ -435,7 +461,7 @@ private:
         int r = -1;
         for (int i = 0; i < maxRoutes; ++i)
             if (routes[(size_t) i].kind.load() == midi && routes[(size_t) i].param.load() == paramIndex) r = i;
-        if (r < 0) r = freeRoute();
+        if (r < 0) r = claimRoute();
         if (r < 0) return -1;
         auto& q = routes[(size_t) r];
         q.param.store (paramIndex);  q.cc.store (cc);  q.amount.store (juce::jlimit (-1.0f, 1.0f, amount));  q.pending.store (-1.0f);  q.source.store (0);
@@ -446,11 +472,12 @@ private:
     void controller (int cc, float v)                             // the audio thread
     {
         ccValue[(size_t) cc].store (v, std::memory_order_relaxed);
-        const int lp = learnParam.load (std::memory_order_relaxed);
-        if (lp >= 0 && ! (cc >= 120 && cc < pressureCc))             // 120-127 are not controllers (all notes off and the like, which hosts send on stop)
+        int lp = learnParam.load (std::memory_order_relaxed);
+        if (lp >= 0 && ! (cc >= 120 && cc < pressureCc)              // 120-127 are not controllers (all notes off and the like, which hosts send on stop)
+            && learnParam.compare_exchange_strong (lp, -1))          // taken once, even if the panel stops waiting at this very moment
         {
-            learnParam.store (-1);
             if (setMidi (cc, lp, 1.0f) >= 0) { learnt.store (cc);  rev.fetch_add (1); }
+            else learnt.store (learnFull);                           // every route is in use: the panel says so
         }
         for (auto& r : routes)
             if (r.kind.load (std::memory_order_relaxed) == midi && r.cc.load (std::memory_order_relaxed) == cc)
@@ -469,17 +496,24 @@ private:
     {
         const int i = procIndex >= 0 && procIndex < (int) fromProc.size() ? fromProc[(size_t) procIndex] : -1;
         if (i < 0) return;
-        heard[(size_t) i].store (params[(size_t) i].param->convertFrom0to1 (newValue), std::memory_order_relaxed);   // heard at once, even with no audio running
+        // Heard at once, even with no audio running. Not for a parameter a modulator moves: process() works that one out
+        // every block, and the plain value written here from another thread would be heard for a block as a click.
+        bool modulated = false;
+        for (auto& r : routes)
+            if (r.kind.load (std::memory_order_relaxed) == mod && r.param.load (std::memory_order_relaxed) == i) { modulated = true;  break; }
+        if (! modulated) heard[(size_t) i].store (params[(size_t) i].param->convertFrom0to1 (newValue), std::memory_order_relaxed);
         if (! picking.load() || restoring.load() || servicing.load()) return;
-        if (probing.load()) { touched.store (i);  return; }
         auto* mm = juce::MessageManager::getInstanceWithoutCreating();
-        if (mm != nullptr && mm->isThisTheMessageThread() && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) touched.store (i);
+        if (mm == nullptr || ! mm->isThisTheMessageThread()) return;     // host automation arrives on other threads: never a touch
+        if (probing.load()) { touched.store (i);  return; }
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) touched.store (i);
     }
     void parameterGestureChanged (int procIndex, bool starting) override
     {
         const int i = procIndex >= 0 && procIndex < (int) fromProc.size() ? fromProc[(size_t) procIndex] : -1;
-        if (i >= 0 && ! restoring.load()) gestureOpen[(size_t) i].store (starting);
-        if (starting && picking.load() && ! restoring.load()) touch (procIndex);
+        if (restoring.load() || servicing.load()) return;        // the map's own moves are not the player's hand
+        if (i >= 0) gestureOpen[(size_t) i].store (starting);
+        if (starting && picking.load()) touch (procIndex);
     }
 
     void timerCallback() override   { serviceMidi(); }

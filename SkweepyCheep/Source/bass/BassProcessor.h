@@ -109,7 +109,7 @@ private:
     void parameterChanged (const juce::String& id, float) override
     {
         if (loading.load()) return;
-        modified.store (true);
+        if (! modMap.isPicking()) modified.store (true);     // a control touched to be picked in MAP is not an edit
         if (id == "core_engine") enginePending.store (true);
     }
     void timerCallback() override                              { syncEngine(); }

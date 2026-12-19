@@ -81,7 +81,7 @@ public:
     juce::ChangeBroadcaster& getWavetableBroadcaster()        { return wavetableBroadcaster; }
 
 private:
-    void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
+    void parameterChanged (const juce::String&, float) override   { if (! loading.load() && ! modMap.isPicking()) modified.store (true); }
     void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name);
     void handleMidi (const juce::MidiMessage&);
     void followWind (bool lineEventsWaiting, int channel = -1);

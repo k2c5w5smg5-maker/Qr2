@@ -154,7 +154,7 @@ private:
     };
     static constexpr int maxSlots = 192;
 
-    void parameterChanged (const juce::String&, float) override     { presets->markModified(); }
+    void parameterChanged (const juce::String&, float) override     { if (! modMap.isPicking()) presets->markModified(); }
 
     int slotIndex (const juce::String& paramId) const;
     float value (int slot) const;                   // real units, with macros applied

@@ -204,6 +204,11 @@ public:
     void tick()
     {
         const int cc = map.takeLearnt();                        // a controller moved while a picked control was waiting for one
+        if (cc == skweepy::map::ModMap::learnFull)
+        {
+            target = -1;
+            say ("All " + juce::String (skweepy::map::maxRoutes) + " routes are in use. Remove one to make room.");
+        }
         if (cc >= 0 && target >= 0)
         {
             const int p = target;

@@ -56,7 +56,7 @@ public:
         speed     = map::raw (state, "lufs_speed");
         boost     = map::raw (state, "lufs_boost");
         trim      = map::raw (state, "lufs_trim");
-        limit     = map::raw (state, "lufs_limit");
+        limit     = state.getRawParameterValue ("lufs_limit");      // not through MAP: a modulated switch would keep changing the delay the host is told
         ceiling   = map::raw (state, "lufs_ceiling");
         jassert (autoLevel && target && speed && boost && trim && limit && ceiling);
         log.open (p.getName(), &p);

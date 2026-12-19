@@ -101,7 +101,7 @@ private:
         std::shared_ptr<Analysis> analysis;
     };
 
-    void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
+    void parameterChanged (const juce::String&, float) override   { if (! loading.load() && ! modMap.isPicking()) modified.store (true); }
     void applyValues (const HybPreset*, const juce::String& name);
     void install (int slot, Slot&&, bool markModified);
     void requestAnalysis (int slot, Slot&&);

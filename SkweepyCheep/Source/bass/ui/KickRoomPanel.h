@@ -228,8 +228,9 @@ public:
     bool isOpen() const          { return panel != nullptr; }
     static void openAllIn (juce::Component& c)
     {
-        for (auto* child : c.getChildren())
+        for (int i = 0; i < c.getNumChildComponents(); ++i)          // by number: opening a panel adds a child, often to c itself
         {
+            auto* child = c.getChildComponent (i);
             if (auto* b = dynamic_cast<KickRoomButton*> (child)) { if (! b->isOpen()) b->open(); }
             else openAllIn (*child);
         }

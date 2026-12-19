@@ -255,7 +255,7 @@ void LyreProcessor::applyValues (const std::vector<std::pair<String, float>>& va
 void LyreProcessor::parameterChanged (const String& id, float)
 {
     if (loading.load()) return;
-    modified.store (true);
+    if (! modMap.isPicking()) modified.store (true);     // a control touched to be picked in MAP is not an edit
     if (learning.load()) learnParam.store (paramIndex (id));
 }
 
@@ -375,6 +375,7 @@ void LyreProcessor::handleController (int cc, int value)
     if (isPositiveAndBelow (index, all.size()))
     {
         const bool wasLoading = loading.exchange (true);        // a controller move is not "the patch was edited"
+        const skweepy::map::ModMap::NotAPick notAPick (modMap);  // nor a control touched to be picked in MAP
         all[index]->setValueNotifyingHost (jlimit (0.0f, 1.0f, (float) value / 127.0f));
         loading.store (wasLoading);
     }

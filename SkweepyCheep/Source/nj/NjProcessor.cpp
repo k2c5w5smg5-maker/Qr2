@@ -405,7 +405,7 @@ void NjProcessor::setParam (int index, float real)
 
 void NjProcessor::parameterChanged (const String& id, float)
 {
-    if (! loading.load() && id != "morph_x" && id != "morph_y") modified.store (true);
+    if (! loading.load() && ! modMap.isPicking() && id != "morph_x" && id != "morph_y") modified.store (true);     // a control touched to be picked in MAP is not an edit
 }
 
 void NjProcessor::applyValues (const ValueList& list, const String& name)

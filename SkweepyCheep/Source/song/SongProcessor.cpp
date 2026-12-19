@@ -239,7 +239,7 @@ void SongProcessor::setStateInformation (const void* data, int size)
 // ---- presets -------------------------------------------------------------------------------------------------------------------
 void SongProcessor::parameterChanged (const String&, float)
 {
-    if (! loading.load()) modified.store (true);
+    if (! loading.load() && ! modMap.isPicking()) modified.store (true);     // a control touched to be picked in MAP is not an edit
 }
 
 void SongProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)

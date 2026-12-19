@@ -14,6 +14,7 @@
 #include "star/ui/StarBrowser.h"
 #include "star/ui/StarPlayView.h"
 #include "star/ui/StarHeaderExtras.h"
+#include "star/ui/StarSidePanel.h"
 
 #include <set>
 
@@ -3238,6 +3239,611 @@ inline void playViewChecks()
         ok = write ("b7_animator_2x.png", ed->getLocalArea (&pv.animator, pv.animator.getLocalBounds()).getUnion (ed->getLocalArea (&pv.corners, pv.corners.getLocalBounds())), 2.0f) && ok;
         ok = write ("b7_play_half.png", ed->getLocalBounds(), 0.5f) && ok;
         say ("pictures of the play view in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+    base.reset();
+    temp.deleteRecursively();
+}
+
+// ---- B8 and B9: the side panel ---------------------------------------------------------------------------------------------------------
+// The panel at the right (the window grows to 1560 wide at 100 %, the main area keeps its rectangles), its three header buttons,
+// the VARY tab (variations, what may change, the variant buttons) and the six character knobs (B8); the FROM AUDIO tab (a file
+// loaded by a drop, the waveform's chosen part, making four sounds on the worker, cancel, the variant buttons) (B9).
+// SKWEEPY_B8_SHOTS=folder writes pictures of the panel into that folder.
+namespace b8
+{
+    // every parameter of `s` as the processor holds it, within a hair
+    inline bool soundNear (StarProcessor& p, const mutate::Sound& s)
+    {
+        const auto now = p.getSound();
+        for (size_t i = 0; i < s.v.size(); ++i) if (std::abs (now.v[i] - s.v[i]) > 1.0e-4f * (1.0f + std::abs (s.v[i]))) return false;
+        return true;
+    }
+    inline int differences (const mutate::Sound& a, const mutate::Sound& b)
+    {
+        int n = 0;
+        for (size_t i = 0; i < a.v.size(); ++i) if (std::abs (a.v[i] - b.v[i]) > 1.0e-4f * (1.0f + std::abs (a.v[i]))) ++n;
+        return n;
+    }
+    // a held note through the plug-in as it stands (from silence)
+    inline AudioBuffer<float> note (StarProcessor& p)
+    {
+        p.reset();
+        Player t (p);
+        t.on (48, 100);  t.run (0.6);  t.off (48);  t.run (0.2);
+        return t.out;
+    }
+    // how far apart two takes are: the strength of their difference over the strength of the first
+    inline float apart (const AudioBuffer<float>& a, const AudioBuffer<float>& b)
+    {
+        double diff = 0.0, base = 1.0e-12;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < jmin (a.getNumSamples(), b.getNumSamples()); ++i)
+            {
+                const double x = a.getSample (c, i), y = b.getSample (c, i);
+                diff += (x - y) * (x - y);  base += x * x;
+            }
+        return (float) std::sqrt (diff / base);
+    }
+    inline bool shownIn (Component& c, const Component* top)
+    {
+        for (auto* q = &c; q != nullptr && q != top; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return true;
+    }
+    inline bool writeShot (Component& ed, const File& folder, const String& name, Rectangle<int> area, float scale)
+    {
+        auto image = ed.createComponentSnapshot (area, true, scale);
+        const auto file = folder.getChildFile (name);
+        file.deleteFile();
+        FileOutputStream out (file);
+        PNGImageFormat png;
+        return out.openedOk() && png.writeImageToStream (image, out);
+    }
+}
+
+inline void sidePanelChecks()
+{
+    std::cout << "---- B8: the side panel and Vary" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    using mapcheck::screen::Witness;
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_b8_" + String (Time::getMillisecondCounter()));
+    temp.deleteRecursively();
+    temp.createDirectory();
+    StarProcessor p;
+    p.setUserPresetFolder (temp);
+    p.loadFactoryPreset (12);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    gui::SidePanel* sp = nullptr;
+    const auto find = [&]
+    {
+        std::vector<gui::SidePanel*> panels;
+        if (ed != nullptr) mapcheck::screen::collect (*ed, panels, nullptr);
+        sp = panels.size() == 1 ? panels[0] : nullptr;
+    };
+    find();
+    check (ed != nullptr && sp != nullptr, "B8: the editor holds one side panel");
+    if (ed == nullptr || sp == nullptr) { temp.deleteRecursively();  return; }
+    const auto refresh = [&] { p.apvts.copyState();  ed->refreshForTests();  ed->refreshForTests(); };   // what changed reaches the state tree (and UNDO), and the frame ends
+    refresh();
+
+    // the header's three buttons: the spray of arrows (Vary), the die and the panel
+    gui::SideGlyph* varyButton = nullptr;
+    gui::SideGlyph* panelButton = nullptr;
+    gui::SignButton* die = nullptr;
+    const auto findButtons = [&]
+    {
+        std::vector<gui::SideGlyph*> glyphs;
+        std::vector<gui::SignButton*> signs;
+        mapcheck::screen::collect (*ed, glyphs, sp);
+        mapcheck::screen::collect (*ed, signs, sp);
+        varyButton = panelButton = nullptr;  die = nullptr;
+        for (auto* g : glyphs) { if (g->getTitle() == "Vary") varyButton = g;  if (g->getTitle() == "Side panel") panelButton = g; }
+        for (auto* s : signs) if (s->sign == gui::SignButton::die) die = s;
+    };
+    findButtons();
+
+    // ---- the panel opens at the right; the window grows to 1560 wide; nothing in the main area moves
+    {
+        auto* content = sp->getParentComponent();
+        std::vector<std::pair<Component*, Rectangle<int>>> was;          // every other part of the frame: where it lies, and where on the window
+        for (auto* c : content->getChildren()) if (c != sp && dynamic_cast<gui::HelpLayer*> (c) == nullptr) was.push_back ({ c, c->getBounds() });
+        StringArray areas;
+        for (const char* a : { "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard" }) areas.add (ed->frameArea (a).toString());
+        const bool startsClosed = ed->getWidth() == StarEditor::baseWidth && ed->getHeight() == StarEditor::baseHeight && ! ed->isSidePanelOpen()
+                                  && ! b8::shownIn (*sp, ed) && ! p.apvts.state.hasProperty (gui::side::property);
+        const auto header = ed->frameArea ("header");
+        bool onHeader = varyButton != nullptr && panelButton != nullptr && die != nullptr;
+        for (Component* b : { (Component*) varyButton, (Component*) panelButton, (Component*) die })
+            onHeader = onHeader && b != nullptr && b8::shownIn (*b, ed) && header.contains (ed->getLocalArea (b, b->getLocalBounds()));
+        check (startsClosed && onHeader, "the editor opens with the side panel closed at 1280 x 900; the header holds its three buttons (Vary, the die, the panel)");
+
+        Witness witness;
+        for (auto* q : p.getParameters()) q->addListener (&witness);
+        if (panelButton != nullptr) panelButton->onClick();
+        refresh();
+        for (auto* q : p.getParameters()) q->removeListener (&witness);
+        const auto at = ed->getLocalArea (sp, sp->getLocalBounds());
+        int moved = 0;
+        for (auto& [c, r] : was) if (c->getBounds() != r) ++moved;
+        StringArray areasNow;
+        for (const char* a : { "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard" }) areasNow.add (ed->frameArea (a).toString());
+        std::vector<gui::TopRow*> rows;
+        mapcheck::screen::collect (*ed, rows, nullptr);
+        const bool topRowStays = rows.size() == 1 && ed->getLocalArea (rows[0], rows[0]->getLocalBounds()) == ed->frameArea ("top row");
+        say ("open: the window is " + String (ed->getWidth()) + " x " + String (ed->getHeight()) + ", the panel lies at " + at.toString() + "; "
+             + String (moved) + " of " + String ((int) was.size()) + " other parts moved");
+        check (ed->getWidth() == StarEditor::openWidth && ed->getWidth() == 1560 && ed->getHeight() == 900 && ed->isSidePanelOpen() && b8::shownIn (*sp, ed)
+                   && at == Rectangle<int> (1284, 0, 276, 900) && at == ed->frameArea ("side panel") && moved == 0 && areasNow == areas && topRowStays
+                   && sp->shownTab() == gui::SidePanel::tabVary && panelButton->getToggleState() && witness.changed.empty() && witness.begins == 0,
+               "the panel button opens the panel at 1284, 0, 276, 900 on VARY: the window is 1560 x 900 at scale 1, every part of the main area keeps its rectangle, nothing is written");
+        check ((int) p.apvts.state.getProperty (gui::side::property, -1) == StarEditor::sideVary && ed->zoomPercent() == 100,
+               "the open panel and its tab are kept in the plug-in's state (not a parameter), and the zoom stays 100 %");
+
+        ed->setZoom (150);
+        refresh();
+        const auto at150 = ed->getLocalArea (sp, sp->getLocalBounds());
+        const bool zoomOk = ed->getWidth() == 2340 && ed->getHeight() == 1350 && std::abs (at150.getX() - 1926) <= 1 && std::abs (at150.getWidth() - 414) <= 1;
+        ed->setZoom (100);
+        refresh();
+        base.reset();
+        base.reset (p.createEditor());
+        ed = dynamic_cast<StarEditor*> (base.get());
+        find();
+        findButtons();
+        refresh();
+        const bool reopens = ed != nullptr && sp != nullptr && ed->getWidth() == 1560 && ed->getHeight() == 900 && ed->isSidePanelOpen() && b8::shownIn (*sp, ed);
+        check (zoomOk && reopens, "at 150 % the open window is 2340 x 1350 with the panel scaled with it; the editor opens again with the panel open (1560 x 900)");
+        if (! reopens) { base.reset();  temp.deleteRecursively();  return; }
+
+        content = sp->getParentComponent();
+        was.clear();
+        for (auto* c : content->getChildren()) if (c != sp && dynamic_cast<gui::HelpLayer*> (c) == nullptr) was.push_back ({ c, c->getBounds() });
+        panelButton->onClick();
+        refresh();
+        moved = 0;
+        for (auto& [c, r] : was) if (c->getBounds() != r) ++moved;
+        const bool closes = ed->getWidth() == 1280 && ed->getHeight() == 900 && ! ed->isSidePanelOpen() && ! b8::shownIn (*sp, ed) && moved == 0
+                            && ! p.apvts.state.hasProperty (gui::side::property) && ! panelButton->getToggleState();
+        varyButton->onClick();
+        refresh();
+        const bool varyOpens = ed->isSidePanelOpen() && ed->sidePanelTab() == StarEditor::sideVary && varyButton->getToggleState() && ed->getWidth() == 1560;
+        ed->setSidePanel (true, StarEditor::sideFromAudio);
+        refresh();
+        const bool toAudio = ed->sidePanelTab() == StarEditor::sideFromAudio && ! varyButton->getToggleState() && b8::shownIn (sp->audio, ed) && ! b8::shownIn (sp->vary, ed)
+                             && (int) p.apvts.state.getProperty (gui::side::property, -1) == StarEditor::sideFromAudio;
+        varyButton->onClick();
+        refresh();
+        const bool backToVary = ed->isSidePanelOpen() && ed->sidePanelTab() == StarEditor::sideVary;
+        varyButton->onClick();
+        refresh();
+        const bool varyCloses = ! ed->isSidePanelOpen() && ed->getWidth() == 1280;
+        check (closes && varyOpens && toAudio && backToVary && varyCloses,
+               "the panel button closes it (1280 x 900, nothing else moved, nothing kept); the Vary button opens it on VARY, switches to VARY from FROM AUDIO, and closes it from VARY");
+    }
+
+    // ---- every control of the open panel lies inside what holds it and inside the panel
+    ed->setSidePanel (true, StarEditor::sideVary);
+    refresh();
+    for (int t : { 0, 1 })
+    {
+        sp->showTab (t);
+        std::vector<Component*> all;
+        mapcheck::screen::collect (*sp, all, nullptr);
+        int controls = 0, outside = 0;
+        StringArray where;
+        for (auto* c : all)
+        {
+            const bool control = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr || dynamic_cast<gui::CharacterDial*> (c) != nullptr
+                                 || dynamic_cast<gui::WaveRange*> (c) != nullptr;
+            if (! control || ! b8::shownIn (*c, ed)) continue;
+            ++controls;
+            if (! c->getParentComponent()->getLocalBounds().contains (c->getBounds()) || ! sp->getLocalBounds().contains (sp->getLocalArea (c, c->getLocalBounds())))
+            { ++outside;  where.add (c->getTitle() + c->getName() + " " + c->getBounds().toString()); }
+        }
+        if (outside > 0) say ("^ outside: " + where.joinIntoString ("; "));
+        check (controls >= 16 && outside == 0, String (t == 0 ? "VARY" : "FROM AUDIO") + ": every control lies inside what holds it and inside the panel (" + String (controls) + " controls)");
+    }
+    sp->showTab (0);
+    refresh();
+
+    // ---- VARY: New variations writes nothing; a variant button changes the sound, and one UNDO brings it back
+    auto& vary = sp->vary;
+    {
+        const bool before = ! vary.variant[0]->isEnabled() && ! vary.original.isEnabled() && vary.make.isEnabled() && ! p.hasVariations();
+        vary.amount.setValue (0.8, sendNotificationSync);
+        vary.diversity.setValue (0.7, sendNotificationSync);
+        p.undoManager.clearUndoHistory();
+        const auto original = p.getSound();
+        const auto heardBefore = b8::note (p);
+        Witness witness;
+        for (auto* q : p.getParameters()) q->addListener (&witness);
+        vary.seedForTests = 5;
+        vary.make.onClick();
+        refresh();
+        for (auto* q : p.getParameters()) q->removeListener (&witness);
+        bool allOn = true;
+        for (auto* b : vary.variant) allOn = allOn && b->isEnabled() && ! b->getToggleState();
+        check (before && p.hasVariations() && allOn && witness.changed.empty() && ! p.undoManager.canUndo() && vary.original.getToggleState() && b8::soundNear (p, original),
+               "VARY: the variant buttons are off until NEW VARIATIONS makes four; making them writes nothing and adds no UNDO step");
+
+        vary.variant[1]->onClick();
+        refresh();
+        const auto second = p.getSound();
+        const int changed = b8::differences (original, second);
+        const float heardApart = b8::apart (heardBefore, b8::note (p));
+        const auto history = ed->undoHistory();
+        say ("variation 2 changes " + String (changed) + " parameters; a held note differs by " + String (heardApart, 3) + " of its strength; the tab says: \"" + vary.status
+             + "\" and lists " + String (vary.changes.size()) + " changes, the first \"" + vary.changes[0].replaceCharacter ('\t', ' ') + "\"");
+        check (changed > 0 && heardApart > 0.05f && p.getAuditioned() == 1 && vary.variant[1]->getToggleState() && ! vary.variant[0]->getToggleState()
+                   && history.size() == 1 && history[0] == "Variation 2" && vary.status.contains ("Variation 2") && ! vary.changes.isEmpty(),
+               "a variant button changes the sound (" + String (changed) + " parameters, and a held note sounds different), lights, and is one UNDO step; the tab lists what it changes");
+        p.undoManager.undo();
+        refresh();
+        check (b8::soundNear (p, original) && p.getAuditioned() == -1 && ! p.undoManager.canUndo() && vary.original.getToggleState() && ! vary.variant[1]->getToggleState(),
+               "one UNDO brings the sound back exactly as it was, and ORIGINAL lights again");
+        p.undoManager.redo();
+        refresh();
+        const bool redone = b8::soundNear (p, second) && vary.variant[1]->getToggleState();
+        vary.original.onClick();
+        refresh();
+        const bool toOriginal = b8::soundNear (p, original) && p.getAuditioned() == -1 && ed->undoHistory().size() == 2;
+        vary.variant[3]->onClick();
+        vary.keep.onClick();
+        refresh();
+        bool allOff = true;
+        for (auto* b : vary.variant) allOff = allOff && ! b->isEnabled();
+        const bool kept = ! p.hasVariations() && allOff && ! b8::soundNear (p, original);
+        check (redone && toOriginal && kept, "REDO plays it again; ORIGINAL goes back (one step too); KEEP keeps the variation that plays and turns the four buttons off");
+
+        // what may change
+        for (auto& b : vary.groups) b.setToggleState (false, sendNotificationSync);
+        refresh();
+        const bool noneOff = ! vary.make.isEnabled() && vary.groupBits() == 0;
+        vary.groups[1].setToggleState (true, sendNotificationSync);
+        vary.seedForTests = 9;
+        vary.make.onClick();
+        refresh();
+        StringArray strays;
+        int moves = 0;
+        for (int k = 0; k < mutate::numVariations; ++k)
+            for (const auto& [id, v] : p.getVariation (k))
+            {
+                ++moves;
+                const bool filterGroup = id.startsWith ("fil_") || id.startsWith ("ins");
+                if (! filterGroup) strays.addIfNotAlreadyThere (id);
+            }
+        say ("with only FILTER ticked the four move " + String (moves) + " values" + (strays.isEmpty() ? String() : "; outside the filter and inserts: " + strays.joinIntoString (" ")));
+        check (noneOff && vary.groupBits() == mutate::gFilter && moves > 0 && strays.isEmpty(),
+               "with nothing ticked NEW VARIATIONS is off; with only FILTER ticked the variations move only the filter and the inserts");
+        for (auto& b : vary.groups) b.setToggleState (true, sendNotificationSync);
+        vary.keep.onClick();
+
+        // the die on the header
+        ed->setSidePanel (false);
+        refresh();
+        p.undoManager.clearUndoHistory();
+        const auto before2 = p.getSound();
+        if (die != nullptr) die->onClick();
+        refresh();
+        const auto h2 = ed->undoHistory();
+        const bool rolled = ed->isSidePanelOpen() && ed->sidePanelTab() == StarEditor::sideVary && p.hasVariations() && p.getAuditioned() == 0 && h2.size() == 1
+                            && h2[0] == "Variation 1" && ! b8::soundNear (p, before2) && vary.variant[0]->getToggleState();
+        p.undoManager.undo();
+        refresh();
+        check (rolled && b8::soundNear (p, before2), "the die opens the panel on VARY, makes four new variations and plays the first: one UNDO step, and UNDO brings the sound back");
+        vary.keep.onClick();
+        refresh();
+    }
+
+    // ---- the six character knobs: each moves its parameters, one UNDO step per move; RESET and KEEP
+    {
+        auto& ch = sp->character;
+        std::vector<Slider*> sliders;
+        mapcheck::screen::collect (ch, sliders, nullptr);
+        StringArray names;
+        for (auto* d : ch.dials) names.add (mutate::characterName (d->which));
+        check (ch.dials.size() == mutate::numCharacters && sliders.empty() && names == StringArray { "Complexity", "Bloom", "Wobble", "Thin", "Brightness", "Haze" }
+                   && b8::shownIn (ch, ed) && ! ch.reset.isEnabled(),
+               "CHARACTER: six knobs (" + names.joinIntoString (", ") + "), at the middle, and none is a slider the MAP could move to find its parameter");
+        p.undoManager.clearUndoHistory();
+        refresh();
+        const auto start = p.getSound();
+        const auto cutoff = pid::fil ("cutoff");
+        auto* bright = ch.dial (mutate::chBrightness);
+        bright->setValue (0.6f);
+        refresh();
+        const float cutoffUp = getParam (p, cutoff) / jmax (1.0f, start.get (cutoff));
+        const bool brightOk = cutoffUp > 1.05f && std::abs (p.getCharacter (mutate::chBrightness) - 0.6f) < 1.0e-6f && ed->undoHistory().size() == 1 && ch.reset.isEnabled();
+        // a drag on the Bloom knob, as the mouse would: up and to the right
+        auto* bloom = ch.dial (mutate::chBloom);
+        const auto c0 = bloom->getLocalBounds().getCentre().toFloat();
+        const float attack0 = getParam (p, "amp_attack");
+        bloom->mouseDown (mapcheck::screen::mouse (*bloom, c0, c0, false));
+        bloom->mouseDrag (mapcheck::screen::mouse (*bloom, c0 + Point<float> (20.0f, -20.0f), c0, true));
+        bloom->mouseDrag (mapcheck::screen::mouse (*bloom, c0 + Point<float> (40.0f, -40.0f), c0, true));
+        ed->refreshForTests();                                                   // the mouse is still down here in a real drag; the frames go on
+        bloom->mouseUp (mapcheck::screen::mouse (*bloom, c0 + Point<float> (40.0f, -40.0f), c0, true));
+        refresh();
+        const bool bloomOk = std::abs (bloom->getValue() - 0.5f) < 1.0e-3f && std::abs (p.getCharacter (mutate::chBloom) - 0.5f) < 1.0e-3f && getParam (p, "amp_attack") > attack0;
+        say ("Brightness +60 % opens the cutoff " + String (cutoffUp, 2) + " times; a drag of Bloom to +50 % moves the amp attack from " + String (attack0, 2) + " to "
+             + String (getParam (p, "amp_attack"), 2) + " ms; the undo list: " + ed->undoHistory().joinIntoString (" | "));
+        check (brightOk && bloomOk, "a knob moves its parameters (Brightness opens the cutoff; a drag on Bloom lengthens the attack), and each move is one UNDO step");
+        ch.reset.onClick();
+        refresh();
+        bool middle = true;
+        for (auto* d : ch.dials) middle = middle && std::abs (d->getValue()) < 1.0e-6f && std::abs (p.getCharacter (d->which)) < 1.0e-6f;
+        check (middle && b8::soundNear (p, start) && ! ch.reset.isEnabled(), "RESET puts all six knobs back to the middle and the sound back to where they started from");
+        ch.dial (mutate::chHaze)->setValue (0.7f);
+        refresh();
+        const auto hazy = p.getSound();
+        const int hazeMoves = b8::differences (start, hazy);
+        ch.keep.onClick();
+        refresh();
+        bool middle2 = true;
+        for (auto* d : ch.dials) middle2 = middle2 && std::abs (d->getValue()) < 1.0e-6f;
+        bloom->mouseDoubleClick (mapcheck::screen::mouse (*bloom, c0, c0, false));
+        refresh();
+        check (hazeMoves > 0 && middle2 && b8::soundNear (p, hazy) && std::abs (bloom->getValue()) < 1.0e-6f,
+               "KEEP puts the knobs back to the middle and keeps the sound (Haze had moved " + String (hazeMoves) + " parameters); a double-click puts a knob back to the middle");
+    }
+
+    // ---- the help labels name the panel's parts, the panel's buttons and PLAY
+    {
+        ed->showHelp (true);
+        const auto labels = ed->helpLabels();
+        bool inside = true;
+        std::vector<gui::HelpLayer*> layers;
+        mapcheck::screen::collect (*ed, layers, nullptr);
+        if (layers.size() == 1) for (const auto& t : layers[0]->getTags()) inside = inside && Rectangle<int> (1560, 900).contains (t.area);
+        bool all = layers.size() == 1 && inside;
+        for (const char* want : { "Play view", "Vary", "New variation", "Side panel", "Vary or From Audio", "Character: six knobs that move the sound" }) all = all && labels.contains (want);
+        ed->showHelp (false);
+        ed->setSidePanel (false);
+        ed->showHelp (true);
+        const auto closedLabels = ed->helpLabels();
+        ed->showHelp (false);
+        check (all && ! closedLabels.contains ("Vary or From Audio") && closedLabels.contains ("Play view") && closedLabels.contains ("Side panel"),
+               "help: the labels name PLAY and the three panel buttons, and the panel's tabs, its tab and its character knobs while it is open (" + String (labels.size()) + " labels)");
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B8_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        p.loadFactoryPreset (12);
+        ed->setSidePanel (true, StarEditor::sideVary);
+        vary.seedForTests = 5;
+        vary.make.onClick();
+        vary.variant[1]->onClick();
+        refresh();
+        bool ok = b8::writeShot (*ed, folder, "b8_vary_1560.png", ed->getLocalBounds(), 1.0f);
+        sp->character.dial (mutate::chBrightness)->setValue (0.35f);             // two knobs moved (the variation then no longer plays as made)
+        sp->character.dial (mutate::chWobble)->setValue (-0.25f);
+        refresh();
+        ok = b8::writeShot (*ed, folder, "b8_character_2x.png", ed->getLocalArea (&sp->character, sp->character.getLocalBounds()), 2.0f) && ok;
+        sp->character.reset.onClick();
+        refresh();
+        ok = b8::writeShot (*ed, folder, "b8_vary_panel_2x.png", ed->getLocalArea (sp, sp->getLocalBounds()), 2.0f) && ok;
+        ed->showHelp (true);
+        ok = b8::writeShot (*ed, folder, "b8_help_open.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->showHelp (false);
+        ed->setSidePanel (false);
+        refresh();
+        ok = b8::writeShot (*ed, folder, "b8_closed_1280.png", ed->getLocalBounds(), 1.0f) && ok;
+        ok = b8::writeShot (*ed, folder, "b8_header_2x.png", { 0, 0, 1280, 48 }, 2.0f) && ok;
+        say ("pictures of the side panel in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+    base.reset();
+    temp.deleteRecursively();
+}
+
+inline void fromAudioScreenChecks()
+{
+    std::cout << "---- B9: the side panel's FROM AUDIO tab" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_b9_" + String (Time::getMillisecondCounter()));
+    temp.deleteRecursively();
+    temp.createDirectory();
+
+    // a test file: a factory preset's held note, 6 s long, written as a WAV
+    const auto wav = temp.getChildFile ("held note.wav");
+    {
+        StarProcessor q;
+        q.loadFactoryPreset (9);
+        Player t (q);
+        t.on (45, 100);  t.run (4.0);  t.off (45);  t.run (2.0);
+        check (a9::writeAudio (wav, t.out, sr) && wav.getSize() > 10000, "B9: a test file is written (" + String (q.getFactoryPresets()[9].name) + ", A2 held 4 s, 6 s in all, 48 kHz)");
+    }
+    StarProcessor p;
+    p.setUserPresetFolder (temp);
+    p.loadFactoryPreset (20);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    std::vector<gui::SidePanel*> panels;
+    if (ed != nullptr) mapcheck::screen::collect (*ed, panels, nullptr);
+    if (ed == nullptr || panels.size() != 1) { check (false, "the editor holds one side panel");  temp.deleteRecursively();  return; }
+    auto* sp = panels[0];
+    auto* fa = &sp->audio;
+    const auto refresh = [&] { p.apvts.copyState();  ed->refreshForTests();  ed->refreshForTests(); };
+    ed->setSidePanel (true, StarEditor::sideFromAudio);
+    refresh();
+
+    // ---- loading: a drop on the tab
+    {
+        bool allOff = true;
+        for (auto* b : fa->variant) allOff = allOff && ! b->isEnabled();
+        const bool empty = ! fa->wave.isLoaded() && ! fa->make.isEnabled() && allOff && b8::shownIn (fa->load, ed) && ! b8::shownIn (fa->close, ed)
+                           && b8::shownIn (*fa, ed) && ! fa->play.isVisible();
+        const bool wants = fa->isInterestedInFileDrag ({ wav.getFullPathName() }) && fa->isInterestedInFileDrag ({ "/x/a.txt", "/x/b.FLAC" })
+                           && ! fa->isInterestedInFileDrag ({ "/x/notes.txt" });
+        fa->filesDropped ({ "/x/notes.txt", wav.getFullPathName() }, 20, 20);
+        refresh();
+        const auto r = fa->wave.range();
+        say ("dropped: " + fa->wave.file.getFileName() + ", " + String (fa->wave.seconds(), 3) + " s; the chosen part " + String (r.start, 3) + " to " + String (r.end, 3) + " s");
+        check (empty && wants, "FROM AUDIO: before a file there is LOAD AUDIO, no sound to make, the variant buttons are off; a drag is taken for "
+                               + match::fileExtensions().joinIntoString (", ") + " files only; there is no play button outside the standalone app");
+        check (fa->wave.isLoaded() && fa->wave.file == wav && std::abs (fa->wave.seconds() - 6.0) < 0.01 && std::abs (r.start) < 1.0e-12 && std::abs (r.end - match::maxSeconds) < 1.0e-9
+                   && fa->make.isEnabled() && b8::shownIn (fa->close, ed) && ! b8::shownIn (fa->load, ed),
+               "a dropped file loads: its name and length (6 s) show, and the chosen part is its first 4 s (match::maxSeconds)");
+        const auto bad = temp.getChildFile ("not sound.wav");
+        bad.replaceWithText ("this is not a recording");
+        const bool refused = ! fa->loadFile (bad) && ! fa->wave.isLoaded() && fa->message.isNotEmpty() && ! fa->make.isEnabled();
+        say ("a file that is not sound: \"" + fa->message + "\"");
+        fa->loadFile (wav);
+        refresh();
+        check (refused && fa->wave.isLoaded(), "a file that is not sound is refused with a plain message, and nothing can be made from it");
+    }
+
+    // ---- the chosen part: dragged on the waveform, never longer than 4 s
+    {
+        auto& w = fa->wave;
+        w.setRange (1.0, 2.0);
+        const auto a = w.detailArea();
+        const auto y = a.getCentreY();
+        const auto drag = [&w] (float from, float to, float atY)
+        {
+            const Point<float> d (from, atY), u (to, atY);
+            w.mouseDown (mapcheck::screen::mouse (w, d, d, false));
+            w.mouseDrag (mapcheck::screen::mouse (w, u, d, true));
+            w.mouseUp (mapcheck::screen::mouse (w, u, d, true));
+        };
+        drag (w.xOf (2.0), a.getRight() + 30.0f, y);                             // the end, far to the right
+        const auto r1 = w.range();
+        drag (w.xOf (r1.start), a.getX() - 30.0f, y);                            // the start, far to the left
+        const auto r2 = w.range();
+        drag (w.xOf ((r2.start + r2.end) * 0.5), w.xOf ((r2.start + r2.end) * 0.5 - 0.5), y);   // the whole part, half a second back
+        const auto r3 = w.range();
+        const auto o = w.overviewArea();
+        drag (o.getX() + 1.0f, o.getX() + 1.0f, o.getCentreY());                 // a click at the overview's start
+        const auto r4 = w.range();
+        drag (w.xOf (5.0), w.xOf (5.0), y);                                      // a click beside the part: it moves there (as far as it can)
+        const auto r5 = w.range();
+        drag (w.xOf (1.5), w.xOf (0.5), y);                                      // a drag beside it, leftwards: a new part
+        const auto r6 = w.range();
+        const auto text = [] (match::Range r) { return String (r.start, 3) + " to " + String (r.end, 3) + " s"; };
+        say ("end dragged out: " + text (r1) + "; start dragged out: " + text (r2) + "; moved back: " + text (r3) + "; overview clicked: " + text (r4)
+             + "; clicked at 5 s: " + text (r5) + "; dragged from 1.5 to 0.5 s: " + text (r6));
+        const auto is = [] (double x, double want) { return std::abs (x - want) < 1.0e-3; };
+        const auto near = [] (double x, double want) { return std::abs (x - want) < 0.03; };      // a pixel of the view is 6 s / 252
+        check (is (r1.start, 1.0) && is (r1.length(), 4.0) && is (r2.start, 1.0) && is (r2.length(), 4.0) && is (r3.start, 0.5) && is (r3.length(), 4.0)
+                   && is (r4.start, 0.0) && is (r4.length(), 4.0) && is (r5.start, 2.0) && is (r5.end, 6.0) && near (r6.start, 0.5) && near (r6.end, 1.5),
+               "dragging the end out stops at 4 s (1 to 5 s); dragging the start out stops there too; dragging inside moves the whole part; a click on the overview "
+               "or beside the part moves it there; a drag beside it makes a new part");
+        w.setRange (0.5, 9.0);
+        check (is (w.range().start, 0.5) && is (w.range().end, 4.5), "a part asked for longer than the limit is cut to 4 s (match::limitRange)");
+        w.setRange (0.0, 4.0);
+        // the preview's reading of the chosen part (the player itself only plays in the standalone app)
+        gui::Preview pv;
+        const bool read = pv.prepare (wav, { 1.0, 3.0 });
+        check (read && std::abs (pv.buffer.getNumSamples() - 96000) <= 1 && std::abs (pv.rate - sr) < 1.0e-6 && pv.buffer.getMagnitude (0, pv.buffer.getNumSamples()) > 0.01f,
+               "the preview reads exactly the chosen part (1 to 3 s: 96000 samples at 48 kHz) for its player");
+    }
+
+    // ---- cancel, then make four sounds
+    {
+        const int rev0 = p.getFromAudioRevision();
+        fa->seedForTests = 3;
+        fa->make.onClick();
+        refresh();
+        const bool working = p.isMakingFromAudio() && fa->make.getButtonText() == "CANCEL" && fa->make.isEnabled();
+        fa->make.onClick();                                                      // CANCEL
+        const auto until = Time::getMillisecondCounterHiRes() + 30000.0;
+        while (p.isMakingFromAudio() && Time::getMillisecondCounterHiRes() < until) { Thread::sleep (5);  ed->refreshForTests(); }
+        refresh();
+        bool off = true;
+        for (auto* b : fa->variant) off = off && ! b->isEnabled();
+        say ("cancelled: \"" + fa->message + "\" (revision " + String (rev0) + " -> " + String (p.getFromAudioRevision()) + ")");
+        check (working && ! p.isMakingFromAudio() && fa->make.getButtonText() == "MAKE SOUNDS" && fa->message.contains ("Cancelled") && off,
+               "MAKE SOUNDS starts the work and becomes CANCEL; CANCEL stops it: the button is MAKE SOUNDS again, the tab says Cancelled, and no sound is offered");
+
+        fa->imagine.setValue (0.2, sendNotificationSync);
+        fa->diversity.setValue (0.6, sendNotificationSync);
+        const int rev1 = p.getFromAudioRevision();
+        fa->seedForTests = 11;
+        const auto t0 = Time::getMillisecondCounterHiRes();
+        fa->make.onClick();
+        float most = 0.0f;
+        bool barMoved = false;
+        const auto limit = t0 + 120000.0;
+        while ((p.getFromAudioRevision() == rev1 || p.isMakingFromAudio()) && Time::getMillisecondCounterHiRes() < limit)
+        {
+            Thread::sleep (20);
+            ed->refreshForTests();
+            if (p.isMakingFromAudio()) { most = jmax (most, fa->progress);  barMoved = barMoved || fa->progress > 0.0f; }
+        }
+        refresh();
+        const double took = (Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        const auto res = p.getFromAudioResult();
+        bool on = true, named = true;
+        for (int k = 0; k < fa->variant.size(); ++k)
+        {
+            on = on && fa->variant[k]->isEnabled();
+            named = named && res.variant[(size_t) k].presetName.isNotEmpty() && fa->variant[k]->getTooltip().contains (res.variant[(size_t) k].presetName);
+        }
+        StringArray from;
+        for (const auto& v : res.variant) from.add (v.presetName + " (play " + match::noteName (v.playNote) + ")");
+        say ("made in " + String (took, 1) + " s: " + from.joinIntoString (", ") + "; the tab says \"" + fa->message + "\"; the bar went up to " + gui::side::percent (most));
+        check (res.ok && fa->variant.size() == match::numVariants && on && named && fa->make.getButtonText() == "MAKE SOUNDS" && fa->message.contains ("Nearest")
+                   && std::abs (res.range.start - 0.0) < 1.0e-6 && std::abs (res.range.end - 4.0) < 1.0e-6 && std::abs (fa->progress - 1.0f) < 1.0e-6f && took < 120.0,
+               "MAKE SOUNDS yields four sounds from the chosen part (0 to 4 s), each button named after the preset it grew from; the tab names the nearest presets");
+        if (! barMoved) say ("(the work ended before a frame saw the bar move)");
+    }
+
+    // ---- a variant button loads one as one UNDO step
+    {
+        refresh();
+        p.undoManager.clearUndoHistory();
+        const auto before = p.getSound();
+        fa->variant[2]->onClick();
+        refresh();
+        const auto history = ed->undoHistory();
+        const bool loaded = p.getFromAudioAuditioned() == 2 && fa->variant[2]->getToggleState() && ! fa->variant[0]->getToggleState() && b8::differences (before, p.getSound()) > 0
+                            && history.size() == 1 && history[0] == "Sound from audio 3" && fa->caption.contains ("Sound 3");
+        say ("sound 3: \"" + fa->caption + "\"");
+        p.undoManager.undo();
+        refresh();
+        check (loaded && b8::soundNear (p, before) && ! fa->variant[2]->getToggleState() && ! p.undoManager.canUndo(),
+               "a variant button loads that sound and lights: one UNDO step (\"Sound from audio 3\"), and UNDO brings the sound back exactly");
+    }
+
+    // ---- closing the file keeps the sounds; the panel opens again on FROM AUDIO with them
+    {
+        fa->close.onClick();
+        refresh();
+        const bool closed = ! fa->wave.isLoaded() && ! fa->make.isEnabled() && fa->variant[0]->isEnabled() && b8::shownIn (fa->load, ed);
+        base.reset();
+        base.reset (p.createEditor());
+        ed = dynamic_cast<StarEditor*> (base.get());
+        panels.clear();
+        if (ed != nullptr) mapcheck::screen::collect (*ed, panels, nullptr);
+        bool again = false;
+        if (ed != nullptr && panels.size() == 1)
+        {
+            sp = panels[0];
+            fa = &sp->audio;
+            refresh();
+            again = ed->isSidePanelOpen() && ed->sidePanelTab() == StarEditor::sideFromAudio && fa->variant[3]->isEnabled() && fa->message.contains ("Nearest");
+        }
+        check (closed && again, "closing the file keeps the four sounds; the editor opens again on FROM AUDIO, and they are still there to load");
+        if (! again) { base.reset();  temp.deleteRecursively();  return; }
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B8_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        fa->loadFile (wav);
+        fa->wave.setRange (0.25, 2.75);
+        fa->variant[1]->onClick();
+        refresh();
+        bool ok = b8::writeShot (*ed, folder, "b9_from_audio_1560.png", ed->getLocalBounds(), 1.0f);
+        ok = b8::writeShot (*ed, folder, "b9_from_audio_panel_2x.png", ed->getLocalArea (sp, sp->getLocalBounds()), 2.0f) && ok;
+        fa->unload();
+        refresh();
+        ok = b8::writeShot (*ed, folder, "b9_from_audio_empty_2x.png", ed->getLocalArea (sp, sp->getLocalBounds()), 2.0f) && ok;
+        say ("pictures of the FROM AUDIO tab in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
     }
     base.reset();
     temp.deleteRecursively();

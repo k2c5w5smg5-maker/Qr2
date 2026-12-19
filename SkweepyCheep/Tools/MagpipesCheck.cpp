@@ -293,6 +293,8 @@ int main (int argc, char** argv)
     macroStripChecks();                                     // B5: the macro strip in full
     browserChecks();                                        // B6: the browse view and the preset list
     playViewChecks();                                       // B7: the play view: the pad, the animator, the big macros
+    sidePanelChecks();                                      // B8: the side panel, its header buttons, Vary and the character knobs
+    fromAudioScreenChecks();                                // B9: the side panel's From Audio tab
     headerExtrasChecks();                                   // B10: zoom, help labels, the undo list and the main menu
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;

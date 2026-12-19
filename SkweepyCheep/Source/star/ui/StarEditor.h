@@ -6,6 +6,7 @@
 // BROWSE on the band (or a click on the preset's name) puts the browse view (StarBrowser.h) where the top row, strip and lower editor are;
 // PLAY puts the play view (StarPlayView.h) there: the presets, the pad with its four corners, the animator and eight big macros.
 // A parameter that has no control on any of these gets one on a MORE sheet (StarMore.h). Today there is no such parameter.
+// The side panel (StarSidePanel.h) opens at the right: variations of the sound, sounds from a recording, six character knobs.
 // Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
 #pragma once
 
@@ -129,6 +130,17 @@ public:
     juce::PopupMenu zoomMenu();                        // what the zoom button opens
     juce::PopupMenu undoMenu();                        // what the arrow beside UNDO opens
 
+    // the side panel (StarSidePanel.h; for the check tool too). It opens at the right of the window: the window grows from 1280
+    // to 1560 wide at 100 % (sideWidth more at the same zoom) and the main area keeps every rectangle it had; frameArea
+    // ("side panel") is where the panel lies. Two tabs: VARY (variations of the sound, and the six character knobs) and FROM
+    // AUDIO (four sounds made from a recording). The header's panel button opens and closes it; the spray of arrows opens it on
+    // VARY; the die makes four new variations and plays the first. Whether it is open, and its tab, are kept with the project.
+    enum SideTab { sideVary = 0, sideFromAudio };
+    static constexpr int sideWidth = 280, openWidth = baseWidth + sideWidth;
+    void setSidePanel (bool open, int tab = -1);       // tab -1: the tab it showed last
+    bool isSidePanelOpen() const                       { return sideOpen; }
+    int sidePanelTab() const;
+
 private:
     class Content;
     void timerCallback() override;
@@ -139,6 +151,9 @@ private:
     std::unique_ptr<Content> content;
     std::unique_ptr<juce::TooltipWindow> tips;
     void keepZoom();                                   // puts the window's zoom in the plug-in's state
+    bool sideOpen = false;
+    void keepSide();                                   // puts whether the side panel is open (and its tab) in the plug-in's state
+    void applyWidth (double scale);                    // the window's limits, shape and size for the panel as it is, at that zoom
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarEditor)
 };

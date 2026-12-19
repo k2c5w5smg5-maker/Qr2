@@ -5,7 +5,7 @@
 // and tracker cards in it), StarMacroStrip.h (the macros and the pattern keys), StarMore.h (the MORE panel), StarKnob.h (the knobs
 // with their modulation arcs: the frame keeps the routes they draw, the source that is armed, and is where a tab is dragged from),
 // StarBrowser.h (the browse view: categories, the list of presets, stars, and your own presets), StarHeaderExtras.h (the header's
-// menu, zoom, help labels and undo list).
+// menu, zoom, help labels and undo list), StarSidePanel.h (the side panel at the right: Vary, From Audio and the character knobs).
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
@@ -23,6 +23,7 @@
 #include "StarBrowser.h"
 #include "StarHeaderExtras.h"
 #include "StarPlayView.h"                                 // the play view: the pad, the animator, the big macros
+#include "StarSidePanel.h"                                // the side panel: Vary, From Audio and the character knobs
 
 using namespace juce;
 
@@ -132,6 +133,7 @@ public:
         if (name == "keyboard")     return { 8, 818, 1264, 78 };
         if (name == "browse")       return { 8, 48, 1264, 676 };   // the browse view, over the top row, the strip and the lower editor
         if (name == "play")         return { 8, 48, 1264, 676 };   // the play view, in the same place
+        if (name == "side panel")   return { baseWidth + 4, 0, side::width, baseHeight };   // at the right, while it is open (the window is then 1560 wide)
         return {};
     }
 
@@ -207,6 +209,7 @@ public:
         addChildComponent (*play);
         setup (playButton, "PLAY", "Play: the pad, the animator and the big macros (click again to go back)",
                [this] { setView (view == viewPlay ? viewEdit : viewPlay); });
+        setupSide();
         addChildComponent (overlay);
         buildMore();
         overlay.toFront (false);
@@ -252,8 +255,8 @@ public:
             in.w = more->wanted().getWidth() + 36;
             in.h = more->wanted().getHeight() + 60;
         }
-        const auto card = Rectangle<int> (in.w, in.h).withCentre ({ getWidth() / 2, jmax (in.h / 2 + 16, getHeight() / 2 - 20) });
-        overlay.setBounds (getLocalBounds());
+        const auto card = Rectangle<int> (in.w, in.h).withCentre ({ baseWidth / 2, jmax (in.h / 2 + 16, baseHeight / 2 - 20) });
+        overlay.setBounds (mainArea());
         overlay.show (pops[(size_t) pop].get(), name, card);
         if (assignBar.isVisible()) assignBar.toFront (false);
         raiseMap();
@@ -399,6 +402,7 @@ public:
         if (current >= 0 && overlay.isVisible()) pops[(size_t) current]->tick();
         if (view == viewBrowse) browser->tick();
         if (view == viewPlay) play->tick();
+        tickSide();
         const auto st = proc.getStatus();
         glow = glow * 0.8f + 0.2f * jlimit (0.0f, 1.0f, st.level * 3.0f);
         voices = st.voices;
@@ -445,7 +449,8 @@ public:
         play->setBounds (area ("play"));
         keyboard.setKeyWidth ((float) area ("keyboard").getWidth() / 43.0f);       // notes 24 to 96: 43 white keys
         assignBar.setBounds (area ("pattern keys").reduced (2, 0));
-        overlay.setBounds (getLocalBounds());
+        side->setBounds (area ("side panel"));
+        overlay.setBounds (mainArea());
         if (current >= 0 && overlay.isVisible()) { if (current == popMods) showOnCard (popMods); else open (current); }
     }
 
@@ -514,6 +519,9 @@ public:
         const int x = (moreButton != nullptr ? moreButton->getRight() : redoButton.getRight()) + 4;
         zoomButton.setBounds (x, 10, 52, 22);
         helpButton.setBounds (x + 56, 10, 22, 22);
+        varyButton.setBounds (helpButton.getRight() + 8, 10, 24, 22);             // the side panel's three: Vary, the die, the panel
+        dieButton.setBounds (varyButton.getRight() + 4, 10, 24, 22);
+        panelButton.setBounds (dieButton.getRight() + 6, 10, 24, 22);
         help.setBounds (getLocalBounds());
         if (help.isVisible()) help.setTags (helpTags());
     }
@@ -546,11 +554,15 @@ public:
         const auto item = [&t] (Component& c, const char* text) { if (c.isVisible()) t.push_back ({ c.getBounds(), text, true }); };
         const auto part = [&t] (Rectangle<int> r, const char* text) { t.push_back ({ r, text, false }); };
         item (menuButton, "Menu");
+        item (playButton, "Play view");
         item (browseButton, "Browse");
         item (preset, "Presets: arrows step, the name opens the list");
         item (saveButton, "Save yours");
         t.push_back ({ undoButton.getBounds().getUnion (undoListButton.getBounds()), "Undo, and the list of steps", true });
         item (zoomButton, "Window size");
+        item (varyButton, "Vary");
+        item (dieButton, "New variation");
+        item (panelButton, "Side panel");
         item (loudness, "Loudness");
         item (mapButton, "MAP: connect a controller");
         item (master, "Output");
@@ -576,6 +588,13 @@ public:
         part (area ("macros"), "Sixteen macros. Double-click a name to rename it");
         part (area ("pattern keys"), "Pattern keys: choose the pattern the performers play");
         part (area ("keyboard"), "Play notes here, or from a MIDI keyboard");
+        if (side->isVisible())                             // the side panel's parts, while it is open
+        {
+            const auto at = area ("side panel").getPosition();
+            part (SidePanel::tabsArea() + at, "Vary or From Audio");
+            part (SidePanel::bodyArea() + at, side->shownTab() == SidePanel::tabVary ? "Four variations: make, then try each" : "Four sounds from a recording");
+            part (SidePanel::characterArea() + at, "Character: six knobs that move the sound");
+        }
         return t;
     }
 
@@ -727,7 +746,7 @@ private:
     // the chrome band across the top: bright along its upper edge, dark beneath, running lights along its rim
     void drawBand (Graphics& g, const Palette& pal)
     {
-        const auto h = Rectangle<float> (4.0f, 2.0f, (float) getWidth() - 8.0f, 40.0f);
+        const auto h = Rectangle<float> (4.0f, 2.0f, (float) baseWidth - 8.0f, 40.0f);   // over the main area (the side panel has its own top)
         const float cx = h.getCentreX();
         Path band;
         band.addRoundedRectangle (h, h.getHeight() * 0.5f);
@@ -774,7 +793,7 @@ private:
         for (int i = 0; i < 8; ++i)
         {
             const bool onLamp = glow * 8.0f > (float) i + 0.3f;
-            const float x = 960.0f + (float) i * 11.0f, ly = 11.0f;
+            const float x = 994.0f + (float) i * 8.5f, ly = 11.0f;
             g.setColour (Colours::black);
             g.fillEllipse (x - 1.0f, ly - 1.0f, 9.0f, 9.0f);
             g.setColour ((i < 6 ? pal.accent : runningLight()).withAlpha (onLamp ? 1.0f : 0.18f));
@@ -782,7 +801,7 @@ private:
         }
         g.setColour (Colour (0xff0b1014).withAlpha (0.8f));
         g.setFont (spaced (9.5f, 0.2f));
-        g.drawText (String (voices) + (voices == 1 ? " VOICE" : " VOICES"), Rectangle<float> (960.0f, 21.0f, 90.0f, 12.0f), Justification::centredLeft);
+        g.drawText (String (voices) + (voices == 1 ? " VOICE" : " VOICES"), Rectangle<float> (994.0f, 21.0f, 70.0f, 12.0f), Justification::centredLeft);
     }
 
     StarEditor& editor;
@@ -818,6 +837,41 @@ private:
     TextButton zoomButton, helpButton;
     HelpLayer help;                                        // over everything while it is shown
     UndoNamer namer { proc.apvts, proc.undoManager };
+    // the side panel (StarSidePanel.h) and its three header buttons
+    std::unique_ptr<SidePanel> side;
+    SideGlyph varyButton { SideGlyph::spray }, panelButton { SideGlyph::panel };
+    SignButton dieButton { SignButton::die };
+
+public:
+    static Rectangle<int> mainArea()                       { return { 0, 0, baseWidth, baseHeight }; }   // where the card and its dimming lie
+    SidePanel& sidePanel()                                 { return *side; }
+    void setupSide()
+    {
+        side = std::make_unique<SidePanel> (proc);
+        addChildComponent (*side);
+        side->onTab = [this] (int) { if (side->isVisible()) editor.setSidePanel (true); };   // the kept tab follows
+        varyButton.setTooltip ("Vary: four variations of this sound, and the character knobs (in the side panel)");
+        varyButton.setTitle ("Vary");
+        varyButton.onClick = [this]
+        {
+            const bool onVary = side->isVisible() && side->shownTab() == SidePanel::tabVary;
+            editor.setSidePanel (! onVary, sideVary);
+        };
+        dieButton.setTooltip ("A new variation of this sound: four are made and the first one plays (UNDO takes it back)");
+        dieButton.setTitle ("New variation");
+        dieButton.onClick = [this] { editor.setSidePanel (true, sideVary);  side->vary.roll(); };
+        panelButton.setTooltip ("Open or close the side panel: Vary and From Audio");
+        panelButton.setTitle ("Side panel");
+        panelButton.onClick = [this] { editor.setSidePanel (! side->isVisible()); };
+        for (Component* c : { (Component*) &varyButton, (Component*) &dieButton, (Component*) &panelButton }) addAndMakeVisible (c);
+    }
+    void showSide (bool shown)                             { side->setVisible (shown);  tickSide(); }
+    void tickSide()
+    {
+        side->tick();                                      // also while closed: a sound made from audio is waiting when it opens
+        panelButton.setToggleState (side->isVisible(), dontSendNotification);
+        varyButton.setToggleState (side->isVisible() && side->shownTab() == SidePanel::tabVary, dontSendNotification);
+    }
 };
 
 // =====================================================================================================================================
@@ -835,16 +889,19 @@ const StringArray& StarEditor::pageNames()
 
 StarEditor::StarEditor (StarProcessor& p) : AudioProcessorEditor (p), proc (p)
 {
-    // the zoom kept with the project, read first: setting the size limits below resizes the empty editor to the smallest size
+    // the zoom and the side panel kept with the project, read first: setting the size limits below resizes the empty editor to
+    // the smallest size
     const double z = jlimit (zoom::smallest / 100.0, zoom::largest / 100.0, (double) proc.apvts.state.getProperty (zoom::property, 1.0));
+    const auto kept = proc.apvts.state.getProperty (side::property);
     setLookAndFeel (&look);
     content = std::make_unique<Content> (*this, p);
     addAndMakeVisible (*content);
     tips = std::make_unique<TooltipWindow> (this, 700);
     setResizable (true, true);
-    setResizeLimits (baseWidth * 6 / 10, baseHeight * 6 / 10, baseWidth * 2, baseHeight * 2);
-    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseWidth / baseHeight);
-    setSize (roundToInt (baseWidth * z), roundToInt (baseHeight * z));
+    sideOpen = ! kept.isVoid();
+    if (sideOpen) content->sidePanel().showTab ((int) kept);
+    content->showSide (sideOpen);
+    applyWidth (z);
     proc.getPresetBroadcaster().addChangeListener (this);
     proc.getWavetableBroadcaster().addChangeListener (this);
     startTimerHz (30);
@@ -862,14 +919,48 @@ StarEditor::~StarEditor()
 
 void StarEditor::paint (Graphics& g)                  { g.fillAll (look.pal.bgBottom); }
 
-// the frame is drawn at 1280 x 900 and scaled to the window by its height
+// the frame is drawn at 1280 x 900 (1560 x 900 with the side panel open) and scaled to the window by its height
 void StarEditor::resized()
 {
     const float s = (float) getHeight() / (float) baseHeight;
     content->setTransform (AffineTransform::scale (s));
-    content->setBounds (0, 0, baseWidth, baseHeight);
+    content->setBounds (0, 0, sideOpen ? openWidth : baseWidth, baseHeight);
     content->tickExtras();
     keepZoom();
+}
+
+// the limits of the corner drag, the window's shape and its size, for the width the panel needs, at this zoom
+void StarEditor::applyWidth (double scale)
+{
+    const int w = sideOpen ? openWidth : baseWidth;
+    setResizeLimits (w * 6 / 10, baseHeight * 6 / 10, w * 2, baseHeight * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) w / baseHeight);
+    setSize (roundToInt (w * scale), roundToInt (baseHeight * scale));
+    resized();
+}
+
+void StarEditor::setSidePanel (bool open, int tab)
+{
+    auto& panel = content->sidePanel();
+    if (tab >= 0 && tab != panel.shownTab()) panel.showTab (tab);
+    if (open != sideOpen)
+    {
+        const double s = getHeight() > 0 ? (double) getHeight() / baseHeight : 1.0;   // the zoom stays
+        sideOpen = open;
+        content->showSide (open);
+        applyWidth (s);
+    }
+    content->tickSide();
+    keepSide();
+}
+
+int StarEditor::sidePanelTab() const                  { return content->sidePanel().shownTab(); }
+
+// open or not (and the tab) is a plain property on the plug-in's state, left out while the panel is closed
+void StarEditor::keepSide()
+{
+    if (sideOpen) proc.apvts.state.setProperty (side::property, content->sidePanel().shownTab(), nullptr);
+    else          proc.apvts.state.removeProperty (side::property, nullptr);
 }
 
 // the zoom is a plain property on the plug-in's state (saved with the project), left out at 100 %
@@ -882,7 +973,7 @@ void StarEditor::keepZoom()
 }
 
 void StarEditor::timerCallback()                      { content->tick(); }
-void StarEditor::changeListenerCallback (ChangeBroadcaster*)   { content->tick();  content->repaint();  keepZoom(); }   // a user preset replaces the state: the zoom stays
+void StarEditor::changeListenerCallback (ChangeBroadcaster*)   { content->tick();  content->repaint();  keepZoom();  keepSide(); }   // a user preset replaces the state: the zoom and the panel stay
 
 void StarEditor::showPage (int page)                  { content->open (page); }
 int StarEditor::currentPage() const                   { return content->page(); }

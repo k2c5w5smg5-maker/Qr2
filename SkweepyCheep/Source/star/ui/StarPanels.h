@@ -395,6 +395,11 @@ public:
         rev->setTooltip ("Read the wave backwards");
         inv = &button (*this, pid::osc (k, "inv"), "UPRIGHT", "INVERTED");
         inv->setTooltip ("Turn the wave upside down: against another oscillator it cancels where it used to add");
+        interp = &button (*this, pid::osc (k, "interp"), "STEPS", "BLEND");
+        interp->setTooltip ("BLEND: the waves blend smoothly between the table's frames. STEPS: the nearest frame only");
+        strongly = &button (*this, pid::osc (k, "strong"), "NORMAL", "STRONG");
+        strongly->setTooltip ("STRONG: the mode's first control reaches twice as far");
+        filter = &knob (*this, pid::osc (k, "filter"), "filter", "The oscillator's own tone: to the left it dulls, to the right it thins");
         load = own (new TextButton ("LOAD"));
         load->setTooltip ("Load your own wavetable from a .wav file (frames of 2048 samples)");
         load->onClick = [this] { loadTable(); };
@@ -406,10 +411,10 @@ public:
         pic->setBounds (r.removeFromLeft (200));
         r.removeFromLeft (10);
         const int h = r.getHeight() / 3;
-        lay (r.removeFromTop (h), { { on, 56 }, { table, 0 }, { mode, 130 }, { auxSrc, 120 }, { load, 64 } });
-        lay (r.removeFromTop (h), { { pos, 0 }, { a, 0 }, { b, 0 }, { level, 0 }, { pan, 0 }, { pm1, 0 }, { pm2, 0 }, { aux, 0 } });
+        lay (r.removeFromTop (h), { { on, 56 }, { table, 0 }, { mode, 130 }, { auxSrc, 120 }, { interp, 72 }, { strongly, 78 }, { load, 64 } });
+        lay (r.removeFromTop (h), { { pos, 0 }, { a, 0 }, { b, 0 }, { filter, 0 }, { level, 0 }, { pan, 0 }, { pm1, 0 }, { pm2, 0 }, { aux, 0 } });
         lay (r, { { oct, 0 }, { semi, 0 }, { fine, 0 }, { phase, 0 }, { key, 74 }, { free, 74 }, { uni, 80 }, { rev, 92 }, { inv, 92 } });
-        for (auto* c : { (Component*) on, (Component*) uni, (Component*) key, (Component*) free, (Component*) load, (Component*) rev, (Component*) inv })
+        for (auto* c : { (Component*) on, (Component*) uni, (Component*) key, (Component*) free, (Component*) load, (Component*) rev, (Component*) inv, (Component*) interp, (Component*) strongly })
             c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
         for (auto* c : { (Component*) table, (Component*) mode, (Component*) auxSrc })
             c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), jmin (c->getHeight(), 54)));
@@ -437,10 +442,10 @@ private:
     }
     int k;
     TablePic* pic = nullptr;
-    ParamButton *on = nullptr, *uni = nullptr, *key = nullptr, *free = nullptr, *rev = nullptr, *inv = nullptr;
+    ParamButton *on = nullptr, *uni = nullptr, *key = nullptr, *free = nullptr, *rev = nullptr, *inv = nullptr, *interp = nullptr, *strongly = nullptr;
     Choice *table = nullptr, *mode = nullptr, *auxSrc = nullptr;
     ArcKnob *pos = nullptr, *a = nullptr, *b = nullptr, *level = nullptr, *pan = nullptr, *oct = nullptr, *semi = nullptr, *fine = nullptr, *pm1 = nullptr, *pm2 = nullptr,
-         *aux = nullptr, *phase = nullptr;
+         *aux = nullptr, *phase = nullptr, *filter = nullptr;
     TextButton* load = nullptr;
     std::unique_ptr<FileChooser> chooser;
 };
@@ -509,7 +514,9 @@ public:
             P.fine = &knob (*pmBox, pid::pm (k, "fine"), "fine");
             P.level = &knob (*pmBox, pid::pm (k, "level"), "level");
             P.fixed = &button (*pmBox, pid::pm (k, "fixed"), "KEYS", "FIXED");
+            P.shape = &choice (*pmBox, pid::pm (k, "shape"), "shape");
         }
+        auxLevel = &knob (*pmBox, "aux_level", "aux level", "How strongly the aux source bends the oscillators, before each one's own aux depth");
         for (int k = 0; k < numNoise; ++k)
         {
             auto& N = noise[(size_t) k];
@@ -519,6 +526,9 @@ public:
             N.color = &knob (*noiseBox, pid::noise (k, "color"), "colour");
             N.level = &knob (*noiseBox, pid::noise (k, "level"), "level");
             N.key = &knob (*noiseBox, pid::noise (k, "key"), "keys", "How far the colour follows the note: brighter up the keyboard (or, below the middle, darker)");
+            N.pitch = &knob (*noiseBox, pid::noise (k, "pitch"), "pitch", "How fast the generator runs, in semitones up or down");
+            N.track = &button (*noiseBox, pid::noise (k, "track"), "PITCH: FIXED", "PITCH: KEYS");
+            N.track->setTooltip ("PITCH: KEYS: the noise's pitch follows the note");
         }
     }
     void resized() override
@@ -528,25 +538,29 @@ public:
         r.removeFromLeft (10);
         noiseBox->setBounds (r);
         auto pb = pmBox->body();
+        auxLevel->setBounds (pb.removeFromRight (64).withSizeKeepingCentre (64, jmin (pb.getHeight(), 96)));
         for (int k = 0; k < numPm; ++k)
         {
             auto& P = pm[(size_t) k];
-            lay (pb.removeFromTop (pb.getHeight() / (numPm - k)), { { P.name, 50 }, { P.ratio, 0 }, { P.fine, 0 }, { P.level, 0 }, { P.fixed, 70 } });
-            P.fixed->setBounds (P.fixed->getBounds().withSizeKeepingCentre (70, 30));
+            lay (pb.removeFromTop (pb.getHeight() / (numPm - k)), { { P.name, 40 }, { P.ratio, 0 }, { P.fine, 0 }, { P.level, 0 }, { P.shape, 84 }, { P.fixed, 60 } });
+            P.fixed->setBounds (P.fixed->getBounds().withSizeKeepingCentre (60, 30));
+            P.shape->setBounds (P.shape->getBounds().withSizeKeepingCentre (84, jmin (P.shape->getHeight(), 54)));
         }
         auto nb = noiseBox->body();
         for (int k = 0; k < numNoise; ++k)
         {
             auto& N = noise[(size_t) k];
-            lay (nb.removeFromTop (nb.getHeight() / (numNoise - k)), { { N.name, 66 }, { N.on, 52 }, { N.type, 120 }, { N.color, 0 }, { N.level, 0 }, { N.key, 0 } });
-            N.on->setBounds (N.on->getBounds().withSizeKeepingCentre (52, 30));
-            N.type->setBounds (N.type->getBounds().withSizeKeepingCentre (120, 54));
+            lay (nb.removeFromTop (nb.getHeight() / (numNoise - k)), { { N.name, 58 }, { N.on, 48 }, { N.type, 110 }, { N.color, 0 }, { N.level, 0 }, { N.key, 0 }, { N.pitch, 0 }, { N.track, 96 } });
+            N.on->setBounds (N.on->getBounds().withSizeKeepingCentre (48, 30));
+            N.track->setBounds (N.track->getBounds().withSizeKeepingCentre (96, 30));
+            N.type->setBounds (N.type->getBounds().withSizeKeepingCentre (110, 54));
         }
     }
 private:
-    struct Pm { Title* name = nullptr;  ArcKnob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
-    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr;  Choice* type = nullptr;  ArcKnob *color = nullptr, *level = nullptr, *key = nullptr; };
+    struct Pm { Title* name = nullptr;  ArcKnob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr;  Choice* shape = nullptr; };
+    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr, *track = nullptr;  Choice* type = nullptr;  ArcKnob *color = nullptr, *level = nullptr, *key = nullptr, *pitch = nullptr; };
     std::array<Pm, numPm> pm;
+    ArcKnob* auxLevel = nullptr;
     std::array<Noise, numNoise> noise;
     Group *pmBox = nullptr, *noiseBox = nullptr;
 };
@@ -564,6 +578,10 @@ public:
             I.type = &choice (*I.box, pid::ins (k, "type"), "type");
             I.key = &button (*I.box, pid::ins (k, "key"), "FIXED", "KEYS");
             I.key->setTooltip ("KEYS: an oscillator or delay insert follows the note");
+            I.mode = &tied (*I.box, new ModeStepper (state, pid::ins (k, "mode")), pid::ins (k, "mode"));
+            I.mode->count = [this, k] { return insModeCount (whole (state, pid::ins (k, "type"))); };
+            I.mode->nameOf = [this, k] (int m) { return String (insModeName (whole (state, pid::ins (k, "type")), m)); };
+            I.mode->setTooltip ("Its mode: a choice inside its type");
             I.p1 = &knob (*I.box, pid::ins (k, "p1"), "control 1");
             I.p2 = &knob (*I.box, pid::ins (k, "p2"), "control 2");
             I.mix = &knob (*I.box, pid::ins (k, "mix"), "mix");
@@ -577,8 +595,9 @@ public:
             auto& I = ins[(size_t) k];
             I.box->setBounds (k * (iw + gap), 0, iw, getHeight());
             auto b = I.box->body();
-            lay (b.removeFromTop (54), { { I.type, 0 }, { I.key, 70 } });
-            I.key->setBounds (I.key->getBounds().withSizeKeepingCentre (70, 30));
+            lay (b.removeFromTop (54), { { I.type, 0 }, { I.mode, 96 }, { I.key, 62 } });
+            I.key->setBounds (I.key->getBounds().withSizeKeepingCentre (62, 30));
+            I.mode->setBounds (I.mode->getBounds().withSizeKeepingCentre (96, 24).translated (0, -4));
             lay (b.reduced (8, 0), { { I.p1, 0 }, { I.p2, 0 }, { I.mix, 0 } }, 12);
         }
     }
@@ -590,10 +609,11 @@ public:
             const int t = whole (state, pid::ins (k, "type"));
             I.p1->setLabel (t == itOff ? String ("control 1") : String (insLabel (t, 0)).toLowerCase());
             I.p2->setLabel (t == itOff ? String ("control 2") : String (insLabel (t, 1)).toLowerCase());
+            I.mode->refresh();
         }
     }
 private:
-    struct Ins { Group* box = nullptr;  Choice* type = nullptr;  ParamButton* key = nullptr;  ArcKnob *p1 = nullptr, *p2 = nullptr, *mix = nullptr; };
+    struct Ins { Group* box = nullptr;  Choice* type = nullptr;  ParamButton* key = nullptr;  ModeStepper* mode = nullptr;  ArcKnob *p1 = nullptr, *p2 = nullptr, *mix = nullptr; };
     std::array<Ins, numIns> ins;
 };
 
@@ -824,7 +844,13 @@ public:
             F.p[0] = &knob (*F.box, pid::fx (k, "p1"), "control 1");
             F.p[1] = &knob (*F.box, pid::fx (k, "p2"), "control 2");
             F.p[2] = &knob (*F.box, pid::fx (k, "p3"), "control 3");
+            F.p[3] = &knob (*F.box, pid::fx (k, "p4"), "control 4");
+            F.p[4] = &knob (*F.box, pid::fx (k, "p5"), "control 5");
             F.mix = &knob (*F.box, pid::fx (k, "mix"), "mix");
+            F.mode = &tied (*F.box, new ModeStepper (state, pid::fx (k, "mode")), pid::fx (k, "mode"));
+            F.mode->count = [this, k] { return fxModeCount (whole (state, pid::fx (k, "type"))); };
+            F.mode->nameOf = [this, k] (int m) { return String (fxModeName (whole (state, pid::fx (k, "type")), m)); };
+            F.mode->setTooltip ("Its mode: a choice inside its type");
         }
         fxRoute = &choice (*this, "fxroute", "fx order");
     }
@@ -839,8 +865,9 @@ public:
             auto& F = fx[(size_t) k];
             F.box->setBounds (r.getX() + k * (fw + gap), r.getY(), fw, r.getHeight());
             auto b = F.box->body();
-            F.type->setBounds (b.removeFromTop (54));
-            lay (b, { { F.p[0], 0 }, { F.p[1], 0 }, { F.p[2], 0 }, { F.mix, 0 } });
+            lay (b.removeFromTop (54), { { F.type, 0 }, { F.mode, 120 } });
+            F.mode->setBounds (F.mode->getBounds().withSizeKeepingCentre (120, 24).translated (0, -4));
+            lay (b, { { F.p[0], 0 }, { F.p[1], 0 }, { F.p[2], 0 }, { F.p[3], 0 }, { F.p[4], 0 }, { F.mix, 0 } }, 2);
         }
     }
     void tick() override
@@ -848,11 +875,16 @@ public:
         for (int k = 0; k < numFx; ++k)
         {
             const int t = whole (state, pid::fx (k, "type"));
-            for (int j = 0; j < 3; ++j) fx[(size_t) k].p[(size_t) j]->setLabel (t == fxOff ? "control " + String (j + 1) : String (fxLabel (t, j)).toLowerCase());
+            for (int j = 0; j < 5; ++j)
+            {
+                const String name (fxLabel (t, j));
+                fx[(size_t) k].p[(size_t) j]->setLabel (t == fxOff ? "control " + String (j + 1) : name == "-" ? String ("not used") : name.toLowerCase());
+            }
+            fx[(size_t) k].mode->refresh();
         }
     }
 private:
-    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  std::array<ArcKnob*, 3> p {};  ArcKnob* mix = nullptr; };
+    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  ModeStepper* mode = nullptr;  std::array<ArcKnob*, 5> p {};  ArcKnob* mix = nullptr; };
     std::array<Fx, numFx> fx;
     Choice* fxRoute = nullptr;
 };
@@ -867,13 +899,14 @@ public:
         vmode = &choice (*voiceBox, "vmode", "voice mode");
         harmony = &choice (*voiceBox, "harmony", "unison chord");
         glideAlways = &button (*voiceBox, "glidealways", "GLIDE: LEGATO", "GLIDE: ALWAYS");
+        glideOn = &button (*voiceBox, "glideon", "GLIDE: OFF", "GLIDE: ON");
         wide = &button (*voiceBox, "uniwide", "DETUNE: FINE", "DETUNE: WIDE");
         wide->setTooltip ("WIDE: the unison detune reaches an octave in place of half a semitone");
         for (auto [id, label, tip] : { std::tuple<const char*, const char*, const char*> { "voices", "voices", "" }, { "glide", "glide", "" }, { "unison", "unison", "How many voices each note stacks" },
                                        { "unidetune", "detune", "" }, { "unispread", "spread", "How far apart left to right" }, { "uniblend", "blend", "The outer voices' level" },
                                        { "unipos", "position", "The unison voices read the wavetable at different places: a wider, moving sound" },
                                        { "uniphase", "phase", "How far apart the unison voices' cycles start (low: a harder, phasey attack)" },
-                                       { "bendrange", "bend range", "" }, { "pitch", "pitch", "" } })
+                                       { "bendrange", "bend range", "" }, { "pitch", "pitch", "" }, { "pitchfine", "pitch fine", "Fine tuning of the whole sound, in cents" } })
             voice.push_back (&knob (*voiceBox, id, label, tip));
         windBox = &group (*this, String::fromUTF8 ("NURAD  \xc2\xb7  BREATH"));
         wind = &choice (*windBox, "wind", "wind controller");
@@ -893,8 +926,8 @@ public:
         r.removeFromRight (10);
         voiceBox->setBounds (r);
         auto vb = voiceBox->body();
-        lay (vb.removeFromTop (58), { { vmode, 150 }, { harmony, 150 }, { nullptr, 0 }, { wide, 140 }, { glideAlways, 150 } });
-        for (auto* c : { (Component*) glideAlways, (Component*) wide }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
+        lay (vb.removeFromTop (58), { { vmode, 150 }, { harmony, 150 }, { nullptr, 0 }, { wide, 140 }, { glideOn, 120 }, { glideAlways, 150 } });
+        for (auto* c : { (Component*) glideAlways, (Component*) wide, (Component*) glideOn }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
         const int perRow = vb.getHeight() >= 190 ? ((int) voice.size() + 1) / 2 : (int) voice.size();      // two rows when there is room for them
         const int rows = ((int) voice.size() + perRow - 1) / perRow, kw = vb.getWidth() / perRow, kh = vb.getHeight() / rows;
         for (int i = 0; i < (int) voice.size(); ++i)
@@ -922,7 +955,7 @@ public:
 private:
     Group *voiceBox = nullptr, *windBox = nullptr;
     Choice *vmode = nullptr, *harmony = nullptr, *wind = nullptr;
-    ParamButton *glideAlways = nullptr, *wide = nullptr;
+    ParamButton *glideAlways = nullptr, *wide = nullptr, *glideOn = nullptr;
     std::vector<ArcKnob*> voice;
     ArcKnob *breathLevel = nullptr, *breathBright = nullptr, *lipVibrato = nullptr, *breathSmooth = nullptr;
     Bar* breathBar = nullptr;

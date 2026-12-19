@@ -9,6 +9,7 @@
 #include "star/ui/StarEditor.h"
 #include "star/ui/StarMore.h"
 #include "star/ui/StarKnob.h"
+#include "star/ui/StarTopRow.h"
 
 #include <set>
 
@@ -1569,6 +1570,457 @@ inline void assignChecks()
             t.off (48);  t.off (55);
         }
         say ("pictures of arcs in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+}
+
+// ---- B4: the oscillator section in full ---------------------------------------------------------------------------------------------------
+// The section's three views (PAIR, TABLE, ALL), the eight badges (badge 5 puts oscillator 5 on the left deck), every oscillator
+// parameter within reach, the sub-options and Bend's three-way side switch, the PM buttons, the filter's response picture, and the
+// controls that had no place of their own before (oscillator, PM, noise, pitch, insert and effect controls) each on its section,
+// where a MAP drop and a dragged modulator reach it. SKWEEPY_B4_SHOTS=folder writes pictures of each view into that folder.
+inline void oscSectionChecks()
+{
+    std::cout << "---- B4: the oscillator section in full" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    StarProcessor p;
+    p.loadFactoryPreset (3);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    std::vector<gui::TopRow*> rows;
+    if (ed != nullptr) mapcheck::screen::collect (*ed, rows, nullptr);
+    check (ed != nullptr && rows.size() == 1, "B4: the editor opens with its top row");
+    if (ed == nullptr || rows.size() != 1) return;
+    ed->refreshForTests();
+    auto& top = *rows[0];
+    auto& osc = top.osc;
+    const auto shown = [ed] (Component& c)
+    {
+        for (auto* q = &c; q != nullptr && q != ed; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return true;
+    };
+    const auto areaOf = [ed] (Component& c) { return ed->getLocalArea (&c, c.getLocalBounds()); };
+    const auto refresh = [&] { top.tick();  ed->refreshForTests(); };
+    // which oscillators the section shows a control of this kind for (its id without the "oN_")
+    const auto showing = [&] (const char* what)
+    {
+        Array<int> ks;
+        for (int k = 0; k < numWt; ++k) if (auto* c = osc.shownControlFor (pid::osc (k, what)); c != nullptr && shown (*c)) ks.add (k);
+        return ks;
+    };
+    const auto names = [] (const Array<int>& ks) { StringArray s;  for (int k : ks) s.add (String (k + 1));  return "{" + s.joinIntoString (" ") + "}"; };
+
+    // ---- as it opens: the PAIR view, oscillators 1 and 2 on the decks
+    check (osc.view() == gui::OscSection::viewPair && osc.onDeck (0) == 0 && osc.onDeck (1) == 1 && showing ("pos") == Array<int> { 0, 1 },
+           "the oscillator section opens in the PAIR view with oscillators 1 and 2 on the decks (positions shown for " + names (showing ("pos")) + ")");
+
+    // ---- badge 5, clicked as the mouse would, puts oscillator 5 on the left deck; badge 6 puts 6 on the right
+    {
+        std::vector<gui::OscBadges*> badges;
+        mapcheck::screen::collect (osc, badges, nullptr);
+        bool five = false, six = false;
+        if (badges.size() == 1)
+        {
+            auto& b = *badges[0];
+            const auto clickBadge = [&b] (int k)
+            {
+                const Point<float> at ((float) b.getWidth() * ((float) k + 0.5f) / (float) numWt, (float) b.getHeight() * 0.5f);
+                b.mouseUp (mapcheck::screen::mouse (b, at, at, false));
+            };
+            const float middle = (float) areaOf (osc).getCentreX();
+            const auto side = [&] (int k) { auto* c = osc.shownControlFor (pid::osc (k, "pos"));  return c == nullptr ? 0 : (float) areaOf (*c).getCentreX() < middle ? -1 : 1; };
+            clickBadge (4);
+            refresh();
+            five = osc.onDeck (0) == 4 && osc.onDeck (1) == 1 && showing ("pos") == Array<int> { 1, 4 } && side (4) == -1 && side (1) == 1;
+            say ("after badge 5: decks " + String (osc.onDeck (0) + 1) + " | " + String (osc.onDeck (1) + 1) + ", positions shown for " + names (showing ("pos")));
+            clickBadge (5);
+            refresh();
+            six = osc.onDeck (0) == 4 && osc.onDeck (1) == 5 && showing ("pos") == Array<int> { 4, 5 } && side (4) == -1 && side (5) == 1;
+        }
+        check (five, "badge 5 puts oscillator 5 on the left deck (oscillator 2 stays on the right)");
+        check (six, "badge 6 then puts oscillator 6 on the right deck, and 5 stays on the left");
+    }
+
+    // ---- the views: each shows the right controls
+    const StringArray onDeck { "on", "table", "oct", "semi", "fine", "key", "pos", "level", "pm1", "aux", "pm2", "mode", "rev", "inv", "interp", "strong", "a", "b", "filter" };
+    {
+        osc.put (2);  osc.put (3);
+        osc.setView (gui::OscSection::viewPair);
+        refresh();
+        StringArray missing;
+        for (int k : { 2, 3 }) for (const auto& w : onDeck) if (auto* c = osc.shownControlFor (pid::osc (k, w.toRawUTF8())); c == nullptr || ! shown (*c)) missing.add (pid::osc (k, w.toRawUTF8()));
+        std::vector<gui::TablePic*> pics;
+        mapcheck::screen::collect (osc, pics, nullptr);
+        int picsShown = 0;
+        for (auto* q : pics) if (shown (*q)) ++picsShown;
+        if (! missing.isEmpty()) say ("^ not on the decks: " + missing.joinIntoString (" "));
+        check (missing.isEmpty() && showing ("pos") == Array<int> { 2, 3 } && showing ("level") == Array<int> { 2, 3 } && picsShown == 0
+                   && dynamic_cast<gui::ArcKnob*> (osc.shownControlFor (pid::osc (2, "pos"))) != nullptr && dynamic_cast<gui::ArcFader*> (osc.shownControlFor (pid::osc (2, "level"))) != nullptr,
+               "PAIR: the two decks show their oscillators' " + String (onDeck.size()) + " controls each (a Position knob, a Level fader, the PM buttons, the mode and its sub-options), and no other oscillator's");
+
+        // the views are chosen with the switch in the header, clicked as the mouse would
+        std::vector<gui::ViewSwitch*> switches;
+        mapcheck::screen::collect (osc, switches, nullptr);
+        bool switched = false;
+        if (switches.size() == 1)
+        {
+            auto& vs = *switches[0];
+            const Point<float> at ((float) vs.getWidth() * 1.5f / 3.0f, (float) vs.getHeight() * 0.5f);
+            vs.mouseUp (mapcheck::screen::mouse (vs, at, at, false));
+            switched = osc.view() == gui::OscSection::viewTable;
+        }
+        refresh();
+        pics.clear();
+        mapcheck::screen::collect (osc, pics, nullptr);
+        picsShown = 0;
+        for (auto* q : pics) if (shown (*q)) ++picsShown;
+        const bool tableOk = switched && osc.tableShows() == 3 && picsShown == 1 && showing ("pos") == Array<int> { 3 } && showing ("level") == Array<int> { 3 }
+                             && dynamic_cast<gui::ArcFader*> (osc.shownControlFor (pid::osc (3, "pos"))) != nullptr && showing ("a").isEmpty() && showing ("mode") == Array<int> { 3 };
+        say ("TABLE: frames of oscillator " + String (osc.tableShows() + 1) + ", position faders shown for " + names (showing ("pos")));
+        check (tableOk, "TABLE (chosen with the header's switch): one oscillator's stacked frames, its Position and Level as faders, and no deck");
+        osc.put (6);
+        refresh();
+        check (osc.tableShows() == 6 && showing ("pos") == Array<int> { 6 } && osc.onDeck (0) == 6, "TABLE: a badge shows that oscillator's table (badge 7: oscillator 7, which is also put on the left deck)");
+
+        osc.setView (gui::OscSection::viewAll);
+        refresh();
+        Array<int> every;
+        for (int k = 0; k < numWt; ++k) every.add (k);
+        pics.clear();
+        mapcheck::screen::collect (osc, pics, nullptr);
+        picsShown = 0;
+        for (auto* q : pics) if (shown (*q)) ++picsShown;
+        std::vector<gui::MiniWave*> waves;
+        mapcheck::screen::collect (osc, waves, nullptr);
+        int wavesShown = 0;
+        for (auto* q : waves) if (shown (*q)) ++wavesShown;
+        check (showing ("pos") == every && showing ("level") == every && showing ("on") == every && showing ("a").isEmpty() && picsShown == 0 && wavesShown == numWt,
+               "ALL: eight strips, each with its on switch, its wave, Position and Level, and nothing of the decks");
+        bool backToPair = false;
+        for (auto* w : waves)
+            if (shown (*w) && osc.shownControlFor (pid::osc (4, "pos")) != nullptr && areaOf (*w).getCentreX() == areaOf (*osc.shownControlFor (pid::osc (4, "pos"))).getCentreX())
+            {
+                w->onClick();
+                refresh();
+                backToPair = osc.view() == gui::OscSection::viewPair && osc.onDeck (0) == 4 && showing ("pos").contains (4);
+            }
+        check (backToPair, "ALL: a click on oscillator 5's wave goes back to the decks with oscillator 5 on the left one");
+    }
+
+    // ---- nothing overlaps and nothing sticks out, in each view and across the top row
+    {
+        const auto leaves = [&] (Component& in)
+        {
+            std::vector<Component*> all, out;
+            mapcheck::screen::collect (in, all, nullptr);
+            for (auto* c : all)
+            {
+                const bool control = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr
+                                     || dynamic_cast<gui::ArcControl*> (c) != nullptr || dynamic_cast<gui::ModeStepper*> (c) != nullptr || dynamic_cast<gui::PlaceSwitch*> (c) != nullptr
+                                     || dynamic_cast<gui::ShapeToggle*> (c) != nullptr || dynamic_cast<gui::TablePic*> (c) != nullptr || dynamic_cast<gui::MiniWave*> (c) != nullptr
+                                     || dynamic_cast<gui::FilterPic*> (c) != nullptr || dynamic_cast<gui::SlotTabs*> (c) != nullptr || dynamic_cast<gui::OscBadges*> (c) != nullptr
+                                     || dynamic_cast<gui::ViewSwitch*> (c) != nullptr;
+                auto* parent = c->getParentComponent();
+                const bool inner = parent != nullptr && (dynamic_cast<gui::ArcControl*> (parent) != nullptr || dynamic_cast<skweepy::bass::ui::Choice*> (parent) != nullptr);
+                if (control && ! inner && shown (*c)) out.push_back (c);
+            }
+            return out;
+        };
+        const auto tidy = [&] (gui::SectionCard& sec, StringArray& bad)
+        {
+            const auto cs = leaves (sec);
+            const auto card = areaOf (sec);
+            for (size_t i = 0; i < cs.size(); ++i)
+            {
+                const auto a = areaOf (*cs[i]);
+                if (! card.contains (a) || ! cs[i]->getParentComponent()->getLocalBounds().contains (cs[i]->getBounds())) bad.add (sec.name + " sticks out: " + a.toString());
+                for (size_t j = 0; j < i; ++j)
+                    if (a.intersects (areaOf (*cs[j]))) bad.add (sec.name + ": " + a.toString() + " over " + areaOf (*cs[j]).toString());
+            }
+            return (int) cs.size();
+        };
+        StringArray bad;
+        int counted = 0;
+        setParam (p, pid::osc (4, "mode"), (float) omBend);                       // the side switch shows too
+        for (int v = 0; v < gui::OscSection::numViews; ++v)
+        {
+            osc.setView (v);
+            refresh();
+            counted += tidy (osc, bad);
+        }
+        osc.setView (gui::OscSection::viewPair);
+        setParam (p, pid::fx (0, "type"), (float) fxReverb);                      // all five effect controls show
+        refresh();
+        for (auto* sec : top.sections()) counted += tidy (*sec, bad);
+        if (! bad.isEmpty()) say ("^ " + bad.joinIntoString ("; ").substring (0, 600));
+        check (bad.isEmpty() && counted > 200, "in each of the three views, and in every section of the top row, every control lies inside its card and none lies over another ("
+                                                   + String (counted) + " controls looked at)");
+    }
+
+    // ---- every oscillator parameter is within reach: on the section (in the PAIR view, with that oscillator on its deck), or for the
+    // few that have no room there (pan, start phase, free running, unison, the aux source as a list) on the full panel the "..." opens
+    {
+        const StringArray panelOnly { "pan", "phase", "free", "uni", "auxsrc" };
+        StringArray lost, onSection;
+        int ids = 0;
+        osc.setView (gui::OscSection::viewPair);
+        const auto pages = ed->pageParameters(), more = ed->moreParameters();
+        for (int k = 0; k < numWt; ++k)
+        {
+            osc.put (k);
+            refresh();
+            const String prefix = "o" + String (k + 1) + "_";
+            for (auto* prm : p.getParameters())
+            {
+                auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm);
+                if (w == nullptr || ! w->paramID.startsWith (prefix)) continue;
+                ++ids;
+                const auto what = w->paramID.fromFirstOccurrenceOf ("_", false, false);
+                auto* c = osc.shownControlFor (w->paramID);
+                const bool here = c != nullptr && shown (*c);
+                if (here && k == 0) onSection.add (what);
+                if (more.contains (w->paramID) || ! pages.contains (w->paramID) || (! here && ! panelOnly.contains (what))) lost.add (w->paramID);
+            }
+        }
+        say (String (ids) + " oscillator parameters; on each deck: " + onSection.joinIntoString (" ") + "; on the full panel only: " + panelOnly.joinIntoString (" "));
+        if (! lost.isEmpty()) say ("^ out of reach: " + lost.joinIntoString (" "));
+        check (lost.isEmpty() && ids == numWt * 24, "all " + String (ids) + " oN_ parameters are reachable: each on its oscillator's deck, the five with no room there on the oscillators' full panel, none on MORE");
+    }
+
+    // ---- the sub-options, Bend's side switch and the PM buttons do what they say
+    {
+        osc.put (4);
+        osc.setView (gui::OscSection::viewPair);
+        setParam (p, pid::osc (4, "mode"), (float) omStandard);
+        refresh();
+        std::vector<gui::PlaceSwitch*> sides;
+        mapcheck::screen::collect (osc.deck (4), sides, nullptr);
+        const bool hiddenWhenStandard = sides.size() == 1 && ! shown (*sides[0]);
+        setParam (p, pid::osc (4, "mode"), (float) omBend);
+        refresh();
+        bool sideOk = hiddenWhenStandard && shown (*sides[0]);
+        if (sideOk)
+        {
+            auto& sw = *sides[0];
+            const auto clickPlace = [&sw] (int i)
+            {
+                const Point<float> at ((float) sw.getWidth() * ((float) i + 0.5f) / 3.0f, (float) sw.getHeight() * 0.5f);
+                sw.mouseUp (mapcheck::screen::mouse (sw, at, at, false));
+            };
+            clickPlace (2);  const float early = getParam (p, pid::osc (4, "b"));  const int litEarly = sw.selected();
+            clickPlace (0);  const float late = getParam (p, pid::osc (4, "b"));
+            clickPlace (1);  const float both = getParam (p, pid::osc (4, "b"));  const int litBoth = sw.selected();
+            setParam (p, pid::osc (4, "b"), 0.7f);
+            const int between = sw.selected();
+            say ("Bend's side switch: EARLY sets o5_b to " + String (early, 2) + ", LATE " + String (late, 2) + ", BOTH " + String (both, 2) + "; at 0.70 none is lit");
+            sideOk = std::abs (early - 1.0f) < 1.0e-4f && std::abs (late) < 1.0e-4f && std::abs (both - 0.5f) < 1.0e-4f && litEarly == 2 && litBoth == 1 && between == -1;
+        }
+        check (sideOk, "the three-way side switch shows only in Bend mode, and LATE / BOTH / EARLY set o5_b to 0, 0.5 and 1 (a value between them lights none)");
+
+        // the sub-options are switches tied to their parameters
+        bool subs = true;
+        for (const char* w : { "rev", "inv", "interp", "strong", "key" })
+        {
+            auto* b = dynamic_cast<Button*> (osc.shownControlFor (pid::osc (4, w)));
+            const float was = getParam (p, pid::osc (4, w));
+            if (b == nullptr) { subs = false;  continue; }
+            b->setToggleState (! b->getToggleState(), sendNotificationSync);          // what a click on a switch does
+            const float now = getParam (p, pid::osc (4, w));
+            subs = subs && std::abs (now - (1.0f - was)) < 1.0e-4f;
+            setParam (p, pid::osc (4, w), was);
+        }
+        check (subs, "the sub-options FORWARD, POLARITY, BLEND, STRONG and KEYS are switches on the deck, and a click flips o5_rev, o5_inv, o5_interp, o5_strong and o5_key");
+
+        // a PM button: a click turns its depth off, the next brings it back
+        auto* pill = dynamic_cast<gui::DepthPill*> (osc.shownControlFor (pid::osc (4, "pm1")));
+        bool pmOk = pill != nullptr;
+        if (pmOk)
+        {
+            setParam (p, pid::osc (4, "pm1"), 0.35f);
+            const Point<float> mid = pill->getLocalBounds().getCentre().toFloat();
+            pill->mouseDown (mapcheck::screen::mouse (*pill, mid, mid, false));
+            pill->mouseUp (mapcheck::screen::mouse (*pill, mid, mid, false));
+            const float off = getParam (p, pid::osc (4, "pm1"));
+            pill->mouseDown (mapcheck::screen::mouse (*pill, mid, mid, false));
+            pill->mouseUp (mapcheck::screen::mouse (*pill, mid, mid, false));
+            const float back = getParam (p, pid::osc (4, "pm1"));
+            say ("PM 1 button at 35 %: a click gives " + String (roundToInt (off * 100.0f)) + " %, the next " + String (roundToInt (back * 100.0f)) + " %");
+            pmOk = off < 1.0e-4f && std::abs (back - 0.35f) < 0.01f;
+        }
+        check (pmOk, "a PM button is also its depth: a click turns it off, the next click brings back the depth it had");
+
+        // the mode's arrows step through the modes
+        auto* stepper = dynamic_cast<gui::ModeStepper*> (osc.shownControlFor (pid::osc (4, "mode")));
+        bool arrows = stepper != nullptr;
+        if (arrows)
+        {
+            const auto clickAt = [stepper] (float x) { const Point<float> at (x, (float) stepper->getHeight() * 0.5f);  stepper->mouseUp (mapcheck::screen::mouse (*stepper, at, at, false)); };
+            setParam (p, pid::osc (4, "mode"), (float) omBend);
+            clickAt ((float) stepper->getWidth() - 3.0f);
+            const int next = roundToInt (getParam (p, pid::osc (4, "mode")));
+            clickAt (3.0f);  clickAt (3.0f);
+            const int back = roundToInt (getParam (p, pid::osc (4, "mode")));
+            clickAt (3.0f);
+            const int wrapped = roundToInt (getParam (p, pid::osc (4, "mode")));
+            arrows = next == omMirror && back == omStandard && wrapped == numOscModes - 1;
+            setParam (p, pid::osc (4, "mode"), (float) omStandard);
+        }
+        check (arrows, "the mode's arrows step to the next and the previous mode, round the list");
+    }
+
+    // ---- the filter's response picture follows the type, the mode, the cutoff and the resonance
+    {
+        using gui::filterpic::responseDb;
+        const float lpLow = responseDb (ftSvf, 0, 1000.0f, 0.1f, 0.0f, 100.0f), lpHigh = responseDb (ftSvf, 0, 1000.0f, 0.1f, 0.0f, 10000.0f);
+        const float hpLow = responseDb (ftSvf, 3, 1000.0f, 0.1f, 0.0f, 100.0f), hpHigh = responseDb (ftSvf, 3, 1000.0f, 0.1f, 0.0f, 10000.0f);
+        const float lp12 = responseDb (ftLadder, 2, 1000.0f, 0.1f, 0.0f, 4000.0f), lp24 = responseDb (ftLadder, 0, 1000.0f, 0.1f, 0.0f, 4000.0f);
+        const float flat = responseDb (ftSvf, 0, 1000.0f, 0.0f, 0.0f, 1000.0f), peak = responseDb (ftSvf, 0, 1000.0f, 0.9f, 0.0f, 1000.0f);
+        const float moved = responseDb (ftSvf, 0, 4000.0f, 0.1f, 0.0f, 3000.0f);
+        std::vector<gui::FilterPic*> pics;
+        mapcheck::screen::collect (top.filter, pics, nullptr);
+        say ("response: LP 12 at 1 kHz gives " + String (lpLow, 1) + " dB at 100 Hz and " + String (lpHigh, 1) + " dB at 10 kHz; HP 12 " + String (hpLow, 1) + " / " + String (hpHigh, 1)
+             + " dB; at 4 kHz LP 12 " + String (lp12, 1) + " dB, LP 24 " + String (lp24, 1) + " dB; at the cutoff " + String (flat, 1) + " dB, " + String (peak, 1) + " dB with resonance 90 %");
+        check (pics.size() == 1 && shown (*pics[0]) && lpLow > -1.0f && lpHigh < -30.0f && hpLow < -30.0f && hpHigh > -1.0f && lp24 < lp12 - 6.0f && peak > flat + 6.0f && moved > -3.0f,
+               "the filter section shows a response picture drawn from the type, mode, cutoff and resonance (low pass and high pass mirror, 24 dB falls faster than 12, resonance peaks)");
+    }
+
+    // ---- short names for every insert and effect type, and for a type added later
+    {
+        bool named = gui::fxShortName (numFxTypes).isNotEmpty() && gui::insShortName (numInsTypes).isNotEmpty() && gui::fxShortName (-1) == "Off";
+        for (int t = 0; t < numFxTypes; ++t) named = named && gui::fxShortName (t).isNotEmpty();
+        for (int t = 0; t < numInsTypes; ++t) named = named && gui::insShortName (t).isNotEmpty();
+        check (named, "every insert and effect type has a short name for its tab, and a type outside the table gets one too (a new type cannot break the screen)");
+    }
+
+    // ---- the controls that had no place: each on its section, where a MAP drop and a dragged modulator reach it
+    {
+        StringArray homed;
+        std::vector<std::pair<String, gui::SectionCard*>> where;
+        for (int k = 0; k < numWt; ++k) for (const char* w : { "interp", "filter", "strong" }) where.push_back ({ pid::osc (k, w), &top.osc });
+        for (int k = 0; k < numPm; ++k) where.push_back ({ pid::pm (k, "shape"), &top.osc });
+        where.push_back ({ "aux_level", &top.osc });
+        for (int k = 0; k < numNoise; ++k) for (const char* w : { "pitch", "track" }) where.push_back ({ pid::noise (k, w), &top.noise });
+        where.push_back ({ "pitchfine", &top.pitch });
+        where.push_back ({ "glideon", &top.pitch });
+        for (int k = 0; k < numIns; ++k) where.push_back ({ pid::ins (k, "mode"), &top.inserts });
+        for (int k = 0; k < numFx; ++k) for (const char* w : { "mode", "p4", "p5" }) where.push_back ({ pid::fx (k, w), &top.fx });
+
+        auto& m = p.modMap;
+        m.clear();
+        using skweepy::ui::MapButton;
+        auto* mapPill = MapButton::findIn (*ed);
+        osc.setView (gui::OscSection::viewPair);
+        // shows the slot or oscillator a parameter belongs to
+        const auto bring = [&] (const String& id)
+        {
+            const int n = id.retainCharacters ("12345678").getIntValue();
+            if (id.startsWith ("o") && n >= 1) osc.put (n - 1);
+            for (int k = 0; k < numIns; ++k) if (id.startsWith (String ("ins") + (char) ('A' + k))) { top.inserts.select (k);  setParam (p, pid::ins (k, "type"), (float) itFold); }
+            for (int k = 0; k < numFx; ++k) if (id.startsWith (String ("fx") + (char) ('X' + k))) { top.fx.select (k);  setParam (p, pid::fx (k, "type"), (float) fxReverb); }
+            refresh();
+        };
+        // what a MAP drop at a control's middle lands on: the slider of a knob or fader, the box of a menu, else the control itself
+        const auto target = [] (Component* c) -> Component*
+        {
+            if (auto* k = dynamic_cast<gui::ArcKnob*> (c)) return &k->slider;
+            if (auto* f = dynamic_cast<gui::ArcFader*> (c)) return &f->slider;
+            if (auto* ch = dynamic_cast<skweepy::bass::ui::Choice*> (c)) return &ch->box;
+            return c;
+        };
+        StringArray notHome, mapMissed, dragMissed;
+        int knobs = 0, dragged = 0;
+        std::vector<float> was;
+        for (auto* q : p.getParameters()) was.push_back (q->getValue());
+        for (const auto& [id, sec] : where)
+        {
+            bring (id);
+            auto* c = sec->shownControlFor (id);
+            if (c == nullptr || ! shown (*c) || ! areaOf (*sec).contains (areaOf (*c)) || ed->moreParameters().contains (id)) { notHome.add (id);  continue; }
+            homed.add (id);
+            // a MAP drop on it, as the MAP panel's drag would land
+            bool mapped = false;
+            if (mapPill != nullptr)
+            {
+                if (! mapPill->isOpen()) mapPill->mouseUp (mapcheck::screen::click (*mapPill));
+                if (auto* panel = mapPill->getPanel())
+                {
+                    auto* host = panel->getParentComponent();
+                    const auto at = host->getLocalPoint (c, c->getLocalBounds().getCentre());
+                    if (panel->getBounds().contains (at))
+                        panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+                    if (panel->controlAt (at) == target (c))
+                    {
+                        const int r = panel->dropAt (m.numOwnSources() + 1, at);
+                        mapped = r >= 0 && m.route (r).param == m.indexOf (id);
+                        if (r >= 0) m.removeRoute (r);
+                    }
+                    if (panel->litSource() >= 0) panel->clickSource (panel->litSource());
+                }
+            }
+            if (! mapped) mapMissed.add (id);
+            // a modulator dragged onto a knob or a fader (drag to assign): it lands on this control and is connected
+            if (auto* arc = dynamic_cast<gui::ArcControl*> (c))
+            {
+                ++knobs;
+                const int before = ed->assignmentsOn (id);
+                const bool lands = ed->controlFor (id) == arc;
+                const int r = ed->assign (sMod1 + 4, id);
+                if (lands && r != gui::assignRefused && ed->assignmentsOn (id) == before + 1) ++dragged; else dragMissed.add (id);
+                for (const auto& a : gui::arcsOn (p, id)) gui::removeArc (p, a);
+            }
+        }
+        if (mapPill != nullptr) mapPill->close();
+        m.clear();
+        say (String (homed.size()) + " controls that had no place of their own before are on their sections now; " + String (knobs) + " of them knobs that take a dragged modulator");
+        if (! notHome.isEmpty()) say ("^ not on their section: " + notHome.joinIntoString (" "));
+        if (! mapMissed.isEmpty()) say ("^ no MAP drop reaches: " + mapMissed.joinIntoString (" "));
+        if (! dragMissed.isEmpty()) say ("^ no dragged modulator reaches: " + dragMissed.joinIntoString (" "));
+        bool offMore = true;
+        for (const auto& id : homed) offMore = offMore && ! ed->moreParameters().contains (id);
+        check (notHome.isEmpty() && (int) where.size() == homed.size() && offMore,
+               "each of the " + String ((int) where.size()) + " re-homed controls (oscillator blend, filter and strong; PM shapes and aux level; noise pitch and key switch; pitch fine and glide on; insert and effect modes; effect controls 4 and 5) is on its section, not on MORE");
+        check (mapMissed.isEmpty(), "a MAP drop on each of them, on its section, connects its parameter");
+        check (dragMissed.isEmpty() && knobs == 8 + 1 + 2 + 1 + 6, "a modulator dragged onto each of the " + String (knobs) + " new knobs on the sections is connected there (" + String (dragged) + " connected)");
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B4_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        const auto write = [&folder, ed] (const String& name, Rectangle<int> area, float scale)
+        {
+            ed->refreshForTests();
+            auto image = ed->createComponentSnapshot (area, true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        const auto row = ed->frameArea ("top row");
+        setParam (p, pid::osc (4, "mode"), (float) omBend);
+        setParam (p, pid::osc (4, "on"), 1.0f);
+        setParam (p, pid::osc (1, "on"), 1.0f);
+        osc.put (1);  osc.put (4);
+        osc.setView (gui::OscSection::viewPair);
+        setParam (p, pid::ins (0, "type"), (float) itFold);
+        setParam (p, pid::fx (0, "type"), (float) fxReverb);
+        top.inserts.select (0);
+        top.fx.select (0);
+        refresh();
+        bool ok = write ("b4_pair_frame.png", ed->getLocalBounds(), 1.0f);
+        ok = write ("b4_pair_toprow_2x.png", row, 2.0f) && ok;
+        osc.setView (gui::OscSection::viewTable);
+        ok = write ("b4_table_frame.png", ed->getLocalBounds(), 1.0f) && ok;
+        ok = write ("b4_table_osc_2x.png", row.withWidth (580), 2.0f) && ok;
+        osc.setView (gui::OscSection::viewAll);
+        ok = write ("b4_all_frame.png", ed->getLocalBounds(), 1.0f) && ok;
+        ok = write ("b4_all_osc_2x.png", row.withWidth (580), 2.0f) && ok;
+        osc.setView (gui::OscSection::viewPair);
+        setParam (p, pid::fx (0, "type"), (float) fxDelay);
+        setParam (p, pid::fil ("type"), (float) ftComb);
+        ok = write ("b4_right_2x.png", row.withTrimmedLeft (572), 2.0f) && ok;
+        say ("pictures of the three views in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
     }
 }
 

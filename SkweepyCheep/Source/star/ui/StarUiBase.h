@@ -44,6 +44,11 @@ inline void lay (Rectangle<int> r, std::initializer_list<std::pair<Component*, i
 inline float real (APVTS& s, const String& id)                 { return paramValue (s, id); }
 inline int whole (APVTS& s, const String& id)                  { return roundToInt (paramValue (s, id)); }
 
+// every control a sheet makes carries its parameter's id, so a part of the screen can say which of its controls holds a parameter
+inline const Identifier tiedParamProperty { "magpipesParam" };
+inline void tagParam (Component& c, const String& id)       { c.getProperties().set (tiedParamProperty, id); }
+inline String taggedParam (const Component& c)              { return c.getProperties()[tiedParamProperty].toString(); }
+
 // a sheet: owns its controls and remembers which parameter each one is tied to
 // The sheet itself, and the cards on it, let the mouse through where there is no control. So a MAP modulator held over a gap
 // between two knobs is over nothing, and is not taken to be meant for some switch near by.
@@ -67,18 +72,21 @@ public:
     {
         auto* k = own (new Knob (state, id, label));
         if (tip.isNotEmpty()) k->setTooltip (tip);
+        tagParam (*k, id);
         parent.addAndMakeVisible (k);  ids.add (id);
         return *k;
     }
     Choice& choice (Component& parent, const String& id, const String& label)
     {
         auto* c = own (new Choice (state, id, label));
+        tagParam (*c, id);
         parent.addAndMakeVisible (c);  ids.add (id);
         return *c;
     }
     ParamButton& button (Component& parent, const String& id, const String& off, const String& on = {})
     {
         auto* b = own (new ParamButton (state, id, off, on));
+        tagParam (*b, id);
         parent.addAndMakeVisible (b);  ids.add (id);
         return *b;
     }
@@ -92,11 +100,25 @@ public:
     template <class T> T& tied (Component& parent, T* control, const String& id)
     {
         own (control);
+        tagParam (*control, id);
         parent.addAndMakeVisible (control);
         ids.add (id);
         return *control;
     }
+    // the control on this sheet (or on a sheet inside it) that holds a parameter and is showing, or null
+    Component* shownControlFor (const String& id) const      { return findShown (*this, id); }
     virtual void tick() {}
+private:
+    static Component* findShown (const Component& in, const String& id)
+    {
+        for (auto* c : in.getChildren())
+        {
+            if (! c->isVisible()) continue;
+            if (taggedParam (*c) == id) return c;
+            if (auto* deeper = findShown (*c, id)) return deeper;
+        }
+        return nullptr;
+    }
 };
 
 class ArcKnob;
@@ -151,6 +173,101 @@ public:
     }
 private:
     std::unique_ptr<ParameterAttachment> attachment;
+};
+
+// a mode chosen with arrows: the previous and next arrows at its ends, the mode's name between them, and a click on the name for
+// the whole list. It suits a whole-number or choice parameter whose meaning depends on something else (an insert's modes are
+// those of its type). It is a slider underneath, so MAP finds its parameter as it finds any slider's; it is not dragged.
+class ModeStepper final : public Slider
+{
+public:
+    ModeStepper (APVTS& s, const String& paramId) : prm (dynamic_cast<RangedAudioParameter*> (s.getParameter (paramId)))
+    {
+        setSliderStyle (Slider::LinearHorizontal);
+        setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        if (prm != nullptr)
+        {
+            const auto& r = prm->getNormalisableRange();
+            setRange (r.start, r.end, 1.0);
+            attachment = std::make_unique<ParameterAttachment> (*prm, [this] (float v) { setValue (v, dontSendNotification);  repaint(); });
+            attachment->sendInitialUpdate();
+        }
+        else setEnabled (false);
+        setMouseCursor (MouseCursor::PointingHandCursor);
+    }
+    std::function<int()> count;                            // how many modes there are now (when not set: the parameter's whole range)
+    std::function<String (int)> nameOf;                    // a mode's name (when not set: the parameter's own text)
+    int index() const                                      { return roundToInt (getValue()); }
+    int modes() const
+    {
+        if (count) return jmax (1, count());
+        return jmax (1, roundToInt (getMaximum() - getMinimum()) + 1);
+    }
+    String shownName() const                               { return nameOf ? nameOf (index()) : (prm != nullptr ? prm->getCurrentValueAsText() : String()); }
+    // a step back or on, round the list (an arrow clicked)
+    void step (int by)
+    {
+        const int n = modes();
+        if (n > 1) choose (((index() + by) % n + n) % n);
+    }
+    void choose (int mode)                                 { if (attachment != nullptr) attachment->setValueAsCompleteGesture ((float) jlimit (0, modes() - 1, mode)); }
+    // draws again when what it shows has changed (the count follows another parameter)
+    void refresh()                                         { const auto t = shownName() + "/" + String (modes());  if (t != seen) { seen = t;  repaint(); } }
+    // the value set from outside (MAP finding its parameter): it goes to the parameter
+    void valueChanged() override                           { if (attachment != nullptr) attachment->setValueAsCompleteGesture ((float) getValue()); }
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        const bool many = modes() > 1, hot = isMouseOver (true) && many;
+        g.setColour (Colour (0xff050407));
+        g.fillRoundedRectangle (r, 5.0f);
+        g.setColour (pal.accent.withAlpha (hot ? 0.85f : 0.32f));
+        g.drawRoundedRectangle (r, 5.0f, hot ? 1.3f : 1.0f);
+        auto in = getLocalBounds();
+        const int aw = arrowWidth();
+        const auto left = in.removeFromLeft (aw).toFloat(), right = in.removeFromRight (aw).toFloat();
+        if (many)
+        {
+            const auto chevron = [&g] (Rectangle<float> a, float dir)
+            {
+                const auto c = a.getCentre();
+                Path p;
+                p.startNewSubPath (c.x + 1.8f * dir, c.y - 3.2f);  p.lineTo (c.x - 1.8f * dir, c.y);  p.lineTo (c.x + 1.8f * dir, c.y + 3.2f);
+                g.strokePath (p, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+            };
+            g.setColour (pal.line.withAlpha (0.8f));
+            chevron (left, 1.0f);
+            chevron (right, -1.0f);
+        }
+        g.setColour (many ? pal.line : pal.label.withMultipliedAlpha (0.5f));
+        g.setFont (spaced (jmin (10.5f, (float) getHeight() * 0.56f), 0.05f));
+        g.drawFittedText (shownName(), in, Justification::centred, 1, 0.65f);
+    }
+    void mouseEnter (const MouseEvent&) override           { repaint(); }
+    void mouseExit (const MouseEvent&) override            { repaint(); }
+    void mouseDown (const MouseEvent&) override            {}
+    void mouseDrag (const MouseEvent&) override            {}
+    void mouseDoubleClick (const MouseEvent&) override     {}
+    void mouseWheelMove (const MouseEvent&, const MouseWheelDetails&) override {}
+    void mouseUp (const MouseEvent& e) override
+    {
+        if (! e.mouseWasClicked() || modes() <= 1 || ! isEnabled()) return;
+        if (e.x < arrowWidth()) step (-1);
+        else if (e.x >= getWidth() - arrowWidth()) step (1);
+        else
+        {
+            PopupMenu m;
+            for (int i = 0; i < modes(); ++i) m.addItem (i + 1, nameOf ? nameOf (i) : String (i), true, i == index());
+            SafePointer<ModeStepper> safe (this);
+            m.showMenuAsync (PopupMenu::Options().withTargetComponent (this), [safe] (int r) { if (safe != nullptr && r > 0) safe->choose (r - 1); });
+        }
+    }
+private:
+    int arrowWidth() const                                 { return jlimit (8, 14, getWidth() / 5); }
+    RangedAudioParameter* prm = nullptr;
+    std::unique_ptr<ParameterAttachment> attachment;
+    String seen;
 };
 
 // a phosphor trace with its glow
@@ -562,6 +679,23 @@ public:
     Clicky()                                               { setMouseCursor (MouseCursor::PointingHandCursor); }
     void mouseUp (const MouseEvent& e) override            { if (e.mouseWasClicked() && onClick) onClick(); }
 };
+
+// an oscillator's wave as it is now (its table, at its position), as a path across r; empty when there is no table
+inline Path oscWavePath (StarProcessor& proc, int k, Rectangle<float> r, float height = 0.42f)
+{
+    Path p;
+    const auto* t = proc.getDisplayTable (k);
+    if (t == nullptr || t->empty()) return p;
+    const int frame = jlimit (0, t->numFrames - 1, roundToInt (real (proc.apvts, pid::osc (k, "pos")) * (float) (t->numFrames - 1)));
+    const float* d = t->data (frame, 3);
+    const int n = wt::mipSize (3);
+    for (int i = 0; i <= n; ++i)
+    {
+        const float x = r.getX() + r.getWidth() * (float) i / (float) n, y = r.getCentreY() - r.getHeight() * height * jlimit (-1.2f, 1.2f, d[i % n]);
+        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+    }
+    return p;
+}
 
 // an oscillator's wave as it is now (its table, at its position), dim when the oscillator is off
 class MiniWave final : public Clicky

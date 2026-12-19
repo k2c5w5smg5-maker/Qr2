@@ -640,7 +640,28 @@ public:
     void setLabel (const String& t)                        { label = t;  repaint(); }
     std::function<String()> valueText;                     // when the plain parameter text is not what should show
     std::function<void()> onGesture;
+    // a picture drawn in the dial's cap, over the knob (the oscillator's wave in its Position knob): given the cap's circle and
+    // where the knob points (radians, as the dial counts them)
+    std::function<void (Graphics&, Rectangle<float>, float)> capPicture;
     Slider slider;
+
+    // the dial's cap and bezel, as the look draws them inside the slider: the circle a cap picture may cover
+    Rectangle<float> capCircle() const
+    {
+        const auto s = slider.getBounds().toFloat();
+        const float d = jmin (s.getWidth(), s.getHeight());
+        const float th = jlimit (1.8f, 4.5f, d * 0.058f);
+        const float ra = d * 0.5f - th * 1.25f - 0.5f;
+        const float rc = ra - th * 0.5f - jmax (2.2f, d * 0.07f);
+        return Rectangle<float> (rc * 2.0f, rc * 2.0f).withCentre (s.getCentre());
+    }
+    void paintOverChildren (Graphics& g) override
+    {
+        if (! capPicture) return;
+        const auto rp = slider.getRotaryParameters();
+        const float u = (float) slider.valueToProportionOfLength (slider.getValue());
+        capPicture (g, capCircle(), rp.startAngleRadians + jlimit (0.0f, 1.0f, u) * (rp.endAngleRadians - rp.startAngleRadians));
+    }
 
     // the dial's square (the slider), and the ring round it where the arcs are drawn
     Rectangle<int> dialSquare() const
@@ -928,12 +949,14 @@ inline ArcKnob& Page::knob (Component& parent, const String& id, const String& l
 {
     auto* k = own (new ArcKnob (proc, id, label));
     if (tip.isNotEmpty()) k->setTooltip (tip);
+    tagParam (*k, id);
     parent.addAndMakeVisible (k);  ids.add (id);
     return *k;
 }
 inline ArcFader& Page::fader (Component& parent, const String& id, const String& label, bool vertical)
 {
     auto* f = own (new ArcFader (proc, id, label, vertical));
+    tagParam (*f, id);
     parent.addAndMakeVisible (f);  ids.add (id);
     return *f;
 }

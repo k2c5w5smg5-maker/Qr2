@@ -12,7 +12,7 @@
 // the source is armed, so a click on any knob connects it. A macro's number is lit when the macro moves something: a matrix row or
 // a MAP route reads it (or reads a tracker that reads it), and dim when nothing does. The hands and chips show the same with their
 // handle. Double-click a macro's name, or the mod wheel's name, to rename it: the names belong to the sound (StarProcessor keeps them,
-// saved with presets and the project; a factory preset gets names from what its macros move).
+// saved with presets and the project; a factory preset brings the names written in the bank).
 //
 // The pattern keys: twelve keys that choose the performers' pattern (perfN_pattern). "ALL 1 2 3" at the left says which performers
 // a key sets; beside it is the octave of real keys that does the same while you play (remote). The pattern playing now is lit,

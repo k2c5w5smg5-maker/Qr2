@@ -629,7 +629,9 @@ struct Result
     int renders = 0;                                // how many renders it used
 };
 
-inline juce::String noteName (int midi)            { return midi < 0 ? juce::String ("none") : juce::MidiMessage::getMidiNoteName (midi, true, true, 4); }   // 60 is C4
+// a note's name as the keyboard on the screen and the macro strip write it: middle C (60) is C3, so 45 is A1. (It said C4 once,
+// which named every key an octave higher than the keyboard does.) A sound with a strong sub an octave down reads as the sub.
+inline juce::String noteName (int midi)            { return midi < 0 ? juce::String ("none") : juce::MidiMessage::getMidiNoteName (midi, true, true, 3); }
 
 namespace detail
 {

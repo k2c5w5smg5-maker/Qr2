@@ -6,6 +6,8 @@ jackin' stabs, garage keys, plucks, sync leads, pipe leads, pads, effects), fift
 the bank is the same every time. Every preset is thick and layered (thicken()): wide detuned unison, a second oscillator layer, and
 for the basses a solid mono sub under the wide top. Then:  skweepy_magpipes_check --levels  measures each one through the plug-in, and
   magpipes_presets.py --levels levels.txt  writes the bank again with every preset's Master set so it plays at its family's level.
+Without --levels every preset keeps the Master it has in the bank now. Each preset also gets four named macros (macros()), and
+the pads and leads a pad of their own; those go in each entry's fourth string (see StarPresets.h).
 
     python3 Tools/magpipes_presets.py [--levels levels.txt]
 """
@@ -32,6 +34,8 @@ D_PITCH, D_PM1P, D_PM1L, D_PM2P, D_PM2L, D_N1L, D_N1C = 1, 22, 23, 24, 25, 26, 2
 def DINS(k, w): return 30 + k * 3 + w
 D_CUT, D_RES, D_THIRD, D_FMIX, D_AMP, D_PAN, D_FB, D_DET, D_SPREAD = 39, 40, 41, 42, 43, 44, 45, 46, 47
 def DFX(k, w): return 48 + k * 3 + w
+def D_OSCFIL(o): return 127 + o                                        # each oscillator's own filter (added later: after everything older)
+D_N1P, D_N2P, D_AUX = 135, 136, 137
 
 class P(dict):
     """A preset under construction: parameter id -> value, plus helpers that fill the next free matrix slot."""
@@ -62,10 +66,20 @@ class P(dict):
         self.update({k + 'on': on, k + 'table': T[table], k + 'pos': pos, k + 'mode': MODE[mode], k + 'a': a, k + 'b': b, k + 'oct': oct, k + 'semi': semi, k + 'fine': fine, k + 'level': level})
         return self
     def performance(self, wheel_dst=D_CUT, wheel_amt=.3):
-        """Every preset: the mod wheel and macros 1-4 do something useful, breath and aftertouch open the filter."""
+        """Every preset: the mod wheel opens the filter, breath and aftertouch too. Rows 2 to 5 belong to macros 1 to 4; macros()
+        fills them (and adds more rows) once the sound is finished."""
         self.slot(S_WHEEL, wheel_dst, wheel_amt)
-        self.slot(S_MACRO, D_CUT, .35).slot(S_MACRO + 1, OSC(0, 'pos'), .4).slot(S_MACRO + 2, OSC(0, 'a'), .5).slot(S_MACRO + 3, DFX(0, 2), .5)
+        self.macro_rows = []
+        for k, (d, a) in enumerate([(D_CUT, .35), (OSC(0, 'pos'), .4), (OSC(0, 'a'), .5), (DFX(0, 2), .5)]):
+            self.slot(S_MACRO + k, d, a); self.macro_rows.append(self.slots)
         self.slot(S_AT, D_CUT, .2).slot(S_BREATH, D_CUT, .25)
+        return self
+    def row(self, n, src, dst, amt, via=0):
+        """Write matrix row n (1-based) again."""
+        k = '%02d' % n
+        self['m%s_src' % k], self['m%s_dst' % k], self['m%s_amt' % k] = src, dst, round(amt, 3)
+        if via: self['m%s_via' % k] = via
+        elif 'm%s_via' % k in self: del self['m%s_via' % k]
         return self
 
 # ---- the families --------------------------------------------------------------------------------------------------------------------
@@ -241,6 +255,108 @@ def thicken(p, fam, cat, r):
         if not has2: layer2(0, .4)
     return p
 
+# ---- the four macros ------------------------------------------------------------------------------------------------------------
+# Every preset gets four named macros that move something you can hear. They sit at 0 in every preset, and a macro at 0 adds
+# nothing, so each preset sounds exactly as it did before it had them. Some use the newer parts of the synth:
+#   - a reverb in a free effect slot, at mix 0 (a Hall, Plate or Cloud with its own Decay), that the "Space" macro opens;
+#   - each oscillator's own filter ("Soft" dulls it, "Air" thins it);
+#   - noise pitch on the FX sounds;
+#   - LFOs and envelopes that only a macro lets through: on the leads a vibrato that waits (LFO Delay) and fades in, and on
+#     the pipe leads a flutter at the start of the note that dies away (Fall); looping envelopes (Trigger: Loop) that pump the
+#     growls and formants and move the pads through their tables; a long filter sweep on the acid lines;
+#   - on the pads and the leads, the pad: macros 1 and 2 are linked to it, corner 1 holds them at 0 (where the pad starts),
+#     corner 2 turns up macro 1, corner 3 macro 2, corner 4 both. The pads also have an animator shape and speed ready (off).
+# A row is ('m', destination, amount): the macro straight onto it; or ('v', source, destination, amount): that source onto the
+# destination, let through by the macro (the macro is the row's Via).
+def macros(p, fam, cat):
+    def ins_of(*kinds):
+        for k, x in enumerate('ABC'):
+            if p.get('ins%s_type' % x, 0) in [INS[n] for n in kinds]: return k
+        return None
+    def drive(amt=.35):
+        k = ins_of('Dist', 'Fold')
+        if k is not None: return [('m', DINS(k, 0), amt)]
+        if p.get('fil_type', 0) in (FIL['Ladder'], FIL['Mono'], FIL['SVF']): return [('m', D_THIRD, .5)]
+        return [('m', OSC(0, 'a'), .3)]
+    def space(mode, size, decay, amt=.3, damp=.5, pre=.15):
+        """A reverb at mix 0 in the free effect slot (Y first, then X); the macro opens its mix."""
+        for k in (1, 0, 2):
+            x = 'XYZ'[k]
+            if not p.get('fx%s_type' % x, 0):
+                p.fx(k, 'Reverb', size, damp, pre, 0.0)
+                p.update({'fx%s_mode' % x: mode, 'fx%s_p4' % x: decay})
+                return [('m', DFX(k, 2), amt)]
+        raise RuntimeError('no free effect slot')
+    def lfo_gate(i, rate=2.0, delay=0, fade=0, fall=0, sync='free', shape=0, bip=True):
+        """mod i as an LFO (a sine unless told) that only a macro lets through (so its settings change nothing at macro 0)."""
+        p.lfo(i, sync, shape, rate, bip=bip, fade=fade)
+        if delay: p['mod%d_ldelay' % i] = delay
+        if fall: p['mod%d_fall' % i] = fall
+        return S_MOD + i - 1
+    def env_loop(i, a, d, curve=.6):
+        """mod i as an envelope that runs again and again while the key is down (Trigger: Loop), for a macro to let through.
+        Only in mods 1 to 4, which are envelopes until a preset says otherwise: mods 5 to 8 start as 2 Hz LFOs, and an LFO
+        draws a random number each cycle, so turning one into an envelope (or changing its speed) would move the random parts
+        of the sound. The fingerprint (skweepy_magpipes_check --fingerprint) proves each preset sounds as before."""
+        assert 1 <= i <= 4
+        p.env(i, a, d, 0.0, 150, curve)
+        p['mod%d_trig' % i] = 2
+        return S_MOD + i - 1
+    cut = lambda a=.35: [('m', D_CUT, a)]
+    HALL, PLATE, CLOUD = 1, 2, 3
+    pad_link = False
+    # Metal's Ring: the insert's pitch; a comb insert rings with its feedback instead
+    ring = [('m', DINS(0, 1), .45), ('m', DINS(0, 0), .2)] if p.get('insA_type') == INS['Comb'] else [('m', DINS(0, 0), .4)]
+    if fam == 'Organ Bass':  spec = [('Cutoff', cut() + [('m', D_RES, .1)]), ('Drawbars', [('m', OSC(0, 'pos'), .35), ('m', OSC(1, 'level'), .3)]), ('Drive', drive()), ('Space', space(HALL, .45, .4))]
+    elif fam == 'Reese':     spec = [('Cutoff', cut()), ('Detune', [('m', D_DET, .3), ('m', OSC(1, 'fine'), .12)]), ('Drive', drive()), ('Movement', [('v', S_MOD + 4, D_CUT, .2)])]
+    elif fam == 'Donk':      spec = [('Cutoff', cut(.45)), ('Knock', [('v', S_MOD, D_PITCH, .25)]), ('Tone', [('m', OSC(0, 'pos'), .4)]), ('Space', space(PLATE, .3, .35))]
+    elif fam == 'Wobble':    spec = [('Cutoff', cut(.3)), ('Wobble', [('v', S_MOD + 4, D_CUT, .25), ('v', S_MOD + 4, OSC(0, 'pos'), .15)]), ('Growl', [('m', OSC(0, 'pos'), .3), ('m', OSC(0, 'a'), .3)]), ('Drive', drive())]
+    elif fam == 'Talk Bass': spec = [('Vowel', [('m', OSC(0, 'pos'), .45)]), ('Throat', [('m', D_THIRD, .4), ('m', D_CUT, .15)]), ('Talk', [('v', S_MOD + 4, OSC(0, 'pos'), .3)]), ('Drive', drive())]
+    elif fam == 'Acid':
+        p.env(2, 0, 900, 0, 150)                                                    # a long sweep that only Squelch lets through
+        spec = [('Cutoff', cut(.3)), ('Resonance', [('m', D_RES, .2), ('m', D_CUT, .1)]), ('Squelch', [('v', S_MOD + 1, D_CUT, .35)]), ('Drive', drive())]
+    elif fam == 'FM Bass':   spec = [('FM Depth', [('m', OSC(0, 'pm1'), .35)]), ('Cutoff', cut(.3)), ('Clang', [('m', D_PM1P, .21)]), ('Snap', [('v', S_MOD, OSC(0, 'pm1'), .3)])]
+    elif fam == 'Sub':       spec = [('Cutoff', cut()), ('Top', [('m', OSC(1, 'level'), .35)]), ('Drive', drive()), ('Width', [('m', D_SPREAD, .3), ('m', D_DET, .15)])]
+    elif fam == 'Square Stack': spec = [('Cutoff', cut()), ('Shape', [('m', OSC(0, 'pos'), .4)]), ('Pulse', [('m', OSC(1, 'pos'), .3)]), ('Space', space(PLATE, .35, .45))]
+    elif fam == 'Rubber':    spec = [('Cutoff', cut()), ('Bounce', [('v', S_MOD, D_PITCH, -.2)]), ('Bend', [('m', OSC(0, 'a'), .35)]), ('Space', space(HALL, .4, .5))]
+    elif fam == 'Metal':     spec = [('Cutoff', cut()), ('Ring', ring), ('Clang', [('m', DINS(0, 1), .45), ('m', DINS(0, 2), .45)]), ('Fracture', [('m', OSC(0, 'a'), .5), ('m', OSC(0, 'pos'), .2)])]
+    elif fam == 'Growl':     spec = [('Cutoff', cut()), ('Beast', [('m', OSC(0, 'a'), .3), ('m', OSC(0, 'b'), .3)]), ('Pump', [('v', env_loop(4, 0, 240), D_AMP, -.8)]), ('Drive', drive())]
+    elif fam == 'Formant':   spec = [('Vowel', [('m', OSC(0, 'pos'), .45)]), ('Formant', [('m', OSC(0, 'a'), .3)]), ('Throat', [('m', D_THIRD, .4)]), ('Pump', [('v', env_loop(4, 0, 240), D_AMP, -.8)])]
+    elif fam == 'Stab':      spec = [('Cutoff', cut(.3)), ('Snap', [('v', S_MOD, D_CUT, .25)]), ('Detune', [('m', D_DET, .2)]), ('Space', [('m', DFX(0, 2), .35), ('m', DFX(1, 2), .2)])]
+    elif fam == 'Garage Keys': spec = [('Cutoff', cut(.3)), ('Soft', [('m', D_OSCFIL(0), -.6), ('m', D_OSCFIL(1), -.6)]), ('Chorus', [('m', DFX(0, 2), .35)]), ('Space', [('m', DFX(1, 2), .35)])]
+    elif fam == 'Pluck':     spec = [('Cutoff', cut(.3)), ('Pluck', [('v', S_MOD, D_CUT, .3)]), ('Echo', [('m', DFX(0, 2), .35)]), ('Space', [('m', DFX(1, 2), .35)])]
+    elif fam == 'Sync Lead':
+        vib = lfo_gate(6, 5.5, delay=300, fade=400)
+        spec = [('Sync', [('m', OSC(0, 'a'), .35)]), ('Bright', [('m', D_CUT, .25), ('m', D_OSCFIL(0), .25)]), ('Vibrato', [('v', vib, D_PITCH, .02)]),
+                ('Space', [('m', DFX(0, 2), .25), ('m', DFX(1, 2), .25)])]
+        pad_link = True
+    elif fam == 'Pipe Lead':
+        vib, flut = lfo_gate(6, 5.0, delay=400, fade=600), lfo_gate(7, 7.0, fall=1500)
+        spec = [('Tone', [('m', OSC(0, 'pos'), .55 if p['o1_pos'] < .45 else -.45)]), ('Air', [('m', D_OSCFIL(0), .45), ('m', D_CUT, .2)]), ('Vibrato', [('v', vib, D_PITCH, .02)]),
+                ('Flutter', [('v', flut, D_CUT, .1), ('v', flut, OSC(0, 'pos'), .1)])]
+        pad_link = True
+    elif fam == 'Pad':
+        motion = env_loop(4, 600, 600, curve=.5)                                     # a slow rise and fall through the table, again and again
+        spec = [('Bright', cut(.3)), ('Motion', [('v', motion, OSC(0, 'pos'), .35), ('v', motion, D_CUT, .1)]), ('Air', [('m', D_OSCFIL(0), .45), ('m', D_OSCFIL(1), .45)]), ('Space', [('m', DFX(1, 2), .35)])]
+        pad_link = True
+        r = random.Random('animator ' + str(p.get('o1_table')) + ' ' + str(p.get('o1_pos')))
+        p.update(anim_shape=r.choice([1, 6, 8, 9]), anim_sync=r.choice([4, 5]), anim_speed=.35)      # ready for the animator; it stays off
+    elif fam == 'FX':        spec = [('Cutoff', cut()), ('Noise', [('m', D_N1L, .3)]), ('Noise Pitch', [('m', D_N1P, .5)]), ('Space', [('m', DFX(1, 2), .3), ('m', DFX(0, 2), .2)])]
+    else: raise RuntimeError(fam)
+    assert len(spec) == 4
+    extras = []
+    for k, (name, rows) in enumerate(spec):
+        assert 0 < len(name) <= 16 and rows
+        for j, r in enumerate(rows):
+            src, dst, amt, via = (S_MACRO + k, r[1], r[2], 0) if r[0] == 'm' else (r[1], r[2], r[3], S_MACRO + k)
+            if j == 0: p.row(p.macro_rows[k], src, dst, amt, via)
+            else: p.slot(src, dst, amt, via)
+        extras.append('m%d=%s' % (k + 1, name))
+    assert p.slots <= 32
+    if pad_link:
+        extras += ['links=11', 'c1=0,0', 'c2=1,0.15', 'c3=0.15,1', 'c4=0.75,0.75']
+    return ';'.join(extras)
+
 def update_ret(self, **kv): self.update(kv); return self
 P.update_ret = update_ret
 
@@ -277,8 +393,9 @@ def build():
             p.performance()
             if cat == 'Bass' and r.random() < .35: p.fx(2, r.choice(['Dimension', 'Expander', 'Nonlinear']), .4, .4, .4, r.uniform(.1, .3))
             thicken(p, fam, cat, random.Random('%s %s' % (fam, w)))
+            extras = macros(p, fam, cat)
             vals = {k2: v for k2, v in p.items()}
-            out.append((w, cat + ' / ' + fam, vals))
+            out.append((w, cat + ' / ' + fam, vals, extras))
     names = [o[0] for o in out]
     dup = {n for n in names if names.count(n) > 1}
     assert not dup, dup
@@ -287,28 +404,31 @@ def build():
 def write(bank, gains=None):
     lines = ['// Written by Tools/magpipes_presets.py: do not edit by hand.', '#pragma once', '#include <vector>', 'namespace skweepy::star::presets', '{',
              'inline const std::vector<BankEntry>& bank()', '{', '    static const std::vector<BankEntry> b {']
-    for i, (name, cat, vals) in enumerate(bank):
+    for i, (name, cat, vals, extras) in enumerate(bank):
         v = dict(vals)
         if gains and name in gains: v['master'] = round(max(-24.0, min(12.0, gains[name])), 2)
         body = ';'.join('%s=%s' % (k, ('%g' % x) if isinstance(x, float) else x) for k, x in v.items())
-        lines.append('        { "%s", "%s", "%s" },' % (name, cat, body))
+        lines.append('        { "%s", "%s", "%s", "%s" },' % (name, cat, body, extras))
     lines += ['    };', '    return b;', '}', '} // namespace skweepy::star::presets', '']
     open(OUT, 'w').write('\n'.join(lines))
 
 if __name__ == '__main__':
     bank = build()
     gains = None
+    if os.path.exists(OUT):                     # without --levels: every preset keeps the Master it has in the bank now
+        import re
+        gains = {m.group(1): float(m.group(2)) for m in re.finditer(r'\{ "([^"]+)", "[^"]*", "[^"]*;master=([-0-9.e]+)"', open(OUT).read())}
     if len(sys.argv) >= 3 and sys.argv[1] == '--levels':
         import math
-        gains = {}
+        kept, gains = gains or {}, {}
         meas = {}
         for ln in open(sys.argv[2]):
             t = ln.rstrip('\n').split('\t')
             if len(t) >= 6 and t[0] == 'P': meas[t[2]] = (float(t[3]), float(t[4]))
-        for name, cat, vals in bank:
+        for name, cat, vals, extras in bank:
             if name not in meas: continue
             rms, pk = meas[name]
-            old = vals.get('master', 0.0)
+            old = kept.get(name, 0.0)                                          # the Master it was measured with
             want = 20 * math.log10(TARGET[cat.split(' / ')[0]] / max(rms, 1e-6))
             want = min(want, 20 * math.log10(0.85 / max(pk, 1e-6)))           # and never a peak over 0.85
             gains[name] = old + want

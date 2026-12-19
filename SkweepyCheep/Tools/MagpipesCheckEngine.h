@@ -1334,6 +1334,8 @@ inline void routesAndNamesChecks()
                 if (dst == dNone || std::abs (getParam (p, pid::slot (s, "amt"))) <= 0.0f) continue;
                 if (src >= sMacro1 && src < sMacro1 + numMacro) feeds[(size_t) (src - sMacro1)] = true;
                 if (src == sModWheel) wheel = true;
+                // a macro as a row's Via lets its source through: it moves that destination too
+                if (const int via = roundToInt (getParam (p, pid::slot (s, "via"))); via >= sMacro1 && via < sMacro1 + numMacro && src != sNone) feeds[(size_t) (via - sMacro1)] = true;
             }
             for (int i = 0; i < numMacro; ++i)
             {
@@ -3254,7 +3256,7 @@ inline void fromAudioChecks()
         const float att = rq.ok ? rq.variant[0].sound.get ("amp_attack") : 0.0f;
         const bool same4 = rp.ok && rp.variant[1].sound == rp.variant[0].sound && rp.variant[3].sound == rp.variant[0].sound;
         check (rp.ok && rq.ok && sus < 0.2f && att > 100.0f && rp.note == 45 && rq.note == 57,
-               "From audio: a plucked saw (A2) gives sustain " + String (sus * 100.0f, 1) + " % (under 20 %) from " + rp.variant[0].presetName + "; a slow saw pad (A3) gives an attack of "
+               "From audio: a plucked saw at 110 Hz (note 45) gives sustain " + String (sus * 100.0f, 1) + " % (under 20 %) from " + rp.variant[0].presetName + "; a slow saw pad at 220 Hz (note 57) gives an attack of "
                + String (roundToInt (att)) + " ms (over 100) from " + rq.variant[0].presetName + "; pitches found: " + match::noteName (rp.note) + ", " + match::noteName (rq.note));
         const auto again = match::make (ap, factory, { 0.0f, 0.0f, 1u });
         const auto wide = match::make (ap, factory, { 0.8f, 1.0f, 5u });

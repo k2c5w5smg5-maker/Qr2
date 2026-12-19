@@ -1196,7 +1196,7 @@ inline String insShortName (int type)
 }
 inline String fxShortName (int type)
 {
-    static const char* n[] = { "Off", "Dim", "EQ", "Flange", "Lab", "Phase", "Chorus", "Reverb", "Delay", "Wide" };
+    static const char* n[] = { "Off", "Dim", "EQ", "Flange", "Lab", "Phase", "Chorus", "Reverb", "Delay", "Wide", "Ring" };
     static_assert ((int) std::size (n) <= numFxTypes, "more short names than effect types");
     if (type < 0 || type >= numFxTypes) return n[0];
     return type < (int) std::size (n) ? String (n[type]) : String (fxNames()[(size_t) type]).upToFirstOccurrenceOf (" ", false, false);

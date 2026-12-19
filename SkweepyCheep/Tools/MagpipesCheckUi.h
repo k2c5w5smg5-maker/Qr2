@@ -3653,7 +3653,7 @@ inline void fromAudioScreenChecks()
         q.loadFactoryPreset (9);
         Player t (q);
         t.on (45, 100);  t.run (4.0);  t.off (45);  t.run (2.0);
-        check (a9::writeAudio (wav, t.out, sr) && wav.getSize() > 10000, "B9: a test file is written (" + String (q.getFactoryPresets()[9].name) + ", A2 held 4 s, 6 s in all, 48 kHz)");
+        check (a9::writeAudio (wav, t.out, sr) && wav.getSize() > 10000, "B9: a test file is written (" + String (q.getFactoryPresets()[9].name) + ", note 45 held 4 s, 6 s in all, 48 kHz)");
     }
     StarProcessor p;
     p.setUserPresetFolder (temp);

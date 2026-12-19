@@ -1,6 +1,6 @@
 // Magpipes: what every part of the editor is built from. A sheet owns its controls and knows which parameter each one is tied
 // to; a page is a sheet of the synth itself. Then the small helpers and the pictures: the dome's scope, an oscillator's table and
-// its wave, a level bar, the envelope and modulator curves, a performer's steps, the count of matrix routes.
+// its wave, a level bar, the envelope and modulator curves, a performer's steps to draw, a tracker's curve.
 // StarKnob.h (the knobs with their modulation arcs, included at the end), StarPanels.h (the panels), StarTopRow.h, StarNav.h,
 // StarEditorHost.h and StarMacroStrip.h (the frame), StarMore.h (the MORE panel) and StarEditor.cpp build on this.
 #pragma once
@@ -733,62 +733,6 @@ public:
 private:
     StarProcessor& proc;
     int k;
-};
-
-// a performer's pattern, small, with the step it is on lit
-class MiniSteps final : public Clicky
-{
-public:
-    MiniSteps (StarProcessor& p, int index) : proc (p), k (index)  {}
-    void paint (Graphics& g) override
-    {
-        const auto& pal = palOf (*this);
-        auto r = getLocalBounds().toFloat();
-        drawScreen (g, pal, r, 5.0f);
-        const bool on = whole (proc.apvts, pid::perf (k, "on")) != 0;
-        const auto st = proc.getStatus();
-        const int pat = jlimit (0, perfPatterns - 1, st.pattern[(size_t) k]);
-        const int n = jlimit (1, perfSteps, whole (proc.apvts, pid::perf (k, "steps")));
-        auto inner = r.reduced (5.0f, 4.0f);
-        const float w = inner.getWidth() / (float) perfSteps;
-        for (int s = 0; s < perfSteps; ++s)
-        {
-            const float v = proc.getPerfValue (k, pat, s);
-            const bool lit = on && s == st.step[(size_t) k];
-            g.setColour ((lit ? runningLight() : pal.line).withAlpha (s >= n ? 0.12f : on ? (lit ? 1.0f : 0.6f) : 0.25f));
-            g.fillRect (inner.getX() + (float) s * w + 1.0f, inner.getBottom() - jmax (1.5f, v * inner.getHeight()), w - 2.0f, jmax (1.5f, v * inner.getHeight()));
-        }
-        g.setColour (pal.label.withAlpha (on ? 0.9f : 0.45f));
-        g.setFont (spaced (9.0f, 0.06f));
-        g.drawText (String (k + 1), r.reduced (6.0f, 3.0f), Justification::topLeft);
-    }
-private:
-    StarProcessor& proc;
-    int k;
-};
-
-// how many matrix rows are in use
-class MatrixCount final : public Clicky
-{
-public:
-    explicit MatrixCount (APVTS& s) : state (s)  {}
-    void paint (Graphics& g) override
-    {
-        const auto& pal = palOf (*this);
-        int n = 0;
-        for (int i = 0; i < numSlots; ++i)
-            if (whole (state, pid::slot (i, "src")) != 0 && whole (state, pid::slot (i, "dst")) != 0 && std::abs (real (state, pid::slot (i, "amt"))) > 1.0e-4f) ++n;
-        auto r = getLocalBounds().toFloat();
-        drawScreen (g, pal, r, 6.0f);
-        g.setColour (pal.line);
-        g.setFont (spaced (30.0f, 0.05f));
-        g.drawText (String (n), r.withTrimmedBottom (r.getHeight() * 0.35f), Justification::centred);
-        g.setColour (pal.label);
-        g.setFont (spaced (9.5f, 0.1f));
-        g.drawText (n == 1 ? "ROUTE OF 32" : "ROUTES OF 32", r.withTrimmedTop (r.getHeight() * 0.6f), Justification::centred);
-    }
-private:
-    APVTS& state;
 };
 
 } // namespace skweepy::star::gui

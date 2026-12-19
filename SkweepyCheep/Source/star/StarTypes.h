@@ -114,14 +114,16 @@ inline constexpr int routeDefault (int dst)
 inline const StrList& fbTapNames()     { static const StrList n { "After Filter", "After Inserts", "Voice Out" }; return n; }
 
 // ---- the three stereo effects ------------------------------------------------------------------------------------------------------
-enum FxType { fxOff = 0, fxDimension, fxEq, fxFlanger, fxNonlinear, fxPhaser, fxChorus, fxReverb, fxDelay, fxExpander, numFxTypes };
-inline const StrList& fxNames()        { static const StrList n { "Off", "Dimension", "Equalizer", "Flanger", "Nonlinear Lab", "Phaser", "Quad Chorus", "Reverb", "Stereo Delay", "Stereo Expander" }; return n; }
+// (Stereo Ring came later: it is last, so a saved effect number keeps its meaning)
+enum FxType { fxOff = 0, fxDimension, fxEq, fxFlanger, fxNonlinear, fxPhaser, fxChorus, fxReverb, fxDelay, fxExpander, fxRing, numFxTypes };
+inline const StrList& fxNames()        { static const StrList n { "Off", "Dimension", "Equalizer", "Flanger", "Nonlinear Lab", "Phaser", "Quad Chorus", "Reverb", "Stereo Delay", "Stereo Expander", "Stereo Ring" }; return n; }
 // the names of an effect's five controls (the fourth and fifth were added later: "-" where a type has no use for them)
 inline const char* fxLabel (int type, int which)
 {
     static const char* l[numFxTypes][5] = { { "-", "-", "-", "-", "-" }, { "Size", "Depth", "Tone", "-", "-" }, { "Low", "Mid", "High", "-", "-" }, { "Rate", "Depth", "Feedback", "-", "-" },
                                             { "Drive", "Type", "Tone", "-", "-" }, { "Rate", "Depth", "Feedback", "-", "-" }, { "Rate", "Depth", "Spread", "-", "-" },
-                                            { "Size", "Damping", "Pre-delay", "Decay", "Early" }, { "Time", "Feedback", "Tone", "Free Time", "Spread" }, { "Width", "Bass Mono", "Haas", "-", "-" } };
+                                            { "Size", "Damping", "Pre-delay", "Decay", "Early" }, { "Time", "Feedback", "Tone", "Free Time", "Spread" }, { "Width", "Bass Mono", "Haas", "-", "-" },
+                                            { "Freq", "Spread", "Shape", "-", "-" } };
     return l[type < 0 || type >= numFxTypes ? 0 : type][which < 0 || which > 4 ? 0 : which];
 }
 // each slot's Mode (added later; mode 0 is how the type always sounded). A type with one mode ignores it.

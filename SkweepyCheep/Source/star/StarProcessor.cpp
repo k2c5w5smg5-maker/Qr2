@@ -592,8 +592,9 @@ int StarProcessor::getFromAudioAuditioned() const
 }
 
 // ---- presets ---------------------------------------------------------------------------------------------------------------------------
-void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
+void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name, const StarPreset* from)
 {
+    static_assert (StarPreset::macros == numMacro && StarPreset::corners == anim::numCorners, "the bank's extras match the processor");
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     {
@@ -603,8 +604,24 @@ void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& va
         for (const auto& [id, value] : values)
             if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (value));
         resetPerformerPatterns();
-        clearPad();                                         // no corners and no links of its own
-        applyNames (nullptr);
+        if (from == nullptr || from->padLinks == 0) clearPad();   // no corners and no links of its own
+        else
+        {
+            // a factory preset's pad: its corners and links. The pad starts at corner 1, which holds the macros as stored, so
+            // the preset sounds as it always did until the pad moves.
+            for (size_t i = 0; i < padCorner.size(); ++i) padCorner[i].store (jlimit (0.0f, 1.0f, from->padCorner[i]));
+            padLinks.store (from->padLinks);
+            padChanged();
+        }
+        if (from == nullptr) applyNames (nullptr);
+        else
+        {
+            SoundExtras x;
+            for (int i = 0; i < numMacro; ++i)
+                if (const auto n = cleanName (from->macroName[(size_t) i]); n.isNotEmpty()) { x.hasMacro[(size_t) i] = true;  x.names.macro[(size_t) i] = n; }
+            if (const auto n = cleanName (from->wheelName); n.isNotEmpty()) { x.hasWheel = true;  x.names.wheel = n; }
+            applyNames (&x);
+        }
     }
     loading.store (false);
     soundReplaced.store (true);                             // Vary: the variations and the character knobs start again
@@ -617,7 +634,7 @@ void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& va
 void StarProcessor::loadFactoryPreset (int index)
 {
     if (isPositiveAndBelow (index, (int) factory.size()))
-        applyValues (factory[(size_t) index].values, String (factory[(size_t) index].name));
+        applyValues (factory[(size_t) index].values, String (factory[(size_t) index].name), &factory[(size_t) index]);
 }
 
 void StarProcessor::initPatch()       { applyValues ({}, "Init"); }
@@ -908,7 +925,7 @@ String StarProcessor::cleanName (const String& s)
     return out.trim().substring (0, maxNameLength).trim();
 }
 
-// A macro is named after what the matrix rows it feeds move ("Cutoff", "Position", "Reverb"); two or more different things: the first
+// A macro is named after what the matrix rows it feeds (or lets through, as their Via) move ("Cutoff", "Position", "Reverb"); two or more different things: the first
 // and a "+". A macro that only feeds a MAP route is named after that parameter. Nothing at all: "Macro N". The wheel likewise.
 StarProcessor::Names StarProcessor::namesFromSound() const
 {
@@ -922,6 +939,9 @@ StarProcessor::Names StarProcessor::namesFromSound() const
         if (dst <= dNone || dst >= numDests || ! (amt < 0.0f || amt > 0.0f)) continue;
         const int which = src >= sMacro1 && src < sMacro1 + numMacro ? src - sMacro1 : src == sModWheel ? numMacro : -1;
         if (which >= 0) moves[(size_t) which].addIfNotAlreadyThere (shortDestName (dst, s));
+        // a macro as the row's Via lets the source through, so it moves the destination too
+        const int via = (int) std::lround (value (pid::slot (k, "via")));
+        if (src != sNone && via >= sMacro1 && via < sMacro1 + numMacro) moves[(size_t) (via - sMacro1)].addIfNotAlreadyThere (shortDestName (dst, s));
     }
     for (int r = 0; r < skweepy::map::maxRoutes; ++r)
         if (const auto v = modMap.route (r); v.kind == skweepy::map::mod && std::abs (v.amount) > 0.0f)

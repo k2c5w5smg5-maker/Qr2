@@ -9,6 +9,8 @@
 //   skweepy_magpipes_check --render score.txt out.wav                       play a score through the plug-in
 //       (out.f32 in place of out.wav: the samples as raw 32-bit floats, to compare two builds bit for bit)
 //   skweepy_magpipes_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
+//   skweepy_magpipes_check --z1                                             only package Z1's checks (a quick run while changing the bank)
+//   skweepy_magpipes_check --fingerprint out.txt [first] [count]            every factory preset's riff hashed bit for bit (compare two banks)
 //   skweepy_magpipes_check --preset-ref out.h                               measure the thirty reference presets and write MagpipesPresetRef.h
 //   skweepy_magpipes_check --features out.h                                 measure every factory preset for "sounds from audio": StarPresetFeatures.h
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -20,6 +22,7 @@
 #include "MagpipesCheckBase.h"
 #include "MagpipesCheckEngine.h"
 #include "MagpipesCheckUi.h"
+#include "MagpipesCheckZ1.h"
 
 using namespace juce;
 using namespace skweepy::star;
@@ -216,6 +219,32 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    if (argc >= 3 && String (argv[1]) == "--fingerprint")                // every factory preset's riff, bit for bit: run before and after a bank change
+    {
+        String text;
+        const int n = (int) StarProcessor().getFactoryPresets().size();
+        const int first = argc >= 4 ? String (argv[3]).getIntValue() : 0, count = argc >= 5 ? String (argv[4]).getIntValue() : n;
+        for (int i = first; i < jmin (n, first + count); ++i)
+        {
+            StarProcessor p;                                             // a fresh instance each time: nothing carries over from the last preset
+            p.loadFactoryPreset (i);
+            Player t (p);
+            const int notes[] = { 36, 36, 39, 36, 43, 41, 36, 34 };
+            for (int k = 0; k < 8; ++k) { t.on (notes[k], 110);  t.run (0.16);  t.off (notes[k]);  t.run (0.08); }
+            t.on (36, 100);  t.run (0.6);  t.off (36);  t.run (0.3);
+            uint64 h = 1469598103934665603ull;                           // FNV-1a over the samples' bits
+            for (int c = 0; c < 2; ++c)
+                for (int s = 0; s < t.out.getNumSamples(); ++s)
+                {
+                    uint32 bits;  const float x = t.out.getSample (c, s);  std::memcpy (&bits, &x, 4);
+                    for (int b = 0; b < 4; ++b) { h ^= (bits >> (8 * b)) & 0xffu;  h *= 1099511628211ull; }
+                }
+            text << i << "\t" << p.getFactoryPresets()[(size_t) i].name << "\t" << String::toHexString ((int64) h) << "\t" << String (t.out.getRMSLevel (0, 0, t.out.getNumSamples()), 6) << "\n";
+        }
+        const auto file = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
+        return file.replaceWithText (text) ? 0 : 1;
+    }
+
     if (argc == 3 && String (argv[1]) == "--preset-ref")
         return writePresetRef (File::getCurrentWorkingDirectory().getChildFile (argv[2]));
 
@@ -264,6 +293,13 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    if (argc == 2 && String (argv[1]) == "--z1")                         // only package Z1's checks (the presets' macros, Stereo Ring, the pitch read)
+    {
+        finishChecks();
+        std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+
     const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_check_" + String (Time::getMillisecondCounter()));
     temp.createDirectory();
 
@@ -296,6 +332,7 @@ int main (int argc, char** argv)
     sidePanelChecks();                                      // B8: the side panel, its header buttons, Vary and the character knobs
     fromAudioScreenChecks();                                // B9: the side panel's From Audio tab
     headerExtrasChecks();                                   // B10: zoom, help labels, the undo list and the main menu
+    finishChecks();                                         // Z1: the presets' macros and pads, Stereo Ring, the pitch From Audio reads
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

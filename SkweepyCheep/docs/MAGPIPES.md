@@ -1,315 +1,458 @@
 # Magpipes
 
-Magpipes is a polyphonic wavetable synth for bass house: organ basses, Reeses, donks, wobbles, talking basses, growls, stabs, garage keys,
-leads and pads. It plays from a keyboard, a piano roll, MPE controllers or a wind controller such as the NuRAD.
+Magpipes is a polyphonic wavetable synth for bass house. It makes organ basses, Reeses, donks, wobbles, talking basses, growls,
+stabs, garage keys, leads and pads. Play it from a keyboard, a piano roll, an MPE controller or a wind controller such as the NuRAD.
 
-Its feature set is modelled on Native Instruments' Massive X, and goes past it in places: **eight** wavetable oscillators with ten ways
-to read a table, two phase modulators, two noise sources, three insert slots, a filter with nine types and its own FM input, feedback,
-free routing on a patch grid (modulators can be patched in as audio), Switcher LFOs, performers, trackers and sixteen macros. Magpipes is
-not a copy of it. It has its own wavetables, presets and screen.
+It has eight wavetable oscillators with ten ways to read a table, two phase modulators, two noise sources, three inserts, a filter
+with nine types, feedback, and free routing on a patch grid. Eight modulators, three step performers, four trackers and sixteen
+macros move it. A pad with four corners and an animator move the macros. Vary makes variations of a sound, and From Audio makes
+sounds from a recording.
 
-Everything is on **one screen**. Each part of the synth has a tile with its main controls; click the tile's name, its picture or its
-**•••** button and a pop-up opens with every control of that part. **Esc**, the **×** or a click outside closes it. The window is a
-flying saucer from an old science-fiction film, seen from the side: a chrome band with running lights that chase while notes play, and a
-glass dome where the oscillators' waves are drawn in phosphor green. There is only a night look.
+The window is a flying saucer from an old science-fiction film, seen from the side: a chrome band with running lights that chase
+while notes play, over deep space. There is only a night look.
 
 ![The Magpipes window](screens/magpipes.png)
 
-## The top band
+## How the screen is laid out
 
-- **Preset** (left): click the name for the menu (twenty families of fifteen, Init, your presets, Save as, Delete). The arrows step
-  through them. **SAVE** keeps the setting as one of your presets; **INIT** starts again from a plain saw.
-- **UNDO / REDO**: take back the last change (a whole knob drag is one change), or put it back.
-- **The dome**: the oscillators' waves as they are now.
-- **Right**: the **LUFS** loudness pill, the level lamps, how many voices are playing and the **master** knob.
+From top to bottom:
 
-## The main screen and its pop-ups
+1. **The header**: the presets, undo, the window size, the side panel, the loudness and the output.
+2. **The top row**: seven sections in the order the sound runs through them. Pitch, oscillators, noise, filter, inserts, amp,
+   effects.
+3. **The tab strip**: twenty tabs. Each one chooses what the editor under it shows.
+4. **The editor**: the voices, the routing, the modulators, the performers, the trackers, the random values or the matrix.
+5. **The macro strip**: the hands (bend, wheel, pressure), the animator switch and the sixteen macros.
+6. **The pattern keys**: twelve keys that choose the performers' pattern.
+7. **The keyboard**. Middle C (MIDI note 60) is C3.
 
-| Tile on the main screen | What it shows | Its pop-up |
-| --- | --- | --- |
-| **OSC 1 to OSC 8** | on/off, the wave now, position, level | **Oscillators** (opens on that oscillator) |
-| **PM + NOISE** | PM 1 and 2 ratio, noise 1 and 2 level | **Phase modulators and noise** |
-| **INSERT A, B, C** | type, first control, mix | **Inserts** |
-| **FILTER** | type, cutoff, resonance, third control | **Filter** |
-| **AMP** | the envelope's shape, A D S R | **Amp envelope** |
-| **ROUTING** | signal flow, feedback | **Routing** (with the patch grid) |
-| **MODULATORS** | eight buttons with lamps that move with each modulator | **Modulators** (opens on that modulator) |
-| **PERFORMERS** | the three patterns, the step playing lit | **Performers and trackers** (opens on that performer) |
-| **MATRIX** | how many of the 32 rows are in use | **Modulation matrix** |
-| **FX X, Y, Z** | type, mix | **Effects** |
-| **VOICES** | voice mode, unison, detune, glide | **Voices, unison and NuRAD** |
+Each section has a **•••** button. It opens every control of that part on a card over the dimmed screen. **Esc**, the **×** or a
+click outside closes the card.
 
-The sixteen macros and the keyboard stay under the tiles.
+The **?** on the header writes a short label over each part of the screen. Click anywhere to close the labels.
+
+![The help labels](screens/magpipes-help.png)
+
+## The header
+
+Left to right:
+
+- **•••** (menu): Init, your presets, zoom, help, MAP, the error log and about.
+- **The scope**: the sound's wave as it plays.
+- **PLAY** and **BROWSE**: the play view and the browse view (see below). Click again to go back to editing.
+- **The arrows and the name**: the arrows step through the presets. A click on the name opens the browse view. A star after the name
+  (`*`) means you have changed the sound since it loaded.
+- **SAVE** keeps the sound as one of your presets. **INIT** starts again from a plain saw.
+- **UNDO** takes back the last change. A whole knob drag is one change. The small arrow beside it lists the recent steps by name:
+  choose one to take it back, with every step after it. **REDO** puts a step back.
+- **100 %**: the window size, from 60 to 200 %. Dragging the window's corner works too.
+- **?**: the help labels.
+- **Three icons**: Vary (opens the side panel on its Vary tab), a die (makes four new variations and plays the first; UNDO takes it
+  back), and the side panel switch.
+- **The voice lamps**: how many voices play now.
+- **LUFS**: the loudness meter. See [Loudness](#loudness).
+- **MAP**: connect a controller or a modulator to any control. See [MAP](#map).
+- **The output knob**: the master level.
+
+## The top row
+
+### Pitch
+
+- **SEMIS** moves the whole sound in semitones. **fine** tunes it in cents.
+- **BEND**: how far the pitch wheel bends, in semitones.
+- **GLIDE** on or off, its **time**, and **LEGATO** (only slurred notes glide) or **ALWAYS**.
+- The **•••** opens the voices: voice mode, unison, glide and the wind controller.
 
 ### Oscillators
-Eight oscillators, chosen along the top of the pop-up (a dot marks the ones switched on). Each one has the same controls:
-- **On**, **wavetable** and **mode**. The table is drawn with its frames stacked from front to back, and the frame being played is lit.
-  - **Tables**: all of Kiwibird's, twelve made for bass house (Donk, Organ Bass, FM Growl, Rubber, Square Stack, Hollow Pipe, Metal Bass,
-    Talk Bass, Acid Saw, Sub Blend, Jacking Stab, Garage Bell), or your own: **LOAD** reads a .wav whose frames are 2048 samples each.
-  - **The ten modes**: Standard, Bend, Mirror, Sync, Wrap, Formant, Fracture, Beast, Random and Jitter. Each has two controls; their
+
+Eight oscillators share a section drawn for two. Along its top are eight numbered badges and a switch of three views.
+
+- A lit badge is an oscillator that is on. A ring marks the two on the decks. Right-click a badge to turn it on or off.
+- **PAIR**: two decks side by side. The left deck holds an odd oscillator (1, 3, 5, 7), the right deck an even one. That is how the
+  split signal flows divide them. Click badge 5 and oscillator 5 goes on the left deck.
+- **TABLE**: one oscillator's frames stacked back to front. The frame being played is lit. It has its Position and Level faders and a
+  tab for each oscillator.
+- **ALL**: eight narrow strips. Each one shows an oscillator's switch, wave, Position and Level.
+
+![The table view of the oscillators](screens/magpipes-oscillators.png)
+
+Each oscillator on a deck has:
+
+- **On**, its **wavetable**, and its **mode** (the arrows step through the ten modes; a click on the name lists them).
+  - **Tables**: Kiwibird's tables, twelve made for bass house (Donk, Organ Bass, FM Growl, Rubber, Square Stack, Hollow Pipe, Metal
+    Bass, Talk Bass, Acid Saw, Sub Blend, Jacking Stab, Garage Bell), or your own. **LOAD** on its card reads a .wav whose frames are
+    2048 samples each.
+  - **The ten modes**: Standard, Bend, Mirror, Sync, Wrap, Formant, Fracture, Beast, Random and Jitter. Each has two controls. Their
     names change with the mode (Skew and Soften, Ratio and Window, Drive and Flavour, ...).
-- **Position** moves through the table; **level** and **pan** set its share of the sound.
-- **Octave, semi and fine** tune it. **KEYS** follows the keyboard; **FIXED** stays on one pitch.
-- **pm 1, pm 2 and aux** set how much phase modulator 1, phase modulator 2 and the **aux from** source bend the wave. The aux source
-  can be any other oscillator, either noise, an insert, the filter, the voice output or a modulator patched in as audio.
-- **Phase** is where each note starts. **FREE** lets the oscillator run on instead.
-- **UNISON / SOLO**: whether the unison voices play this oscillator. SOLO keeps it as one voice in the middle, so a bass can have a
-  wide detuned top over a solid mono sub.
-- **BACKWARD** reads the wave backwards; **INVERTED** turns it upside down (against another oscillator it cancels where it used to add).
+- **position**: where in the table it reads. The wave it reads now is drawn in the knob's cap.
+- **level**, and **OCT**, **SEMI** and **FINE** (drag the numbers).
+- **KEYS** follows the keyboard. **FIXED** stays on one pitch.
+- **filter**: the oscillator's own tone. To the left it dulls, to the right it thins. In the middle it does nothing.
+- **PM 1**, **AUX** and **PM 2**: how far phase modulator 1, the aux source and phase modulator 2 bend this wave. Drag for the depth,
+  click to turn it off or on. Right-click AUX to choose its source: any other oscillator, either noise, an insert, the filter, the
+  voice output or a modulator patched in as audio.
+- Four small switches:
+  - **FORWARD / BACKWARD** reads the wave forwards or backwards.
+  - **POLARITY + / −** turns the wave upside down. Against another oscillator it cancels where it used to add.
+  - **BLEND**: lit, the waves blend smoothly between frames. Dark, it plays the nearest frame only, so the sound steps as the
+    position moves.
+  - **STRONG**: the mode's first control reaches twice as far.
 
-In the split layouts, the odd oscillators (1, 3, 5, 7) take the first path and the even ones (2, 4, 6, 8) the second.
+Under the views, whichever is shown, lie the two phase modulators and the overall **aux** amount.
 
-![The oscillators pop-up](screens/magpipes-oscillators.png)
+- **Phase modulators 1 and 2** bend the oscillators' phase, for FM-like bite. Each has a **ratio** to the note, **fine**, a depth
+  (**pm 1**, **pm 2**), **KEYS** or **FIXED**, and a shape: **SINE** or triangle.
+- **aux** sets how strongly the aux source bends the oscillators, before each one's own AUX depth.
 
-### Phase modulators and noise
-- **Phase modulators 1 and 2**: sines that bend the oscillators' phase, for FM-like bite. **Ratio** to the note, **fine**, **level**,
-  and **FIXED** for a pitch that ignores the keys.
-- **Noise 1 and 2**: twelve types (White, Pink, Brown, Violet, Digital, Crackle, Metal, Wind, Hiss, Rumble, Static, Geiger), each with
-  colour, level and **keys**: how far the colour follows the note (brighter up the keyboard, or darker below the middle).
+The **•••** opens every control of the oscillator shown last. That adds pan, the start phase (**RESET**, or **FREE** to run on),
+**UNISON / SOLO** and **LOAD**. **SOLO** keeps an oscillator out of the unison, as one voice in the middle: a wide detuned top over a
+solid mono sub.
 
-### Inserts
-Three slots: Oscillator, Phase Mod, Bit Crusher, Distortion, Wavefolder, Freq Shifter, Ring Mod, Sample & Hold, Track Delay, Utility and
-Anima. Each has two controls (their names change with the type) and a mix. **KEYS** makes a pitched insert follow the note.
+### Noise
 
-**Mode** (0 to 3) picks a choice inside three of the types. Mode 0 is how the type always sounded. The other types ignore it.
-- **Phase Mod**: what moves the phase of what. 0 *Into Sine*: the sound moves the phase of the insert's own sine (Pitch sets the sine).
-  1 *By PM 1*, 2 *By PM 2*, 3 *By Aux*: the sound itself is read a moment late, and how late follows phase modulator 1, phase modulator 2
-  or the aux source (whatever oscillator 1's **aux from** is set to). **Depth** sets how far, up to 1 ms either way. Pitch does nothing here.
-- **Distortion**: four families of four shapes. **Type** walks through the shapes of the family. 0 *Classic* (soft, hard, tube,
-  rectified fold), 1 *Warm* (gentle, cubic, leaning to one side, diode), 2 *Digital* (sine, nine steps, wrapped round, nearly square),
-  3 *Fuzz* (quiet parts cut out, clipped harder below, a bite that grows with the level, folded and clipped).
-- **Wavefolder**: the shape of the fold. 0 *Sine*, 1 *Triangle*, 2 *Wrap* (past the top it jumps to the bottom: harsh),
-  3 *One Side* (the top folds over, the bottom only rounds off).
+Two noises, **1** and **2**. Each has a switch, a **level** fader and a type: White, Pink, Brown, Violet, Digital, Crackle, Metal,
+Wind, Hiss, Rumble, Static or Geiger.
+
+- **pitch**: how fast the generator runs, up to 24 semitones either way.
+- **KEYS / FIXED**: the pitch follows the note, or stays the same.
+- **colour**: darker to the left, brighter to the right.
+
+The **•••** also shows **keys** for the colour: brighter up the keyboard, or darker below the middle.
 
 ### Filter
-Nine types (Ladder, Mono Ladder, Comb, Creak, Vowel, Scanner, SVF, SVF Parallel, SVF Serial), each with up to six modes. The controls are
-cutoff, resonance, a third control (drive, damping, spread, throat or scan, depending on the type), mix, key tracking, gain and **fm**:
-the cutoff swings at audio rate from the **fm from** source (any oscillator, noise, insert or a modulator as audio), for growls, buzz and
-metal.
 
-### Amp envelope
-Attack, hold, decay, sustain, release, curve, velocity and **pan**, with its shape drawn above. Also:
-- **Level**: the loudness after the envelope.
-- **Delay**: a wait before the attack starts.
-- **Peak**: how high the attack climbs. The decay falls from there to the sustain.
-- **Attack shape**: the attack's own curve, as an offset from **curve** (which then shapes the decay and the release).
-- **Hold 2**: after the key is let go, the envelope goes on as if it were still held for this long, then releases.
+Nine types: Ladder, Mono Ladder, Comb, Creak, Vowel, Scanner, SVF, SVF Parallel and SVF Serial. Each has up to six modes; the arrows
+under the picture step through them. The picture draws the filter's response as it is now.
 
-### Routing
-- **Signal flow**, one of seven:
-  - A > B > Filter > C
-  - A > B > C > Filter
-  - Filter > A > B > C
-  - Odd oscillators > A, even > B, > Filter > C
-  - A | B | Filter, > C
-  - Odd oscillators > A > Filter, even > B, > C
-  - **Custom**: patch it yourself on the grid.
-- **The patch grid** (used when the flow is Custom): the outputs run across (the eight oscillators, both noises, the three inserts, the
-  filter, the feedback and two modulators as audio), the inputs down (insert A, B, C, the filter, the feedback send and the output). Click
-  a cell to connect or disconnect. It starts as A > B > Filter > C with the feedback taken after the filter, so switching to Custom
-  changes nothing until you patch.
-- **Feedback** sends some of the voice back to the start, for growls and screams. **Feedback from** chooses where it is taken; **LOW
-  CUT** takes the lows out of the loop so a bass does not swamp it.
-- **Mod audio 1 and 2**: any modulation source (an envelope, an LFO at audio rate, a performer, breath, ...) turned into a signal you
-  can patch on the grid: an envelope into a comb filter for a pluck, an LFO into an insert, and so on.
+The knobs are **cutoff**, **resonance**, **keys** (how far the cutoff follows the note), **gain**, **fm**, a third control (drive,
+damping, spread, throat or scan, by type) and **mix**. **fm** swings the cutoff at audio rate from the FM source, for growls, buzz and
+metal. Choose the source on the card the **•••** opens.
 
-![The routing pop-up](screens/magpipes-routing.png)
+### Inserts
 
-### Modulators
-Eight modulators, chosen on the left; each lamp shows how far its modulator is moving now. A modulator can be one of:
-- **Envelope**: delay, attack, hold, decay, sustain, release, curve and velocity, played **ONCE** or on a **LOOP**.
-- **Exciter**: an envelope with no sustain, for plucks and hits.
-- An envelope also has **peak**, **attack shape** and **hold 2** (as on the amp envelope) and a **level** that scales what it gives (this
-  works on every kind of modulator). **Trigger**: **Gate** holds at the sustain while the key is down; **One Shot** runs to the end of the
-  decay, holds for hold 2 and lets go by itself; **Loop** starts the attack again and again while the key is down. **RESET** off makes a
-  new note go on from where the envelope is, in place of from zero. **NOTE OFF** makes it wait at zero and start when the key is let go.
-  With **GLOBAL** on, one envelope serves all notes: every new note starts it again, and it lets go when no key is held.
-- **LFO**: sine, triangle, two saws, square, random or smooth random. Its rate is free or synced to the song. It has a phase and a
-  rise (fade in).
-- **Random LFO**: a new random value every cycle. **Shape** (smooth) takes it from hard steps to a smooth wander, and **freq jitter**
-  makes its steps uneven in length. These two work on the Random LFO only: the plain LFO and the Switcher LFO ignore them.
-- **Switcher LFO**: two shapes. **Switch every** changes from one to the other every so many cycles; at 0 it blends them with **morph**.
-- All three LFOs also have:
-  - **Level**: how far it goes, before the amounts it is routed with.
-  - **Amp jitter**: each cycle comes out a little lower, by chance (at 100 % a cycle can be anywhere from full height to nothing).
-  - **Threshold**: values nearer zero than this give zero; the rest is stretched so the LFO still reaches its full swing. On a
-    unipolar LFO that is the bottom part of the wave, on a bipolar one the part around the middle.
-  - **Delay**: it gives zero this long after it starts, then begins from its phase. **Rise** then fades it in, and **fall** fades it out
-    again to zero (fall 0: it stays).
-  - **ONCE**: it runs one cycle and stays where that cycle ends (LOOPS: it repeats).
-  - **FAST**: a new random value every control period, whatever the rate, for a noise-like wobble. That is 1/8 of the sample rate
-    (6000 values a second at 48 kHz), so it roughens a sound but is not full audio-rate noise.
-  - Delay, rise, fall and ONCE start again whenever the phase does: on each note with **RETRIG** on, or, for a shared LFO, on the
-    first note after silence.
+Three slots, **A**, **B** and **C**, as tabs. The tab says what is in each slot. The section shows the chosen slot.
 
-**RETRIG** restarts it on each note, **BIPOLAR** swings it both ways and **GLOBAL** shares one modulator across every note (VOICE gives
-each note its own). Modulators do nothing until they are routed on the matrix (or patched in as audio).
+The types: Oscillator, Phase Mod, Bit Crusher, Distortion, Wavefolder, Freq Shifter, Ring Mod, Sample & Hold, Track Delay, Utility and
+Anima. Each has two controls (their names change with the type) and a **mix**. **KEYS** makes a pitched insert follow the note.
 
-### Performers and trackers
-- **Performers 1 to 3**: step modulators synced to the song, sixteen steps each and twelve patterns per performer.
-  - **Drawing**: drag the bars to draw; right-click a step to make it ramp into the next.
-  - **Settings**: step length (1/32 to a bar), what starts it (song, note or free), number of steps, smooth, swing and bipolar.
-  - **Pattern keys**: choose an octave (C-1 to C2) whose twelve keys switch every performer's pattern while you play. Those keys do not
-    sound.
+Three types have a **mode** under the type menu. The first mode is how the type always sounded.
 
-  ![The performers pop-up](screens/magpipes-perform.png)
+- **Phase Mod**: what moves the phase of what. *Into Sine*: the sound moves the phase of the insert's own sine (Pitch sets the sine).
+  *By PM 1*, *By PM 2* and *By Aux*: the sound itself is read a moment late, and how late follows phase modulator 1, phase modulator 2
+  or the aux source. **Depth** sets how far, up to 1 ms either way. Pitch does nothing in these three.
+- **Distortion**: four families of four shapes. **Type** walks through the shapes of the family. *Classic* (soft, hard, tube,
+  rectified fold), *Warm* (gentle, cubic, leaning to one side, diode), *Digital* (sine, nine steps, wrapped round, nearly square),
+  *Fuzz* (quiet parts cut out, clipped harder below, a bite that grows with the level, folded and clipped).
+- **Wavefolder**: the shape of the fold. *Sine*, *Triangle*, *Wrap* (past the top it jumps to the bottom: harsh), *One Side* (the top
+  folds over, the bottom only rounds off).
 
-- **Trackers 1 to 4**: turn an input (key, velocity, mod wheel, aftertouch, breath, pitch bend, random or macros 1 to 4) into a
-  five-point curve, for example "the higher the note, the darker" or "breath opens the filter only near the top".
+### Amp
 
-### Modulation matrix
-Thirty-two rows. Each row has a source, an amount (left of the middle turns it upside down), a destination and a source that scales
-it.
-- **Sources**: the amp envelope, the eight modulators, three performers, four trackers, sixteen macros, velocity, key, mod wheel, pitch
-  bend, aftertouch, breath, and two random values per note.
-- **Destinations**: almost every control: pitch, every oscillator's pitch, position, mode controls, level, pan and PM depths, the phase
-  modulators, noise, the inserts, the filter (including its FM), amp, pan, feedback, unison (including the position spread), the effects
-  and the modulators' rates.
+**velocity** (how much a harder key makes a louder note), **pan** and **feedback**. Feedback sends some of the voice back to the start,
+for growls and screams. **FULL / LOW CUT**: with LOW CUT the loop loses its lows, so a bass does not swamp it.
+
+The **•••** opens the amp envelope on one large card. The **Amp Env** tab shows it too.
 
 ### Effects
-FX X, Y and Z: Dimension, Equalizer, Flanger, Nonlinear Lab, Phaser, Quad Chorus, Reverb, Stereo Delay and Stereo Expander, each with
-three controls and a mix. **FX order** runs them in a chain or side by side.
 
-Each slot also has a **Mode** (0 to 3) and a **Control 4** and **Control 5**. Only Reverb and Stereo Delay use them. Their defaults
-(mode 0, Control 4 at 50 %, Control 5 at 0) leave a sound as it always was.
-- **Reverb**: Mode is the character. 0 *Room* (a small room, stretched by Size), 1 *Hall* (longer, softer at the start), 2 *Plate*
-  (short, dense and bright), 3 *Cloud* (the attack smeared into a slow swell). Control 4 is **Decay**: at 50 % the tail is as long as
-  Size makes it; each 25 % from there doubles or halves it, with the size kept. Control 5 is **Early**: a few first echoes off the walls,
-  before the tail starts.
-- **Stereo Delay**: Mode 0 *Ping-Pong* (as before: synced to the tempo, the echo crosses from side to side), 1 *Ping-Pong Free*,
-  2 *Straight* (each side echoes itself), 3 *Straight Free*. The two Free modes take their time from Control 4, **Free Time**, not
-  from the tempo: 10 ms at 0, about 140 ms at 50 %, 2 s at 100 %. Control 5 is **Spread**: the right side's echo comes later, up to half
-  as long again.
+Three slots, **X**, **Y** and **Z**, as tabs. Each holds one of: Dimension, Equalizer, Flanger, Nonlinear Lab, Phaser, Quad Chorus,
+Reverb, Stereo Delay, Stereo Expander or Stereo Ring. Each has three controls and a **mix**. **ORDER** runs them one after another or
+side by side.
 
-### Voices, unison and NuRAD
-- **Voice mode**: poly, mono or legato, with up to sixteen voices.
-- **Glide**: on slurs only, or **ALWAYS**.
+Two types have modes and two more controls:
+
+- **Reverb**: the mode is the character. *Room* (a small room, stretched by Size), *Hall* (longer, softer at the start), *Plate*
+  (short, dense and bright), *Cloud* (the attack smeared into a slow swell). **decay**: at 50 % the tail is as long as Size makes it;
+  each 25 % from there doubles or halves it. **early**: a few first echoes off the walls, before the tail.
+- **Stereo Delay**: *Ping-Pong* (synced to the tempo, the echo crosses from side to side), *Ping-Pong Free*, *Straight* (each side
+  echoes itself) and *Straight Free*. The Free modes take their time from **Free Time**, not the tempo: 10 ms at 0, about 140 ms at
+  50 %, 2 s at 100 %. **Spread** makes the right side's echo come later, up to half as long again.
+
+**Stereo Ring** multiplies the sound by a tone of its own. **Freq** sets that tone, from 10 Hz (a fast tremolo) up to 4 kHz (metal and
+clang). **Spread** sets the right side's tone higher, up to half an octave, so the two sides move apart. **Shape** takes the tone from a
+sine to nearly a square, which is harsher. Use the mix to blend it in.
+
+## The tab strip and the modulator cards
+
+Twenty tabs, left to right:
+
+- **Voice**: voice mode, unison, glide, bend and the wind controller.
+- **Routing**: the signal flow, feedback and the patch grid.
+- **Amp Env**, then the eight modulators, in three groups of three cards: the amp envelope with Mod 1 and 2, Mod 3 to 5, and Mod 6
+  to 8. A modulator's tab is named for its kind: "Env 3", "LFO 5", "Rnd 6", "Sw 7", "Exc 2".
+- **Perf 1** to **Perf 3**: the performers. **Trk 1** to **Trk 4**: the trackers.
+- **Random**: the two random values each note draws, and where they are used.
+- **Matrix**: the 32-row modulation matrix.
+
+Each tab shows a small live picture of its part, in the colour of its kind. Envelopes are blue, LFOs green, exciters pale blue,
+performers orange, trackers yellow, the random values pink and the macros violet.
+
+### Voices and routing
+
+![The routing tab](screens/magpipes-routing.png)
+
+- **Voice mode**: poly, mono or legato, with up to sixteen voices. **Glide**: on slurs only, or always.
 - **Unison**: up to eight voices with **detune**, **spread** (left to right) and **blend**.
-  - **Position** spreads the unison voices across the wavetable, so each reads a different wave: wider and moving.
-  - **Phase** sets how far apart their cycles start (low: a harder, phasey attack).
+  - **Position** spreads the unison voices across the wavetable, so each reads a different wave.
+  - **Phase** sets how far apart their cycles start. Low gives a harder, phasey attack.
   - **DETUNE: WIDE** lets the detune reach an octave in place of half a semitone.
-  - **Unison chord** turns the unison voices into octaves, fifths or a chord (major, minor, sevenths, ninths, fourths).
-- **Bend range** and a **pitch** offset.
-- **NuRAD · breath**: the **wind controller** setting (Auto, Off, On), **breath > level**, **breath > bright**, **lip > vibrato** and
-  **smoothing**. See [Wind controllers, the NuRAD and MPE](#wind-controllers-the-nurad-and-mpe) below.
+  - **Unison chord** turns the unison voices into octaves, fifths or a chord.
+- **Signal flow**, one of seven: A > B > Filter > C; A > B > C > Filter; Filter > A > B > C; odd oscillators > A, even > B, > Filter >
+  C; A | B | Filter, > C; odd oscillators > A > Filter, even > B, > C; or **Custom**.
+- **The patch grid** is used when the flow is Custom. The outputs run across (eight oscillators, two noises, three inserts, the filter,
+  the feedback and two modulators as audio). The inputs run down (insert A, B, C, the filter, the feedback send and the output). Click
+  a cell to connect or disconnect it. It starts as A > B > Filter > C, so switching to Custom changes nothing until you patch.
+- **Feedback from** chooses where the feedback is taken.
+- **Mod audio 1 and 2** turn any modulation source into a signal you can patch on the grid. For example, an envelope into a comb filter
+  for a pluck.
 
-## The control deck: sixteen macros
+### Envelopes
 
-Sixteen knobs that are always visible. A macro does nothing until it is routed on the matrix.
+An envelope card has two rows of knobs, its trigger switches and its curve. Drag the curve's points to change the stages.
 
-In every factory preset:
-- the mod wheel and macro 1 move the cutoff;
-- macro 2 moves oscillator 1's position;
-- macro 3 moves its first mode control;
-- macro 4 moves FX X's mix;
-- aftertouch and breath open the filter.
+- **delay**, **attack**, **hold**, **decay**, **sustain**, **release**, **velocity** and **level** (how far it reaches).
+- **peak**: how high the attack climbs. The decay falls from there to the sustain.
+- **shape A** bends the attack. **shape D** bends the decay and release.
+- **hold 2**: after the key is let go, it goes on as if held for this long, then releases.
+- **Trigger**: **Gate** holds at the sustain while the key is down. **One Shot** runs to the end of the decay, holds for hold 2 and lets
+  go by itself. **Loop** starts the attack again and again while the key is down.
+- **ONCE / LOOP**: it runs through its stages once, or starts again when it reaches the sustain point.
+- **RESET** off: a new note goes on from where the envelope is. **NOTE OFF**: it waits at zero and starts when the key is let go.
+- **POLY / MONO**: each note has its own, or one serves all notes.
+- An **Exciter** is an envelope with no sustain, for plucks and hits.
+- The amp envelope also has **pan**.
 
-Each macro and the mod wheel has a name. A factory preset names them after what they move (Cutoff, Position, Shape, and the
-effect on FX X or "FX Mix"); a macro that moves nothing is "Macro N". Your names (one line, up to 16 characters) are saved with
-your presets and with the project.
+### LFOs
 
-## The pad and the animator
+An LFO card shows its rate and timing at the left, its shape and a live trace in the middle, and its level and polarity at the right.
+A modulator can be an **LFO**, a **Random LFO** or a **Switcher LFO**.
 
-The pad blends four snapshots of the macros. Each corner holds a value for all sixteen macros. Corner 1 is at the bottom left
-(0, 0), corner 2 at the bottom right, corner 3 at the top left and corner 4 at the top right.
+- **LFO**: sine, triangle, two saws, square, random or smooth random. The rate is free or synced to the song (**sync**).
+- **Random LFO**: a new random value every cycle. **shape** takes it from hard steps to a smooth wander. **freq jitter** makes its
+  steps uneven in length. These two work on the Random LFO only.
+- **Switcher LFO**: two shapes. **every** switches from one to the other every so many cycles. At 0 it blends them with **morph**.
+- All three also have:
+  - **phase**: where each cycle starts. **RETRIG** restarts it on each note. **BIPOLAR** swings it both ways.
+  - **level**: how far it goes, before the amounts it is routed with.
+  - **amp jitter**: each cycle comes out a little lower, by chance.
+  - **threshold**: values nearer zero than this give zero. The rest is stretched to the full swing.
+  - **delay**: it gives zero this long after it starts. **rise** then fades it in, and **fall** fades it out again (fall 0: it stays).
+  - **ONCE**: it runs one cycle and stays where that cycle ends.
+  - **FAST**: a new random value every control step (1/8 of the sample rate), whatever the rate. That roughens a sound. It is not
+    full audio-rate noise.
 
-- Link a macro to the pad and it is heard at the blend of its four corner values for where the pad stands. In the middle you
-  hear the mean of the four. A macro that is not linked is heard at its knob, as before.
-- The pad never turns the macro knobs. It moves the values the sound hears, like a MAP route, so the host records no
-  automation and UNDO is not filled up. A MAP route onto a linked macro adds its swing on top of the blend.
-- Store puts the sixteen macro knobs, as they stand, into a corner. The die gives random values to the linked macros in that
-  corner.
-- The corners and the links belong to the sound: they are saved in your presets and in the project. A factory preset and Init
-  have none. UNDO does not bring them back.
-- The pad's position is two parameters, Pad X and Pad Y, so a host or a controller can move it.
+The card's **•••** opens every control of that modulator.
 
-The animator moves the pad round one of twelve closed paths: Square, Circle, Triangle, Line, S, Zigzag, Figure Eight, Weave,
-Four Petals, Two Rings, Six Petals and Eight Petals. While it runs, Pad X and Pad Y are not used.
-- Speed: one lap in 50 seconds up to four laps a second. Sync sets one lap to a number of bars instead (1/4 bar to 32 bars);
-  while the host plays, a synced lap keeps to the song's bars.
-- Direction: Forward, Backward, or Back and Forth (one lap forward, the next one back).
-- Mode: Follow runs on; Retrigger starts the path again at each new note; Freeze stops the pad where it is.
-- Lock keeps the animator's settings when you load another preset. The corners and links still come from the preset.
+### Performers and trackers
+
+![The performers tab](screens/magpipes-perform.png)
+
+- **Performers 1 to 3**: step modulators synced to the song. Each has sixteen steps and twelve patterns.
+  - Drag the bars to draw. Right-click a step to make it ramp into the next.
+  - **step length** (1/32 to a bar), **starts with** (song, note or free), **steps**, **smooth**, **swing**, and **UNIPOLAR** or
+    **BIPOLAR**.
+- **Trackers 1 to 4** turn an input (key, velocity, mod wheel, aftertouch, breath, pitch bend, random or macros 1 to 4) into a
+  five-point curve. For example: "the higher the note, the darker".
+
+### Matrix
+
+Thirty-two rows. Each row has a source, an amount (left of the middle turns it upside down), a destination, and a second source that
+scales it (**via**).
+
+- **Sources**: the amp envelope, the eight modulators, three performers, four trackers, sixteen macros, velocity, key, mod wheel, pitch
+  bend, aftertouch, breath and the two random values.
+- **Destinations**: almost every control. Pitch, every oscillator's pitch, position, mode controls, level, pan, filter and PM depths,
+  the phase modulators, noise, the inserts, the filter, amp, feedback, unison, the effects and the modulators' rates.
+
+## Drag to assign, and the arcs
+
+![Arcs on the knobs](screens/magpipes-arcs.png)
+
+Every tab that is a modulation source has a handle at its top left: a small ring with a dot. So do the hands and the macro numbers on
+the macro strip.
+
+| Do this | What happens |
+|---|---|
+| Drag a tab (or a macro number) onto a knob | The knob gets an arc, 25 % of its travel to start with. |
+| Drag on an arc (the ring round a dial) | Sets how far it reaches, down through zero to the other side. |
+| Right-click an arc | Remove it, turn it round, type an exact amount, scale it by a second source, and more. |
+| Click a handle | Arms that source. Its arcs go bright and the others dim. A click on any knob connects it there. Click the handle again to put it down. |
+
+Each arc is drawn in its source's colour, from where the knob stands to where the source takes it at full swing. A small dot rides the
+arc: where the newest note's value is now. The line at the foot of the screen says what the arc does.
+
+- A **solid** arc is a per-voice route: a row of the matrix. Each note moves on its own.
+- A **dashed** arc is a whole-synth route in the MAP. It is used for a knob that has no matrix destination.
+
+A source that reaches nothing yet shows its handle large, in place of its picture.
+
+## The macro strip
+
+Left to right:
+
+- **PB**, **MW** and **AT**: the pitch wheel, the mod wheel (with its name under it) and the pressure, each as a small bar.
+- **VEL**, **KEY** and **BR**: the newest note's velocity and key, and a wind controller's breath.
+- **ANIMATOR**: the animator's switch, its lock, and a small square with the pad's point.
+- **1 to 16**: the sixteen macros. Each has a number, a knob and a name.
+
+Every hand, chip and macro number is a source: drag it onto a knob. A macro's number is lit when the macro moves something, and dim
+when it does not. Double-click a macro's name, or the mod wheel's name, to rename it. A name is one line of up to 16 characters. The
+names belong to the sound: they are saved with your presets and the project.
+
+## The pattern keys
+
+Twelve keys under the macro strip choose the pattern the performers play. The pattern playing now is lit, with a mark.
+
+- **ALL 1 2 3** says which performers a key sets: all three, or one.
+- The menu beside it chooses an octave of real keys (C-1 to C2) that does the same while you play. Those keys do not sound.
+
+## The play view
+
+![The play view](screens/magpipes-play.png)
+
+**PLAY** puts the play view where the top row, the tabs and the editor were. The macros, pattern keys and keyboard stay below.
+
+- **PRESETS**, at the left: the preset list, with its search and filters.
+- **THE PAD**, in the middle. Drag the point. The point leaves a trail. X and Y also have a fader each, which a modulator can be
+  dragged onto.
+- **The macros under the pad**: the first eight, big. The dot over a macro links it to the pad.
+- **ANIMATOR**, at the right.
+- **CORNERS**, under the animator: what each corner holds, and how much of each corner you hear now.
+
+### The pad
+
+The pad blends four snapshots of the macros. Each corner holds a value for all sixteen macros. Corner 1 is at the bottom left,
+corner 2 at the bottom right, corner 3 at the top left and corner 4 at the top right.
+
+- A linked macro is heard at the blend of its four corner values, for where the point stands. In the middle you hear the mean of the
+  four. A macro that is not linked is heard at its knob.
+- The pad never turns the macro knobs. It moves the values the sound hears, so the host records no automation and UNDO is not filled
+  up. A MAP route onto a linked macro adds its swing on top.
+- The frame icon at a corner stores the sixteen macro knobs, as they stand, into that corner. The die gives the linked macros random
+  values in that corner.
+- The corners and links belong to the sound. They are saved with your presets and the project. Init has none. UNDO does not bring them
+  back.
+- The pad's position is two parameters, **Pad X** and **Pad Y**, so a host or a controller can move it.
+
+### The animator
+
+The animator moves the point round one of twelve closed paths: Square, Circle, Triangle, Line, S, Zigzag, Figure Eight, Weave, Four
+Petals, Two Rings, Six Petals and Eight Petals. While it runs, Pad X and Pad Y are not used.
+
+- **SPEED**: one lap in 50 seconds up to four laps a second. **Sync** sets one lap to a number of bars instead (1/4 bar to 32 bars).
+  While the host plays, a synced lap keeps to the song's bars.
+- **Direction**: forward, backward, or back and forth.
+- **FOLLOW** runs on. **RETRIGGER** starts the path again at each new note. **FREEZE** stops the point where it is.
+- **The lock** keeps the animator's settings when you load another preset. The corners and links still come from the preset.
 
 With the animator off and no macro linked, a sound is exactly as it was.
 
-## Vary: variations and character
+## The browse view
 
-Vary makes new sounds close to the one you have. It lives in the side panel's Vary tab.
+![The browse view](screens/magpipes-browse.png)
 
-- New variations takes the sound as it stands as the original and makes four variations of it. Nothing changes until you
-  press one of the four buttons. Each press is one step of UNDO, and so is going back to the original.
-- Amount sets how far each control moves. Diversity sets how different the four are from each other: at 0 they are the
-  same sound, at full each one goes its own way. The same seed, amount and diversity always give the same four.
-- Tick boxes choose what may change: oscillators (position, mode controls, their own filters, pan, fine tune and level,
-  phase-mod depth, now and then another wavetable, noise, unison), filter (cutoff, resonance, key tracking, drive, the
-  inserts in use), modulation (the envelopes, free-running LFO rates, the depth of matrix rows in use) and effects (the mix
-  and main controls of each effect that is on).
-- Each control moves only a little, inside a range that stays musical. Vary never touches the master level, voices, glide,
-  pitch and bend, the wind controller settings, the macros, the performers, the trackers, the routing, the pad or the
-  animator, and never the pad's corners and links or the loudness settings.
-- Keep makes the sound as it stands the new original. The next variations start from it.
+**BROWSE**, or a click on the preset's name, opens the browse view.
 
-The six character knobs each make one fixed move, from -1 to +1. At 0 they change nothing, and putting a knob back gives
-back the sound exactly.
+- **CATEGORIES**, at the left: all presets, then the families of the factory presets and the kinds in each.
+- **PRESETS**, in the middle: a search box, and filters for **ALL**, **FACTORY** or **YOURS**, and **STARRED**. Click a row to load
+  it. Click its star to keep it in the starred list. The stars are kept in `Favourites.txt`, in the folder where your presets go, so
+  they are the same in every project.
+- **THIS SOUND**, at the right: the loaded sound's name, its star, its sixteen macro names and the mod wheel's name. Under it you save,
+  rename and delete your own presets.
 
-- Brightness: the filter cutoff (up to 3 octaves either way) and each oscillator's own low-pass filter.
-- Thin: a low cut on each oscillator, fewer and less detuned unison voices, quieter sub oscillators. Below 0 the subs get
-  louder, and a sound with no sub gets a round one an octave down.
-- Haze: noise and reverb. A quiet hiss comes in if there is no noise, and a reverb goes into a free effect slot if there
-  is none.
-- Wobble: how far the LFOs move the wavetable position and the cutoff. If nothing moves them yet, an LFO is put on them.
-- Bloom: a slower attack, a longer release and a bigger, longer reverb.
-- Complexity: up to two more oscillators (an octave up, then a fifth above that), deeper phase modulation and deeper
-  modulation. Below 0 the other oscillators fade and the modulation gets shallower.
+## The side panel: Vary and From Audio
 
-If you turn another knob, the next character move starts from the sound as it then is, so nothing jumps. Loading a preset
-puts the knobs back to 0 and drops the four variations.
+The side panel opens at the right. The window grows from 1280 to 1560 wide. The panel has two tabs, **VARY** and **FROM AUDIO**, with
+the six character knobs under both.
 
-## From Audio: sounds from a recording
+### Vary: variations
 
-From Audio turns a short recording into four Magpipes sounds. It lives in the side panel's From Audio tab. Use one note:
-a bass hit, a stab, a pluck, a pad or a sung vowel. It reads WAV, AIFF, FLAC, MP3 and Ogg.
+![The Vary tab](screens/magpipes-vary.png)
 
-- Choose up to 4 seconds of the file. The start and end stay inside the file; if you ask for more than 4 seconds, the end
-  moves in.
-- Make sounds measures the part you chose: its pitch, how fast it gets loud and how it fades, its average spectrum, where
-  its brightness sits and how it moves (a filter sweep), how noisy it is, odd against even harmonics, how fast and how
-  deep it wobbles, and how wide it is.
-- The same things were measured once for every factory preset, playing C3. The presets nearest to your recording are the
-  starting points. Tone is compared as if both played the same note.
-- Then a few controls are fitted: the amp envelope, the brightness, the noise and the wobble, first straight from the
-  numbers, then by a short search that renders the sound and keeps each change that brings it closer.
-- Match to Imagine: at Match you get the fit and nothing else. Towards Imagine less of the fit is kept and more of Vary's
-  variation is added on top.
-- Diversity: at 0 all four start from the nearest preset. Higher, they start further down the list (at full: the 1st,
-  3rd, 5th and 7th nearest) and their variations differ more.
-- The same file, part, settings and seed always give the same four sounds.
-- It works in the background, with a progress bar and a cancel. The sound you hear does not change until you press one
-  of the four buttons. Each press is one step of UNDO.
-- A sound from audio never changes the master level, voices, macros, wind controller settings, bend range, loudness
-  settings, the pad or the animator. Your MAP routes, the performers' drawn patterns and your own wavetables stay too.
-- Each of the four sounds at the recording's pitch on a key of its own (a bass preset may sit an octave under the key),
-  and that key comes with it.
-- If nothing can be made, it says why: the part is too short (under 0.05 s), there is nothing to hear, the file cannot be
-  read, or the stored preset measurements are out of date.
+Vary makes new sounds close to the one you have.
 
-What it does not do: separate a mix into parts, follow chords or several notes, rebuild the recording's own effects, or
-copy its tone sample for sample. The four sounds are factory presets moved towards the recording. They share its pitch,
-its loudness shape and its brightness, not its exact tone.
+- **NEW VARIATIONS** takes the sound as it stands as the original and makes four variations. Nothing changes until you press one of the
+  four buttons. Each press is one step of UNDO. **ORIGINAL** goes back.
+- **Amount** sets how far each control moves. **Diversity** sets how different the four are from each other. At 0 they are the same
+  sound.
+- **OSC**, **FILTER**, **MOD** and **FX** choose what may change: the oscillators (position, mode controls, their own filters, pan, fine
+  tune, level, PM depth, now and then another wavetable, noise, unison), the filter and the inserts in use, the modulation (the
+  envelopes, free LFO rates, the depth of matrix rows in use) and the effects that are on.
+- Each control moves only a little, inside a range that stays musical. Vary never touches the master level, voices, glide, pitch and
+  bend, the wind controller settings, the macros, the performers, the trackers, the routing, the pad, the animator or the loudness
+  settings.
+- A list says what the variation that plays changes.
+- **KEEP** makes the sound as it stands the new original.
+- The same amount, diversity and switches give the same four from the same sound.
+
+### The character knobs
+
+Six knobs, from −100 to +100 %. Each makes one fixed move. At 0 they change nothing, and putting a knob back gives back the sound
+exactly. A double-click puts one back to the middle.
+
+- **Brightness**: the filter cutoff (up to 3 octaves either way) and each oscillator's own filter.
+- **Thin**: a low cut on each oscillator, fewer and less detuned unison voices, quieter subs. Below 0 the subs get louder, and a sound
+  with no sub gets a round one an octave down.
+- **Haze**: noise and reverb. A quiet hiss comes in if there is no noise, and a reverb goes into a free effect slot if there is none.
+- **Wobble**: how far the LFOs move the wavetable position and the cutoff. If nothing moves them yet, an LFO is put on them.
+- **Bloom**: a slower attack, a longer release and a bigger, longer reverb.
+- **Complexity**: up to two more oscillators (an octave up, then a fifth above that), deeper phase modulation and deeper modulation.
+  Below 0 the other oscillators fade and the modulation gets shallower.
+
+**RESET** puts all six back and the sound with them. **KEEP** puts the knobs back to the middle and keeps the sound as it is. Loading a
+preset puts the knobs back to 0.
+
+### From Audio: sounds from a recording
+
+![The From Audio tab](screens/magpipes-from-audio.png)
+
+From Audio turns a short recording into four Magpipes sounds. Use one note: a bass hit, a stab, a pluck, a pad or a sung vowel. It
+reads WAV, AIFF, FLAC, MP3 and Ogg. Load a file, or drop one on the tab.
+
+- Choose up to 4 seconds of the file on the waveform.
+- **MAKE SOUNDS** measures the part you chose: its pitch, how fast it gets loud and how it fades, its spectrum, where its brightness
+  sits and how it moves, how noisy it is, odd against even harmonics, how it wobbles, and how wide it is.
+- The same things were measured once for every factory preset. The presets nearest to your recording are the starting points. Then a
+  few controls are fitted: the amp envelope, the brightness, the noise and the wobble.
+- **Match to Imagine**: at Match you get the fit and nothing else. Towards Imagine, more of Vary's variation is added on top.
+- **Variant diversity**: at 0 all four start from the nearest preset. Higher, they start further down the list and differ more.
+- The line under the button gives the pitch it heard and the nearest presets.
+- It works in the background. The sound you hear does not change until you press one of the four buttons. Each press is one step of
+  UNDO.
+- Each sound plays at the recording's pitch on a key of its own; the panel says which key to play. A bass preset may sit an octave under
+  the key.
+- It never changes the master level, voices, macros, wind controller settings, bend range, loudness settings, the pad or the animator.
+- If nothing can be made, it says why: the part is too short, there is nothing to hear, the file cannot be read, or the stored preset
+  measurements are out of date.
+
+What it does not do:
+
+- It does not make a wavetable from the recording. The four sounds are factory presets moved towards it.
+- It does not separate a mix into parts, follow chords or several notes, or rebuild the recording's own effects.
+- They share its pitch, its loudness shape and its brightness, not its exact tone.
+- The play button that previews the chosen part is in the standalone app only. A plug-in has no clean way to play a file past the
+  host, so in a plug-in there is no play button.
 
 When the factory presets or the engine's sound change, measure the presets again:
 `skweepy_magpipes_check --features Source/star/StarPresetFeatures.h`. The check tool fails until you do.
 
-## MAP routes from Magpipes' own sources
+## MAP
 
-In the MAP panel every matrix source can be dragged onto a control: the amp envelope, the modulators, performers, trackers,
-macros, velocity, key, wheels, aftertouch, breath and the two random values. Such a route moves the value the sound hears, not
-the knob, and it runs one block behind the sound. A per-note source is taken from the newest note.
+![The MAP panel](screens/magpipes-map.png)
 
-These routes belong to the sound, like the matrix: they are saved in your presets and in the project, and loading any preset
-replaces them with that preset's own (a factory preset has none). Controller routes (MIDI learn) and routes from LFO A and
-LFO B belong to the project: a preset load leaves them alone. UNDO does not bring back the routes a preset load replaced.
+**MAP** on the header opens the MAP panel. Click any knob, slider or button to give it to a controller (MIDI learn). Or drag a
+modulator from the panel onto a control.
+
+- Every matrix source is in the panel: the amp envelope, the modulators, performers, trackers, macros, velocity, key, wheels,
+  aftertouch, breath and the two random values. Two more, **LFO A** and **LFO B**, are the MAP's own LFOs.
+- A MAP route moves the value the sound hears, not the knob. It runs one block behind the sound. A per-note source is taken from the
+  newest note.
+- While MAP is open, each modulator card shows every one of its controls in a small grid, so a source can be dropped on any of them.
+- Routes from Magpipes' own sources belong to the sound. They are saved with your presets and the project, and a preset load replaces
+  them with that preset's own. Controller routes and routes from LFO A and LFO B belong to the project: a preset load leaves them
+  alone.
+
+See [the mapping guide](MAPPING.md) for the rest of MAP.
 
 ## Wind controllers, the NuRAD and MPE
 
@@ -331,16 +474,16 @@ Plug in a factory-default NuRAD (or an EWI), load any preset and play. There is 
 | Patch buttons | Program change. | Nothing. |
 
 The NuRAD plays one line, so Magpipes plays it on one voice. Unison, the unison chord, the modulators and the effects work as the
-preset has them. With the NuRAD at its factory settings the middle octave plays MIDI notes 58 to 74. For a bass preset turn **pitch**
+preset has them. With the NuRAD at its factory settings the middle octave plays MIDI notes 58 to 74. For a bass preset turn **SEMIS**
 down by 12 or 24, or use the NuRAD's octave rollers.
 
 ### The controls
 
-They are in the **Voices, unison and NuRAD** pop-up (the **•••** button of the VOICES block), in the box **NURAD · BREATH**.
+They are on the **Voice** tab (or the Pitch section's **•••**), in the box **NURAD · BREATH**.
 
 - **Wind controller**: **Auto**, **Off** or **On**.
   - **Auto** (the default) switches all of the above on when breath is found. It stays off for a keyboard, a piano roll and an MPE
-    controller: for them nothing is different from before.
+    controller: for them nothing is different.
   - **Off**: breath is not looked for. A NuRAD then plays like a keyboard.
   - **On**: always one breath-played voice. It is silent until breath arrives.
   - Loading a factory preset puts it back to **Auto**. Your own presets keep what you saved.
@@ -348,13 +491,13 @@ They are in the **Voices, unison and NuRAD** pop-up (the **•••** button of
 - **Breath > bright**: how far the breath opens the filter, for sounds that do not route breath to the filter themselves.
   - At 50 % (the default) the filter is two octaves lower at no breath and where the sound has it at full breath. At 0 the breath
     leaves the filter alone.
-  - A sound with a matrix row from **Breath** to **Filter Cutoff** (any amount but zero) keeps exactly its own amount. The knob
-    does nothing for it. Every factory preset has such a row, so the factory presets are not changed by this knob. Set their
-    amount in the **Modulation matrix**.
+  - A sound with a matrix row from **Breath** to **Filter Cutoff** keeps exactly its own amount, and the knob does nothing for it.
+    Every factory preset has such a row. Set its amount on the **Matrix** tab.
   - It works when the filter is on. A comb filter and a high-pass are left alone.
 - **Lip > vibrato**: the depth at full lip, 0 to 100 cents. At 0 the lip is only the mod wheel.
 - **Smoothing**: takes the steps out of the breath data.
-- The line under the knobs says whether a wind controller is being heard. The bar beside them shows the breath.
+- The line under the knobs says whether a wind controller is being heard. The bar beside them, and **BR** on the macro strip, show the
+  breath.
 
 Breath is also a matrix source and a tracker input, for anything else you want it to move.
 
@@ -370,7 +513,7 @@ An MPE controller is not treated as a wind controller. Each note keeps its own v
 
 See [How it reads the NuRAD](NURAD.md) for what the NuRAD sends and how the breath is found.
 
-## The presets
+## The factory presets
 
 300 factory presets in twenty families of fifteen:
 
@@ -380,14 +523,41 @@ See [How it reads the NuRAD](NURAD.md) for what the NuRAD sends and how the brea
 | Other | Stab, Garage Keys, Pluck, Sync Lead, Pipe Lead, Pad, FX |
 
 Every preset is thick and layered:
-- **Basses**: a wide detuned unison top (three to five voices) over a solid mono sub, either the second oscillator set to SOLO or the
-  Oscillator insert playing a sine an octave down. The low end stays tight in mono.
+
+- **Basses**: a wide detuned unison top (three to five voices) over a solid mono sub. The low end stays tight in mono.
 - **Leads**: five to seven unison voices spread wide, a second layer an octave below, and Dimension for width.
 - **Pads**: seven or eight voices, wide and detuned, with Dimension.
 - **Keys, plucks and stabs**: unison, a second oscillator layer and Dimension. Stabs keep their unison voices as the chord.
 
-Each was rendered playing a bass-house riff and levelled to its family's loudness. The check tool plays every one of them on each
-build: each must sound, stay clean and not clip.
+In every factory preset the mod wheel moves the cutoff, and aftertouch and breath open the filter.
+
+**Four named macros.** Every preset has four macros that do something musical, named for what they do. They load at 0, so the preset
+sounds as it was made; turn them up to hear them. Each family has its own four. Some examples:
+
+| Family | Macro 1 | Macro 2 | Macro 3 | Macro 4 |
+|---|---|---|---|---|
+| Organ Bass | Cutoff | Drawbars | Drive | Space |
+| Reese | Cutoff | Detune | Drive | Movement |
+| Wobble | Cutoff | Wobble | Growl | Drive |
+| Talk Bass | Vowel | Throat | Talk | Drive |
+| Acid | Cutoff | Resonance | Squelch | Drive |
+| Metal | Cutoff | Ring | Clang | Fracture |
+| Garage Keys | Cutoff | Soft | Chorus | Space |
+| Sync Lead | Sync | Bright | Vibrato | Space |
+| Pipe Lead | Tone | Air | Vibrato | Flutter |
+| Pad | Bright | Motion | Air | Space |
+
+- A **Space** macro brings in a reverb that waits in a free effect slot at mix 0, with a character that suits the family.
+- **Vibrato** and **Flutter** on the leads use an LFO with a delay, so they come in after the note starts. Flutter also falls away.
+- **Motion** on the pads starts a looping envelope.
+- **Soft**, **Bright** and **Air** use the oscillators' own filters.
+
+**The pad.** On every pad and lead, macros 1 and 2 are linked to the pad. Corner 1 is where the sound loads. Corner 2 opens macro 1;
+corner 3 opens macro 2; corner 4 opens both. While a macro is linked, the pad moves it and its knob is not heard. To use the knob,
+turn the link dot over it off in the play view. The pads also have an animator shape ready: switch the animator on to move them.
+
+Each preset was rendered playing a bass-house riff and levelled to its family's loudness. The check tool plays every one of them on
+each build: each must sound, stay clean and not clip. It also checks that each macro, turned up, changes the sound.
 
 ## Install
 
@@ -396,4 +566,5 @@ Ableton Live it appears under Plug-Ins > VST3 > Skweepy > Magpipes. See [Using i
 
 ## Loudness
 
-The LUFS pill in the top bar opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).
+The LUFS pill on the header opens the loudness meter, AUTO LEVEL, output trim and true-peak limiter. They are the same in every Skweepy
+plug-in and stay put when you change presets: see [the loudness guide](LOUDNESS.md).

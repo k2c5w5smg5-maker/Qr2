@@ -84,8 +84,8 @@ public:
     // ---- the pad and the animator (StarAnimator.h) ----
     // Four corners, each a snapshot of the sixteen macros, and a link per macro. A linked macro is heard at the blend of its
     // corner values for the pad's position (plus whatever the MAP adds to it); an unlinked macro is heard at its knob. The macro
-    // parameters are never written. Corners and links belong to the sound: saved with user presets and the project, cleared by
-    // a factory preset and Init. They are not in the undo history (like the performers' patterns). Message thread; the audio
+    // parameters are never written. Corners and links belong to the sound: saved with user presets and the project. A factory
+    // preset brings its own (the pads and leads link two macros; the rest bring none) and Init clears them. They are not in the undo history (like the performers' patterns). Message thread; the audio
     // thread only reads them.
     // Corner c is 0..3 (corner 1 is at (0, 0), 2 at (1, 0), 3 at (0, 1), 4 at (1, 1)); macro m is 0..15.
     float getPadCorner (int corner, int macro) const;
@@ -95,7 +95,7 @@ public:
     bool isPadLinked (int macro) const;
     void setPadLinked (int macro, bool linked);
     juce::uint32 getPadLinks() const                          { return padLinks.load(); }   // bit m: macro m is linked
-    void clearPad();                                   // no links, every corner at 0 (what a factory preset gets)
+    void clearPad();                                   // no links, every corner at 0 (what Init and most factory presets get)
     int getPadRevision() const                                { return padRevision.load(); }   // goes up whenever a corner or a link changes
     anim::Point getPadPosition() const                 // Status::padX / padY without the rest
         { return { statusPadX.load (std::memory_order_relaxed), statusPadY.load (std::memory_order_relaxed) }; }
@@ -161,7 +161,8 @@ public:
     juce::ChangeBroadcaster& getPresetBroadcaster()           { return presetBroadcaster; }
 
     // The names the screen shows under the sixteen macros and the mod wheel. They belong to the sound: saved with user presets and
-    // the project, and a factory preset (or a preset saved without names) gets names from what its macros and wheel move.
+    // the project. A factory preset brings the names written in the bank; a preset saved without names (and any macro the bank
+    // leaves unnamed) gets names from what its macros and wheel move.
     // Plain text, one line, at most maxNameLength characters; an empty name gives the default ("Macro 5", "Mod Wheel").
     // Message thread.
     static constexpr int maxNameLength = 16;
@@ -188,7 +189,8 @@ public:
 
 private:
     void parameterChanged (const juce::String&, float) override   { if (! loading.load()) modified.store (true); }
-    void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name);
+    // a factory preset also brings its names and its pad (`from`); Init and the others bring none (the names come from the sound)
+    void applyValues (const std::vector<std::pair<juce::String, float>>& values, const juce::String& name, const StarPreset* from = nullptr);
     void handleMidi (const juce::MidiMessage&);
     void updateWind();                                  // is a wind controller's line playing, and its bite and lip
     void playWindLine();                                // the line's notes, to the engine

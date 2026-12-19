@@ -1,4 +1,4 @@
-// Magpipes: the three stereo effects after the voices (X, Y, Z). Nine kinds, each with up to five controls, a mode and a mix.
+// Magpipes: the three stereo effects after the voices (X, Y, Z). Ten kinds, each with up to five controls, a mode and a mix.
 // Plain C++, nothing allocated while playing.
 #pragma once
 
@@ -47,6 +47,7 @@ public:
         for (auto& v : diff) std::fill (v.begin(), v.end(), 0.0f);
         for (auto& x : diffPos) x = 0;
         w = 0;  lfo = 0.0f;  fbL = fbR = 0.0f;  lastType = fxOff;  delaySm = delaySmR = 0.0f;
+        ringPhase[0] = 0.0f;  ringPhase[1] = 0.25f;  ringInc[0] = ringInc[1] = -1.0f;
     }
 
     // once per block
@@ -90,6 +91,13 @@ public:
                 break;
             }
             case fxExpander:  k1 = 2.0f * p1;  k2 = coef (40.0f + 360.0f * p2);  k3 = 0.02f * p3; break;
+            case fxRing:
+                // Freq: the left carrier from 10 Hz to 4 kHz; Spread: the right one up to half an octave higher; Shape: sine to square
+                ringTarget[0] = 10.0f * std::pow (400.0f, p1) / rate;
+                ringTarget[1] = ringTarget[0] * std::exp2 (0.5f * p2);
+                for (int c = 0; c < 2; ++c) if (ringInc[c] < 0.0f) ringInc[c] = ringTarget[c];       // the first block starts at the target
+                k3 = p3;
+                break;
             default: break;
         }
     }
@@ -245,6 +253,20 @@ public:
                     yl = mid + side;  yr = (k3 > 0.00002f ? 0.5f * (mid + h) : mid) - side;
                     break;
                 }
+                case fxRing:                                                       // each side times its own carrier: the sum and difference tones
+                {
+                    float y[2] = { xl, xr };
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        ringInc[c] += (ringTarget[c] - ringInc[c]) * 0.002f;      // a turned knob glides, so no clicks
+                        ringPhase[c] += ringInc[c];  if (ringPhase[c] >= 1.0f) ringPhase[c] -= 1.0f;
+                        const float sn = dsp::sinC (ringPhase[c]);
+                        const float carrier = sn + k3 * ((sn >= 0.0f ? 1.0f : -1.0f) - sn) * std::min (1.0f, 8.0f * std::abs (sn));   // towards a square, still smooth at zero
+                        y[c] *= carrier;
+                    }
+                    yl = y[0];  yr = y[1];
+                    break;
+                }
                 default: break;
             }
             w = (w + 1) & mask;
@@ -295,12 +317,14 @@ private:
         for (auto& v : apz) for (auto& x : v) x = 0.0f;
         for (auto& v : diff) std::fill (v.begin(), v.end(), 0.0f);
         fbL = fbR = 0.0f;  delaySm = delaySmR = 0.0f;
+        ringPhase[0] = 0.0f;  ringPhase[1] = 0.25f;  ringInc[0] = ringInc[1] = -1.0f;
     }
 
     float rate = 44100.0f;
     int type = fxOff, lastType = fxOff, lineSize = 1, w = 0, mode = 0;
     float p1 = 0.5f, p2 = 0.5f, p3 = 0.5f, mix = 0.0f, k1 = 0.0f, k2 = 0.0f, k3 = 0.0f, c1 = 0.0f, c2 = 0.0f, g1 = 0.0f, lfo = 0.0f, lfoInc = 0.0f, fbL = 0.0f, fbR = 0.0f, delaySm = 0.0f;
     float p4 = 0.5f, p5 = 0.0f, k4 = 0.0f, delaySmR = 0.0f;
+    float ringPhase[2] = { 0.0f, 0.25f }, ringInc[2] = { -1.0f, -1.0f }, ringTarget[2] = {};    // Stereo Ring: the two carriers (cycles, per sample)
     std::vector<float> line[2], comb[2][8], ap[2][4], diff[4];
     int combPos[2][8] = {}, apPos[2][4] = {}, combSize[2][8] = {}, combLen[2][8] = {}, diffPos[4] = {}, diffLen[4] = { 1, 1, 1, 1 };
     float combLp[2][8] = {}, st[2][4] = {}, apz[2][6] = {};

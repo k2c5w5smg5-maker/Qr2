@@ -551,6 +551,7 @@ public:
             fp[i] = params.fx[(size_t) i];
             fp[i].p1 = detail::clamp01 (fp[i].p1 + gdest[fxDest (i, 0)]);  fp[i].p2 = detail::clamp01 (fp[i].p2 + gdest[fxDest (i, 1)]);
             fp[i].mix = detail::clamp01 (fp[i].mix + gdest[fxDest (i, 2)]);
+            fp[i].send = detail::clamp01 (fp[i].send + gdest[fxSendDest (i)]);      // the send, like the mix (a reverb or a delay reads it)
         }
         fx.configure (fp, params.fxRoute, hostBpm);
         fx.process (left, right, numSamples);

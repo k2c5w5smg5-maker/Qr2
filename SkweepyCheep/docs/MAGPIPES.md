@@ -166,9 +166,10 @@ side by side.
 The reverb and the delay add their sound to the dry sound, which always passes at full level. For these two the mix is called
 **return**: how much of the effect comes back. They also have a **send**: how much of the sound goes into the effect. Send starts at
 100 %, which is how the effect always sounded. At 0 nothing new goes in, and a tail that is ringing dies away. Turn the send down to
-keep the attack of a note out of a long reverb, or move it with a macro or a modulator to throw single notes into the delay. The
-other types blend the dry and the effect sound with their mix, and have no send. The effects card (**•••**) shows the send of all
-three slots.
+keep the attack of a note out of a long reverb, or move it with a macro or a modulator to throw single notes into the delay. Each send
+is also a matrix destination (**FX X Send**, **FX Y Send**, **FX Z Send**). A modulator dropped on the send knob makes a matrix row,
+like one dropped on the mix. The other types blend the dry and the effect sound with their mix, and have no send. The effects card
+(**•••**) shows the send of all three slots.
 
 Two types have modes and two more controls:
 
@@ -273,7 +274,8 @@ scales it (**via**).
 - **Sources**: the amp envelope, the eight modulators, three performers, four trackers, sixteen macros, velocity, key, mod wheel, pitch
   bend, aftertouch, breath and the two random values.
 - **Destinations**: almost every control. Pitch, every oscillator's pitch, position, mode controls, level, pan, filter and PM depths,
-  the phase modulators, noise, the inserts, the filter, amp, feedback, unison, the effects and the modulators' rates.
+  the phase modulators, noise, the inserts, the filter, amp, feedback, unison, the effects, the effects' sends and the modulators' rates.
+- New destinations are added at the end of the list, so a saved row keeps its meaning. The three sends are the last three.
 
 ## Drag to assign, and the arcs
 
@@ -423,8 +425,21 @@ or a sung vowel. It reads WAV, AIFF, FLAC, MP3 and Ogg. Load a file, or drop one
 
 - Choose up to 4 seconds of the file on the waveform.
 - **Play** plays the chosen part through Magpipes' own output, in the standalone app and in a host alike. The square button stops it.
-  It is added after the master and the loudness stage, at the host's sample rate. It also stops at its end, when the host's transport
-  starts or stops, and when you load a preset or a project. It is never saved.
+  It plays at the host's sample rate. It also stops at its end, when the host's transport starts or stops, and when you load a preset
+  or a project. It is never saved.
+- The preview plays as loud as the synth. Before it plays, the part is measured (integrated LUFS over the whole part). If the synth
+  has been sounding over the last 3 seconds (louder than -50 LUFS), the preview is matched to the synth's loudness then. If the
+  synth is quiet, it is matched to the loudness target in the LUFS panel (-14 LUFS unless you changed it). It keeps that level to
+  its end. A quiet file and a loud file sound about equally loud.
+- Its own peaks never go past -1 dBFS. A limiter takes off up to 6 dB from them. A part that would need more (mostly clicks and
+  little else) is turned down as a whole, so it plays quieter.
+- The synth and the preview together never go past the output ceiling: the limiter's ceiling while the limiter is on, else -1 dBFS.
+  Where the sum would, only the preview is turned down, at once, and it comes back up over 150 ms. The synth is never touched. (If
+  the synth alone is already over -1 dBFS with the limiter off, the preview only may not make it louder.)
+- The small knob beside the square button is the preview's **level**: -24 to +6 dB, 0 dB is matched. Double-click it for 0 dB. Above
+  0 dB it only goes as far as the peaks allow. It is saved with the project, not with presets.
+- The LUFS meter shows the preview while it plays. The preview is added after the loudness stage, so AUTO LEVEL, trim and the limiter
+  act on the synth alone and do the same to it with or without a preview.
 - **Use** chooses what MAKE SOUNDS, MAKE WAVETABLE and Play work from: **Whole** (the part as it is), **Tone** (only its steady
   harmonics) or **Hits** (only its clicks, plucks and the noise of its attack). Tone and Hits add up to the whole part.
 - **MAKE SOUNDS** measures the part you chose: its pitch, how fast it gets loud and how it fades, its spectrum, where its brightness
@@ -445,23 +460,47 @@ or a sung vowel. It reads WAV, AIFF, FLAC, MP3 and Ogg. Load a file, or drop one
   measurements are out of date.
 
 **MAKE WAVETABLE** makes a wavetable from the chosen part (or its tone or hits) and puts it into the oscillator chosen beside it (Osc 1
-at first). That oscillator's Wavetable is set to User Wavetable.
+at first). That oscillator's Wavetable is set to User Wavetable. **Detail** says what else it sets up.
 
-- It finds the pitch, then takes up to 64 single cycles, spread from where the sound starts to where it has faded 30 dB. Playing
-  through Position goes through the recording: the first frame is its start, the last frame its end.
+- **Full** (the default) builds a whole sound around the table, so it sounds like the recording, not a thin copy of it:
+  - The table gets up to 128 frames, one cycle each. More of them sit in the attack, where the sound changes fastest.
+  - A one-shot mod envelope sweeps Position through the frames over the held note, in the recording's own time. Then it rests on the
+    last frame.
+  - The recording minus its harmonics is its air: breath, noise and the attack's click. A noise source plays it. Its type, Colour and
+    Pitch are chosen to match the air's spectrum. A mod envelope follows the air's level, so a click comes out as a short burst.
+  - The amp envelope follows the recording's loudness: its attack, decay, sustain and release.
+  - When the tone comes in slower than the air, a mod envelope gives the oscillator its own attack.
+  - A clear vibrato gets an LFO on the pitch at the same rate and depth.
+  - A wide recording gets two unison voices.
+  - The oscillator's level and the noise's level are set so the tone and the air each come out as loud as in the recording.
+  - The rest of the sound starts from INIT: the other oscillators, the other noise and the filter are off, and the effects and the
+    matrix are as INIT has them. It never changes the master level, voices, macros, wind settings, loudness settings, the pad or the
+    animator. It leaves alone the mods that MAP routes from.
+  - It is one step of UNDO. The line under the button says what it set up, for example "Osc 1 plays it, swept by Mod 1. Air: Noise 1
+    (Hiss), by Mod 2."
+- **Clean** makes the table alone, as before: up to 64 cycles, spread from the start to where the sound has faded 30 dB. Nothing else
+  changes. It warns when the oscillator is off.
 - Each cycle is read at the pitch heard at that moment, drawn at the table's frame length, and turned so the frames line up. It has no
-  DC, and the table is brought up to full level.
-- It works in the background. The line under the button says what it made, and warns when the oscillator is off.
-- The table is saved with the project and with your presets, like a wavetable you load from a file.
+  DC, and every frame is brought up to full level.
+- It works in the background, in a second or so.
+- The table and everything Full set up are saved with the project and with your presets.
 - A part with no steady pitch (a noise, a drum, a chord) or one that is too short gives a message, and the oscillator keeps what it had.
-- Loading one of the four made sounds afterwards sets the oscillator's Wavetable from that sound. Your table stays in the user slot.
+- **Keep my wavetable** (on at first): when you load one of the four made sounds after making a wavetable from the same file, that
+  sound keeps your table on its oscillator. With Full it also keeps the sweep, the air and the vibrato, where the sound has a free
+  noise, mods and slots. The table is tuned to the key that sound plays on. Turn the switch off and a made sound brings its own
+  wavetable. A table from another file, or one you replaced since, is not kept.
 
 What it does not do:
 
 - The four sounds are factory presets moved towards the recording. They share its pitch, its loudness shape and its brightness, not
   its exact tone. For its exact tone, make a wavetable.
-- A wavetable holds one cycle per frame. Noise, breath and the attack's click do not survive in it, and neither does vibrato faster
-  than the frames.
+- Full's air is one of Magpipes' noise types, shaped to the air's spectrum and level. It is not the recording's own noise, so a
+  breath with a sharp formant or a pitched rattle comes out smoother.
+- Each frame is one steady cycle. Pitch moves come back only as the one vibrato LFO. A slide, a scoop or a vibrato that changes rate
+  does not.
+- Full plays the recording's timeline on every note. A short key press cuts the sweep and the envelopes short, and a long one rests
+  on the last frame.
+- UNDO takes back the settings. The new table stays in the oscillator's user slot.
 - Tone and Hits split one recording by how steady it is. It does not separate a mix into instruments, follow chords or several notes,
   or rebuild the recording's own effects.
 

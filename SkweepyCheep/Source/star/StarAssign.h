@@ -75,6 +75,7 @@ inline const std::unordered_map<std::string, Target>& targets()
         {
             const std::string f = std::string ("fx") + (char) ('X' + k) + "_";
             put (f + "p1", fxDest (k, 0));  put (f + "p2", fxDest (k, 1));  put (f + "mix", fxDest (k, 2));
+            put (f + "send", fxSendDest (k));
         }
         for (int k = 0; k < numMod; ++k) put ("mod" + std::to_string (k + 1) + "_rate", dModRate0 + k, wayTimesOctaves);
         put ("pitch", dPitch);

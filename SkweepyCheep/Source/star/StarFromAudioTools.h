@@ -14,8 +14,13 @@
 //    smoothly; then it is drawn at frameSize (2048) samples from its harmonics. That is the resampling, and it has no DC.
 // 6. The whole table is scaled so its loudest sample is at 0.95. (wt::Table::build then matches each frame's level, as it
 //    does for every table.)
+// That is MAKE WAVETABLE with Detail: Clean. Detail: Full (StarFullTable.h, the default) builds a whole sound around a table.
 //
 // The preview (previewOf): the chosen part, resampled to the host's rate, with 5 ms fades at either end so it does not click.
+// levelPreview then matches its loudness to the plug-in's loudness target (lufs_target, -14 LUFS unless the player moved it):
+// the part's integrated loudness (BS.1770, gated, over the whole part) is measured and the part is turned up or down to the
+// target. Its peaks are kept under -1 dBFS: a look-ahead limiter takes off up to 6 dB; a part that would need more is turned
+// down as a whole. The player (StarProcessor::mixPreview) adds the level knob on top and never lets a peak pass -1 dBFS.
 //
 // ToolWorker runs either job on a background thread of its own. The message thread starts it, reads whether it is busy and
 // takes the result; nothing here touches the audio thread or the parameters.
@@ -30,6 +35,7 @@
 #include <vector>
 
 #include "StarMatch.h"
+#include "../dsp/Loudness.h"
 
 namespace skweepy::star::match
 {
@@ -184,12 +190,106 @@ inline MadeTable makeTable (const Clip& c, const std::atomic<bool>* cancel = nul
     return makeTable (c.left.data(), c.right.data(), c.size(), c.rate, c.name, cancel);
 }
 
+} // namespace skweepy::star::match
+
+#include "StarFullTable.h"                          // Detail: Full, a whole sound around the table (it uses what is above)
+
+namespace skweepy::star::match
+{
+
 // ---- the preview ----------------------------------------------------------------------------------------------------------------
 struct PreviewAudio
 {
     juce::AudioBuffer<float> audio;                 // two channels
     double rate = 0.0;                              // its sample rate (the host's when it was made)
+    float peak = 0.0f;                              // its largest sample (linear): the player keeps it under previewCeilingDb
+    bool levelled = false;                          // matched to a loudness by levelPreview (else: the file's own level)
+    float targetLufs = -14.0f;                      // levelled: the loudness it was matched to
+    float fileLufs = loud::silentLufs;              // levelled: the part's own loudness as read
+    float matchDb = 0.0f;                           // levelled: the gain levelling gave it (target - own loudness, less any cut for its peaks)
+    float limitedDb = 0.0f;                         // levelled: how far the limiter pulled its loudest peak down (0 or less)
 };
+
+inline constexpr float previewCeilingDb = -1.0f;   // the preview's peaks never go past this (dBFS)
+inline constexpr float previewMaxLimitDb = 6.0f;   // the most the limiter may take off them; a part that needs more is turned down
+
+// The integrated loudness of a buffer (LUFS, both channels as BS.1770 sums them). A part under 400 ms, which the gated
+// reading cannot measure, is read as the K-weighted power of the whole part.
+inline float loudnessOf (const juce::AudioBuffer<float>& b, double rate)
+{
+    const int n = b.getNumSamples(), c = std::min (2, b.getNumChannels());
+    if (n == 0 || c == 0 || rate <= 0.0) return loud::silentLufs;
+    const float* ch[2] = { b.getReadPointer (0), b.getReadPointer (c > 1 ? 1 : 0) };
+    auto meter = std::make_unique<loud::LoudnessMeter>();
+    meter->prepare (rate, c);
+    meter->process (ch, c, n);
+    if (meter->getIntegrated() > -70.0f) return meter->getIntegrated();
+    double e = 0.0;
+    for (int j = 0; j < c; ++j)
+    {
+        loud::KWeighting k;
+        k.prepare (rate);
+        for (int i = 0; i < n; ++i) { const double y = k.run ((double) ch[j][i]);  e += y * y; }
+    }
+    return (float) loud::toLufs (e / (double) n);
+}
+
+// the true peak of a buffer (linear: the largest of the samples and the points between them)
+inline float truePeakOf (const juce::AudioBuffer<float>& b)
+{
+    float m = 0.0f;
+    for (int j = 0; j < std::min (2, b.getNumChannels()); ++j)
+    {
+        loud::TruePeak tp;
+        const float* x = b.getReadPointer (j);
+        for (int i = 0; i < b.getNumSamples(); ++i) m = std::max (m, tp.push (x[i]));
+        for (int i = 0; i < loud::TruePeak::taps; ++i) m = std::max (m, tp.push (0.0f));
+    }
+    return m;
+}
+
+// Matches a preview to `targetLufs` (see the top of this file). Not on the audio thread. Silence is left as it is.
+inline void levelPreview (PreviewAudio& p, float targetLufs)
+{
+    const int n = p.audio.getNumSamples();
+    p.peak = n > 0 ? p.audio.getMagnitude (0, n) : 0.0f;
+    if (n == 0 || p.rate <= 0.0) return;
+    p.levelled = true;
+    p.targetLufs = targetLufs;
+    p.fileLufs = loudnessOf (p.audio, p.rate);
+    p.matchDb = 0.0f;  p.limitedDb = 0.0f;
+    if (! (p.fileLufs > -70.0f)) return;                          // nothing to hear: not brought up
+    float gainDb = juce::jlimit (-60.0f, 60.0f, targetLufs - p.fileLufs);
+    const float peakDb = loud::gainToDb (truePeakOf (p.audio));
+    const float over = peakDb + gainDb - previewCeilingDb;        // how far its peaks would pass the ceiling
+    if (over > previewMaxLimitDb) gainDb -= over - previewMaxLimitDb;
+    p.audio.applyGain (loud::dbToGain (gainDb));
+    const float ceiling = 0.999f * loud::dbToGain (previewCeilingDb);    // a hair under, so rounding never lands on it
+    if (peakDb + gainDb > previewCeilingDb)                       // the limiter, run over the whole part with its delay taken out
+    {
+        const float before = p.audio.getMagnitude (0, n);
+        loud::PeakLimiter lim;
+        lim.prepare (p.rate, 2);
+        const int lat = lim.latency(), total = n + lat;
+        juce::AudioBuffer<float> work (2, total);
+        work.clear();
+        for (int c = 0; c < 2; ++c) work.copyFrom (c, 0, p.audio, std::min (c, p.audio.getNumChannels() - 1), 0, n);
+        for (int at = 0; at < total; at += 512)
+        {
+            float* ch[2] = { work.getWritePointer (0, at), work.getWritePointer (1, at) };
+            lim.process (ch, 2, std::min (512, total - at), ceiling);
+        }
+        for (int c = 0; c < p.audio.getNumChannels(); ++c) p.audio.copyFrom (c, 0, work, std::min (c, 1), lat, n);
+        p.limitedDb = loud::gainToDb (p.audio.getMagnitude (0, n) / std::max (1.0e-9f, before));
+    }
+    if (const float m = p.audio.getMagnitude (0, n); m > ceiling)  // and a plain cap, so no sample passes it
+    {
+        p.audio.applyGain (ceiling / m);
+        gainDb += loud::gainToDb (ceiling / m);
+    }
+    p.matchDb = gainDb;
+    p.peak = p.audio.getMagnitude (0, n);
+}
 
 // The clip at `hostRate` (as it is when hostRate is 0 or the same), with 5 ms fades at either end. Not on the audio thread.
 inline std::unique_ptr<PreviewAudio> previewOf (const Clip& c, double hostRate)
@@ -217,6 +317,7 @@ inline std::unique_ptr<PreviewAudio> previewOf (const Clip& c, double hostRate)
         const float g = (float) i / (float) fade;
         for (int ch = 0; ch < 2; ++ch) { p->audio.getWritePointer (ch)[i] *= g;  p->audio.getWritePointer (ch)[outN - 1 - i] *= g; }
     }
+    p->peak = p->audio.getMagnitude (0, outN);
     return p;
 }
 
@@ -234,7 +335,10 @@ public:
         double start = 0.0, end = maxSeconds;
         int part = partWhole;                       // the whole part, its tone or its hits
         int osc = 0;                                // a wavetable: the oscillator it is for
+        int detail = detailFull;                    // a wavetable: Full (a whole sound around it) or Clean (the table alone)
         double hostRate = 0.0;                      // a preview: the rate to play it at
+        float targetLufs = -14.0f;                  // a preview: the loudness it is matched to (levelPreview)
+        bool level = true;                          // a preview: match its loudness (false: the file's own level)
     };
     struct Result
     {
@@ -245,6 +349,8 @@ public:
         Range range;
         juce::String fileName;
         MadeTable table;                            // a wavetable job
+        int detail = detailFull;                    // ... made Full or Clean
+        Layer layer;                                // ... Full: what goes around the table (layer.ok)
         std::unique_ptr<PreviewAudio> preview;      // a preview job
     };
 
@@ -291,7 +397,7 @@ public:
     static Result run (const Job& job, const std::atomic<bool>* cancel)
     {
         Result r;
-        r.kind = job.kind;  r.osc = job.osc;  r.part = job.part;
+        r.kind = job.kind;  r.osc = job.osc;  r.part = job.part;  r.detail = job.detail;
         const auto clip = readClip (job.file, job.start, job.end);
         r.range = clip.range;  r.fileName = clip.name;
         if (! clip.ok()) { r.message = clip.error;  return r; }
@@ -299,14 +405,21 @@ public:
         if (cancel != nullptr && cancel->load()) { r.message = "Cancelled.";  return r; }
         if (job.kind == wavetable)
         {
-            r.table = makeTable (used.left.data(), used.right.data(), used.size(), used.rate,
-                                 clip.name + (job.part == partWhole ? juce::String() : " (" + juce::String (partName (job.part)) + ")"), cancel);
+            const auto name = clip.name + (job.part == partWhole ? juce::String() : " (" + juce::String (partName (job.part)) + ")");
+            if (job.detail == detailClean) r.table = makeTable (used.left.data(), used.right.data(), used.size(), used.rate, name, cancel);
+            else
+            {
+                auto full = makeFull (used.left.data(), used.right.data(), used.size(), used.rate, name, job.osc, cancel);
+                r.table = std::move (full.table);
+                r.layer = full.layer;
+            }
             r.ok = r.table.ok;
             r.message = r.table.message;
         }
         else
         {
             r.preview = previewOf (used, job.hostRate);
+            if (job.level) levelPreview (*r.preview, job.targetLufs);
             r.ok = r.preview->audio.getNumSamples() > 0;
             if (! r.ok) r.message = "The chosen part could not be read.";
         }

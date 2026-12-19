@@ -72,8 +72,10 @@ public:
     }
     void reset()   { stage.reset(); }
 
-    // the very last thing in processBlock: the first two channels, in place
-    void process (juce::AudioBuffer<float>& buffer)
+    // the very last thing in processBlock: the first two channels, in place. A plug-in that adds a sound of its own after the
+    // stage (Magpipes' From Audio preview) passes readNow false, adds it, then calls readOutput: the meter reads the sum, and
+    // the auto level, trim and limiter work on the plug-in's own sound alone, exactly as they would without it.
+    void process (juce::AudioBuffer<float>& buffer, bool readNow = true)
     {
         if (! isAttached()) return;
         log.checkAudio (buffer);                     // NaN or infinity from the sound: silenced here and written to the error log
@@ -89,22 +91,55 @@ public:
         s.limit = limit->load() > 0.5f;
         s.ceiling = ceiling->load();
         float* ch[2] = { buffer.getWritePointer (0), c > 1 ? buffer.getWritePointer (1) : nullptr };
-        stage.process (ch, c, n, s);
-
-        rMomentary.store (stage.momentary(), std::memory_order_relaxed);
-        rShort.store (stage.shortTerm(), std::memory_order_relaxed);
-        rIntegrated.store (stage.integrated(), std::memory_order_relaxed);
-        rPeak.store (stage.truePeakDb(), std::memory_order_relaxed);
-        rPeakMax.store (stage.truePeakMaxDb(), std::memory_order_relaxed);
-        rGain.store (stage.autoGainDb() + s.trim, std::memory_order_relaxed);
-        rLimiting.store (s.limit ? stage.limitingDb() : 0.0f, std::memory_order_relaxed);
-        rInput.store (stage.inputShortTerm(), std::memory_order_relaxed);
+        stage.process (ch, c, n, s, readNow);
+        lastTrim = s.trim;  lastLimit = s.limit;  lastCeiling = s.ceiling;
+        if (readNow) publishReadings();
 
         // the limiter looks ahead: while it is on the host is told about the delay, so the track still lines up
         const int want = s.limit ? stage.latency() : 0;
         if (want != latencyNow) { latencyNow = want;  latencyWanted.store (want);  triggerAsyncUpdate(); }
     }
+    // after process (buffer, false) and whatever was added: the meter and the true peak read what goes out now
+    void readOutput (const juce::AudioBuffer<float>& buffer)
+    {
+        if (! isAttached()) return;
+        const int n = buffer.getNumSamples(), c = std::min (2, buffer.getNumChannels());
+        if (c == 0 || n == 0) return;
+        const float* ch[2] = { buffer.getReadPointer (0), c > 1 ? buffer.getReadPointer (1) : nullptr };
+        stage.readOutput (ch, c, n);
+        publishReadings();
+    }
+    // the loudness the player aims for (lufs_target, LUFS), whether or not the auto level is on
+    float targetLufs() const   { return target != nullptr ? target->load() : -14.0f; }
+    // Audio thread, after process: the plug-in's own sound as it leaves the stage, short-term (the last 3 s), from the input
+    // meter and the gain the stage gave it (auto level and trim; not the limiter). Nothing added after the stage counts.
+    // silentLufs when the sound has been under -70 LUFS.
+    float ownShortTermLufs() const
+    {
+        const float in = stage.inputShortTerm();
+        return in > -70.0f ? in + stage.autoGainDb() + lastTrim : loud::silentLufs;
+    }
+    // Audio thread, after process: the most a sample may reach on the way out (linear): the limiter's ceiling while it is on,
+    // else -1 dBFS
+    float outputCeiling() const   { return loud::dbToGain (lastLimit ? lastCeiling : -1.0f); }
 
+private:
+    float lastTrim = 0.0f;                           // what the last process used (audio thread), for the readings
+    bool lastLimit = false;
+    float lastCeiling = -1.0f;
+    void publishReadings()
+    {
+        rMomentary.store (stage.momentary(), std::memory_order_relaxed);
+        rShort.store (stage.shortTerm(), std::memory_order_relaxed);
+        rIntegrated.store (stage.integrated(), std::memory_order_relaxed);
+        rPeak.store (stage.truePeakDb(), std::memory_order_relaxed);
+        rPeakMax.store (stage.truePeakMaxDb(), std::memory_order_relaxed);
+        rGain.store (stage.autoGainDb() + lastTrim, std::memory_order_relaxed);
+        rLimiting.store (lastLimit ? stage.limitingDb() : 0.0f, std::memory_order_relaxed);
+        rInput.store (stage.inputShortTerm(), std::memory_order_relaxed);
+    }
+
+public:
     // Every plug-in carries this stage, so it also carries the plug-in's error log (see ErrorLog.h): proc.loudness.log
     ErrorLog log;
 

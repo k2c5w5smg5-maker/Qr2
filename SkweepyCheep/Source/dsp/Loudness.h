@@ -309,8 +309,9 @@ public:
     }
     void resetReadings()   { outMeter.resetIntegrated();  inMeter.resetIntegrated();  tpMax = 0.0f;  limiter.resetMax(); }
 
-    // in place, on up to two channels (any more are left alone)
-    void process (float* const* ch, int numChannels, int n, const LoudnessSettings& s)
+    // in place, on up to two channels (any more are left alone). With readOut false the output meter and true peak are not fed:
+    // the caller adds a sound of its own after the stage and then calls readOutput with what goes out (Magpipes' preview).
+    void process (float* const* ch, int numChannels, int n, const LoudnessSettings& s, bool readOut = true)
     {
         const int c = std::min (numCh, numChannels);
         if (c <= 0 || n <= 0) return;
@@ -347,6 +348,14 @@ public:
 
         if (s.limit) limiter.process (ch, c, n, dbToGain (s.ceiling));
 
+        if (readOut) readOutput (ch, numChannels, n);
+    }
+
+    // the output meter and the true peak: what goes out (process does this itself unless told not to)
+    void readOutput (const float* const* ch, int numChannels, int n)
+    {
+        const int c = std::min (numCh, numChannels);
+        if (c <= 0 || n <= 0) return;
         outMeter.process (ch, c, n);
         float m = 0.0f;
         for (int j = 0; j < c; ++j)

@@ -202,7 +202,7 @@ inline void fromAudioToolChecks()
         StarProcessor p;
         p.setUserPresetFolder (temp);
         const int userSlot = Tables::userIndex();
-        p.makeWavetableFromAudio (sawFile, 0.0, 2.0, 0);
+        p.makeWavetableFromAudio (sawFile, 0.0, 2.0, 0, match::partWhole, match::detailClean);   // Clean: the table alone (G1 checks Full)
         const bool busy = p.isMakingWavetable();
         const bool done = f1::waitTools (p);
         const auto* tab = p.getDisplayTable (0);
@@ -213,7 +213,7 @@ inline void fromAudioToolChecks()
         check (busy && landed && heard.finite && heard.peak > 0.01f && heard.peak < 1.0f,
                "MAKE WAVETABLE works in the background, then puts a 64-frame table into Osc 1 as its user wavetable, sets its Wavetable to the user slot, and it sounds");
 
-        p.makeWavetableFromAudio (sawFile, 0.0, 2.0, 4, match::partTone);       // Osc 5, which is off, from the tone
+        p.makeWavetableFromAudio (sawFile, 0.0, 2.0, 4, match::partTone, match::detailClean);   // Osc 5, which is off, from the tone
         f1::waitTools (p);
         const bool fifth = roundToInt (getParam (p, pid::osc (4, "table"))) == userSlot && p.getUserWavetableName (4) == "Saw Note (Tone)"
                            && p.getWavetableFromAudioMessage().contains ("is off") && p.getUserWavetableName (0) == "Saw Note";
@@ -385,10 +385,14 @@ inline void fromAudioToolChecks()
         const double heardHz = crossings > 1 && lastX > firstX ? (crossings - 1) * sr / (lastX - firstX) : 0.0;
         const float level = run.out.getMagnitude (0, start + 600, run.out.getNumSamples() - start - 600);
         const double at = p.getPreviewSeconds();
-        say ("preview of a 441 Hz tone read at 44.1 kHz: heard at " + String (heardHz, 2) + " Hz, peak " + String (level, 3) + "; " + String (at, 3) + " s played after 24 blocks; "
+        // G2: the preview is matched to the loudness target (-14 LUFS): this tone reads -12.7 LUFS, so it comes down about 1.3 dB
+        const float matched = 0.25f * std::pow (10.0f, p.getPreviewMatchDb() / 20.0f);
+        say ("preview of a 441 Hz tone read at 44.1 kHz: heard at " + String (heardHz, 2) + " Hz, peak " + String (level, 3) + " (the file's 0.250 matched by "
+             + String (p.getPreviewMatchDb(), 2) + " dB to " + String (matched, 3) + "); " + String (at, 3) + " s played after 24 blocks; "
              + String (playedAllocations) + " allocations in those blocks");
-        check (quietFirst && pending && playing && std::abs (heardHz - 441.0) < 0.5 && std::abs (level - 0.25f) < 0.01f && std::abs (at - 24.0 * block / sr) < 1.0e-6,
-               "the preview is read in the background, resampled to the host's rate and added to the plug-in's output (a 441 Hz tone from a 44.1 kHz file plays at 441 Hz at 48 kHz)");
+        check (quietFirst && pending && playing && std::abs (heardHz - 441.0) < 0.5 && std::abs (level - matched) < 0.01f && std::abs (p.getPreviewMatchDb() + 1.27f) < 0.3f
+                   && std::abs (at - 24.0 * block / sr) < 1.0e-6,
+               "the preview is read in the background, resampled to the host's rate, matched to the loudness target and added to the plug-in's output (a 441 Hz tone from a 44.1 kHz file plays at 441 Hz at 48 kHz)");
         run.blocks ((int) (0.6 * sr / block));
         const bool endedItself = ! p.isPreviewPlaying() && run.peakFrom (run.out.getNumSamples() - 20 * block) <= 0.0f;
         // STOP: a short fade, then silence

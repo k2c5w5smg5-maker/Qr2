@@ -142,8 +142,16 @@ public:
     // the voices, the macros, the wind settings, the bend range, the loudness controls, the pad and the animator are never
     // written (match::keeps). The MAP routes, the performers' drawn patterns and the user's wavetables stay as they are.
     // The character knobs go back to 0. False when there is no such sound.
+    // When a wavetable was made from the same file and is still in its oscillator's user slot, and "keep my wavetable" is on
+    // (it is at first), the sound keeps it: match::applyLayer puts the table back on that oscillator, tuned to the sound's key,
+    // with its Position sweep, its air and its vibrato where the sound leaves room (isWavetableKept says whether it applies).
     bool auditionFromAudio (int k);
     int getFromAudioAuditioned() const;                // which one the sound is now: 0..3, or -1
+    void setKeepWavetable (bool keep)                         { keepWavetable.store (keep); }
+    bool getKeepWavetable() const                             { return keepWavetable.load(); }
+    bool isWavetableKept() const;                      // a made sound loaded now would keep the made wavetable
+    int getKeptWavetableOsc() const;                   // the oscillator it is in (-1: none)
+    mutate::Sound madeSoundFor (int k) const;          // sound k as auditionFromAudio would write it (the keeps() part from now)
     juce::Thread::ThreadID getFromAudioThreadId() const;   // the worker's thread (nullptr before the first job), for the check tool
 
     // ---- From Audio: a wavetable from the recording, and the preview (StarFromAudioTools.h) ----
@@ -153,15 +161,24 @@ public:
     // makeWavetableFromAudio: a wavetable from the chosen part goes into oscillator `osc` (0..numWt-1) as its user wavetable,
     // and that oscillator's Wavetable is set to the user slot. It is saved with the project and with user presets like any
     // user wavetable. Material without a steady pitch, or too short, gives a message and changes nothing.
-    void makeWavetableFromAudio (const juce::File& file, double start, double end, int osc, int part = match::partWhole);
+    // `detail` is match::Detail. Clean: only the table and that oscillator's Wavetable change. Full (the default): a whole sound
+    // is built around the table (StarFullTable.h): the oscillator, a noise for the air, envelopes and an LFO in the modulators
+    // and matrix, the amp envelope and the unison; everything else is Init's, and match::keeps() is left alone. It is one step
+    // of UNDO ("Make wavetable"), and the message says what it set up. The table itself is not in UNDO, like every user table.
+    void makeWavetableFromAudio (const juce::File& file, double start, double end, int osc, int part = match::partWhole, int detail = match::detailFull);
     bool isMakingWavetable() const;
     int getWavetableFromAudioRevision() const                 { return tableRevision.load(); }   // goes up when a table job has been taken in
     juce::String getWavetableFromAudioMessage() const;        // what the last table job said (made, or why not)
     bool wasWavetableFromAudioMade() const                    { return tableMade.load(); }
-    // previewFromAudio: the chosen part (or its tone or hits) is read in the background, resampled to the host's rate, and
-    // then plays once through the plug-in's own output, added after the master (after the loudness stage). It stops at its
-    // end, at stopPreview(), when the host's transport starts or stops, and when a preset, Init or a project is loaded. It
-    // is never saved.
+    // previewFromAudio: the chosen part (or its tone or hits) is read in the background, resampled to the host's rate,
+    // matched to the loudness target (lufs_target; match::levelPreview, peaks under -1 dBFS), and then plays once through the
+    // plug-in's own output, added after the master and the loudness stage, so the auto level, trim and limiter act on the
+    // synth alone. The LUFS meter reads the sum. When it starts while the synth is sounding (its short-term loudness over the
+    // last 3 s above -50 LUFS, read from the loudness stage's input meter), it is matched to the synth's loudness instead of
+    // the target, and keeps that level to its end. Where the synth and the preview together would pass the output ceiling (the
+    // limiter's while it is on, else -1 dBFS) only the preview is turned down: at once, and back up over 150 ms. The synth's
+    // signal is never touched. It stops at its end, at stopPreview(), when the host's transport starts or stops, and when a
+    // preset, Init or a project is loaded. It is never saved.
     void previewFromAudio (const juce::File& file, double start, double end, int part = match::partWhole);
     void stopPreview();
     bool isPreviewPlaying() const;
@@ -170,6 +187,19 @@ public:
     juce::String getPreviewMessage() const;                   // why the last preview could not play (empty when it could)
     // hands a prepared buffer to the audio thread and plays it (message thread; previewFromAudio ends here)
     void playPreviewBuffer (std::unique_ptr<match::PreviewAudio> audio);
+    // the preview's level knob: dB on top of the matched level (-24..+6, 0: matched). Message thread. Kept with the project
+    // (the <View> setting "previewLevel", in tenths of a dB; at 0 nothing is saved), never with a preset. A peak never passes
+    // -1 dBFS, so above 0 it only goes as far as the part's peaks allow. A change glides across one block.
+    static constexpr float previewLevelMin = -24.0f, previewLevelMax = 6.0f;
+    void setPreviewLevelDb (float db);
+    float getPreviewLevelDb() const                           { return previewLevelDb.load(); }
+    // what the matching did to the preview playing now (dB; 0 when none): the target against the part's own loudness
+    float getPreviewMatchDb() const;
+    // what the preview playing now is matched to (LUFS), and whether that is the synth's loudness (false: the target)
+    float getPreviewMatchLufs() const                         { return previewMatchLufs.load (std::memory_order_relaxed); }
+    bool isPreviewMatchedToSynth() const                      { return previewMatchedToSynth.load (std::memory_order_relaxed); }
+    // the most the preview was turned down in the last block so the sum stays under the ceiling (dB, 0 or less)
+    float getPreviewDuckDb() const                            { return previewDuckDb.load (std::memory_order_relaxed); }
     void collectFromAudioTools();
 
     // presets
@@ -262,7 +292,8 @@ private:
 
     std::array<std::atomic<float>, perfCells> perfValue, perfSlope;
 
-    struct UserTable { std::shared_ptr<Table> table; juce::String name; juce::MemoryBlock data; };
+    struct UserTable { std::shared_ptr<Table> table; juce::String name; juce::MemoryBlock data; int serial = 0; };   // serial: new for every table set
+    int tableSerials = 0;
     std::array<UserTable, numWt> userTables;
     std::vector<std::pair<std::shared_ptr<Table>, juce::uint32>> retiredTables;   // with the block count when retired: freed by dropRetired()
     juce::ChangeBroadcaster wavetableBroadcaster;
@@ -330,6 +361,11 @@ private:
     match::ToolWorker tableWorker, previewWorker;
     std::atomic<int> tableRevision { 0 };
     std::atomic<bool> tableMade { false };
+    // the wavetable MAKE WAVETABLE made last, for the made sounds to keep (message thread)
+    struct MadeTableInfo { match::Layer layer;  juce::File file;  int serial = -1; } madeTable;
+    juce::File tableJobFile, soundsJobFile;             // the files of the last wavetable job and the last MAKE SOUNDS job
+    std::atomic<bool> keepWavetable { true };
+    juce::uint32 mapBusyMods() const;                   // bit m: Mod m+1 is the source of a route in the MAP
     juce::String tableMessage, previewMessage;          // guarded by lock
     struct ToolTimer final : juce::Timer
     {
@@ -348,6 +384,13 @@ private:
     std::atomic<double> previewPos { 0.0 };             // how far it has played, in the buffer's samples (for the screen)
     const match::PreviewAudio* audioPreview = nullptr;  // audio thread: the buffer it plays, and where
     double audioPreviewPos = 0.0;
+    float audioPreviewGain = 1.0f;                      // audio thread: the gain the last block ended on (the level knob glides)
+    float audioPreviewDuck = 1.0f;                      // audio thread: the preview's own turn-down under the ceiling (1: none)
+    float audioPreviewRef = -14.0f;                     // audio thread: the synth's loudness the preview started at (when matched to it)
+    bool audioPreviewRefSynth = false;
+    std::atomic<float> previewLevelDb { 0.0f };         // the level knob
+    std::atomic<float> previewMatchLufs { -14.0f }, previewDuckDb { 0.0f };
+    std::atomic<bool> previewMatchedToSynth { false };
     int hostWasPlaying = -1;                            // audio thread: the transport as the last block saw it (-1: not yet)
     std::atomic<juce::uint32> audioBlocks { 0 };        // goes up at the end of every processBlock: what was retired before can go
     void mixPreview (juce::AudioBuffer<float>&, bool stopNow);    // audio thread

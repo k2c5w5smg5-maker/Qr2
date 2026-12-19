@@ -197,10 +197,12 @@ enum Dest { dNone = 0, dPitch, dOsc0, dPm1Pitch = dOsc0 + numWtFirst * numOscDes
             dUniPos = dOscMore0 + (numWt - numWtFirst) * numOscDests, dFilFm,
             dOscFilter0,                                                                      // added later again: each oscillator's own filter (1 to 8),
             dNoise1Pitch = dOscFilter0 + numWt, dNoise2Pitch, dAuxLevel,                      // each noise's pitch and the overall aux amount
-            numDests };
+            dFxSend0,                                                                         // added later again: each effect's send (X, Y, Z)
+            numDests = dFxSend0 + numFx };
 inline constexpr int oscDest (int osc, int which)  { return (osc < numWtFirst ? dOsc0 + osc * numOscDests : dOscMore0 + (osc - numWtFirst) * numOscDests) + which; }
 inline constexpr int insDest (int slot, int which) { return dIns0 + slot * 3 + which; }          // 0 first control, 1 second, 2 mix
 inline constexpr int fxDest (int slot, int which)  { return dFx0 + slot * 3 + which; }           // 0 first control, 1 second, 2 mix
+inline constexpr int fxSendDest (int slot)         { return dFxSend0 + slot; }                    // how much goes into a reverb or a delay
 inline const StrList& destNames()
 {
     static const StrList n = []
@@ -219,6 +221,7 @@ inline const StrList& destNames()
         for (auto* s : { "Unison Position Spread", "Filter FM" }) v.push_back (s);
         for (int o = 1; o <= numWt; ++o) v.push_back ("Osc " + std::to_string (o) + " Filter");
         for (auto* s : { "Noise 1 Pitch", "Noise 2 Pitch", "Aux Level" }) v.push_back (s);
+        for (auto* f : fx) v.push_back (std::string ("FX ") + f + " Send");
         return v;
     }();
     return n;

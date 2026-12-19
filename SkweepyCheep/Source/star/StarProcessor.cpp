@@ -88,6 +88,12 @@ namespace
             return w == 2 ? String ("FX Mix") : "FX " + String::charToString ((juce_wchar) ('X' + slot)) + " " + String (w + 1);
         }
         if (d >= dModRate0 && d < dOscMore0) return "Mod " + String (d - dModRate0 + 1) + " Rate";
+        if (d >= dFxSend0 && d < dFxSend0 + numFx)                  // "Reverb Send" (the slot's type when it has a send), else "FX X Send"
+        {
+            const int slot = d - dFxSend0, type = whole (pid::fx (slot, "type"));
+            if (fxHasSend (type)) return String (fxNames()[(size_t) type]) + " Send";
+            return "FX " + String::charToString ((juce_wchar) ('X' + slot)) + " Send";
+        }
         return {};
     }
 }
@@ -315,12 +321,13 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         for (int d = 0; d < numDests; ++d) statusDest[(size_t) d].store (dests[d], std::memory_order_relaxed);
     }
     publishMacros (P);
-    loudness.process (buffer);
+    loudness.process (buffer, false);                       // the loudness stage works on the synth alone...
 
     // From Audio's preview: added after everything (the master and the loudness stage); it stops when the transport starts or stops
     const bool transportMoved = hostPlaying >= 0 && hostWasPlaying >= 0 && hostPlaying != hostWasPlaying;
     if (hostPlaying >= 0) hostWasPlaying = hostPlaying;
     mixPreview (buffer, transportMoved);
+    loudness.readOutput (buffer);                           // ...and the meter reads what goes out, the preview with it
     audioBlocks.fetch_add (1, std::memory_order_acq_rel);   // anything retired before this block can go now
 }
 
@@ -566,6 +573,7 @@ void StarProcessor::resetCharacter()
 void StarProcessor::makeFromAudio (const File& file, double start, double end, const match::Settings& settings)
 {
     if (fromAudio == nullptr) fromAudio = std::make_unique<match::Worker> (factory);
+    soundsJobFile = file;
     fromAudio->start ({ file, start, end, settings });
 }
 
@@ -579,15 +587,34 @@ Thread::ThreadID StarProcessor::getFromAudioThreadId() const   { return fromAudi
 bool StarProcessor::auditionFromAudio (int k)
 {
     if (fromAudio == nullptr || ! isPositiveAndBelow (k, match::numVariants)) return false;
-    const auto r = fromAudio->getResult();
-    if (! r.ok) return false;
-    auto target = getSound();
-    const auto& made = r.variant[(size_t) k].sound;
-    for (int i = 0; i < target.size() && i < made.size(); ++i)
-        if (! match::keeps (i)) target.v[(size_t) i] = made.v[(size_t) i];
-    setSound (target, "Sound from audio " + String (k + 1));
+    if (! fromAudio->getResult().ok) return false;
+    setSound (madeSoundFor (k), "Sound from audio " + String (k + 1));
     resetCharacter();
     return true;
+}
+
+// sound k with the player's own settings (match::keeps) as they are now, and the made wavetable when it is kept
+mutate::Sound StarProcessor::madeSoundFor (int k) const
+{
+    auto target = getSound();
+    if (fromAudio == nullptr || ! isPositiveAndBelow (k, match::numVariants)) return target;
+    const auto r = fromAudio->getResult();
+    if (! r.ok) return target;
+    const auto& v = r.variant[(size_t) k];
+    for (int i = 0; i < target.size() && i < v.sound.size(); ++i)
+        if (! match::keeps (i)) target.v[(size_t) i] = v.sound.v[(size_t) i];
+    if (isWavetableKept())
+    {
+        const auto& L = madeTable.layer;
+        // the table plays at the level of the oscillator it replaces, or of the sound's loudest oscillator when that one is off
+        float level = target.on (pid::osc (L.osc, "on")) ? target.get (pid::osc (L.osc, "level")) : 0.0f;
+        if (level <= 0.0f)
+            for (int q = 0; q < numWt; ++q)
+                if (target.on (pid::osc (q, "on"))) level = std::max (level, target.get (pid::osc (q, "level")));
+        if (level <= 0.0f) level = 0.8f;
+        match::applyLayer (target, L, false, mapBusyMods(), L.note >= 0 ? L.note - v.playNote : 0, level);
+    }
+    return target;
 }
 
 int StarProcessor::getFromAudioAuditioned() const
@@ -597,18 +624,38 @@ int StarProcessor::getFromAudioAuditioned() const
     if (! r.ok) return -1;
     std::vector<int> own;
     for (int i = 0; i < (int) soundValue.size(); ++i) if (! match::keeps (i)) own.push_back (i);
-    for (int k = 0; k < match::numVariants; ++k) if (soundIs (r.variant[(size_t) k].sound, &own)) return k;
+    for (int k = 0; k < match::numVariants; ++k) if (soundIs (madeSoundFor (k), &own)) return k;
     return -1;
 }
 
+bool StarProcessor::isWavetableKept() const
+{
+    if (! keepWavetable.load() || ! madeTable.layer.ok) return false;
+    const auto& u = userTables[(size_t) jlimit (0, numWt - 1, madeTable.layer.osc)];
+    return u.table != nullptr && u.serial == madeTable.serial && madeTable.file == soundsJobFile;
+}
+
+int StarProcessor::getKeptWavetableOsc() const        { return isWavetableKept() ? madeTable.layer.osc : -1; }
+
+uint32 StarProcessor::mapBusyMods() const
+{
+    uint32 bits = 0;
+    for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+        if (const auto v = modMap.route (r); v.kind == skweepy::map::mod && v.source >= 0 && v.source < modMap.numOwnSources())
+            if (const int src = v.source + 1; src >= sMod1 && src < sMod1 + numMod) bits |= 1u << (src - sMod1);   // own source i is matrix source i + 1
+    return bits;
+}
+
 // ---- From Audio: a wavetable from the recording, and the preview (StarFromAudioTools.h) ---------------------------------------------
-void StarProcessor::makeWavetableFromAudio (const File& file, double start, double end, int osc, int part)
+void StarProcessor::makeWavetableFromAudio (const File& file, double start, double end, int osc, int part, int detail)
 {
     match::ToolWorker::Job job;
     job.kind = match::ToolWorker::wavetable;
     job.file = file;  job.start = start;  job.end = end;
     job.osc = jlimit (0, numWt - 1, osc);
     job.part = jlimit (0, (int) match::numParts - 1, part);
+    job.detail = detail == match::detailClean ? match::detailClean : match::detailFull;
+    tableJobFile = file;
     { const ScopedLock sl (lock);  tableMessage.clear(); }
     tableWorker.start (job);
     toolTimer.startTimer (40);
@@ -625,6 +672,7 @@ void StarProcessor::previewFromAudio (const File& file, double start, double end
     job.file = file;  job.start = start;  job.end = end;
     job.part = jlimit (0, (int) match::numParts - 1, part);
     job.hostRate = getSampleRate();
+    job.targetLufs = loudness.targetLufs();                 // matched to the loudness the player aims for
     { const ScopedLock sl (lock);  previewMessage.clear(); }
     previewWorker.start (job);
     toolTimer.startTimer (40);
@@ -644,6 +692,21 @@ bool StarProcessor::isPreviewPlaying() const
 {
     const auto* live = previewLive.load();
     return live != nullptr && previewEnded.load() != live;
+}
+
+void StarProcessor::setPreviewLevelDb (float db)
+{
+    const float v = juce::jlimit (previewLevelMin, previewLevelMax, db);
+    previewLevelDb.store (v);
+    const int tenths = roundToInt (v * 10.0f);             // the project's, as a view setting (none at 0)
+    if (tenths == 0) removeViewSetting ("previewLevel");
+    else setViewSetting ("previewLevel", tenths);
+}
+
+float StarProcessor::getPreviewMatchDb() const
+{
+    const auto* held = previewHeld.get();
+    return held != nullptr && held->levelled ? held->matchDb : 0.0f;
 }
 
 double StarProcessor::getPreviewSeconds() const
@@ -685,11 +748,37 @@ void StarProcessor::collectFromAudioTools()
             const int osc = jlimit (0, numWt - 1, r.osc);
             MemoryBlock data (r.table.data.data(), r.table.data.size() * sizeof (float));
             setUserTableFrames (osc, r.table.name, data, r.table.frames);
-            if (auto* p = apvts.getParameter (pid::osc (osc, "table")))
-                p->setValueNotifyingHost (p->convertTo0to1 ((float) Tables::userIndex()));
-            String said = r.message.dropLastCharacters (1) + " in Osc " + String (osc + 1) + ".";
-            if (auto* on = apvts.getRawParameterValue (pid::osc (osc, "on")); on != nullptr && on->load() < 0.5f)
-                said << " Osc " << String (osc + 1) << " is off: turn it on to hear it.";
+            String said;
+            match::Layer layer;
+            if (r.detail != match::detailClean && r.layer.ok)
+            {
+                // Full: a whole sound around the table, written as one step of UNDO (the player's own settings stay)
+                layer = r.layer;
+                layer.osc = osc;
+                mutate::Sound full;
+                const auto placed = match::applyLayer (full, layer, true, mapBusyMods());
+                auto target = getSound();
+                for (int i = 0; i < target.size(); ++i) if (! match::keeps (i)) target.v[(size_t) i] = full.v[(size_t) i];
+                setSound (target, "Make wavetable");
+                resetCharacter();
+                said = "Full: " + String (r.table.frames) + " frames at " + match::noteName (r.table.note) + ". " + placed.said.joinIntoString (" ");
+                if (layer.tooLoud) said << " The recording is louder than one oscillator: turn the master up.";
+            }
+            else
+            {
+                // Clean: the table alone
+                if (auto* p = apvts.getParameter (pid::osc (osc, "table")))
+                    p->setValueNotifyingHost (p->convertTo0to1 ((float) Tables::userIndex()));
+                said = r.message.dropLastCharacters (1) + " in Osc " + String (osc + 1) + ".";
+                if (auto* on = apvts.getRawParameterValue (pid::osc (osc, "on")); on != nullptr && on->load() < 0.5f)
+                    said << " Osc " << String (osc + 1) << " is off: turn it on to hear it.";
+                layer.ok = true;  layer.full = false;  layer.osc = osc;  layer.note = r.table.note;
+                if (r.table.note >= 0 && r.table.hz > 0.0f)
+                    layer.fine = jlimit (-50.0f, 50.0f, (float) (1200.0 * std::log2 (r.table.hz / (440.0 * std::exp2 ((r.table.note - 69) / 12.0)))));
+            }
+            madeTable.layer = layer;                         // what the made sounds keep
+            madeTable.file = tableJobFile;
+            madeTable.serial = userTables[(size_t) osc].serial;
             { const ScopedLock sl (lock);  tableMessage = said; }
             tableMade.store (true);
         }
@@ -713,11 +802,30 @@ void StarProcessor::collectFromAudioTools()
 // At a rate other than the buffer's (the host's rate changed since it was made) it is read at that ratio. A new buffer is
 // known by its pointer, and starts at 0. (An old buffer's address cannot come back as a new one's while this thread still
 // remembers it: a retired buffer is freed only after a block that saw its replacement.)
+// Its gain: the level knob, plus how far the loudness target has moved since the part was matched to it, never more than
+// keeps its loudest sample at -1 dBFS. The gain glides from where the last block left it.
 void StarProcessor::mixPreview (AudioBuffer<float>& buffer, bool stopNow)
 {
     auto* clip = previewLive.load (std::memory_order_acquire);
-    if (clip != audioPreview) { audioPreview = clip;  audioPreviewPos = 0.0; }
-    if (clip == nullptr || previewEnded.load() == clip) return;
+    const bool fresh = clip != audioPreview;
+    if (fresh)
+    {
+        audioPreview = clip;  audioPreviewPos = 0.0;  audioPreviewDuck = 1.0f;
+        // the synth sounding (short-term over -50 LUFS, as it left the loudness stage): match to it, for the whole part
+        const float own = loudness.ownShortTermLufs();
+        audioPreviewRefSynth = own > -50.0f;
+        audioPreviewRef = own;
+    }
+    if (clip == nullptr || previewEnded.load() == clip) { previewDuckDb.store (0.0f, std::memory_order_relaxed);  return; }
+    const float matchTo = audioPreviewRefSynth ? audioPreviewRef : loudness.targetLufs();
+    previewMatchLufs.store (matchTo, std::memory_order_relaxed);
+    previewMatchedToSynth.store (audioPreviewRefSynth, std::memory_order_relaxed);
+    float gainDb = previewLevelDb.load (std::memory_order_relaxed);
+    if (clip->levelled) gainDb += matchTo - clip->targetLufs;
+    float gain = std::pow (10.0f, gainDb / 20.0f);
+    if (clip->peak > 0.0f) gain = jmin (gain, 0.999f * std::pow (10.0f, match::previewCeilingDb / 20.0f) / clip->peak);
+    const float g0 = fresh ? gain : audioPreviewGain;
+    audioPreviewGain = gain;
     const int n = buffer.getNumSamples(), len = clip->audio.getNumSamples();
     const double rate = getSampleRate();
     const double step = rate > 0.0 ? clip->rate / rate : 1.0;
@@ -726,17 +834,36 @@ void StarProcessor::mixPreview (AudioBuffer<float>& buffer, bool stopNow)
     const float* in[2] = { clip->audio.getReadPointer (0), clip->audio.getReadPointer (clip->audio.getNumChannels() > 1 ? 1 : 0) };
     const int outs = jmin (2, buffer.getNumChannels());
     const int fade = stopping ? jmax (1, jmin (n, (int) (rate * 0.005))) : 0;   // a stop fades out over 5 ms (or this block)
+    // the sum's ceiling: where synth + preview would pass it, the preview alone comes down (at once) and goes back up over
+    // 150 ms. A synth already over it on its own is left as it is; the preview then only may not make it louder.
+    const float ceiling = 0.999f * loudness.outputCeiling();
+    const float release = rate > 0.0 ? 1.0f - std::exp (-1.0f / (0.15f * (float) rate)) : 1.0f;
+    float duck = audioPreviewDuck, deepest = 1.0f;
     int i = 0;
     for (; i < n; ++i)
     {
         const int at = (int) pos;
         if (at + 1 >= len || (stopping && i >= fade)) break;
         const float frac = (float) (pos - at);
-        const float g = stopping ? 1.0f - (float) i / (float) fade : 1.0f;
+        const float g = (stopping ? 1.0f - (float) i / (float) fade : 1.0f) * (g0 + (gain - g0) * (float) (i + 1) / (float) n);
+        float pv[2] = { 0.0f, 0.0f }, need = 1.0f;
         for (int c = 0; c < outs; ++c)
-            buffer.addSample (c, i, g * (in[c][at] + (in[c][at + 1] - in[c][at]) * frac));
+        {
+            pv[c] = g * (in[c][at] + (in[c][at + 1] - in[c][at]) * frac);
+            const float p = pv[c], s = buffer.getSample (c, i);
+            if (std::abs (p) > 1.0e-12f)
+            {
+                const float limit = jmax (ceiling, std::abs (s)), along = p > 0.0f ? s : -s;      // the synth's part in the preview's direction
+                need = jmin (need, jmax (0.0f, (limit - along) / std::abs (p)));
+            }
+        }
+        duck = need < duck ? need : jmin (need, duck + (1.0f - duck) * release);
+        deepest = jmin (deepest, duck);
+        for (int c = 0; c < outs; ++c) buffer.setSample (c, i, buffer.getSample (c, i) + duck * pv[c]);
         pos += step;
     }
+    audioPreviewDuck = duck;
+    previewDuckDb.store (deepest < 1.0f ? 20.0f * std::log10 (jmax (1.0e-6f, deepest)) : 0.0f, std::memory_order_relaxed);
     audioPreviewPos = pos;
     previewPos.store (pos, std::memory_order_relaxed);
     if (i < n) previewEnded.store (clip);                   // the end, or the stop's fade is done
@@ -920,6 +1047,7 @@ void StarProcessor::setUserTableFrames (int osc, const String& name, const Memor
     if (u.table != nullptr) retiredTables.push_back ({ u.table, audioBlocks.load (std::memory_order_acquire) });
     dropRetired();
     u.table = table;  u.name = frameCount > 0 ? name : String();  u.data = frameCount > 0 ? frames : MemoryBlock();
+    u.serial = ++tableSerials;
     wavetableBroadcaster.sendChangeMessage();
 }
 
@@ -1240,6 +1368,8 @@ void StarProcessor::setStateInformation (const void* data, int size)
             for (int i = 0; i < v->getNumAttributes(); ++i) view.set (v->getAttributeName (i), v->getAttributeValue (i).getIntValue());
         const ScopedLock sl (lock);
         viewSettings = std::move (view);
+        const auto* level = viewSettings.getVarPointer ("previewLevel");     // From Audio's preview level knob (tenths of a dB)
+        previewLevelDb.store (jlimit (previewLevelMin, previewLevelMax, level != nullptr ? 0.1f * (float) (int) *level : 0.0f));
         viewRevision.fetch_add (1);
     }
     const auto extras = readExtras (*xml);

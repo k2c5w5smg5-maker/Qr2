@@ -9,7 +9,8 @@
 //   asks how far it is. Each variant button loads one of the four (one step of UNDO).
 //   Use chooses what all of it works from: the whole part, its tone or its hits (StarHpss.h splits them). MAKE WAVETABLE
 //   makes a wavetable from it (StarFromAudioTools.h) for the oscillator chosen beside it. The play button previews it
-//   through the plug-in's own output (the processor adds it after the master), in every wrapper; the square stops it.
+//   through the plug-in's own output (the processor adds it after the master), in every wrapper; the square stops it. The
+//   small knob beside them is the preview's level (dB on top of the loudness target it is matched to).
 // - CHARACTER: Complexity, Bloom, Wobble, Thin, Brightness and Haze, -100 to +100 % (StarMutate.h says what each one moves).
 //   A double-click puts one back to the middle. RESET puts all six back and the sound with them; KEEP puts the knobs back
 //   to the middle and keeps the sound as it is.
@@ -492,6 +493,7 @@ public:
         const auto foot = Rectangle<float> (a.getX(), a.getBottom() + 1.0f, a.getWidth(), 14.0f);
         g.drawText (side::seconds (viewStart), foot, Justification::centredLeft);
         g.drawText (side::seconds (viewEnd), foot, Justification::centredRight);
+        g.drawText ("part up to " + side::seconds (match::maxSeconds), foot, Justification::centred);
     }
 
     void mouseDown (const MouseEvent& e) override
@@ -648,6 +650,17 @@ public:
         play.onClick = [this] { togglePreview(); };
         stop.setTooltip ("Stop the preview");
         stop.onClick = [this] { stopPreview(); };
+        // the preview's level: 0 dB is matched to the loudness target; never past -1 dBFS (a juce::Slider: a setting here, not a parameter)
+        level.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
+        level.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        level.setRotaryParameters (MathConstants<float>::pi * 1.2f, MathConstants<float>::pi * 2.8f, true);
+        level.setRange (StarProcessor::previewLevelMin, StarProcessor::previewLevelMax, 0.5);
+        level.setDoubleClickReturnValue (true, 0.0);
+        level.setMouseDragSensitivity (160);
+        level.textFromValueFunction = [] (double v) { return (v > 0.0 ? "+" : "") + String (v, 1) + " dB"; };
+        level.setValue (proc.getPreviewLevelDb(), dontSendNotification);
+        level.onValueChange = [this] { proc.setPreviewLevelDb ((float) level.getValue());  levelTip();  repaint(); };
+        levelTip();
         for (int i = 0; i < match::numParts; ++i) use.addItem (match::partName (i), i + 1);
         use.setSelectedId (1, dontSendNotification);
         use.setTooltip ("What MAKE SOUNDS, MAKE WAVETABLE and the play button work from: the whole part, only its tone (the steady harmonics), or only its hits (clicks, plucks, the attack's noise)");
@@ -656,8 +669,17 @@ public:
         oscPick.setSelectedId (1, dontSendNotification);
         oscPick.setTooltip ("The oscillator the wavetable goes into (its Wavetable is set to User Wavetable)");
         makeTable.setButtonText ("MAKE WAVETABLE");
-        makeTable.setTooltip ("Make a wavetable from the chosen part: one cycle at a time at the pitch it hears, spread over the part, so Position moves through the recording");
+        makeTable.setTooltip ("Make a wavetable from the chosen part: one cycle at a time at the pitch it hears, spread over the part, so Position moves through the recording. "
+                              "Detail says whether the sound around it is set up too (one step of UNDO)");
         makeTable.onClick = [this] { makeWavetable(); };
+        detailPick.addItem (match::detailName (match::detailFull), match::detailFull + 1);
+        detailPick.addItem (match::detailName (match::detailClean), match::detailClean + 1);
+        detailPick.setSelectedId (match::detailFull + 1, dontSendNotification);
+        detailPick.setTooltip ("Full: the wavetable and a whole sound around it (Position swept through the recording, its breath and click on a noise, "
+                               "its vibrato and loudness shape), so it sounds like the recording. Clean: the wavetable alone, nothing else changes");
+        keepTable.setToggleState (proc.getKeepWavetable(), dontSendNotification);
+        keepTable.setTooltip ("On: a sound from MAKE SOUNDS keeps the wavetable you made from this recording on its oscillator (and its air). Off: it uses its own wavetable");
+        keepTable.onClick = [this] { proc.setKeepWavetable (keepTable.getToggleState());  shownNow = -2;  tick(); };
         setupPanelSlider (imagine, 0.0, "Match: as close to the recording as it can get. Imagine: freer, with more variation on top");
         setupPanelSlider (diversity, 0.5, "How different the four sounds are from each other");
         for (auto* s : { &imagine, &diversity }) { s->onValueChange = [this] { repaint(); };  addAndMakeVisible (s); }
@@ -670,8 +692,8 @@ public:
             b->onClick = [this, k] { proc.auditionFromAudio (k); };
             addAndMakeVisible (b);
         }
-        for (Component* c : { (Component*) &load, (Component*) &close, (Component*) &wave, (Component*) &make, (Component*) &play, (Component*) &stop,
-                              (Component*) &use, (Component*) &oscPick, (Component*) &makeTable })
+        for (Component* c : { (Component*) &load, (Component*) &close, (Component*) &wave, (Component*) &make, (Component*) &play, (Component*) &stop, (Component*) &level,
+                              (Component*) &use, (Component*) &oscPick, (Component*) &detailPick, (Component*) &makeTable, (Component*) &keepTable })
             addAndMakeVisible (c);
         tick();
     }
@@ -720,11 +742,12 @@ public:
     void makeWavetable()
     {
         if (! wave.isLoaded() || wave.range().length() < match::minSeconds || proc.isMakingWavetable()) return;
-        proc.makeWavetableFromAudio (wave.file, wave.range().start, wave.range().end, oscPick.getSelectedId() - 1, usedPart());
+        proc.makeWavetableFromAudio (wave.file, wave.range().start, wave.range().end, oscPick.getSelectedId() - 1, usedPart(), usedDetail());
         tableSaid = "Making a wavetable...";
         tick();
     }
     int usedPart() const                                   { return jlimit (0, (int) match::numParts - 1, use.getSelectedId() - 1); }
+    int usedDetail() const                                 { return jlimit (0, (int) match::numDetails - 1, detailPick.getSelectedId() - 1); }
 
     void tick()
     {
@@ -754,9 +777,17 @@ public:
             variant[k]->setEnabled (result.ok);
             variant[k]->setToggleState (result.ok && now == k, dontSendNotification);
         }
-        if (now != shownNow) { shownNow = now;  caption = captionFor (now); }
+        const int kept = proc.getKeptWavetableOsc();
+        if (now != shownNow || kept != shownKept) { shownNow = now;  shownKept = kept;  caption = captionFor (now); }
+        keepTable.setToggleState (proc.getKeepWavetable(), dontSendNotification);
         {   // the preview
             const bool playing = proc.isPreviewPlaying(), on = playing || proc.isPreviewPending();
+            if (! level.isMouseButtonDown() && std::abs (level.getValue() - (double) proc.getPreviewLevelDb()) > 1.0e-6)
+            {   // a project brought its own level
+                level.setValue (proc.getPreviewLevelDb(), dontSendNotification);
+                levelTip();
+                repaint();
+            }
             play.setToggleState (on, dontSendNotification);
             play.setEnabled (wave.isLoaded());
             stop.setEnabled (on);
@@ -782,7 +813,10 @@ public:
     TextButton load, close, make, makeTable;
     SignButton play { SignButton::right };
     StopButton stop;
+    juce::Slider level;                                    // the preview's level, dB on top of the matched level (0: matched)
     juce::ComboBox use, oscPick;                           // Use: Whole / Tone / Hits; the oscillator a wavetable goes into
+    juce::ComboBox detailPick;                             // MAKE WAVETABLE's Detail: Full (the default) or Clean
+    juce::ToggleButton keepTable { "Keep my wavetable" };  // the made sounds keep the wavetable made from this recording (on by default)
     juce::Slider imagine, diversity;
     OwnedArray<VariantButton> variant;
     String message, caption;                               // what the last job said; what the sound that plays is
@@ -802,14 +836,17 @@ public:
         wave.setBounds (x - 4, 42, w + 8, 130);
         play.setBounds (x, 180, 26, 22);
         stop.setBounds (x + 30, 180, 26, 22);
+        level.setBounds (x + 60, 178, 26, 26);
         use.setBounds (x + 40, 208, w - 40, 22);
         imagine.setBounds (x, 238, w, 22);
         diversity.setBounds (x, 280, w, 22);
         make.setBounds (x + 26, 324, w - 52, 28);
         const int cell = (w - 3 * 8) / 4;
         for (int k = 0; k < variant.size(); ++k) variant[k]->setBounds (x + k * (cell + 8), 422, cell, cell);
-        oscPick.setBounds (x, 550, 78, 26);
-        makeTable.setBounds (x + 84, 550, w - 84, 26);
+        keepTable.setBounds (x - 2, 519, w + 2, 20);
+        oscPick.setBounds (x, 550, 66, 26);
+        detailPick.setBounds (x + 70, 550, 66, 26);
+        makeTable.setBounds (x + 140, 550, w - 140, 26);
     }
     void paint (Graphics& g) override
     {
@@ -832,9 +869,12 @@ public:
             g.setFont (thin (12.0f).italicised());
             g.drawText ("or drop a file on the tab", Rectangle<int> (x + 130, 8, w - 130, 26), Justification::centredLeft);
         }
-        // start, end and the longest part
+        // the level knob's value, then start, end and the longest part
+        g.setColour (pal.label.withMultipliedAlpha (0.8f));
+        g.setFont (thin (10.5f));
+        g.drawText (level.getTextFromValue (level.getValue()).replace (" dB", ""), Rectangle<int> (x + 86, 180, 28, 22), Justification::centredLeft);
         const auto r = wave.range();
-        const int tx = x + 64;
+        const int tx = x + 114;
         g.setColour (pal.label.withMultipliedAlpha (0.65f));
         g.setFont (thin (11.5f));
         auto row = Rectangle<int> (tx, 180, x + w - tx, 22);
@@ -846,9 +886,8 @@ public:
             g.setColour (Colours::white.withAlpha (wave.isLoaded() ? 0.95f : 0.4f));
             g.drawText (value, cell, Justification::centredLeft);
         };
-        pair ("Start", wave.isLoaded() ? side::seconds (r.start) : String ("-"), 64);
-        pair ("End", wave.isLoaded() ? side::seconds (r.end) : String ("-"), 60);
-        pair ("Max", side::seconds (match::maxSeconds), row.getWidth());
+        pair ("Start", wave.isLoaded() ? side::seconds (r.start) : String ("-"), 62);
+        pair ("End", wave.isLoaded() ? side::seconds (r.end) : String ("-"), row.getWidth());
         // Use, and the two sliders' words
         g.setColour (pal.label);
         g.setFont (thin (12.5f));
@@ -875,14 +914,14 @@ public:
         g.setColour (pal.label);
         g.setFont (thin (12.5f));
         const int below = variant.isEmpty() ? 484 : variant[0]->getBottom() + 6;
-        g.drawFittedText (caption, Rectangle<int> (x, below, w, 50), Justification::topLeft, 3, 0.85f);
+        g.drawFittedText (caption, Rectangle<int> (x, below, w, 34), Justification::topLeft, 2, 0.8f);
         // the wavetable: a line over it, and what the last one said
         g.setColour (Colours::white.withAlpha (0.08f));
         g.drawHorizontalLine (543, (float) x, (float) (x + w));
         g.setColour (pal.label);
-        g.setFont (thin (12.0f));
-        g.drawFittedText (tableSaid.isNotEmpty() ? tableSaid : String ("A wavetable from the chosen part goes into the oscillator you choose."),
-                          Rectangle<int> (x, 580, w, 34), Justification::topLeft, 2, 0.85f);
+        g.setFont (thin (11.5f));
+        g.drawFittedText (tableSaid.isNotEmpty() ? tableSaid : String ("A wavetable from the chosen part goes into the oscillator you choose. Full builds a whole sound around it; Clean is the table alone."),
+                          Rectangle<int> (x, 580, w, 38), Justification::topLeft, 3, 0.8f);
     }
 
 private:
@@ -906,6 +945,11 @@ public:
         if (proc.isPreviewPlaying() || proc.isPreviewPending()) { stopPreview();  return; }
         proc.previewFromAudio (wave.file, wave.range().start, wave.range().end, usedPart());
         tick();
+    }
+    void levelTip()
+    {
+        level.setTooltip ("Preview level: " + level.getTextFromValue (level.getValue())
+                          + ". At 0 dB the part plays as loud as the synth (or at the LUFS panel's target while the synth is quiet); with the synth it never passes the output ceiling. Saved with the project. Double-click for 0 dB");
     }
     void stopPreview()
     {
@@ -934,13 +978,14 @@ private:
         if (! result.ok) return {};
         if (k < 0) return "Four sounds from " + result.fileName + ". Choose one to load it.";
         const auto& v = result.variant[(size_t) k];
-        return "Sound " + String (k + 1) + " plays, made from " + v.presetName + "."
+        const int kept = proc.getKeptWavetableOsc();
+        return "Sound " + String (k + 1) + " plays, made from " + v.presetName + (kept >= 0 ? ", with your wavetable in Osc " + String (kept + 1) : String()) + "."
                + (result.note >= 0 ? " Play " + match::noteName (v.playNote) + " to hear it at the recording's pitch." : String());
     }
 
     StarProcessor& proc;
     std::unique_ptr<FileChooser> chooser;
-    int shownRevision = -1, shownNow = -2, shownTableRevision = -1;
+    int shownRevision = -1, shownNow = -2, shownTableRevision = -1, shownKept = -2;
     String previewSaid;
     bool wasMaking = false, cancelAsked = false;
     std::tuple<String, String, int, bool, bool> lastShown;

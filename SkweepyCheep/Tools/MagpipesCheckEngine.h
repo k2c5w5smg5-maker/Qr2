@@ -1549,7 +1549,7 @@ inline void oscPmNoiseChecks()
 
     {   // the matrix: the new destinations come after every older one, so a saved row keeps its meaning
         const auto& n = destNames();
-        bool names = (int) n.size() == numDests && numDests == 138 && dFilFm == 126 && n[(size_t) dFilFm] == "Filter FM" && dUniPos == 125 && dOscMore0 == 65
+        bool names = (int) n.size() == numDests && dAuxLevel == 137 && numDests == 141 && dFilFm == 126 && n[(size_t) dFilFm] == "Filter FM" && dUniPos == 125 && dOscMore0 == 65
                      && dCutoff == 39 && n[(size_t) dCutoff] == "Filter Cutoff" && n[(size_t) dNoise1Pitch] == "Noise 1 Pitch" && n[(size_t) dNoise2Pitch] == "Noise 2 Pitch"
                      && n[(size_t) dAuxLevel] == "Aux Level" && dOscFilter0 == dFilFm + 1;
         for (int k = 0; k < numWt; ++k) names = names && n[(size_t) (dOscFilter0 + k)] == "Osc " + std::to_string (k + 1) + " Filter";

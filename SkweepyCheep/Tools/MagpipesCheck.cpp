@@ -284,6 +284,8 @@ int main (int argc, char** argv)
     modCardChecks();                                        // B2: the modulator cards
     assignChecks();                                         // B3: arcs on the knobs, and drag to assign
     oscSectionChecks();                                     // B4: the oscillator section in full
+    macroStripChecks();                                     // B5: the macro strip in full
+    browserChecks();                                        // B6: the browse view and the preset list
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

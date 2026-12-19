@@ -3,6 +3,7 @@
 // output); under it the top row of seven sections in the order the sound runs through them (pitch, oscillators, noise, filter,
 // inserts, amp, effects); a strip of tabs; the lower editor that shows the chosen tab; the macro strip, the pattern keys and a
 // keyboard. Each section's "..." button opens every control of that part on a card over the dimmed screen.
+// BROWSE on the band (or a click on the preset's name) puts the browse view (StarBrowser.h) where the top row, strip and lower editor are.
 // A parameter that has no control on any of these gets one on a MORE sheet (StarMore.h). Today there is no such parameter.
 // Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
 #pragma once
@@ -72,7 +73,7 @@ public:
     void selectTab (int tab);                          // as if the tab were clicked
     int shownTab() const;                              // the tab whose part the lower editor shows
     juce::Component* shownTabPanel() const;            // what the lower editor shows for it
-    juce::Rectangle<int> frameArea (const juce::String& name) const;   // where a part of the frame lies: "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard"
+    juce::Rectangle<int> frameArea (const juce::String& name) const;   // where a part of the frame lies: "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard"; "browse" (the browse view)
 
     // the modulator cards and the trackers' cards (for the check tool). A slot is 0 for the amp envelope, 1 to 8 for Mod 1 to 8;
     // the modulator tabs show three slots at a time, group = slot / 3.
@@ -100,6 +101,13 @@ public:
     bool clickControl (const juce::String& paramId);   // as if the parameter's control on the screen were clicked, not dragged
     juce::String assignMessage() const;                // what the screen last said about modulation
     juce::Component* controlFor (const juce::String& paramId) const;   // the knob or fader on the screen a drop would land on, or null
+
+    // the views (for the check tool). BROWSE on the header, or a click on the preset's name, opens the browse view
+    // (StarBrowser.h) in place of the top row, the strip and the lower editor; a second click goes back to EDIT.
+    // The play view is not built yet: asking for it shows the edit view.
+    enum View { viewPlay = 0, viewEdit, viewBrowse };
+    void setView (int view);
+    int currentView() const;
 
     static constexpr int baseWidth = 1280, baseHeight = 900;
 

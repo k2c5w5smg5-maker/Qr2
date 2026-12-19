@@ -3,7 +3,8 @@
 // parts are in headers beside this file: StarUiBase.h (the page, the helpers, the pictures), StarPanels.h (the eleven panels),
 // StarTopRow.h (the seven sections), StarNav.h (the strip), StarEditorHost.h (the lower editor), StarModCard.h (the modulator
 // and tracker cards in it), StarMacroStrip.h (the macros and the pattern keys), StarMore.h (the MORE panel), StarKnob.h (the knobs
-// with their modulation arcs: the frame keeps the routes they draw, the source that is armed, and is where a tab is dragged from).
+// with their modulation arcs: the frame keeps the routes they draw, the source that is armed, and is where a tab is dragged from),
+// StarBrowser.h (the browse view: categories, the list of presets, stars, and your own presets).
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
@@ -18,6 +19,7 @@
 #include "StarModCard.h"
 #include "StarMacroStrip.h"
 #include "StarMore.h"
+#include "StarBrowser.h"
 
 using namespace juce;
 
@@ -125,6 +127,7 @@ public:
         if (name == "macros")       return { 8, 728, 1264, 60 };
         if (name == "pattern keys") return { 8, 790, 1264, 24 };
         if (name == "keyboard")     return { 8, 818, 1264, 78 };
+        if (name == "browse")       return { 8, 48, 1264, 676 };   // the browse view, over the top row, the strip and the lower editor
         return {};
     }
 
@@ -167,16 +170,18 @@ public:
 
         // the chrome band
         preset.arrowWidth = 26;
-        preset.setTooltip ("Choose a preset: 300 for bass house, in twenty families");
+        preset.setTooltip ("Browse the presets: 300 for bass house, in twenty families, and yours");
         preset.prev.setTooltip ("Previous preset");
         preset.next.setTooltip ("Next preset");
         preset.onStep = [this] (int d) { proc.loadAdjacentPreset (d); };
-        preset.onOpen = [this] { presetMenu(); };
+        preset.onOpen = [this] { setView (view == viewBrowse ? viewEdit : viewBrowse); };
         const auto setup = [this] (TextButton& b, const char* text, const char* tip, std::function<void()> f)
         {
             b.setButtonText (text);  b.setTooltip (tip);  b.onClick = std::move (f);
             addAndMakeVisible (b);
         };
+        setup (browseButton, "BROWSE", "Find, star and load presets; save, rename and delete yours (click again to go back)",
+               [this] { setView (view == viewBrowse ? viewEdit : viewBrowse); });
         setup (saveButton, "SAVE", "Save the setting as one of your presets", [this] { askToSave(); });
         setup (initButton, "INIT", "Start from a plain saw", [this] { proc.initPatch(); });
         setup (undoButton, "UNDO", "Take back the last change", [this] { proc.undoManager.undo(); });
@@ -191,6 +196,8 @@ public:
         addAndMakeVisible (mapButton);
         assignBar.onStop = [this] { arm (0);  nav.tick(); };
         addChildComponent (assignBar);
+        browser = std::make_unique<PresetBrowser> (p);
+        addChildComponent (*browser);
         addChildComponent (overlay);
         buildMore();
         overlay.toFront (false);
@@ -226,6 +233,7 @@ public:
     // a page on the card over the screen
     void showOnCard (int pop)
     {
+        if (view != viewEdit) setView (viewEdit);
         current = pop;
         PopInfo in = popInfo (pop);
         String name (in.name);
@@ -249,6 +257,20 @@ public:
         showTab (tab);
         current = pageOfTab (tab);
     }
+    // the views: EDIT (the top row, the strip and the lower editor) or BROWSE (the browse view in their place). The macros,
+    // the pattern keys and the keyboard stay under both. There is no play view yet: asking for it gives EDIT.
+    enum { viewPlay = StarEditor::viewPlay, viewEdit = StarEditor::viewEdit, viewBrowse = StarEditor::viewBrowse };
+    void setView (int v)
+    {
+        v = v == viewBrowse ? viewBrowse : viewEdit;
+        if (v == viewBrowse) overlay.hide();
+        view = v;
+        for (Component* c : { (Component*) &top, (Component*) &nav, (Component*) host.get() }) c->setVisible (v == viewEdit);
+        browser->setVisible (v == viewBrowse);
+        browseButton.setToggleState (v == viewBrowse, dontSendNotification);
+        if (v == viewBrowse) browser->refreshAll();
+    }
+    int currentView() const                                { return view; }
     void selectModulator (int k)                           { motion().select (k);  selectTab (NavStrip::tabMod1 + jlimit (0, numMod - 1, k)); }
     void selectPerformer (int k)                           { perform().select (k);  selectTab (NavStrip::tabPerf1 + jlimit (0, numPerf - 1, k)); }
     // the card is closed (its close button, Esc, a click beside it): what the lower editor shows is the page now
@@ -358,6 +380,7 @@ public:
         book.refresh();                                    // the routes the knobs draw, once a frame
         if (assignBar.isVisible() && armed <= 0 && Time::getMillisecondCounter() - saidAt > 5000) assignBar.show ({}, hue::plain(), false);
         if (current >= 0 && overlay.isVisible()) pops[(size_t) current]->tick();
+        if (view == viewBrowse) browser->tick();
         const auto st = proc.getStatus();
         glow = glow * 0.8f + 0.2f * jlimit (0.0f, 1.0f, st.level * 3.0f);
         voices = st.voices;
@@ -379,7 +402,8 @@ public:
     {
         // the chrome band
         scope.setBounds (166, 8, 88, 26);
-        preset.setBounds (264, 9, 320, 24);
+        browseButton.setBounds (262, 10, 72, 22);
+        preset.setBounds (340, 9, 244, 24);
         int x = 594;
         for (auto [b, w] : { std::pair<TextButton*, int> { &saveButton, 58 }, { &initButton, 52 }, { &undoButton, 60 }, { &redoButton, 60 } })
         {
@@ -397,41 +421,11 @@ public:
         macros.setBounds (area ("macros"));
         patterns.setBounds (area ("pattern keys"));
         keyboard.setBounds (area ("keyboard"));
+        browser->setBounds (area ("browse"));
         keyboard.setKeyWidth ((float) area ("keyboard").getWidth() / 43.0f);       // notes 24 to 96: 43 white keys
         assignBar.setBounds (area ("pattern keys").reduced (2, 0));
         overlay.setBounds (getLocalBounds());
         if (current >= 0 && overlay.isVisible()) { if (current == popMods) showOnCard (popMods); else open (current); }
-    }
-
-    void presetMenu()
-    {
-        PopupMenu m, user;
-        m.addItem (1, "Init", true, proc.getCurrentPresetName() == "Init");
-        const auto& fp = proc.getFactoryPresets();
-        StringArray cats;
-        for (const auto& f : fp) cats.addIfNotAlreadyThere (f.category);
-        for (const auto& cat : cats)
-        {
-            PopupMenu group;
-            for (int i = 0; i < (int) fp.size(); ++i)
-                if (String (fp[(size_t) i].category) == cat) group.addItem (100 + i, fp[(size_t) i].name, true, proc.getCurrentPresetName() == String (fp[(size_t) i].name));
-            m.addSubMenu (cat, group);
-        }
-        const auto names = proc.getUserPresetNames();
-        for (int i = 0; i < names.size(); ++i) user.addItem (10000 + i, names[i], true, proc.getCurrentPresetName() == names[i]);
-        if (names.isEmpty()) user.addItem (-1, "(none saved yet)", false);
-        m.addSeparator();
-        m.addSubMenu ("Your presets", user);
-        m.addItem (2, "Save as...");
-        m.addItem (3, "Delete \"" + proc.getCurrentPresetName() + "\"", names.contains (proc.getCurrentPresetName()));
-        m.showMenuAsync (PopupMenu::Options().withTargetComponent (preset), [this, names] (int r)
-        {
-            if (r == 1) proc.initPatch();
-            else if (r == 2) askToSave();
-            else if (r == 3) proc.deleteUserPreset (proc.getCurrentPresetName());
-            else if (r >= 10000) proc.loadUserPreset (names[r - 10000]);
-            else if (r >= 100) proc.loadFactoryPreset (r - 100);
-        });
     }
 
     void askToSave()
@@ -493,6 +487,7 @@ private:
 
     void showTab (int tab)
     {
+        if (view != viewEdit) setView (viewEdit);
         overlay.hide();
         if (tab >= NavStrip::tabMod1 && tab < NavStrip::tabPerf1) motion().select (tab - NavStrip::tabMod1);
         nav.select (tab);
@@ -602,7 +597,9 @@ private:
     uint32 saidAt = 0;
     Knob master;
     Stepper preset;
-    TextButton saveButton, initButton, undoButton, redoButton;
+    TextButton browseButton, saveButton, initButton, undoButton, redoButton;
+    std::unique_ptr<PresetBrowser> browser;                // the browse view: hidden until BROWSE or the preset's name is clicked
+    int view = viewEdit;
     std::unique_ptr<TextButton> moreButton;                // only there when a MORE sheet is
     sleek::Keyboard keyboard;
     skweepy::ui::LoudnessButton loudness;
@@ -736,6 +733,8 @@ bool StarEditor::clickControl (const String& paramId)
 }
 String StarEditor::assignMessage() const              { return content->message(); }
 Component* StarEditor::controlFor (const String& paramId) const   { return content->controlFor (paramId); }
+void StarEditor::setView (int view)                   { content->setView (view); }
+int StarEditor::currentView() const                   { return content->currentView(); }
 
 std::vector<float> StarEditor::modTrace (int slot) const
 {

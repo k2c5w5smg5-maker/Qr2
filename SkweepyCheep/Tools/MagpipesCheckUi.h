@@ -10,6 +10,8 @@
 #include "star/ui/StarMore.h"
 #include "star/ui/StarKnob.h"
 #include "star/ui/StarTopRow.h"
+#include "star/ui/StarMacroStrip.h"
+#include "star/ui/StarBrowser.h"
 
 #include <set>
 
@@ -2021,6 +2023,573 @@ inline void oscSectionChecks()
         setParam (p, pid::fil ("type"), (float) ftComb);
         ok = write ("b4_right_2x.png", row.withTrimmedLeft (572), 2.0f) && ok;
         say ("pictures of the three views in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+}
+
+// B6: the browse view and the preset list. Everything it writes (your presets, the stars) goes into a folder of its own in the
+// temporary folder, never into the real user's folder.
+inline void browserChecks()
+{
+    std::cout << "---- B6: the browse view and the preset list" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_browse_" + String (Time::getMillisecondCounter()));
+    temp.deleteRecursively();
+    temp.createDirectory();
+    const auto open = [] (StarProcessor& proc, std::unique_ptr<AudioProcessorEditor>& base) -> std::pair<StarEditor*, gui::PresetBrowser*>
+    {
+        base.reset (proc.createEditor());
+        auto* e = dynamic_cast<StarEditor*> (base.get());
+        std::vector<gui::PresetBrowser*> found;
+        if (e != nullptr) mapcheck::screen::collect (*e, found, nullptr);
+        if (e != nullptr) e->refreshForTests();
+        return { e, found.size() == 1 ? found[0] : nullptr };
+    };
+    const auto shown = [] (Component& c, Component* top)
+    {
+        for (auto* q = &c; q != nullptr && q != top; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return true;
+    };
+
+    StarProcessor p;
+    p.setUserPresetFolder (temp);
+    p.loadFactoryPreset (3);
+    const int factoryCount = (int) p.getFactoryPresets().size();
+    std::unique_ptr<AudioProcessorEditor> base;
+    StarEditor* ed = nullptr;
+    gui::PresetBrowser* br = nullptr;
+    std::tie (ed, br) = open (p, base);
+    check (ed != nullptr && br != nullptr, "B6: the editor holds one browse view");
+    if (ed == nullptr || br == nullptr) { temp.deleteRecursively();  return; }
+    auto& list = br->list;
+    auto& cats = br->categories;
+    auto& details = br->details;
+    std::vector<gui::TopRow*> rows;
+    mapcheck::screen::collect (*ed, rows, nullptr);
+
+    // ---- it opens on EDIT; BROWSE and the preset's name open the browse view in place of the top row, the strip and the lower editor
+    check (ed->currentView() == StarEditor::viewEdit && ! shown (*br, ed) && rows.size() == 1 && shown (*rows[0], ed),
+           "the editor opens on the edit view, the browse view hidden");
+    TextButton* browse = nullptr;
+    skweepy::bass::ui::Stepper* stepper = nullptr;
+    {
+        std::vector<TextButton*> buttons;
+        mapcheck::screen::collect (*ed, buttons, br);
+        for (auto* b : buttons) if (b->getButtonText() == "BROWSE") browse = b;
+        std::vector<skweepy::bass::ui::Stepper*> steppers;
+        mapcheck::screen::collect (*ed, steppers, br);
+        if (! steppers.empty()) stepper = steppers[0];
+    }
+    const auto header = ed->frameArea ("header");
+    check (browse != nullptr && shown (*browse, ed) && header.contains (ed->getLocalArea (browse, browse->getLocalBounds())),
+           "a BROWSE button lies on the header");
+    if (browse != nullptr) browse->onClick();
+    ed->refreshForTests();
+    const auto area = ed->getLocalArea (br, br->getLocalBounds());
+    bool frameOk = ed->currentView() == StarEditor::viewBrowse && shown (*br, ed) && area == Rectangle<int> (8, 48, 1264, 676) && area == ed->frameArea ("browse")
+                   && ! shown (*rows[0], ed) && (ed->shownTabPanel() == nullptr || ! shown (*ed->shownTabPanel(), ed));
+    say ("the browse view lies at " + area.toString() + "; categories " + ed->getLocalArea (&cats, cats.getLocalBounds()).toString()
+         + ", list " + ed->getLocalArea (&list, list.getLocalBounds()).toString() + ", details " + ed->getLocalArea (&details, details.getLocalBounds()).toString());
+    {
+        std::vector<Component*> all;
+        mapcheck::screen::collect (*ed, all, nullptr);
+        int keptBelow = 0;
+        for (auto* c : all)
+            if (shown (*c, ed) && c->getParentComponent() == br->getParentComponent())
+            {
+                const auto r = ed->getLocalArea (c, c->getLocalBounds());
+                if (r.getY() >= ed->frameArea ("macros").getY() - 1) ++keptBelow;
+            }
+        frameOk = frameOk && keptBelow >= 3;
+    }
+    check (frameOk, "BROWSE shows the browse view at 8, 48, 1264, 676 in place of the top row, strip and lower editor; the macros, pattern keys and keyboard stay");
+    {
+        // every control of the browse view lies inside what holds it, and inside the view
+        std::vector<Component*> all;
+        mapcheck::screen::collect (*br, all, nullptr);
+        int controls = 0, outside = 0;
+        for (auto* c : all)
+        {
+            if (! shown (*c, ed) || c->getParentComponent() == nullptr) continue;
+            if (dynamic_cast<Button*> (c) == nullptr && dynamic_cast<TextEditor*> (c) == nullptr && dynamic_cast<ListBox*> (c) == nullptr) continue;
+            ++controls;
+            if (! c->getParentComponent()->getLocalBounds().contains (c->getBounds()) || ! area.contains (ed->getLocalArea (c, c->getLocalBounds()))) ++outside;
+        }
+        check (controls >= 9 && outside == 0, "every control of the browse view lies inside its card and inside the view (" + String (controls) + " controls)");
+    }
+    if (browse != nullptr) browse->onClick();
+    check (ed->currentView() == StarEditor::viewEdit && ! shown (*br, ed) && shown (*rows[0], ed), "a second click on BROWSE goes back to the edit view");
+    if (stepper != nullptr) stepper->name.onClick();
+    check (stepper != nullptr && ed->currentView() == StarEditor::viewBrowse && shown (*br, ed), "a click on the preset's name opens the browse view too");
+    ed->selectTab (5);
+    check (ed->currentView() == StarEditor::viewEdit && ! shown (*br, ed) && ed->shownTab() == 5, "choosing a tab of the strip goes back to the edit view");
+    ed->setView (StarEditor::viewBrowse);
+
+    // ---- the list: every factory preset at first; "bass" in the search narrows it
+    check (list.rows() == factoryCount && cats.items().size() > 20, "the list shows all " + String (list.rows()) + " presets at first, and " + String ((int) cats.items().size()) + " categories");
+    list.setSearch ("bass");
+    {
+        bool every = list.rows() > 0;
+        for (int r = 0; r < list.rows(); ++r) every = every && (list.entry (r).name.containsIgnoreCase ("bass") || list.entry (r).category.containsIgnoreCase ("bass"));
+        say ("\"bass\" leaves " + String (list.rows()) + " of " + String (factoryCount));
+        check (every && list.rows() < factoryCount, "\"bass\" in the search narrows the list (" + String (list.rows()) + " left), and each preset left has bass in its name or category");
+    }
+    list.setSearch ("glass bass");
+    const int glass = list.rows();
+    list.setSearch ("qqzzx");
+    const int none = list.rows();
+    list.setSearch ({});
+    check (glass >= 1 && glass < 10 && none == 0 && list.rows() == factoryCount, "two words must both be found (\"glass bass\": " + String (glass) + "); a word in no preset empties the list; an empty search shows all again");
+
+    // ---- the categories, clicked as the mouse would
+    const auto pickIn = [] (gui::CategoryList& in, const String& key)
+    {
+        for (int i = 0; i < (int) in.items().size(); ++i)
+            if (in.items()[(size_t) i].key == key)
+            {
+                const auto at = in.rowBounds (i).getCentre().toFloat();
+                in.mouseUp (mapcheck::screen::mouse (in, at, at, false));
+                return true;
+            }
+        return false;
+    };
+    const auto pickCategory = [&] (const String& key) { return pickIn (br->categories, key); };
+    {
+        bool reese = pickCategory ("Bass / Reese") && list.rows() == 15;
+        for (int r = 0; r < list.rows(); ++r) reese = reese && list.entry (r).category == "Bass / Reese";
+        bool lead = pickCategory ("Lead") && list.rows() == 30;
+        for (int r = 0; r < list.rows(); ++r) lead = lead && list.entry (r).family() == "Lead";
+        list.setSearch ("sync");
+        const bool both = list.rows() == 15;                   // the family and the search together
+        list.setSearch ({});
+        const bool all = pickCategory ({}) && list.rows() == factoryCount;
+        check (reese && lead && both && all, "a kind (Reese: 15) and a family (Lead: 30) narrow the list; with the search \"sync\" Lead leaves 15; All presets shows every one again");
+    }
+
+    // ---- choosing a row loads it, and the header's name follows
+    {
+        list.setSearch ("reese");
+        const int row = jmin (3, list.rows() - 1);
+        const auto chosen = list.entry (row);
+        list.rowClicked (row, false);
+        ed->refreshForTests();
+        const auto& fp = p.getFactoryPresets()[(size_t) jmax (0, chosen.factory)];
+        bool same = true;
+        for (const auto& [id, v] : fp.values)
+            if (auto* q = p.apvts.getParameter (id)) same = same && std::abs (q->convertFrom0to1 (q->getValue()) - q->convertFrom0to1 (q->convertTo0to1 (v))) < 1.0e-3f * jmax (1.0f, std::abs (v));
+        say ("chose \"" + chosen.name + "\"; the header says \"" + ed->shownPresetName() + "\"");
+        check (! chosen.isUser() && p.getCurrentPresetName() == chosen.name && ed->shownPresetName() == chosen.name && same && list.list.getSelectedRow() == row,
+               "choosing a row loads that preset (its values are the parameters'), shownPresetName() follows, and the row is marked");
+        p.loadAdjacentPreset (1);
+        ed->refreshForTests();
+        const int cur = br->catalog.current();
+        check (cur >= 0 && list.list.getSelectedRow() == list.rowOf (cur) && ed->shownPresetName() == p.getCurrentPresetName(), "the next-preset arrow moves the mark in the list along");
+        list.setSearch ({});
+    }
+
+    // ---- a star: its file is in the temporary folder, and it survives closing and opening the editor, and a new instance
+    String starredName;
+    {
+        const int row = 7;
+        starredName = list.entry (row).name;
+        list.rowClicked (row, true);
+        const auto file = br->catalog.favouritesFile();
+        const bool onNow = br->catalog.starred (list.entry (row)) && file.existsAsFile() && file.getParentDirectory() == temp
+                           && file.loadFileAsString().contains ("factory: " + starredName) && p.getCurrentPresetName() != starredName;
+        check (onNow, "a click on a row's star stars it without loading it, and writes " + file.getFileName() + " in the presets folder (here a temporary one)");
+        list.starredButton.onClick();
+        check (list.rows() == 1 && list.entry (0).name == starredName, "STARRED shows only the starred preset");
+        list.starredButton.onClick();
+    }
+    std::tie (ed, br) = open (p, base);                         // the editor closed and opened again
+    bool survives = br != nullptr && br->catalog.starCount() == 1;
+    if (br != nullptr)
+    {
+        br->list.starredButton.onClick();
+        survives = survives && br->list.rows() == 1 && br->list.entry (0).name == starredName;
+        br->list.starredButton.onClick();
+    }
+    {
+        StarProcessor q;
+        q.setUserPresetFolder (temp);
+        std::unique_ptr<AudioProcessorEditor> other;
+        StarEditor* e2 = nullptr;
+        gui::PresetBrowser* b2 = nullptr;
+        std::tie (e2, b2) = open (q, other);
+        survives = survives && e2 != nullptr && b2 != nullptr && b2->catalog.starCount() == 1 && b2->catalog.starred (b2->catalog.all()[(size_t) b2->catalog.find (starredName, false)]);
+    }
+    check (survives, "the star survives closing and opening the editor, and a new Magpipes with the same presets folder sees it");
+    if (ed == nullptr || br == nullptr) { temp.deleteRecursively();  return; }
+    ed->setView (StarEditor::viewBrowse);
+
+    // ---- your presets: save, the YOURS filter, rename (the star goes along), delete (asks first)
+    {
+        auto& l = br->list;
+        auto& d = br->details;
+        setParam (p, "fil_cutoff", 777.0f);
+        const auto saved = d.saveAs ("B6 First");
+        ed->refreshForTests();
+        const bool savedOk = saved.wasOk() && p.getUserPresetNames() == StringArray { "B6 First" } && temp.getNumberOfChildFiles (File::findFiles) == 2
+                             && ed->shownPresetName() == "B6 First";
+        l.sourceButtons[2].onClick();
+        const bool yours = l.rows() == 1 && l.entry (0).name == "B6 First" && l.entry (0).isUser();
+        l.sourceButtons[1].onClick();
+        const bool factory = l.rows() == factoryCount;
+        l.sourceButtons[0].onClick();
+        const bool all = l.rows() == factoryCount + 1;
+        check (savedOk && yours && factory && all, "SAVE writes one of your presets in the folder and the header shows its name; YOURS shows only it, FACTORY only the "
+               + String (factoryCount) + " factory presets, ALL both");
+        l.sourceButtons[2].onClick();
+        l.rowClicked (0, true);                                // a star on it
+        p.loadFactoryPreset (0);
+        l.rowClicked (0, false);                               // and load it again from the list
+        ed->refreshForTests();
+        const bool loadedAgain = p.getCurrentPresetName() == "B6 First" && std::abs (getParam (p, "fil_cutoff") - 777.0f) < 1.0f;
+        const auto renamed = d.renameTo ("B6 Second");
+        ed->refreshForTests();
+        const bool renameOk = renamed.wasOk() && p.getUserPresetNames() == StringArray { "B6 Second" } && l.rows() == 1 && l.entry (0).name == "B6 Second"
+                              && ed->shownPresetName() == "B6 Second" && br->catalog.starred (l.entry (0))
+                              && br->catalog.favouritesFile().loadFileAsString().contains ("yours: B6 Second") && ! br->catalog.favouritesFile().loadFileAsString().contains ("B6 First");
+        say ("after RENAME: your presets " + p.getUserPresetNames().joinIntoString (", ") + "; the header says \"" + ed->shownPresetName() + "\"");
+        check (loadedAgain && renameOk, "your preset loads from the list; RENAME gives it the new name in the folder, the list and the header, and its star goes along");
+        const bool refused = d.renameTo ("").failed() && p.getUserPresetNames() == StringArray { "B6 Second" };
+        d.deleteButton.onClick();                              // the first click only asks
+        const bool asked = p.getUserPresetNames().size() == 1 && d.deleteButton.getButtonText() == "SURE?";
+        d.deleteButton.onClick();
+        ed->refreshForTests();
+        const bool gone = p.getUserPresetNames().isEmpty() && l.rows() == 0 && br->catalog.starCount() == 1
+                          && ! br->catalog.favouritesFile().loadFileAsString().contains ("B6 Second") && br->catalog.favouritesFile().loadFileAsString().contains ("factory: " + starredName);
+        check (refused && asked && gone, "an empty name is refused; DELETE asks first (SURE?), then deletes the file and its star; the factory star stays");
+        l.sourceButtons[0].onClick();
+        d.saveAs ("B6 Third");
+        const bool factoryKept = d.renameTo ("x").wasOk() && p.getUserPresetNames() == StringArray { "x" };
+        p.loadFactoryPreset (2);
+        ed->refreshForTests();
+        check (factoryKept && ! d.renameButton.isEnabled() && ! d.deleteButton.isEnabled() && d.renameTo ("y").failed() && d.deleteLoaded().failed()
+                   && p.getUserPresetNames() == StringArray { "x" },
+               "a factory preset cannot be renamed or deleted (the buttons are off)");
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B6_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        const auto write = [&folder, ed] (const String& name, float scale)
+        {
+            ed->refreshForTests();
+            auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        auto& l = br->list;
+        br->catalog.remove ("x");
+        br->details.saveAs ("My Night Bass");
+        br->catalog.setStarred (br->catalog.all()[(size_t) br->catalog.find ("My Night Bass", true)], true);
+        for (int i : { 0, 4, 17, 40 }) br->catalog.setStarred (br->catalog.all()[(size_t) i], true);
+        p.loadFactoryPreset (17);
+        br->refreshAll();
+        bool ok = write ("b6_browse_all.png", 1.0f);
+        pickCategory ("Bass / Reese");
+        ok = write ("b6_browse_reese.png", 1.0f) && ok;
+        pickCategory ({});
+        l.setSearch ("bass");
+        ok = write ("b6_browse_search_bass.png", 1.0f) && ok;
+        l.setSearch ({});
+        l.starredButton.onClick();
+        ok = write ("b6_browse_starred.png", 1.0f) && ok;
+        l.starredButton.onClick();
+        l.sourceButtons[2].onClick();
+        ok = write ("b6_browse_yours.png", 1.0f) && ok;
+        l.sourceButtons[0].onClick();
+        ok = write ("b6_browse_half.png", 0.5f) && ok;
+        ed->setView (StarEditor::viewEdit);
+        ok = write ("b6_edit_header.png", 1.0f) && ok;
+        say ("pictures of the browse view in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+    base.reset();
+    temp.deleteRecursively();
+}
+
+
+// ---- B5: the macro strip in full ---------------------------------------------------------------------------------------------------
+// The macros' names (shown, and renamed by a double-click), the used-macro lamps, the hands and macro numbers dragged onto knobs,
+// the animator's switch and lock, and the pattern keys with the mark on the pattern that plays.
+// SKWEEPY_B5_SHOTS=folder writes pictures of the frame and the strip into that folder.
+inline void macroStripChecks()
+{
+    std::cout << "---- B5: the macro strip" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    using mapcheck::screen::mouse;
+    StarProcessor p;
+    p.loadFactoryPreset (3);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    std::vector<gui::MacroStrip*> strips;
+    std::vector<gui::PatternRow*> rows;
+    if (ed != nullptr) { mapcheck::screen::collect (*ed, strips, nullptr);  mapcheck::screen::collect (*ed, rows, nullptr); }
+    check (ed != nullptr && strips.size() == 1 && rows.size() == 1, "the macro strip: the editor opens with one macro strip and one row of pattern keys");
+    if (ed == nullptr || strips.size() != 1 || rows.size() != 1) return;
+    auto& strip = *strips[0];
+    auto& row = *rows[0];
+    const auto refresh = [&] { ed->refreshForTests();  ed->refreshForTests(); };
+    refresh();
+
+    // ---- the names: a factory preset's default names are on the strip
+    {
+        StringArray names;
+        bool same = strip.shownName (gui::MacroStrip::wheelName) == p.getWheelName();
+        int named = 0;
+        for (int k = 0; k < numMacro; ++k)
+        {
+            same = same && strip.shownName (k) == p.getMacroName (k);
+            if (p.getMacroName (k) != StarProcessor::defaultMacroName (k)) ++named;
+            if (k < 4) names.add (strip.shownName (k));
+        }
+        say (String (p.getFactoryPresets()[3].name) + ": the strip shows " + names.joinIntoString (", ") + ", ... and \"" + strip.shownName (gui::MacroStrip::wheelName) + "\" under the mod wheel");
+        check (same && named >= 1, "the strip shows a factory preset's default names under the sixteen macros and the mod wheel (" + String (named) + " named for what they move)");
+        p.loadFactoryPreset (7);
+        refresh();
+        bool follows = strip.shownName (gui::MacroStrip::wheelName) == p.getWheelName();
+        for (int k = 0; k < numMacro; ++k) follows = follows && strip.shownName (k) == p.getMacroName (k);
+        check (follows, "loading another preset puts its names on the strip");
+    }
+
+    // ---- renaming: a double-click on the name opens it for typing; what is typed is the stored name
+    {
+        auto* knob3 = strip.macroKnob (2);
+        bool opened = false;
+        if (knob3 != nullptr)
+        {
+            const Point<float> onName ((float) knob3->getWidth() * 0.5f, (float) knob3->getHeight() - 5.0f);
+            strip.mouseDoubleClick (mouse (*knob3, onName, onName, false));
+            opened = strip.renamingNow() == 2 && strip.nameEditor().getCurrentTextEditor() != nullptr
+                     && strip.nameEditor().getCurrentTextEditor()->getText() == p.getMacroName (2);
+        }
+        check (opened, "a double-click on Macro 3's name opens it for typing, with its name in it");
+        const auto type = [&] (const String& text)
+        {
+            if (auto* te = strip.nameEditor().getCurrentTextEditor()) te->setText (text, true);
+            if (strip.nameEditor().isBeingEdited()) strip.nameEditor().hideEditor (false);           // return
+        };
+        type ("Wobble");
+        refresh();
+        check (p.getMacroName (2) == "Wobble" && strip.shownName (2) == "Wobble" && strip.renamingNow() < 0,
+               "renaming sets the stored name: \"Wobble\" typed under Macro 3 is the processor's name for it, and the strip shows it");
+        strip.startRename (2);
+        if (auto* te = strip.nameEditor().getCurrentTextEditor()) te->setText ("Something else", false);
+        strip.nameEditor().hideEditor (true);                                                         // escape
+        check (p.getMacroName (2) == "Wobble", "escape leaves the name as it was");
+        strip.startRename (5);
+        type ("A name much longer than sixteen");
+        check (p.getMacroName (5).length() <= StarProcessor::maxNameLength && p.getMacroName (5).startsWith ("A name"),
+               "a long name is kept to " + String (StarProcessor::maxNameLength) + " characters (\"" + p.getMacroName (5) + "\")");
+        bool wheelOpened = false;
+        if (auto* w = strip.chipFor (sModWheel))
+        {
+            const auto at = w->nameArea().getCentre().toFloat();
+            w->mouseDoubleClick (mouse (*w, at, at, false));
+            wheelOpened = strip.renamingNow() == gui::MacroStrip::wheelName;
+        }
+        type ("Vibrato");
+        refresh();
+        check (wheelOpened && p.getWheelName() == "Vibrato" && strip.shownName (gui::MacroStrip::wheelName) == "Vibrato",
+               "a double-click on the mod wheel's name renames the wheel (\"Vibrato\")");
+    }
+
+    // ---- the pattern keys: key 7 sets perfN_pattern to 7, and the playing pattern is lit
+    auto& keys = row.patternKeys();
+    {
+        const auto clickKey = [&] (int i) { const auto at = keys.keyArea (i).getCentre().toFloat();  keys.mouseUp (mouse (keys, at, at, false)); };
+        clickKey (6);
+        bool all7 = true;
+        for (int k = 0; k < numPerf; ++k) all7 = all7 && roundToInt (getParam (p, pid::perf (k, "pattern"))) == 7;
+        Player t (p);
+        t.run (0.1);
+        refresh();
+        check (all7 && keys.lit == 6, "key 7 sets perfN_pattern to 7 for all three performers, and once a block has played key 7 is lit (the pattern that plays)");
+        auto& chooser = row.keysChooser();
+        const auto at = chooser.optionArea (2).getCentre().toFloat();
+        chooser.mouseUp (mouse (chooser, at, at, false));                                              // "2": performer 2 only
+        clickKey (2);
+        t.run (0.1);
+        refresh();
+        const bool onlyTwo = roundToInt (getParam (p, pid::perf (1, "pattern"))) == 3 && roundToInt (getParam (p, pid::perf (0, "pattern"))) == 7
+                             && roundToInt (getParam (p, pid::perf (2, "pattern"))) == 7;
+        check (keys.getTarget() == 1 && onlyTwo && keys.lit == 2, "with \"2\" chosen, key 3 sends performer 2 alone to pattern 3, and the lit key follows performer 2");
+        const auto all = chooser.optionArea (0).getCentre().toFloat();
+        chooser.mouseUp (mouse (chooser, all, all, false));
+        check (keys.getTarget() == -1, "\"ALL\" makes the keys set all three again");
+    }
+
+    // ---- the animator's switch and lock
+    {
+        auto* sw = strip.animatorSwitch();
+        auto* lock = strip.animatorLock();
+        bool flips = sw != nullptr && lock != nullptr && getParam (p, "anim_on") < 0.5f;
+        if (flips)
+        {
+            sw->setToggleState (true, sendNotificationSync);                                         // as a click does
+            flips = getParam (p, "anim_on") > 0.5f;
+            sw->setToggleState (false, sendNotificationSync);
+            flips = flips && getParam (p, "anim_on") < 0.5f;
+            setParam (p, "anim_on", 1.0f);
+            flips = flips && sw->getToggleState();
+            setParam (p, "anim_on", 0.0f);
+            flips = flips && ! sw->getToggleState();
+            lock->setToggleState (! lock->getToggleState(), sendNotificationSync);
+            flips = flips && getParam (p, "anim_lock") > 0.5f;
+            lock->setToggleState (false, sendNotificationSync);
+        }
+        check (flips, "the animator switch flips anim_on (and shows it when the host changes it); the lock beside it flips anim_lock");
+        Player t (p);
+        setParam (p, "anim_on", 1.0f);
+        t.run (0.2);
+        refresh();
+        setParam (p, "anim_on", 0.0f);
+        check (p.getStatus().animating, "with the switch on, the processor says the animator runs");
+    }
+
+    // ---- the lamps: a macro is lit when a matrix row or a MAP route reads it, and dim when nothing does
+    p.initPatch();
+    refresh();
+    {
+        int k = -1;
+        for (int i = 4; i < numMacro && k < 0; ++i) if (! strip.isMacroLit (i)) k = i;
+        const int src = sMacro1 + jmax (0, k);
+        const int r = gui::firstFreeRow (p);
+        bool ok = k >= 0 && r >= 0;
+        if (ok)
+        {
+            setParam (p, pid::slot (r, "src"), (float) src);
+            setParam (p, pid::slot (r, "dst"), (float) dCutoff);
+            refresh();
+            const bool byRow = strip.isMacroLit (k);
+            setParam (p, pid::slot (r, "src"), (float) sMod1);
+            setParam (p, pid::slot (r, "via"), (float) src);
+            refresh();
+            const bool byVia = strip.isMacroLit (k);
+            for (const char* w : { "src", "dst", "via" }) setParam (p, pid::slot (r, w), 0.0f);
+            refresh();
+            const bool offAgain = ! strip.isMacroLit (k);
+            const int route = p.modMap.addModRoute (src - 1, p.modMap.indexOf ("amp_attack"), 0.3f);
+            refresh();
+            const bool byRoute = route >= 0 && strip.isMacroLit (k);
+            if (route >= 0) p.modMap.removeRoute (route);
+            refresh();
+            const bool offAtLast = ! strip.isMacroLit (k);
+            say ("Macro " + String (k + 1) + ": dim; a matrix row reads it: " + (byRow ? "lit" : "dim") + "; it scales a row: " + (byVia ? "lit" : "dim")
+                 + "; the row cleared: " + (offAgain ? "dim" : "lit") + "; a MAP route reads it: " + (byRoute ? "lit" : "dim") + "; the route removed: " + (offAtLast ? "dim" : "lit"));
+            ok = byRow && byVia && offAgain && byRoute && offAtLast;
+        }
+        check (ok, "a macro's number is lit when a matrix row reads it (as its source or its \"scaled by\") or a MAP route reads it, and dim when nothing does");
+    }
+
+    // ---- dragging: Macro 3 onto a knob assigns it; the hands and the notes' chips do the same
+    {
+        auto* cutoff = dynamic_cast<gui::ArcControl*> (ed->controlFor (pid::fil ("cutoff")));
+        auto* badge = strip.badge (2);
+        const int macro3 = sMacro1 + 2;
+        bool ok = cutoff != nullptr && badge != nullptr && badge->dragDescription() == gui::dragTextFor (macro3) && ! strip.isMacroLit (2);
+        const auto dropOn = [&] (gui::ArcControl& target, gui::SourceChip& chip)
+        {
+            DragAndDropTarget::SourceDetails d (chip.dragDescription(), &chip, target.getLocalBounds().getCentre());
+            if (! target.isInterestedInDragSource (d)) return false;
+            target.itemDragEnter (d);
+            target.itemDropped (d);
+            return true;
+        };
+        if (ok)
+        {
+            ok = dropOn (*cutoff, *badge);
+            refresh();
+            ok = ok && gui::matrixRowWith (p, macro3, dCutoff) >= 0 && strip.isMacroLit (2) && ed->assignmentsOn (pid::fil ("cutoff")) >= 1;
+        }
+        check (ok, "dragging Macro 3's number onto the cutoff knob assigns it: a matrix row Macro 3 to Filter Cutoff, and its number lights");
+        // a knob with no matrix destination: a whole-synth route
+        std::vector<gui::ArcControl*> all;
+        mapcheck::screen::collect (*ed, all, nullptr);
+        gui::ArcControl* plain = nullptr;
+        for (auto* c : all)
+        {
+            bool shown = true;
+            for (Component* q = c; q != nullptr && q != ed; q = q->getParentComponent()) shown = shown && q->isVisible();
+            if (shown && gui::routeKindFor (p, c->paramId()) == gui::assignWholeSynth && ! c->paramId().startsWith ("macro")) { plain = c;  break; }
+        }
+        bool whole = false;
+        if (plain != nullptr && badge != nullptr)
+        {
+            const int param = p.modMap.indexOf (plain->paramId());
+            const bool dropped = dropOn (*plain, *badge);
+            int found = -1;
+            for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+                if (p.modMap.route (r).kind == skweepy::map::mod && p.modMap.route (r).param == param && p.modMap.route (r).source == macro3 - 1) found = r;
+            whole = dropped && found >= 0;
+            if (found >= 0) p.modMap.removeRoute (found);
+        }
+        check (whole, "and dropped on a knob with no matrix destination (" + (plain != nullptr ? plain->paramId() : String ("none")) + ") it makes a MAP route from Macro 3");
+        // the hands and the chips
+        StringArray done, failed;
+        for (int s : { (int) sBend, (int) sModWheel, (int) sAftertouch, (int) sBreath, (int) sVelocity, (int) sKey })
+        {
+            auto* chip = strip.chipFor (s);
+            const bool good = chip != nullptr && cutoff != nullptr && chip->dragDescription() == gui::dragTextFor (s) && dropOn (*cutoff, *chip) && gui::matrixRowWith (p, s, dCutoff) >= 0;
+            (good ? done : failed).add (String (sourceNames()[(size_t) s]));
+        }
+        refresh();
+        bool litNow = true;
+        for (int s : { (int) sBend, (int) sModWheel, (int) sAftertouch, (int) sBreath }) litNow = litNow && strip.isUsed (s) && strip.chipFor (s)->isUsed();
+        if (! failed.isEmpty()) say ("^ not connected: " + failed.joinIntoString (", "));
+        check (failed.isEmpty() && litNow, "pitch bend, mod wheel, aftertouch, breath, velocity and key each drag onto a knob the same way, and their handles then show they are used");
+        // a click on a number arms the macro; a second click puts it down; a click on the wheel's name does not arm the wheel
+        bool arms = false;
+        if (badge != nullptr)
+        {
+            const auto c = badge->getLocalBounds().getCentre().toFloat();
+            badge->mouseUp (mouse (*badge, c, c, false));
+            arms = ed->armedSource() == macro3;
+            badge->mouseUp (mouse (*badge, c, c, false));
+            arms = arms && ed->armedSource() == 0;
+        }
+        if (auto* w = strip.chipFor (sModWheel))
+        {
+            const auto n = w->nameArea().getCentre().toFloat();
+            w->mouseUp (mouse (*w, n, n, false));
+            arms = arms && ed->armedSource() == 0;
+        }
+        check (arms, "a click on Macro 3's number arms it and a second click puts it down; a click on the wheel's name does not arm the wheel");
+    }
+
+    // ---- pictures
+    if (const char* env = std::getenv ("SKWEEPY_B5_SHOTS"))
+    {
+        const File folder (String { env });
+        folder.createDirectory();
+        const auto write = [&] (const String& name, Rectangle<int> area, float scale)
+        {
+            auto image = ed->createComponentSnapshot (area, true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        p.loadFactoryPreset (3);
+        p.setMacroName (4, "Space");
+        Player t (p);
+        t.on (48, 100);
+        t.cc (1, 80);
+        t.run (0.3);
+        refresh();
+        bool ok = write ("b5_frame.png", ed->getLocalBounds(), 1.0f);
+        ok = write ("b5_strip_2x.png", ed->frameArea ("macros").getUnion (ed->frameArea ("pattern keys")), 2.0f) && ok;
+        ed->armSource (sMacro1 + 1);
+        refresh();
+        ok = write ("b5_armed_frame.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->armSource (0);
+        say ("pictures of the strip in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
     }
 }
 

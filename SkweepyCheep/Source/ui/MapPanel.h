@@ -420,7 +420,7 @@ public:
         }
         g.setColour (juce::Colours::white.withAlpha (0.4f));
         g.setFont (juce::FontOptions (10.5f));
-        g.drawText ("Saved with the project, not with presets.", footNote, juce::Justification::centredLeft);
+        g.drawText (map.getSavingNote(), footNote, juce::Justification::centredLeft);
     }
 
     void resized() override

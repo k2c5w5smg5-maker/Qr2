@@ -96,6 +96,7 @@ StarProcessor::StarProcessor()
       binding (apvts),
       factory (presets::factory())
 {
+    modMap.setSavingNote ("Routes from its own modulators go with the sound.");     // controllers and LFO A / B stay with the project
     // A parameter with a skewed scale and steps (the PM ratios) starts one bit away from the value its own scale gives back.
     // Put it on that value now. Then a control that is moved and put back (MAP does this) leaves exactly what was there.
     for (auto* p : getParameters())

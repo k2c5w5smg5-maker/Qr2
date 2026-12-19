@@ -180,6 +180,9 @@ public:
     // ---- everything below: the message thread ------------------------------------------------------------------------
     juce::AudioProcessorValueTreeState& state() const   { return apvts; }
     bool takesMidi() const                       { return hasMidi; }
+    // what the MAP panel says about where routes are kept (a plug-in that keeps some routes with its sounds says so)
+    void setSavingNote (const juce::String& s)   { savingNote = s; }
+    juce::String getSavingNote() const           { return savingNote; }
     int numParams() const                        { return (int) params.size(); }
     int indexOf (const juce::String& id) const   { const auto it = index.find (id);  return it != index.end() ? it->second : -1; }
     juce::String paramId (int i) const           { return ok (i) ? params[(size_t) i].param->paramID : juce::String(); }
@@ -528,6 +531,7 @@ private:
     std::unique_ptr<std::atomic<bool>[]> gestureOpen;            // a gesture is open on the parameter (the player holds its control)
     std::atomic<std::uint64_t> ownRouted { 0 };
     std::vector<Source> sources;
+    juce::String savingNote { "Saved with the project, not with presets." };
     int numOwn = 0;
     std::array<std::atomic<float>, maxOwnSources + numLfos> sourceNow;
     std::array<Route, maxRoutes> routes;

@@ -4,6 +4,9 @@
 // Each tab has a small live picture of its part on top and its name under it, both in the colour of its kind (hue:: in
 // StarUiBase.h). A modulator's tab is named for its kind: "Env 3", "LFO 5", "Rnd 6", "Sw 7", "Exc 2". The modulator tabs come in
 // three groups of three (the amp envelope with Mod 1 and 2, Mod 3 to 5, Mod 6 to 8); the group the lower editor shows is lit.
+// A tab that is a modulation source carries a handle (a small ring with a dot) at its top left: drag the tab onto a knob to give
+// the knob an arc (StarKnob.h), or click the handle to arm the source and then click knobs. A source that reaches nothing yet
+// shows the handle large, in place of its picture. The Random tab has two handles, Random 1 at the left and Random 2 at the right.
 #pragma once
 
 #include "StarUiBase.h"
@@ -18,6 +21,30 @@ public:
     explicit NavTab (const String& nameOnIt) : name (nameOnIt), caption (nameOnIt)   { setMouseCursor (MouseCursor::PointingHandCursor); }
     const String name;                                     // what the tab stands for ("Mod 3"); the caption says what it is now ("LFO 3")
     std::function<void()> onClick;
+    // the modulation source the tab is (matrix numbering), and a second one at its right (Random 2); 0: none
+    int source = 0, source2 = 0;
+    std::function<void (int)> onArm;                       // a handle was clicked: arm that source (again: put it down)
+    // what the strip tells the tab each frame: does its source reach anything, which source is armed
+    void setReach (bool reachesSomething, int armedNow)
+    {
+        if (reachesSomething != reaches || armedNow != armed) { reaches = reachesSomething;  armed = armedNow;  repaint(); }
+    }
+    bool showsBigHandle() const                            { return source > 0 && source2 == 0 && ! reaches && ! alwaysUsed; }
+    bool alwaysUsed = false;                               // the amp envelope: it shapes every note, routed or not
+    // where each handle is (which: 0 the first source, 1 the second). A source that reaches nothing also shows the handle large in
+    // place of its picture; that one is only a sign, the small one is what a click arms.
+    Rectangle<float> handleArea (int which) const
+    {
+        return which == 0 ? Rectangle<float> (3.0f, 3.0f, 11.0f, 11.0f) : Rectangle<float> ((float) getWidth() - 14.0f, 3.0f, 11.0f, 11.0f);
+    }
+    // the source a point is on: a handle's own, else the tab's (0: none)
+    int sourceAt (Point<float> at, bool* onHandle = nullptr) const
+    {
+        const auto hit = [&] (int which) { return handleArea (which).expanded (3.0f).contains (at); };
+        const int s = source2 > 0 && hit (1) ? source2 : source;
+        if (onHandle != nullptr) *onHandle = (source > 0 && hit (0)) || (source2 > 0 && hit (1));
+        return s;
+    }
     std::function<void (Graphics&, Rectangle<float>, Colour)> drawPicture;   // the small live picture
     void setCaption (const String& c)                      { if (c != caption) { caption = c;  repaint(); } }
     const String& getCaption() const                       { return caption; }
@@ -35,12 +62,15 @@ public:
             g.setColour (shown ? colour.withAlpha (0.10f) : Colours::white.withAlpha (0.05f));
             g.fillRoundedRectangle (r, 7.0f);
         }
-        if (drawPicture)
+        if (drawPicture && ! showsBigHandle())
         {
             Graphics::ScopedSaveState keep (g);
             g.reduceClipRegion (pictureArea().expanded (2.0f).toNearestInt());
             drawPicture (g, pictureArea(), colour.withMultipliedAlpha (shown || hot ? 1.0f : 0.8f));
         }
+        if (showsBigHandle()) drawHandle (g, pictureArea().withSizeKeepingCentre (20.0f, 20.0f), colour.withMultipliedAlpha (shown || hot ? 0.9f : 0.6f), false);
+        if (source > 0)  drawHandle (g, handleArea (0), colour, armed == source);
+        if (source2 > 0) drawHandle (g, handleArea (1), colour, armed == source2);
         g.setColour (shown ? colour.brighter (0.25f) : (hot ? colour.brighter (0.2f) : colour.withMultipliedAlpha (0.85f)));
         g.setFont (thin (13.0f));
         g.drawFittedText (caption, getLocalBounds().reduced (3, 0).withY (37).withHeight (17), Justification::centred, 1, 0.75f);
@@ -52,11 +82,45 @@ public:
     }
     void mouseEnter (const MouseEvent&) override           { repaint(); }
     void mouseExit (const MouseEvent&) override            { repaint(); }
-    void mouseUp (const MouseEvent& e) override            { if (e.mouseWasClicked() && onClick) onClick(); }
+    void mouseDown (const MouseEvent&) override            { dragging = false; }
+    // dragged a little way: the tab's source goes with the pointer, to be dropped on a knob
+    void mouseDrag (const MouseEvent& e) override
+    {
+        const int s = sourceAt (e.mouseDownPosition);
+        if (dragging || s <= 0 || e.getDistanceFromDragStart() < 5) return;
+        if (auto* box = DragAndDropContainer::findParentDragContainerFor (this))
+        {
+            dragging = true;
+            box->startDragging (dragTextFor (s), this, ScaledImage (dragPicture (s)), false);
+        }
+    }
+    void mouseUp (const MouseEvent& e) override
+    {
+        if (! e.mouseWasClicked() || dragging) return;
+        bool onHandle = false;
+        const int s = sourceAt (e.mouseDownPosition, &onHandle);
+        if (onHandle && s > 0 && onArm) onArm (s);
+        else if (onClick) onClick();
+    }
 private:
+    // what goes with the pointer: the handle and the caption, in the tab's colour
+    Image dragPicture (int s) const
+    {
+        Image im (Image::ARGB, 86, 24, true);
+        Graphics g (im);
+        g.setColour (Colour (0xe00a0f14));
+        g.fillRoundedRectangle (0.5f, 0.5f, 85.0f, 23.0f, 11.5f);
+        g.setColour (colour);
+        g.drawRoundedRectangle (0.5f, 0.5f, 85.0f, 23.0f, 11.5f, 1.2f);
+        drawHandle (g, { 5.0f, 5.0f, 14.0f, 14.0f }, colour, true);
+        g.setFont (thin (12.5f));
+        g.drawFittedText (s == source2 ? name.upToFirstOccurrenceOf (" ", false, false) + " 2" : caption, { 24, 0, 58, 24 }, Justification::centredLeft, 1, 0.7f);
+        return im;
+    }
     String caption;
     Colour colour { hue::plain() };
-    bool shown = false;
+    bool shown = false, reaches = true, dragging = false;
+    int armed = 0;
 };
 
 class NavStrip final : public Component
@@ -98,10 +162,18 @@ public:
         for (int k = 0; k < numPerf; ++k) tabs[tabPerf1 + k]->setColour (hue::performer());
         for (int k = 0; k < numTrack; ++k) { tabs[tabTrack1 + k]->setColour (hue::tracker());  tabs[tabTrack1 + k]->setCaption ("Trk " + String (k + 1)); }
         tabs[tabRandom]->setColour (hue::random());
+        // the tabs that are modulation sources, and what each one's handle carries
+        tabs[tabAmpEnv]->source = sAmpEnv;  tabs[tabAmpEnv]->alwaysUsed = true;
+        for (int k = 0; k < numMod; ++k)   tabs[tabMod1 + k]->source = sMod1 + k;
+        for (int k = 0; k < numPerf; ++k)  tabs[tabPerf1 + k]->source = sPerf1 + k;
+        for (int k = 0; k < numTrack; ++k) tabs[tabTrack1 + k]->source = sTrack1 + k;
+        tabs[tabRandom]->source = sRandom1;  tabs[tabRandom]->source2 = sRandom2;
+        for (auto* t : tabs) t->onArm = [this] (int s) { if (onArm) onArm (s); };
         select (tabAmpEnv);
         tick();
     }
     std::function<void (int)> onPick;                      // a tab was clicked
+    std::function<void (int)> onArm;                       // a tab's handle was clicked: the source to arm
     int count() const                                      { return tabs.size(); }
     String tabName (int i) const                           { return isPositiveAndBelow (i, tabs.size()) ? tabs[i]->name : String(); }
     String tabCaption (int i) const                        { return isPositiveAndBelow (i, tabs.size()) ? tabs[i]->getCaption() : String(); }
@@ -136,6 +208,15 @@ public:
             tabs[tabMod1 + k]->setColour (hue::ofModType (type));
         }
         for (auto* t : tabs) t->repaint (t->pictureArea().expanded (3.0f).toNearestInt());      // small areas: cheap to draw each frame
+        if (auto* h = findParentComponentOfClass<ArcHost>())                    // the handles: does each source reach anything, which is armed
+            for (auto* t : tabs)
+                if (t->source > 0) t->setReach (h->book.uses (t->source) || (t->source2 > 0 && h->book.uses (t->source2)), h->armedSource());
+    }
+    // the tab a source belongs to, or -1
+    int tabOfSource (int s) const
+    {
+        for (int i = 0; i < tabs.size(); ++i) if (s > 0 && (tabs[i]->source == s || tabs[i]->source2 == s)) return i;
+        return -1;
     }
 
     void paint (Graphics& g) override

@@ -148,7 +148,7 @@ private:
     }
     HandBar *bend = nullptr, *wheel = nullptr, *press = nullptr, *breath = nullptr;
     ReadOut *vel = nullptr, *key = nullptr;
-    std::vector<Knob*> macros;
+    std::vector<ArcKnob*> macros;
     std::array<float, numMacro> heardNow {};
 };
 

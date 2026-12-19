@@ -89,6 +89,18 @@ public:
     bool dragTrackPoint (int tracker, int point, float y);        // as if a tracker's point were dragged to that height (0..1)
     std::vector<float> modTrace (int slot) const;      // what a modulator card's live trace holds, oldest first
 
+    // modulation on the knobs (for the check tool). A source is numbered as the matrix numbers it (Source in StarTypes.h).
+    // assign: as if the source were dropped on the parameter's control (on the screen as it is now; straight to the routes when
+    // no control of it is showing). An amount below -1 asks for the starting depth (25 % of the knob's travel).
+    // Gives 1 for a per-voice route (a matrix row), 2 for a whole-synth route (the MAP), 0 when the drop is refused.
+    int assign (int source, const juce::String& paramId, float amount = -2.0f);
+    int assignmentsOn (const juce::String& paramId) const;     // how many routes reach that parameter (rows and MAP routes)
+    void armSource (int source);                       // as if that source's handle were clicked (the armed one again: put down; 0: none)
+    int armedSource() const;
+    bool clickControl (const juce::String& paramId);   // as if the parameter's control on the screen were clicked, not dragged
+    juce::String assignMessage() const;                // what the screen last said about modulation
+    juce::Component* controlFor (const juce::String& paramId) const;   // the knob or fader on the screen a drop would land on, or null
+
     static constexpr int baseWidth = 1280, baseHeight = 900;
 
 private:

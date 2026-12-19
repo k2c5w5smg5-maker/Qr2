@@ -297,7 +297,7 @@ public:
         else for (auto& T : track) T.pic->repaint();
     }
 private:
-    struct Track { Title* name = nullptr;  Choice* src = nullptr;  std::vector<Knob*> points;  TrackPic* pic = nullptr; };
+    struct Track { Title* name = nullptr;  Choice* src = nullptr;  std::vector<ArcKnob*> points;  TrackPic* pic = nullptr; };
     Group *perfBox = nullptr, *trackBox = nullptr;
     std::vector<TextButton*> pick;
     std::vector<PerfPanel*> panels;
@@ -439,7 +439,7 @@ private:
     TablePic* pic = nullptr;
     ParamButton *on = nullptr, *uni = nullptr, *key = nullptr, *free = nullptr, *rev = nullptr, *inv = nullptr;
     Choice *table = nullptr, *mode = nullptr, *auxSrc = nullptr;
-    Knob *pos = nullptr, *a = nullptr, *b = nullptr, *level = nullptr, *pan = nullptr, *oct = nullptr, *semi = nullptr, *fine = nullptr, *pm1 = nullptr, *pm2 = nullptr,
+    ArcKnob *pos = nullptr, *a = nullptr, *b = nullptr, *level = nullptr, *pan = nullptr, *oct = nullptr, *semi = nullptr, *fine = nullptr, *pm1 = nullptr, *pm2 = nullptr,
          *aux = nullptr, *phase = nullptr;
     TextButton* load = nullptr;
     std::unique_ptr<FileChooser> chooser;
@@ -544,8 +544,8 @@ public:
         }
     }
 private:
-    struct Pm { Title* name = nullptr;  Knob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
-    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr;  Choice* type = nullptr;  Knob *color = nullptr, *level = nullptr, *key = nullptr; };
+    struct Pm { Title* name = nullptr;  ArcKnob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
+    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr;  Choice* type = nullptr;  ArcKnob *color = nullptr, *level = nullptr, *key = nullptr; };
     std::array<Pm, numPm> pm;
     std::array<Noise, numNoise> noise;
     Group *pmBox = nullptr, *noiseBox = nullptr;
@@ -593,7 +593,7 @@ public:
         }
     }
 private:
-    struct Ins { Group* box = nullptr;  Choice* type = nullptr;  ParamButton* key = nullptr;  Knob *p1 = nullptr, *p2 = nullptr, *mix = nullptr; };
+    struct Ins { Group* box = nullptr;  Choice* type = nullptr;  ParamButton* key = nullptr;  ArcKnob *p1 = nullptr, *p2 = nullptr, *mix = nullptr; };
     std::array<Ins, numIns> ins;
 };
 
@@ -628,7 +628,7 @@ public:
 private:
     ParamButton* on = nullptr;
     Choice *type = nullptr, *fmSrc = nullptr;
-    Knob *mode = nullptr, *cutoff = nullptr, *res = nullptr, *third = nullptr, *mix = nullptr, *key = nullptr, *gain = nullptr, *fm = nullptr;
+    ArcKnob *mode = nullptr, *cutoff = nullptr, *res = nullptr, *third = nullptr, *mix = nullptr, *key = nullptr, *gain = nullptr, *fm = nullptr;
 };
 
 // the amp envelope
@@ -653,7 +653,7 @@ public:
     void tick() override                                   { pic->repaint(); }
 private:
     EnvPic* pic = nullptr;
-    std::vector<Knob*> amp;
+    std::vector<ArcKnob*> amp;
 };
 
 // the custom routing: a grid of outputs (across) into inputs (down); a lit cell is a wire
@@ -804,7 +804,7 @@ public:
     PatchGrid& patch()                                     { return *grid; }
 private:
     Choice *route = nullptr, *fbTap = nullptr, *modA = nullptr, *modB = nullptr;
-    Knob* feedback = nullptr;
+    ArcKnob* feedback = nullptr;
     ParamButton* fbHp = nullptr;
     Note* note = nullptr;
     PatchGrid* grid = nullptr;
@@ -852,7 +852,7 @@ public:
         }
     }
 private:
-    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  std::array<Knob*, 3> p {};  Knob* mix = nullptr; };
+    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  std::array<ArcKnob*, 3> p {};  ArcKnob* mix = nullptr; };
     std::array<Fx, numFx> fx;
     Choice* fxRoute = nullptr;
 };
@@ -923,8 +923,8 @@ private:
     Group *voiceBox = nullptr, *windBox = nullptr;
     Choice *vmode = nullptr, *harmony = nullptr, *wind = nullptr;
     ParamButton *glideAlways = nullptr, *wide = nullptr;
-    std::vector<Knob*> voice;
-    Knob *breathLevel = nullptr, *breathBright = nullptr, *lipVibrato = nullptr, *breathSmooth = nullptr;
+    std::vector<ArcKnob*> voice;
+    ArcKnob *breathLevel = nullptr, *breathBright = nullptr, *lipVibrato = nullptr, *breathSmooth = nullptr;
     Bar* breathBar = nullptr;
     Title* windLamp = nullptr;
 };

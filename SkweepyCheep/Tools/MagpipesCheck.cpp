@@ -281,6 +281,7 @@ int main (int argc, char** argv)
     moreChecks();
     frameChecks();                                          // B1: the new frame
     modCardChecks();                                        // B2: the modulator cards
+    assignChecks();                                         // B3: arcs on the knobs, and drag to assign
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

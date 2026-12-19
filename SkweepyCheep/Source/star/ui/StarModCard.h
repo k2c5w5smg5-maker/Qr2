@@ -560,7 +560,7 @@ private:
         ctl.push_back ({ what, c });
     }
 
-    static bool isKnob (Component* c)                      { return dynamic_cast<Knob*> (c) != nullptr; }
+    static bool isKnob (Component* c)                      { return dynamic_cast<ArcKnob*> (c) != nullptr; }
     static bool isMenu (Component* c)                      { return dynamic_cast<Choice*> (c) != nullptr; }
     static void show (Component* c, Rectangle<int> r)      { c->setBounds (r);  c->setVisible (true); }
 
@@ -899,7 +899,7 @@ private:
     int k;
     ParamMenu* src = nullptr;
     TrackCurve* curve = nullptr;
-    std::vector<Knob*> points;
+    std::vector<ArcKnob*> points;
 };
 
 // ---- the four trackers side by side ----------------------------------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 #include "ui/MapPanel.h"
 #include "star/ui/StarEditor.h"
 #include "star/ui/StarMore.h"
+#include "star/ui/StarKnob.h"
 
 #include <set>
 
@@ -490,7 +491,7 @@ inline void frameChecks()
         for (auto* c : all)
         {
             const bool control = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr
-                                 || dynamic_cast<skweepy::bass::ui::Knob*> (c) != nullptr;
+                                 || dynamic_cast<skweepy::bass::ui::Knob*> (c) != nullptr || dynamic_cast<gui::ArcControl*> (c) != nullptr;
             if (! control || ! shown (*c) || c->getParentComponent() == nullptr) continue;
             ++controls;
             const auto inWindow = ed->getLocalArea (c, c->getLocalBounds());
@@ -785,6 +786,7 @@ inline void modCardChecks()
         {
             if (! showing (c)) continue;
             if (auto* k = dynamic_cast<skweepy::bass::ui::Knob*> (c)) onCard.insert (k->paramId());
+            if (auto* k = dynamic_cast<gui::ArcKnob*> (c)) onCard.insert (k->paramId());           // the cards' knobs carry arcs (B3)
         }
         int menusAndSwitches = 0;
         for (auto* c : inside) if (showing (c) && (dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<ToggleButton*> (c) != nullptr || (dynamic_cast<TextButton*> (c) != nullptr && dynamic_cast<TextButton*> (c)->getClickingTogglesState()))) ++menusAndSwitches;
@@ -1249,6 +1251,324 @@ inline void moreChecks()
         ed->refreshForTests();
         check (inOrder (unplaced) && ed->currentPage() == -1 && ed->countControls() == controlsWere,
                "when the pages claim those parameters again MORE is as it was before, and the main screen shows");
+    }
+}
+
+// ---- B3: arcs on the knobs, and dragging a modulator onto one ---------------------------------------------------------------------------
+// The table that says which engine a drop goes to (StarAssign.h), drops through the editor (assign: as if a tab were dropped on
+// the control), the arcs' depth, menu and armed click. SKWEEPY_B3_SHOTS=folder writes pictures of arcs on several knobs.
+namespace arcs
+{
+    // how bright a sound is over time: the level of its slope against its level, in windows of `win` samples
+    inline std::vector<float> brightness (const AudioBuffer<float>& b, double from, int win = 1024)
+    {
+        std::vector<float> v;
+        const float* x = b.getReadPointer (0);
+        for (int s = roundToInt (from * sr); s + win <= b.getNumSamples(); s += win)
+        {
+            double e = 0.0, d = 0.0;
+            for (int i = s + 1; i < s + win; ++i) { e += (double) x[i] * x[i];  const double q = (double) x[i] - x[i - 1];  d += q * q; }
+            v.push_back (e > 1.0e-12 ? (float) std::sqrt (d / e) : 0.0f);
+        }
+        return v;
+    }
+    inline float spread (const std::vector<float>& v)
+    {
+        float lo = 1.0e9f, hi = 0.0f;
+        for (auto x : v) { lo = jmin (lo, x);  hi = jmax (hi, x); }
+        return lo > 0.0f ? hi / lo : 0.0f;
+    }
+    inline int rowsWith (StarProcessor& p, int source, int dest)
+    {
+        int n = 0;
+        for (int i = 0; i < numSlots; ++i) if (roundToInt (getParam (p, pid::slot (i, "src"))) == source && roundToInt (getParam (p, pid::slot (i, "dst"))) == dest) ++n;
+        return n;
+    }
+    inline int rowsUsed (StarProcessor& p)
+    {
+        int n = 0;
+        for (int i = 0; i < numSlots; ++i) if (roundToInt (getParam (p, pid::slot (i, "src"))) != 0 && roundToInt (getParam (p, pid::slot (i, "dst"))) != 0) ++n;
+        return n;
+    }
+    inline std::vector<float> matrixValues (StarProcessor& p)
+    {
+        std::vector<float> v;
+        for (int i = 0; i < numSlots; ++i) for (const char* w : { "src", "dst", "amt", "via" }) v.push_back (getParam (p, pid::slot (i, w)));
+        return v;
+    }
+    inline int mapRoute (StarProcessor& p, int mapSource, const String& id)
+    {
+        const int param = p.modMap.indexOf (id);
+        for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+            if (p.modMap.route (r).kind == skweepy::map::mod && p.modMap.route (r).source == mapSource && p.modMap.route (r).param == param) return r;
+        return -1;
+    }
+    inline int mapRoutesOn (StarProcessor& p, const String& id)
+    {
+        int n = 0;
+        const int param = p.modMap.indexOf (id);
+        for (int r = 0; r < skweepy::map::maxRoutes; ++r) if (p.modMap.route (r).kind != skweepy::map::none && p.modMap.route (r).param == param) ++n;
+        return n;
+    }
+}
+
+inline void assignChecks()
+{
+    std::cout << "---- B3: arcs on the knobs, and dragging a modulator onto one" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    constexpr int lfo5 = sMod1 + 4;                            // Mod 5, made an LFO below
+
+    // ---- the table: every destination has a knob, and travelOf moves each by destScale in the parameter's own units
+    {
+        StarProcessor p;
+        std::vector<int> knobs ((size_t) numDests, 0);
+        StringArray wrong, unknown;
+        int mapped = 0;
+        for (const auto& [id, t] : assign::targets())
+        {
+            auto* prm = dynamic_cast<RangedAudioParameter*> (p.apvts.getParameter (String (id)));
+            if (prm == nullptr) { unknown.add (String (id));  continue; }
+            if (t.dest <= dNone || t.dest >= numDests) { wrong.add (String (id) + " (no destination)");  continue; }
+            ++knobs[(size_t) t.dest];
+            ++mapped;
+            if (assign::destOfParam (id) != t.dest) wrong.add (String (id) + " (destOfParam)");
+            // a base value inside the range, away from zero (the cutoff, a rate, a ratio and the level multiply)
+            const auto& r = prm->getNormalisableRange();
+            const float base = jmax (r.convertFrom0to1 (0.4f), r.start + 0.1f * (r.end - r.start), 0.05f);
+            const float amt = 0.1f, scale = destScale (t.dest), to = assign::travelOf (t.dest, t.way, amt, base);
+            float sum = 0.0f;                                      // what the engine adds, worked back from where the knob would stand
+            switch (t.way)
+            {
+                case assign::wayAdd:          sum = to - base;  break;
+                case assign::wayOctaves:      sum = (to - base) * 12.0f;  break;
+                case assign::wayTimesOctaves: sum = std::log2 (to / base);  break;
+                case assign::wayTimesSemis:   sum = 12.0f * std::log2 (to / base);  break;
+                case assign::wayGain:         sum = to / base - 1.0f;  break;
+            }
+            const float back = assign::amountForTravel (t.dest, t.way, base, to);
+            bool ok = std::abs (sum - amt * scale) < 1.0e-3f * jmax (1.0f, scale) && std::abs (assign::travelOf (t.dest, t.way, 0.0f, base) - base) < 1.0e-6f
+                      && std::abs (back - amt) < 1.0e-4f;
+            // and the units agree: semitones for a pitch, cents for fine tuning, Hz where the engine multiplies by octaves
+            const auto unit = prm->getText (prm->getValue(), 32);
+            if (t.way == assign::wayAdd && scale == 24.0f && dynamic_cast<AudioParameterFloat*> (prm) != nullptr) ok = ok && unit.endsWith ("st");
+            if (t.way == assign::wayAdd && scale == 100.0f) ok = ok && unit.endsWith ("ct");
+            if (t.way == assign::wayTimesOctaves) ok = ok && unit.endsWithIgnoreCase ("Hz");
+            if (t.way == assign::wayAdd && scale == 1.0f) ok = ok && unit.endsWith ("%");
+            if (! ok) wrong.add (String (id));
+        }
+        StringArray bare;
+        for (int d = dNone + 1; d < numDests; ++d) if (knobs[(size_t) d] == 0) bare.add (String (destNames()[(size_t) d]));
+        int dests = 0;
+        for (auto* q : p.getParameters())
+            if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (q); w != nullptr && assign::destOfParam (w->paramID.toStdString()) != dNone) ++dests;
+        say (String (mapped) + " parameters have a matrix destination (" + String (numDests - 1) + " destinations)");
+        if (! bare.isEmpty()) say ("^ no knob reaches: " + bare.joinIntoString (", "));
+        if (! wrong.isEmpty() || ! unknown.isEmpty()) say ("^ wrong: " + wrong.joinIntoString (", ") + (unknown.isEmpty() ? String() : "; not parameters: " + unknown.joinIntoString (", ")));
+        check (bare.isEmpty() && wrong.isEmpty() && unknown.isEmpty() && dests == mapped && assign::destOfParam ("amp_attack") == dNone && assign::destOfParam ("fil_type") == dNone,
+               "destOfParam reaches every matrix destination from a real knob, and travelOf moves each by destScale in the knob's own units "
+               "(semitones, cents, octaves of Hz, 0..1), and amountForTravel brings it back");
+    }
+
+    StarProcessor p;
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    check (ed != nullptr, "arcs: Magpipes' editor opens");
+    if (ed == nullptr) return;
+    setParam (p, pid::mod (4, "type"), (float) mtLfo);
+    setParam (p, pid::mod (4, "rate"), 4.0f);
+    setParam (p, pid::fil ("cutoff"), 400.0f);
+    setParam (p, pid::fil ("res"), 0.1f);
+    ed->refreshForTests();
+
+    // ---- LFO 5 dropped on the cutoff knob: one matrix row, and a note's brightness moves
+    const auto listen = [&p]
+    {
+        Player t (p);
+        t.on (48, 110);  t.run (1.6);
+        return arcs::spread (arcs::brightness (t.out, 0.3));
+    };
+    const float still = listen();
+    const int usedBefore = arcs::rowsUsed (p);
+    auto* cutoffKnob = dynamic_cast<gui::ArcKnob*> (ed->controlFor (pid::fil ("cutoff")));
+    const int first = ed->assign (lfo5, pid::fil ("cutoff"));
+    ed->refreshForTests();
+    int row = -1;
+    for (int i = 0; i < numSlots; ++i) if (roundToInt (getParam (p, pid::slot (i, "src"))) == lfo5) row = i;
+    const float amount = row >= 0 ? getParam (p, pid::slot (row, "amt")) : 0.0f;
+    const float moving = listen();
+    say ("LFO 5 on the cutoff (400 Hz): matrix row " + String (row + 1) + ", amount " + String (amount, 3) + " (" + String (amount * destScale (dCutoff), 2)
+         + " octaves); the note's brightness swings " + String (still, 2) + "x without it, " + String (moving, 2) + "x with it");
+    check (cutoffKnob != nullptr && first == gui::assignPerVoice && arcs::rowsWith (p, lfo5, dCutoff) == 1 && arcs::rowsUsed (p) == usedBefore + 1
+               && amount > 0.05f && amount <= 1.0f && ed->assignmentsOn (pid::fil ("cutoff")) == 1 && arcs::mapRoutesOn (p, pid::fil ("cutoff")) == 0,
+           "assign (LFO 5, \"fil_cutoff\"), dropped on the cutoff knob, writes one matrix row (LFO 5 to Filter Cutoff) and the knob shows one arc");
+    check (moving > 1.3f && moving > still * 1.2f, "and a rendered note's brightness then moves with the LFO");
+    {   // the starting depth: 25 % of the knob's travel
+        auto* prm = gui::rangedParam (p, pid::fil ("cutoff"));
+        const auto on = gui::arcsOn (p, pid::fil ("cutoff"));
+        const float reach = on.size() == 1 ? gui::arcEnd (*prm, pid::fil ("cutoff"), on[0]) - prm->getValue() : 0.0f;
+        check (std::abs (reach - 0.25f) < 0.01f, "the new arc starts at +25 % of the knob's travel (" + String (reach * 100.0f, 1) + " %)");
+    }
+
+    // ---- a second drop reuses the row (and keeps the depth the player gave it)
+    setParam (p, pid::slot (row, "amt"), 0.5f);
+    const int again = ed->assign (lfo5, pid::fil ("cutoff"));
+    check (again == gui::assignPerVoice && arcs::rowsWith (p, lfo5, dCutoff) == 1 && arcs::rowsUsed (p) == usedBefore + 1 && std::abs (getParam (p, pid::slot (row, "amt")) - 0.5f) < 1.0e-4f,
+           "a second drop of LFO 5 on the cutoff reuses its row: still one row, with the depth it had");
+
+    // ---- a knob with no matrix destination gets a whole-synth route in the MAP
+    const int rowsNow = arcs::rowsUsed (p);
+    ed->selectTab (2);                                         // the amp envelope's card: its attack knob is on the screen
+    ed->refreshForTests();
+    const bool attackShown = dynamic_cast<gui::ArcKnob*> (ed->controlFor (pid::amp ("attack"))) != nullptr;
+    const int wholeSynth = ed->assign (lfo5, pid::amp ("attack"));
+    const int r = arcs::mapRoute (p, lfo5 - 1, pid::amp ("attack"));
+    check (attackShown && wholeSynth == gui::assignWholeSynth && r >= 0 && std::abs (p.modMap.route (jmax (0, r)).amount - 0.25f) < 1.0e-5f && arcs::rowsUsed (p) == rowsNow
+               && ed->assignmentsOn (pid::amp ("attack")) == 1,
+           "assign (LFO 5, \"amp_attack\") makes a MAP route (LFO 5 to Amp Attack, 25 %) and no matrix row: the attack has no matrix destination");
+
+    // ---- a drop on a menu or a switch is refused
+    {
+        const auto before = arcs::matrixValues (p);
+        const int menu = ed->assign (lfo5, pid::fil ("type")), onOff = ed->assign (lfo5, pid::osc (0, "on"));
+        const auto said = ed->assignMessage();
+        check (menu == gui::assignRefused && onOff == gui::assignRefused && arcs::matrixValues (p) == before && arcs::mapRoutesOn (p, pid::fil ("type")) == 0
+                   && arcs::mapRoutesOn (p, pid::osc (0, "on")) == 0 && said.contains ("menu or a switch"),
+               "a drop on a menu (filter type) or a switch (oscillator 1 on) is refused, nothing is written, and the screen says why");
+    }
+
+    // ---- dragging the arc sets the depth; the menu turns it round and removes it
+    if (cutoffKnob != nullptr)
+    {
+        setParam (p, pid::slot (row, "amt"), 0.2f);
+        ed->refreshForTests();
+        const bool dragged = cutoffKnob->dragArcForTests (0, 40.0f);
+        const float up = getParam (p, pid::slot (row, "amt"));
+        cutoffKnob->dragArcForTests (0, -200.0f);
+        const float down = getParam (p, pid::slot (row, "amt"));
+        check (dragged && up > 0.25f && up < 0.5f && down < 0.0f, "dragging the cutoff's arc up deepens it (0.20 to " + String (up, 3) + "), and down through zero turns it round (" + String (down, 3) + ")");
+        auto on = gui::arcsOn (p, pid::fil ("cutoff"));
+        if (! on.empty()) cutoffKnob->menuAction (on[0], gui::ArcControl::itemInvert);
+        const float turned = getParam (p, pid::slot (row, "amt"));
+        on = gui::arcsOn (p, pid::fil ("cutoff"));
+        if (! on.empty()) cutoffKnob->menuAction (on[0], gui::ArcControl::itemVia0 + sVelocity);
+        const bool via = roundToInt (getParam (p, pid::slot (row, "via"))) == sVelocity;
+        on = gui::arcsOn (p, pid::fil ("cutoff"));
+        if (! on.empty()) cutoffKnob->menuAction (on[0], gui::ArcControl::itemRemove);
+        check (std::abs (turned + down) < 1.0e-4f && via && arcs::rowsWith (p, lfo5, dCutoff) == 0 && arcs::rowsUsed (p) == usedBefore,
+               "the arc's menu turns it round, scales it by a second source (Velocity) and removes it (the row is free again)");
+    }
+    if (auto* attack = dynamic_cast<gui::ArcKnob*> (ed->controlFor (pid::amp ("attack"))); attack != nullptr && r >= 0)
+    {
+        attack->dragArcForTests (0, 20.0f);
+        const float deeper = p.modMap.route (r).amount;
+        attack->menuAction (gui::arcsOn (p, pid::amp ("attack"))[0], gui::ArcControl::itemRemove);
+        check (deeper > 0.3f && deeper < 0.4f && arcs::mapRoute (p, lfo5 - 1, pid::amp ("attack")) < 0, "a whole-synth arc drags (25 % to " + String (deeper * 100.0f, 1) + " %) and its menu removes the MAP route");
+    }
+
+    // ---- armed: click a tab's handle, then click knobs
+    {
+        ed->armSource (lfo5);
+        const bool armedOk = ed->armedSource() == lfo5 && ed->assignMessage().contains ("LFO 5");
+        const bool clicked = ed->clickControl (pid::fil ("res"));
+        const int resRows = arcs::rowsWith (p, lfo5, dRes);
+        ed->armSource (lfo5);                                  // its handle again: put down
+        const bool down = ed->armedSource() == 0;
+        const int before = arcs::rowsUsed (p);
+        ed->clickControl (pid::fil ("mix"));                   // nothing armed: a click is only a click
+        check (armedOk && clicked && resRows == 1 && down && arcs::rowsUsed (p) == before && arcs::rowsWith (p, lfo5, dFilMix) == 0,
+               "clicking LFO 5's handle arms it; a click on the resonance knob then connects it (one row); clicking the handle again puts it down, and a click is only a click");
+    }
+
+    // ---- the dot: the newest note's value rides the arc
+    if (auto* res = dynamic_cast<gui::ArcKnob*> (ed->controlFor (pid::fil ("res"))))
+    {
+        auto* prm = gui::rangedParam (p, pid::fil ("res"));
+        Player t (p);
+        t.on (48);
+        float most = 0.0f;
+        for (int i = 0; i < 20; ++i) { t.run (0.025);  most = jmax (most, std::abs (res->dotForTests() - prm->getValue())); }
+        t.off (48);
+        check (most > 0.05f, "while a note plays the resonance knob's dot moves along its arc with LFO 5 (" + String (most * 100.0f, 1) + " % of its travel at most)");
+    }
+
+    // ---- the 33rd per-voice drop is refused
+    {
+        std::set<int> taken;
+        for (int i = 0; i < numSlots; ++i) if (roundToInt (getParam (p, pid::slot (i, "src"))) == lfo5) taken.insert (roundToInt (getParam (p, pid::slot (i, "dst"))));
+        StringArray spare;
+        for (auto* q : p.getParameters())
+            if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (q))
+            {
+                const int d = assign::destOfParam (w->paramID.toStdString());
+                if (d != dNone && taken.insert (d).second) spare.add (w->paramID);
+            }
+        int i = 0;
+        while (arcs::rowsUsed (p) < numSlots && i < spare.size()) ed->assign (lfo5, spare[i++]);
+        const auto full = arcs::matrixValues (p);
+        const int last = i < spare.size() ? ed->assign (lfo5, spare[i]) : -1;
+        say ("rows filled by dropping LFO 5 on " + String (i) + " more knobs; the next drop, on " + spare[i] + ": " + ed->assignMessage());
+        check (arcs::rowsUsed (p) == numSlots && last == gui::assignRefused && arcs::matrixValues (p) == full && ed->assignMessage().contains ("32"),
+               "with all 32 rows in use the 33rd per-voice drop is refused, nothing changes, and the screen says the rows are full");
+        // a knob for the whole synth still takes one: the MAP is another engine
+        check (ed->assign (lfo5, pid::amp ("decay")) == gui::assignWholeSynth, "with the matrix full a knob without a destination still takes a whole-synth route");
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B3_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        StarProcessor q;
+        q.loadFactoryPreset (5);
+        std::unique_ptr<AudioProcessorEditor> other (q.createEditor());
+        auto* e2 = dynamic_cast<StarEditor*> (other.get());
+        const auto write = [&folder] (StarEditor* e, const String& name, Rectangle<int> area = {}, float scale = 1.0f)
+        {
+            e->refreshForTests();
+            auto image = e->createComponentSnapshot (area.isEmpty() ? e->getLocalBounds() : area, true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        bool ok = e2 != nullptr;
+        if (e2 != nullptr)
+        {
+            setParam (q, pid::mod (4, "type"), (float) mtLfo);
+            setParam (q, pid::mod (4, "rate"), 1.3f);
+            setParam (q, pid::mod (2, "type"), (float) mtRandom);
+            setParam (q, pid::mod (2, "rate"), 5.0f);
+            e2->assign (lfo5, pid::fil ("cutoff"), 0.35f);
+            e2->assign (sMod1 + 0, pid::fil ("cutoff"), -0.2f);
+            e2->assign (sPerf1, pid::fil ("cutoff"), 0.12f);
+            e2->assign (sMacro1, pid::fil ("cutoff"), 0.1f);
+            e2->assign (sMod1 + 2, pid::fil ("res"), 0.3f);
+            e2->assign (lfo5, pid::osc (0, "pos"), 0.25f);
+            e2->assign (sMod1 + 1, pid::osc (1, "pos"), -0.3f);
+            e2->assign (sTrack1, pid::osc (0, "level"), -0.4f);
+            e2->assign (sVelocity, pid::amp ("pan"), 0.5f);
+            e2->assign (sMod1 + 2, pid::noise (0, "level"), 0.4f);
+            e2->assign (lfo5, "glide", 0.3f);
+            e2->assign (sMod1 + 2, pid::amp ("attack"), 0.3f);
+            e2->assign (lfo5, pid::amp ("release"), -0.25f);
+            e2->assign (sModWheel, pid::fx (0, "mix"), 0.3f);
+            e2->assign (sMod1 + 2, pid::mod (4, "rate"), 0.2f);
+            e2->assign (sMacro1 + 1, pid::mod (4, "level"), -0.3f);
+            e2->assign (sAmpEnv, pid::mod (2, "rate"), 0.25f);
+            Player t (q);
+            t.on (48);  t.on (55);
+            for (int frame = 0; frame < 25; ++frame) { t.run (1.0 / 30.0);  e2->refreshForTests(); }
+            ok = write (e2, "arcs_frame.png") && ok;
+            ok = write (e2, "arcs_filter_2x.png", e2->frameArea ("top row").withTrimmedLeft (580).withWidth (440), 2.0f) && ok;
+            e2->armSource (lfo5);
+            ok = write (e2, "armed_lfo5.png") && ok;
+            e2->armSource (lfo5);
+            e2->selectTab (3 + 4);                             // Mod 3 to 5: arcs on the cards' knobs too
+            ok = write (e2, "arcs_mod_cards.png") && ok;
+            t.off (48);  t.off (55);
+        }
+        say ("pictures of arcs in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
     }
 }
 

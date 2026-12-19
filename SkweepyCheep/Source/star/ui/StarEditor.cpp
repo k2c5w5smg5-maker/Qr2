@@ -2,7 +2,8 @@
 // and the keyboard), the card that holds one panel at a time over the dimmed screen, and what the check tool asks of it. The
 // parts are in headers beside this file: StarUiBase.h (the page, the helpers, the pictures), StarPanels.h (the eleven panels),
 // StarTopRow.h (the seven sections), StarNav.h (the strip), StarEditorHost.h (the lower editor), StarModCard.h (the modulator
-// and tracker cards in it), StarMacroStrip.h (the macros and the pattern keys), StarMore.h (the MORE panel).
+// and tracker cards in it), StarMacroStrip.h (the macros and the pattern keys), StarMore.h (the MORE panel), StarKnob.h (the knobs
+// with their modulation arcs: the frame keeps the routes they draw, the source that is armed, and is where a tab is dragged from).
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
@@ -86,7 +87,7 @@ private:
 // the frame: the chrome band, the top row, the strip, the lower editor, the macros, the pattern keys and the keyboard
 // =====================================================================================================================================
 
-class StarEditor::Content final : public Component
+class StarEditor::Content final : public Component, public ArcHost, public DragAndDropContainer
 {
 public:
     // the pages, in the order the check tool and showPage() number them, with the size of the card each opens on
@@ -128,7 +129,7 @@ public:
     }
 
     Content (StarEditor& ed, StarProcessor& p)
-        : editor (ed), proc (p), scope (p), top (p), nav (p), macros (p), patterns (p), master (p.apvts, "master", ""),
+        : ArcHost (p), editor (ed), proc (p), scope (p), top (p), nav (p), macros (p), patterns (p), master (p.apvts, "master", ""),
           keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), loudness (*this, p.loudness, ufoPalette().accent),
           mapButton (*this, p.modMap, ufoPalette().accent)
     {
@@ -159,6 +160,7 @@ public:
         top.amp.onMore     = [this] { open (popAmp); };
         top.fx.onMore      = [this] { open (popFx); };
         nav.onPick = [this] (int tab) { selectTab (tab); };
+        nav.onArm = [this] (int source) { arm (source);  nav.tick(); };
         motion().onPick  = [this] (int k) { nav.select (NavStrip::tabMod1 + k);  host->show (NavStrip::tabMod1 + k);  tabTouched = true; };   // the card stays open
         host->modCards().onMore = [this] (int slot) { if (slot == 0) open (popAmp); else openModulators (slot - 1); };
         perform().onPick = [this] (int k) { selectTab (NavStrip::tabPerf1 + k); };
@@ -187,6 +189,8 @@ public:
             addAndMakeVisible (c);
         addAndMakeVisible (loudness);
         addAndMakeVisible (mapButton);
+        assignBar.onStop = [this] { arm (0);  nav.tick(); };
+        addChildComponent (assignBar);
         addChildComponent (overlay);
         buildMore();
         overlay.toFront (false);
@@ -234,6 +238,7 @@ public:
         const auto card = Rectangle<int> (in.w, in.h).withCentre ({ getWidth() / 2, jmax (in.h / 2 + 16, getHeight() / 2 - 20) });
         overlay.setBounds (getLocalBounds());
         overlay.show (pops[(size_t) pop].get(), name, card);
+        if (assignBar.isVisible()) assignBar.toFront (false);
         raiseMap();
         pops[(size_t) pop]->tick();
     }
@@ -350,6 +355,8 @@ public:
         host->tick();
         macros.tick();
         patterns.tick();
+        book.refresh();                                    // the routes the knobs draw, once a frame
+        if (assignBar.isVisible() && armed <= 0 && Time::getMillisecondCounter() - saidAt > 5000) assignBar.show ({}, hue::plain(), false);
         if (current >= 0 && overlay.isVisible()) pops[(size_t) current]->tick();
         const auto st = proc.getStatus();
         glow = glow * 0.8f + 0.2f * jlimit (0.0f, 1.0f, st.level * 3.0f);
@@ -391,6 +398,7 @@ public:
         patterns.setBounds (area ("pattern keys"));
         keyboard.setBounds (area ("keyboard"));
         keyboard.setKeyWidth ((float) area ("keyboard").getWidth() / 43.0f);       // notes 24 to 96: 43 white keys
+        assignBar.setBounds (area ("pattern keys").reduced (2, 0));
         overlay.setBounds (getLocalBounds());
         if (current >= 0 && overlay.isVisible()) { if (current == popMods) showOnCard (popMods); else open (current); }
     }
@@ -442,7 +450,47 @@ public:
         }), true);
     }
 
+    // ---- modulation on the knobs ----------------------------------------------------------------------------------------------------
+    // the control on the screen as it is now that a source dropped on this parameter would land on (a knob or a fader), or null
+    ArcControl* controlFor (const String& id)
+    {
+        std::vector<ArcControl*> all;
+        collectArcs (*this, all);
+        for (auto* c : all)
+        {
+            bool seen = c->paramId() == id;
+            for (Component* q = c; seen && q != nullptr && q != this; q = q->getParentComponent()) seen = q->isVisible();
+            if (seen) return c;
+        }
+        return nullptr;
+    }
+    // a source dropped on a parameter: on its control when one is on the screen (as the player would), else straight to the routes
+    Outcome dropOn (int source, const String& id, float amount)
+    {
+        if (auto* c = controlFor (id)) return c->takeDrop (source, amount);
+        return connect (source, id, amount);
+    }
+    void showMatrix() override                             { selectTab (NavStrip::tabMatrix); }
+
 private:
+    static void collectArcs (Component& in, std::vector<ArcControl*>& out)
+    {
+        for (auto* c : in.getChildren())
+        {
+            if (auto* a = dynamic_cast<ArcControl*> (c)) out.push_back (a);
+            collectArcs (*c, out);
+        }
+    }
+    // the words the frame shows over the pattern keys: while a source is armed, and for a few seconds after a drop
+    void say (const String& text, bool lasting) override
+    {
+        ArcHost::say (text, lasting);
+        saidAt = Time::getMillisecondCounter();
+        assignBar.show (text, armed > 0 ? sourceColour (proc, armed) : hue::plain(), armed > 0);
+        assignBar.toFront (false);                         // over the card too: a knob on a card can be connected while it is open
+        raiseMap();
+    }
+
     void showTab (int tab)
     {
         overlay.hide();
@@ -550,6 +598,8 @@ private:
     MacroStrip macros;
     PatternRow patterns;
     Overlay overlay;
+    AssignBar assignBar;                                   // the words about modulation, over the pattern keys
+    uint32 saidAt = 0;
     Knob master;
     Stepper preset;
     TextButton saveButton, initButton, undoButton, redoButton;
@@ -671,6 +721,22 @@ bool StarEditor::dragTrackPoint (int tracker, int point, float y)
     curve.letGo();
     return true;
 }
+int StarEditor::assign (int source, const String& paramId, float amount)   { return content->dropOn (source, paramId, amount).result; }
+int StarEditor::assignmentsOn (const String& paramId) const   { return (int) gui::arcsOn (proc, paramId).size(); }
+void StarEditor::armSource (int source)               { content->arm (jmax (0, source));  content->tick(); }
+int StarEditor::armedSource() const                   { return content->armedSource(); }
+bool StarEditor::clickControl (const String& paramId)
+{
+    auto* c = content->controlFor (paramId);
+    if (c == nullptr) return false;
+    c->mouseUp (MouseEvent (Desktop::getInstance().getMainMouseSource(), {}, ModifierKeys(), MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation,
+                            MouseInputSource::defaultRotation, MouseInputSource::defaultTiltX, MouseInputSource::defaultTiltY, c, c, Time::getCurrentTime(), {},
+                            Time::getCurrentTime(), 1, false));
+    return true;
+}
+String StarEditor::assignMessage() const              { return content->message(); }
+Component* StarEditor::controlFor (const String& paramId) const   { return content->controlFor (paramId); }
+
 std::vector<float> StarEditor::modTrace (int slot) const
 {
     if (! isPositiveAndBelow (slot - 1, (int) numMod)) return {};

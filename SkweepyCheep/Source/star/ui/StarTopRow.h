@@ -257,7 +257,7 @@ protected:
     void decorate (Graphics& g, const Palette& pal) override   { word (g, pal, "GLIDE", { 0, 134, getWidth(), 12 }); }
 private:
     NumberDrag *pitch = nullptr, *bend = nullptr;
-    Knob* glide = nullptr;
+    ArcKnob* glide = nullptr;
     ParamButton* always = nullptr;
 };
 
@@ -277,7 +277,7 @@ public:
         wave->onClick = [this] { if (onOpen) onOpen (k); };
         addAndMakeVisible (wave);
         pos = &knob (*this, id ("pos"), "position", "Where in the table it reads: the waves morph from first to last");
-        level = &tied (*this, new LineSlider (state, id ("level"), "level", true), id ("level"));
+        level = &fader (*this, id ("level"), "level");
         pm1 = &tied (*this, new DepthPill (state, id ("pm1"), "PM 1"), id ("pm1"));
         pm1->setTooltip ("How much phase modulator 1 bends this wave: drag");
         aux = &tied (*this, new DepthPill (state, id ("aux"), "AUX"), id ("aux"));
@@ -355,8 +355,8 @@ private:
     ParamButton *on = nullptr, *rev = nullptr, *inv = nullptr;
     ParamMenu *table = nullptr, *mode = nullptr;
     MiniWave* wave = nullptr;
-    Knob *pos = nullptr, *a = nullptr, *b = nullptr;
-    LineSlider* level = nullptr;
+    ArcKnob *pos = nullptr, *a = nullptr, *b = nullptr;
+    ArcFader* level = nullptr;
     DepthPill *pm1 = nullptr, *aux = nullptr, *pm2 = nullptr;
     NumberDrag *oct = nullptr, *semi = nullptr, *fine = nullptr;
 };
@@ -436,7 +436,7 @@ private:
         for (int side = 0; side < 2; ++side) decks[(size_t) onDeck (side)]->tick();
         badges->repaint();
     }
-    struct Pm { Knob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
+    struct Pm { ArcKnob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr; };
     OscBadges* badges = nullptr;
     std::vector<OscDeck*> decks;
     std::array<Pm, numPm> pm;
@@ -454,7 +454,7 @@ public:
             auto& N = noise[(size_t) k];
             N.on = &button (*this, pid::noise (k, "on"), String (k + 1));
             N.on->setTooltip ("Noise " + String (k + 1) + " on or off");
-            N.level = &tied (*this, new LineSlider (state, pid::noise (k, "level"), "level", true), pid::noise (k, "level"));
+            N.level = &fader (*this, pid::noise (k, "level"), "level");
             N.type = &tied (*this, new ParamMenu (state, pid::noise (k, "type")), pid::noise (k, "type"));
             N.type->setTooltip ("Noise " + String (k + 1) + ": the kind of noise");
             N.color = &knob (*this, pid::noise (k, "color"), "colour", "Noise " + String (k + 1) + ": darker to the left, brighter to the right");
@@ -481,7 +481,7 @@ protected:
         for (int k = 0; k < numNoise; ++k) g.drawText (String (k + 1), Rectangle<int> (4, 160 + k * 24, 12, 22), Justification::centred);
     }
 private:
-    struct Noise { ParamButton* on = nullptr;  LineSlider* level = nullptr;  ParamMenu* type = nullptr;  Knob* color = nullptr; };
+    struct Noise { ParamButton* on = nullptr;  ArcFader* level = nullptr;  ParamMenu* type = nullptr;  ArcKnob* color = nullptr; };
     std::array<Noise, numNoise> noise;
 };
 
@@ -529,7 +529,7 @@ private:
     ParamButton* on = nullptr;
     ParamMenu* type = nullptr;
     NumberDrag* mode = nullptr;
-    Knob *cutoff = nullptr, *res = nullptr, *key = nullptr, *gain = nullptr, *fm = nullptr, *third = nullptr, *mix = nullptr;
+    ArcKnob *cutoff = nullptr, *res = nullptr, *key = nullptr, *gain = nullptr, *fm = nullptr, *third = nullptr, *mix = nullptr;
     int wasType = -1, wasMode = -1;
 };
 
@@ -604,7 +604,7 @@ protected:
 private:
     struct Ins
     {
-        ParamMenu* type = nullptr;  ParamButton* key = nullptr;  Knob *p1 = nullptr, *p2 = nullptr, *mix = nullptr;
+        ParamMenu* type = nullptr;  ParamButton* key = nullptr;  ArcKnob *p1 = nullptr, *p2 = nullptr, *mix = nullptr;
         std::array<Component*, 5> all() const              { return { type, key, p1, p2, mix }; }
     };
     SlotTabs* tabs = nullptr;
@@ -634,7 +634,7 @@ protected:
         fbHp->setBounds (3, 255, w - 6, 21);
     }
 private:
-    Knob *vel = nullptr, *pan = nullptr, *feedback = nullptr;
+    ArcKnob *vel = nullptr, *pan = nullptr, *feedback = nullptr;
     ParamButton* fbHp = nullptr;
 };
 
@@ -697,7 +697,7 @@ protected:
 private:
     struct Fx
     {
-        ParamMenu* type = nullptr;  std::array<Knob*, 3> p {};  Knob* mix = nullptr;
+        ParamMenu* type = nullptr;  std::array<ArcKnob*, 3> p {};  ArcKnob* mix = nullptr;
         std::array<Component*, 5> all() const              { return { type, p[0], p[1], p[2], mix }; }
     };
     SlotTabs* tabs = nullptr;

@@ -1,8 +1,8 @@
 // Magpipes: what every part of the editor is built from. A sheet owns its controls and knows which parameter each one is tied
 // to; a page is a sheet of the synth itself. Then the small helpers and the pictures: the dome's scope, an oscillator's table and
 // its wave, a level bar, the envelope and modulator curves, a performer's steps, the count of matrix routes.
-// StarPanels.h (the panels), StarTopRow.h, StarNav.h, StarEditorHost.h and StarMacroStrip.h (the frame), StarMore.h (the MORE
-// panel) and StarEditor.cpp build on this.
+// StarKnob.h (the knobs with their modulation arcs, included at the end), StarPanels.h (the panels), StarTopRow.h, StarNav.h,
+// StarEditorHost.h and StarMacroStrip.h (the frame), StarMore.h (the MORE panel) and StarEditor.cpp build on this.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -99,12 +99,18 @@ public:
     virtual void tick() {}
 };
 
-// a page: a sheet of Magpipes' own controls, with the processor at hand for what it draws
+class ArcKnob;
+class ArcFader;
+
+// a page: a sheet of Magpipes' own controls, with the processor at hand for what it draws. Its knobs and faders show the
+// modulation that moves them, and take a modulator dropped on them (StarKnob.h).
 class Page : public Sheet
 {
 public:
     explicit Page (StarProcessor& p) : Sheet (p.apvts), proc (p)  {}
     StarProcessor& proc;
+    ArcKnob& knob (Component& parent, const String& id, const String& label, const String& tip = {});
+    ArcFader& fader (Component& parent, const String& id, const String& label, bool vertical = true);
 };
 
 // ---- a colour for each kind of modulation source: the tabs, the cards and the curves use it ----------------------------------------
@@ -652,3 +658,5 @@ private:
 };
 
 } // namespace skweepy::star::gui
+
+#include "StarKnob.h"                                      // the knobs with arcs, which a page makes

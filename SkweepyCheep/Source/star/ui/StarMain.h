@@ -92,7 +92,7 @@ public:
             auto* t = tile ("AMP", popAmp);
             ampPic = own (new EnvPic (state, "amp_"));  t->addAndMakeVisible (ampPic);
             auto* pic = ampPic;
-            std::vector<Knob*> ks;
+            std::vector<ArcKnob*> ks;
             for (auto [w, label] : { std::pair<const char*, const char*> { "attack", "att" }, { "decay", "dec" }, { "sustain", "sus" }, { "release", "rel" } })
                 ks.push_back (&knob (*t, pid::amp (w), label));
             t->layout = [pic, ks] (Rectangle<int> r)
@@ -246,8 +246,8 @@ private:
     std::vector<MiniSteps*> steps;
     std::vector<TextButton*> modButtons;
     std::vector<Bar*> modBars;
-    std::vector<Knob*> insP1;
-    Knob* filThird = nullptr;
+    std::vector<ArcKnob*> insP1;
+    ArcKnob* filThird = nullptr;
     EnvPic* ampPic = nullptr;
     MatrixCount* matrixCount = nullptr;
 };
@@ -271,7 +271,7 @@ public:
     }
 private:
     Group* box = nullptr;
-    std::vector<Knob*> macros;
+    std::vector<ArcKnob*> macros;
 };
 
 } // namespace skweepy::star::gui

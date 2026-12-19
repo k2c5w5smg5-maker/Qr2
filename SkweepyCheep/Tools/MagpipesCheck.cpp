@@ -275,6 +275,7 @@ int main (int argc, char** argv)
     oscPmNoiseChecks();                                     // A3: oscillators, phase modulation, noise and pitch
     envelopeChecks();                                       // A4: the envelopes
     lfoChecks();                                            // A5: the LFOs
+    insertFxChecks();                                       // A6: insert and effect modes, reverb decay, free delay time
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

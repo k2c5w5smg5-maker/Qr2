@@ -300,6 +300,20 @@ namespace
             B.b (pid::mod (k, "once"), n + "Once", false, [z] (Params& p, float x) { p.mod[z].once = yes (x); });
             B.b (pid::mod (k, "fast"), n + "Fast", false, [z] (Params& p, float x) { p.mod[z].fast = yes (x); });
         }
+        // added later again (insert and effect modes, two more effect controls). Each default leaves an older sound as it was.
+        for (int k = 0; k < numIns; ++k)
+        {
+            const size_t z = (size_t) k;
+            B.i (pid::ins (k, "mode"), String ("Insert ") + (char) ('A' + k) + " Mode", 0, numInsModes - 1, 0, [z] (Params& p, float x) { p.ins[z].mode = whole (x); });
+        }
+        for (int k = 0; k < numFx; ++k)
+        {
+            const size_t z = (size_t) k;
+            const String n = String ("FX ") + (char) ('X' + k) + " ";
+            B.i (pid::fx (k, "mode"), n + "Mode", 0, numFxModes - 1, 0, [z] (Params& p, float x) { p.fx[z].mode = whole (x); });
+            B.f (pid::fx (k, "p4"), n + "Control 4", unit, 0.5f, percent, [z] (Params& p, float x) { p.fx[z].p4 = x; });
+            B.f (pid::fx (k, "p5"), n + "Control 5", unit, 0.0f, percent, [z] (Params& p, float x) { p.fx[z].p5 = x; });
+        }
         return std::move (B.v);
     }
 }

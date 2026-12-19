@@ -56,6 +56,7 @@ struct InsParams
     int type = itOff;
     float p1 = 0.5f, p2 = 0.5f, mix = 1.0f;
     bool keytrack = true;            // an oscillator / comb insert follows the note
+    int mode = 0;                    // insModeName(): added later, 0 is how the type always sounded
 };
 
 struct FilParams
@@ -150,6 +151,10 @@ struct FxParams
 {
     int type = fxOff;
     float p1 = 0.5f, p2 = 0.5f, p3 = 0.5f, mix = 0.3f;
+    // added later: each default leaves an older sound as it was
+    int mode = 0;                    // fxModeName()
+    float p4 = 0.5f;                 // Reverb: Decay (50 % = the length Size gives). Delay: Free Time (10 ms .. 2 s, used by the Free modes)
+    float p5 = 0.0f;                 // Reverb: Early (reflections). Delay: Spread (the right side's echo is later, up to half as long again)
 };
 
 struct Params

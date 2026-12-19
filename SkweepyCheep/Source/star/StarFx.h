@@ -1,4 +1,4 @@
-// Magpipes: the three stereo effects after the voices (X, Y, Z). Nine kinds, each with three controls and a mix.
+// Magpipes: the three stereo effects after the voices (X, Y, Z). Nine kinds, each with up to five controls, a mode and a mix.
 // Plain C++, nothing allocated while playing.
 #pragma once
 
@@ -24,9 +24,14 @@ public:
         static const int apMs[4] = { 1261, 1002, 773, 510 };
         for (int c = 0; c < 2; ++c)
         {
-            for (int i = 0; i < 8; ++i) comb[c][i].assign ((size_t) ((combMs[i] + c * 52) * 1.6 * sampleRate / 100000.0) + 8, 0.0f);
+            for (int i = 0; i < 8; ++i)
+            {
+                combSize[c][i] = (int) ((combMs[i] + c * 52) * 1.6 * sampleRate / 100000.0) + 8;               // what the Room uses
+                comb[c][i].assign ((size_t) ((float) combSize[c][i] * maxCombScale) + 8, 0.0f);              // room for the longest character
+            }
             for (int i = 0; i < 4; ++i) ap[c][i].assign ((size_t) ((apMs[i] + c * 52) * sampleRate / 100000.0) + 8, 0.0f);
         }
+        for (int i = 0; i < 4; ++i) diff[i].assign ((size_t) (maxDiffMs * 0.001 * sampleRate) + 8, 0.0f);
         reset();
     }
     void reset()
@@ -39,7 +44,9 @@ public:
         for (auto& v : combLp) for (auto& x : v) x = 0.0f;
         for (auto& v : st) for (auto& x : v) x = 0.0f;
         for (auto& v : apz) for (auto& x : v) x = 0.0f;
-        w = 0;  lfo = 0.0f;  fbL = fbR = 0.0f;  lastType = fxOff;  delaySm = 0.0f;
+        for (auto& v : diff) std::fill (v.begin(), v.end(), 0.0f);
+        for (auto& x : diffPos) x = 0;
+        w = 0;  lfo = 0.0f;  fbL = fbR = 0.0f;  lastType = fxOff;  delaySm = delaySmR = 0.0f;
     }
 
     // once per block
@@ -47,6 +54,7 @@ public:
     {
         if (p.type != lastType) { if (lastType != fxOff) clearState(); lastType = p.type; }
         type = p.type;  p1 = dsp::clamp01 (p.p1);  p2 = dsp::clamp01 (p.p2);  p3 = dsp::clamp01 (p.p3);  mix = dsp::clamp01 (p.mix);
+        p4 = dsp::clamp01 (p.p4);  p5 = dsp::clamp01 (p.p5);  mode = p.mode > 0 && p.mode < fxModeCount (type) ? p.mode : 0;
         const float beat = (float) (60.0 / (bpm > 1.0 ? bpm : 120.0));
         switch (type)
         {
@@ -59,11 +67,26 @@ public:
             case fxNonlinear: k1 = 1.0f + 24.0f * p1 * p1;  k2 = p2 * 3.0f;  k3 = coef (600.0f * std::pow (30.0f, p3));  c1 = 1.0f / std::sqrt (std::sqrt (k1)); break;
             case fxPhaser:    lfoInc = 0.04f * std::pow (200.0f, p1) / rate;  k2 = p2;  k3 = 0.9f * p3; break;
             case fxChorus:    lfoInc = 0.08f * std::pow (60.0f, p1) / rate;  k2 = 0.0005f + 0.0045f * p2;  k3 = p3; break;
-            case fxReverb:    k1 = 0.72f + 0.265f * p1;  k2 = 0.05f + 0.75f * p2;  k3 = 0.12f * p3; break;
+            case fxReverb:
+            {
+                k1 = 0.72f + 0.265f * p1;  k2 = 0.05f + 0.75f * p2;  k3 = 0.12f * p3;
+                // Decay: at 50 % the length Size gives; each 25 % from there doubles it or halves it, with the size kept
+                if (std::abs (p4 - 0.5f) > 1.0e-6f) k1 = std::min (0.998f, std::pow (k1, std::exp2 ((0.5f - p4) * 4.0f)));
+                const auto& ch = character (mode);
+                if (mode != 0) k2 *= ch.damp;
+                const float stretch = 0.55f + 0.45f * p1, scale = mode == 0 ? stretch : ch.comb * stretch;
+                for (int c = 0; c < 2; ++c)
+                    for (int k = 0; k < 8; ++k)
+                        combLen[c][k] = std::min ((int) comb[c][k].size(), std::max (8, (int) ((float) combSize[c][k] * scale) - 2));
+                for (int i = 0; i < 4; ++i) diffLen[i] = std::min ((int) diff[i].size(), std::max (1, (int) (ch.diffMs[i] * 0.001f * rate)));
+                break;
+            }
             case fxDelay:
             {
                 static const float div[8] = { 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f };   // 1/16, 1/8 T, 1/8, 1/8 dotted, 1/4, 1/4 dotted, 1/2, 1 bar
-                k1 = std::min (2.0f, div[std::min (7, (int) (p1 * 8.0f))] * beat);  k2 = 0.92f * p2;  k3 = coef (500.0f * std::pow (36.0f, p3));
+                const float t = (mode & 1) != 0 ? 0.01f * std::pow (200.0f, p4) : div[std::min (7, (int) (p1 * 8.0f))] * beat;   // Free: 10 ms .. 2 s
+                k1 = std::min (2.0f, t);  k2 = 0.92f * p2;  k3 = coef (500.0f * std::pow (36.0f, p3));
+                k4 = std::min (2.0f, t * (1.0f + 0.5f * p5));                                                    // Spread: the right side's time
                 break;
             }
             case fxExpander:  k1 = 2.0f * p1;  k2 = coef (40.0f + 360.0f * p2);  k3 = 0.02f * p3; break;
@@ -158,14 +181,23 @@ public:
                 case fxReverb:
                 {
                     dl[w] = 0.5f * (xl + xr);
-                    const float in = tap (dl, k3 * rate + 1.0f, mask) * 0.03f;
+                    float in = tap (dl, k3 * rate + 1.0f, mask) * 0.03f;
+                    const auto& ch = character (mode);
+                    for (int k = 0; k < ch.diffusers; ++k)                         // the other characters smear the sound before it rings
+                    {
+                        auto& buf = diff[k];  int& pos = diffPos[k];
+                        if (pos >= diffLen[k]) pos = 0;
+                        const float bo = buf[(size_t) pos], y = bo - ch.diffG * in;
+                        buf[(size_t) pos] = in + ch.diffG * y;
+                        ++pos;  in = y;
+                    }
                     float o[2] = { 0.0f, 0.0f };
                     for (int c = 0; c < 2; ++c)
                     {
                         for (int k = 0; k < 8; ++k)
                         {
                             auto& buf = comb[c][k];  int& pos = combPos[c][k];
-                            const int len = std::max (8, (int) ((float) buf.size() * (0.55f + 0.45f * p1)) - 2);
+                            const int len = combLen[c][k];
                             if (pos >= len) pos = 0;
                             const float y = buf[(size_t) pos];
                             combLp[c][k] = y * (1.0f - k2) + combLp[c][k] * k2;
@@ -177,19 +209,29 @@ public:
                             auto& buf = ap[c][k];  int& pos = apPos[c][k];
                             if (pos >= (int) buf.size()) pos = 0;
                             const float bo = buf[(size_t) pos], y = bo - o[c];
-                            buf[(size_t) pos] = o[c] + bo * 0.5f;
+                            buf[(size_t) pos] = o[c] + bo * ch.ap;
                             ++pos;  o[c] = y;
                         }
                     }
                     yl = o[0];  yr = o[1];                                         // wet only: Mix blends it against the dry sound
+                    if (mode != 0) { yl *= ch.gain;  yr *= ch.gain; }
+                    if (p5 > 0.0f)                                                 // Early: a few first echoes off the walls, before the tail
+                    {
+                        static const float at[6] = { 0.0071f, 0.0113f, 0.0167f, 0.0229f, 0.0311f, 0.0419f }, g[6] = { 0.9f, 0.8f, 0.68f, 0.57f, 0.47f, 0.38f };
+                        const float room = (0.5f + p1) * rate, pre = k3 * rate + 1.0f;
+                        float el = 0.0f, er = 0.0f;
+                        for (int j = 0; j < 6; ++j) ((j & 1) == 0 ? el : er) += tap (dl, pre + at[j] * room, mask) * g[j];
+                        yl += p5 * earlyGain * el;  yr += p5 * earlyGain * er;
+                    }
                     break;
                 }
                 case fxDelay:                                                      // ping-pong: the left echo feeds the right and the right the left
                 {
-                    delaySm += (k1 * rate - delaySm) * 0.0006f;
-                    const float a = tap (dl, delaySm, mask), b = tap (dr, delaySm, mask);
+                    delaySm += (k1 * rate - delaySm) * 0.0006f;  delaySmR += (k4 * rate - delaySmR) * 0.0006f;
+                    const float a = tap (dl, delaySm, mask), b = tap (dr, delaySmR, mask);
                     st[0][0] += (a - st[0][0]) * k3;  st[1][0] += (b - st[1][0]) * k3;
-                    dl[w] = 0.5f * (xl + xr) + k2 * st[1][0];  dr[w] = k2 * st[0][0];
+                    if (mode < 2) { dl[w] = 0.5f * (xl + xr) + k2 * st[1][0];  dr[w] = k2 * st[0][0]; }
+                    else          { dl[w] = xl + k2 * st[0][0];  dr[w] = xr + k2 * st[1][0]; }    // Straight: each side echoes itself
                     yl = st[0][0];  yr = st[1][0];
                     break;
                 }
@@ -214,6 +256,18 @@ public:
     }
 
 private:
+    // the reverb's characters: comb lengths against the Room's, input smearing (all-passes), damping, the output all-passes and a level match
+    struct Character { float comb; int diffusers; float diffMs[4]; float diffG, damp, ap, gain; };
+    static constexpr float maxCombScale = 1.6f, maxDiffMs = 41.0f, earlyGain = 0.6f;
+    static const Character& character (int mode)
+    {
+        static const Character c[numFxModes] = {
+            { 1.0f,  0, { 1.0f, 1.0f, 1.0f, 1.0f },     0.0f, 1.0f, 0.5f,  1.0f },     // Room: a small room, stretched by Size (as it always was)
+            { 1.55f, 2, { 4.77f, 3.59f, 1.0f, 1.0f },   0.6f, 0.8f, 0.5f,  1.0f },     // Hall: longer, softer at the start
+            { 0.75f, 4, { 1.42f, 1.07f, 3.79f, 2.77f }, 0.7f, 0.5f, 0.6f,  0.8f },     // Plate: short, dense and bright
+            { 1.3f,  4, { 14.3f, 21.7f, 30.1f, 39.7f }, 0.7f, 1.0f, 0.65f, 0.88f } };   // Cloud: the attack smeared into a slow swell
+        return c[mode < 0 || mode >= numFxModes ? 0 : mode];
+    }
     static float shape (int which, float d)
     {
         switch (which)
@@ -239,14 +293,16 @@ private:
         for (auto& v : combLp) for (auto& x : v) x = 0.0f;
         for (auto& v : st) for (auto& x : v) x = 0.0f;
         for (auto& v : apz) for (auto& x : v) x = 0.0f;
-        fbL = fbR = 0.0f;  delaySm = 0.0f;
+        for (auto& v : diff) std::fill (v.begin(), v.end(), 0.0f);
+        fbL = fbR = 0.0f;  delaySm = delaySmR = 0.0f;
     }
 
     float rate = 44100.0f;
-    int type = fxOff, lastType = fxOff, lineSize = 1, w = 0;
+    int type = fxOff, lastType = fxOff, lineSize = 1, w = 0, mode = 0;
     float p1 = 0.5f, p2 = 0.5f, p3 = 0.5f, mix = 0.0f, k1 = 0.0f, k2 = 0.0f, k3 = 0.0f, c1 = 0.0f, c2 = 0.0f, g1 = 0.0f, lfo = 0.0f, lfoInc = 0.0f, fbL = 0.0f, fbR = 0.0f, delaySm = 0.0f;
-    std::vector<float> line[2], comb[2][8], ap[2][4];
-    int combPos[2][8] = {}, apPos[2][4] = {};
+    float p4 = 0.5f, p5 = 0.0f, k4 = 0.0f, delaySmR = 0.0f;
+    std::vector<float> line[2], comb[2][8], ap[2][4], diff[4];
+    int combPos[2][8] = {}, apPos[2][4] = {}, combSize[2][8] = {}, combLen[2][8] = {}, diffPos[4] = {}, diffLen[4] = { 1, 1, 1, 1 };
     float combLp[2][8] = {}, st[2][4] = {}, apz[2][6] = {};
 };
 

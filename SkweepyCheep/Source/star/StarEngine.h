@@ -607,8 +607,9 @@ private:
         bool noisePitched[numNoise] = {};
         int pmShape[numPm] = {};
         dsp::Insert ins[numIns][2];
-        int insType[numIns] = {};
+        int insType[numIns] = {}, insMode[numIns] = {}, insAuxSrc = 0;
         float insMix[numIns] = {};
+        float pmNow[numPm] = {};                                                   // this sample's phase-mod waves, for a Phase Mod insert moved by them
         dsp::Filter fil[2];
         bool filOn = false;
         float filMix = 1.0f, filGain = 1.0f;
@@ -1046,6 +1047,7 @@ private:
         dsp::InsCtx ctx;
         ctx.rate = os;
         v.parallelLive = 1;
+        v.insAuxSrc = std::max (0, std::min (numAux - 1, P.osc[0].auxSrc));     // a Phase Mod insert "By Aux" hears the aux bus as oscillator 1 does
         for (int k = 0; k < numIns; ++k)
         {
             const auto& ip = P.ins[(size_t) k];
@@ -1053,7 +1055,8 @@ private:
             if (ip.type == itOff) continue;
             ctx.noteHz = ip.keytrack ? noteFreq : 261.63f;
             const float p1 = ip.p1 + d[insDest (k, 0)], p2 = ip.p2 + d[insDest (k, 1)];
-            v.ins[k][0].configure (ip.type, p1, p2, ctx);  v.ins[k][1].configure (ip.type, p1, p2, ctx);
+            v.ins[k][0].configure (ip.type, p1, p2, ctx, ip.mode);  v.ins[k][1].configure (ip.type, p1, p2, ctx, ip.mode);
+            v.insMode[k] = ip.mode;
             v.insMix[k] = detail::clamp01 (ip.mix + d[insDest (k, 2)]);
             if (k < 2) ++v.parallelLive;
         }
@@ -1093,7 +1096,9 @@ private:
     {
         const int type = v.insType[k];
         if (type == itOff) return;
-        const float yl = v.ins[k][0].process (type, l), yr = v.ins[k][1].process (type, r), mix = v.insMix[k];
+        float m = 0.0f;                                                            // what moves a Phase Mod insert in its modes 1 to 3
+        if (type == itPhase && v.insMode[k] > 0) m = v.insMode[k] == 1 ? v.pmNow[0] : v.insMode[k] == 2 ? v.pmNow[1] : v.aux[v.insAuxSrc];
+        const float yl = v.ins[k][0].process (type, l, m), yr = v.ins[k][1].process (type, r, m), mix = v.insMix[k];
         if (type == itOsc) { l += yl * mix;  r += yr * mix; }
         else               { l += (yl - l) * mix;  r += (yr - r) * mix; }
         v.aux[auxInsA + k] = 0.5f * (l + r);
@@ -1119,6 +1124,7 @@ private:
                 v.pmPh[k] += v.pmInc[k];  if (v.pmPh[k] >= 1.0f) v.pmPh[k] -= 1.0f;
                 const float ph = v.pmPh[k];
                 pm[k] = (v.pmShape[k] == pmTriangle ? (ph < 0.25f ? 4.0f * ph : ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f) : detail::sinC (ph)) * v.pmLevel[k];
+                v.pmNow[k] = pm[k];
             }
             // the wavetable oscillators: the odd ones (1, 3, 5, 7) are summed as one group and the even ones as another
             float ol[numWt], orr[numWt], g1l = 0.0f, g1r = 0.0f, g2l = 0.0f, g2r = 0.0f;

@@ -49,6 +49,20 @@ inline const char* insLabel (int type, int which)
                                              { "Shift", "Feedback" }, { "Pitch", "AM / Ring" }, { "Rate", "Smooth" }, { "Pitch", "Feedback" }, { "Low Cut", "High Cut" }, { "Stretch", "Ring Time" } };
     return l[type < 0 || type >= numInsTypes ? 0 : type][which & 1];
 }
+// each slot's Mode: a choice inside the type (added later; mode 0 is how the type always sounded). A type with one mode ignores it.
+inline constexpr int numInsModes = 4;
+inline int insModeCount (int type)     { return type == itPhase || type == itDist || type == itFold ? numInsModes : 1; }
+inline const char* insModeName (int type, int mode)
+{
+    if (mode < 0 || mode >= insModeCount (type)) mode = 0;
+    switch (type)
+    {
+        case itPhase: { static const char* n[] = { "Into Sine", "By PM 1", "By PM 2", "By Aux" };  return n[mode]; }    // what moves the phase of what
+        case itDist:  { static const char* n[] = { "Classic", "Warm", "Digital", "Fuzz" };  return n[mode]; }           // four families of four shapes
+        case itFold:  { static const char* n[] = { "Sine", "Triangle", "Wrap", "One Side" };  return n[mode]; }        // the shape of the fold
+        default:      return "Normal";
+    }
+}
 
 // ---- the filter: nine types, each with up to six modes and a third control ---------------------------------------------------
 enum FilType { ftLadder = 0, ftMono, ftComb, ftCreak, ftVowel, ftScanner, ftSvf, ftSvfPar, ftSvfSer, numFilTypes };
@@ -102,11 +116,26 @@ inline const StrList& fbTapNames()     { static const StrList n { "After Filter"
 // ---- the three stereo effects ------------------------------------------------------------------------------------------------------
 enum FxType { fxOff = 0, fxDimension, fxEq, fxFlanger, fxNonlinear, fxPhaser, fxChorus, fxReverb, fxDelay, fxExpander, numFxTypes };
 inline const StrList& fxNames()        { static const StrList n { "Off", "Dimension", "Equalizer", "Flanger", "Nonlinear Lab", "Phaser", "Quad Chorus", "Reverb", "Stereo Delay", "Stereo Expander" }; return n; }
+// the names of an effect's five controls (the fourth and fifth were added later: "-" where a type has no use for them)
 inline const char* fxLabel (int type, int which)
 {
-    static const char* l[numFxTypes][3] = { { "-", "-", "-" }, { "Size", "Depth", "Tone" }, { "Low", "Mid", "High" }, { "Rate", "Depth", "Feedback" }, { "Drive", "Type", "Tone" },
-                                            { "Rate", "Depth", "Feedback" }, { "Rate", "Depth", "Spread" }, { "Size", "Damping", "Pre-delay" }, { "Time", "Feedback", "Tone" }, { "Width", "Bass Mono", "Haas" } };
-    return l[type < 0 || type >= numFxTypes ? 0 : type][which < 0 || which > 2 ? 0 : which];
+    static const char* l[numFxTypes][5] = { { "-", "-", "-", "-", "-" }, { "Size", "Depth", "Tone", "-", "-" }, { "Low", "Mid", "High", "-", "-" }, { "Rate", "Depth", "Feedback", "-", "-" },
+                                            { "Drive", "Type", "Tone", "-", "-" }, { "Rate", "Depth", "Feedback", "-", "-" }, { "Rate", "Depth", "Spread", "-", "-" },
+                                            { "Size", "Damping", "Pre-delay", "Decay", "Early" }, { "Time", "Feedback", "Tone", "Free Time", "Spread" }, { "Width", "Bass Mono", "Haas", "-", "-" } };
+    return l[type < 0 || type >= numFxTypes ? 0 : type][which < 0 || which > 4 ? 0 : which];
+}
+// each slot's Mode (added later; mode 0 is how the type always sounded). A type with one mode ignores it.
+inline constexpr int numFxModes = 4;
+inline int fxModeCount (int type)      { return type == fxReverb || type == fxDelay ? numFxModes : 1; }
+inline const char* fxModeName (int type, int mode)
+{
+    if (mode < 0 || mode >= fxModeCount (type)) mode = 0;
+    switch (type)
+    {
+        case fxReverb: { static const char* n[] = { "Room", "Hall", "Plate", "Cloud" };  return n[mode]; }                                   // the reverb's character
+        case fxDelay:  { static const char* n[] = { "Ping-Pong", "Ping-Pong Free", "Straight", "Straight Free" };  return n[mode]; }        // Free: Free Time, not the tempo
+        default:       return "Normal";
+    }
 }
 inline const StrList& fxRouteNames()   { static const StrList n { "X > Y > Z", "X | Y, > Z", "X | Y | Z" }; return n; }
 

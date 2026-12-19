@@ -42,6 +42,10 @@ inline float tanhA (float x)
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 inline float foldTri (float y)                    { for (int i = 0; i < 8 && std::abs (y) > 1.0f; ++i) y = (y > 0.0f ? 2.0f : -2.0f) - y; return y; }
+// the same triangle fold for any size of input (no limit on how many times it folds)
+inline float foldTriAll (float y)                 { return 1.0f - 4.0f * std::abs (frac ((y + 1.0f) * 0.25f) - 0.5f); }
+// -1..1 again and again: past 1 it jumps back to -1
+inline float wrap1 (float y)                      { return frac ((y + 1.0f) * 0.5f) * 2.0f - 1.0f; }
 inline float polyBlep (float t, float dt)
 {
     if (t < dt)        { const float x = t / dt;          return x + x - x * x - 1.0f; }
@@ -169,10 +173,11 @@ public:
     }
     void flush()                                  { for (auto& r : res) r.flush(); if (std::abs (lp) < 1.0e-20f) lp = 0.0f; if (std::abs (hpz) < 1.0e-20f) hpz = 0.0f; if (std::abs (sm) < 1.0e-20f) sm = 0.0f; }
 
-    // set once per control period
-    void configure (int type, float p1, float p2, const InsCtx& c)
+    // set once per control period. mode: insModeName() (0 is how the type always sounded)
+    void configure (int type, float p1, float p2, const InsCtx& c, int mode = 0)
     {
         p1 = clamp01 (p1);  p2 = clamp01 (p2);
+        mode_ = mode > 0 && mode < insModeCount (type) ? mode : 0;
         switch (type)
         {
             case itOsc:
@@ -181,11 +186,12 @@ public:
             {
                 const float semis = std::round ((p1 - 0.5f) * 96.0f);              // +-48 semitones around the note, in semitone steps
                 inc = std::min (0.45f, c.noteHz * std::exp2 (semis / 12.0f) / c.rate);  k1 = p2;
+                if (type == itPhase && mode_ > 0) { k2 = p2 * 0.001f * c.rate;  k3 = k2 + 2.0f; }   // the sound's own phase moved: up to 1 ms either way
                 break;
             }
             case itCrush:  k1 = 1.0f + p1 * p1 * 60.0f * c.rate / 88200.0f;  k2 = std::exp2 (15.0f - 13.0f * p2); break;
             case itDist:   k1 = 1.0f + 30.0f * p1 * p1;  k2 = p2 * 3.0f;  k3 = 1.0f / std::sqrt (std::sqrt (k1)); break;
-            case itFold:   k1 = 1.0f + 9.0f * p1;  k2 = (p2 - 0.5f) * 1.2f;  k3 = sinC (k2 * 0.25f); break;
+            case itFold:   k1 = 1.0f + 9.0f * p1;  k2 = (p2 - 0.5f) * 1.2f;  k3 = mode_ == 0 ? sinC (k2 * 0.25f) : fold (mode_, k2); break;
             case itShift:
             {
                 const float b = 2.0f * p1 - 1.0f;
@@ -213,7 +219,8 @@ public:
         }
     }
 
-    float process (int type, float x)
+    // m: the modulator a Phase Mod insert in modes 1 to 3 is moved by (PM 1, PM 2 or the aux bus), about -1..1
+    float process (int type, float x, float m = 0.0f)
     {
         switch (type)
         {
@@ -228,7 +235,17 @@ public:
                 sh[3] = (phase < 0.5f ? 1.0f : -1.0f) + polyBlep (phase, inc) - polyBlep (p2, inc);
                 return sh[i0] + (sh[i0 + 1] - sh[i0]) * t;                          // the caller adds this to the signal by Mix
             }
-            case itPhase:  phase += inc;  if (phase >= 1.0f) phase -= 1.0f;  return sinC (phase + 2.0f * k1 * x);
+            case itPhase:
+                if (mode_ == 0) { phase += inc;  if (phase >= 1.0f) phase -= 1.0f;  return sinC (phase + 2.0f * k1 * x); }   // Into Sine: the sound moves the phase of a sine
+                else
+                {
+                    // By PM 1, PM 2 or Aux: the sound itself is read a moment late, and how late follows the modulator
+                    line[(size_t) w] = x;
+                    float r = (float) w - (k3 + k2 * clampf (m, -1.0f, 1.0f));  if (r < 0.0f) r += 4096.0f;
+                    const int i0 = (int) r & 4095, i1 = (i0 + 1) & 4095;  const float f = r - std::floor (r);
+                    w = (w + 1) & 4095;  used = std::max (used, w == 0 ? 4096 : w);
+                    return line[(size_t) i0] + (line[(size_t) i1] - line[(size_t) i0]) * f;
+                }
             case itCrush:
                 count += 1.0f;
                 if (count >= k1) { count -= k1;  held = std::round (x * k2) / k2; }
@@ -248,10 +265,11 @@ public:
                         default: return 2.0f * std::abs (foldTri (d)) - 1.0f;                               // rectified fold
                     }
                 };
-                a = shape (z);  b = shape (z + 1);
+                if (mode_ == 0) { a = shape (z);  b = shape (z + 1); }
+                else            { a = distShape (mode_, z, d);  b = distShape (mode_, z + 1, d); }
                 return (a + (b - a) * t) * (0.6f + 0.4f * k3);
             }
-            case itFold:   return sinC ((x * k1 + k2) * 0.25f) - k3;
+            case itFold:   return mode_ == 0 ? sinC ((x * k1 + k2) * 0.25f) - k3 : fold (mode_, x * k1 + k2) - k3;
             case itShift:
             {
                 // two all-pass chains 90 degrees apart, then single-sideband modulation; a little of the output fed back in
@@ -307,8 +325,38 @@ public:
     }
 
 private:
+    // the Wavefolder's other shapes: Triangle, Wrap, One Side (the top folds over, the bottom only rounds off)
+    static float fold (int mode, float y)
+    {
+        switch (mode)
+        {
+            case 1:  return foldTriAll (y);
+            case 2:  return wrap1 (y);
+            default: return y > 0.0f ? sinC (y * 0.25f) : tanhA (y);
+        }
+    }
+    // the Distortion's other families, four shapes each, that Type walks through
+    static float distShape (int family, int which, float d)
+    {
+        switch (family * 4 + which)
+        {
+            case 4:  return d / (1.0f + std::abs (d));                                                       // Warm: gentle
+            case 5:  { const float c = clampf (d, -1.5f, 1.5f);  return c - (4.0f / 27.0f) * c * c * c; }   // a cubic that flattens out
+            case 6:  return tanhA (d + 0.35f) - tanhA (0.35f);                                               // leaning to one side
+            case 7:  return d >= 0.0f ? 1.0f - std::exp (-d) : -0.8f * (1.0f - std::exp (1.25f * d));      // like a diode
+            case 8:  return sinC (d * 0.125f);                                                               // Digital: a sine
+            case 9:  return std::round (tanhA (d) * 4.0f) * 0.25f;                                           // nine steps
+            case 10: return wrap1 (d);                                                                       // wrapped round
+            case 11: return tanhA (d * 6.0f);                                                                // nearly square
+            case 12: return clampf (std::abs (d) < 0.15f ? 0.0f : d - std::copysign (0.15f, d), -1.0f, 1.0f);   // Fuzz: quiet parts cut out
+            case 13: return clampf (d, -0.35f, 1.0f);                                                        // clipped harder below
+            case 14: return tanhA (d + 0.5f * d * std::abs (d));                                             // a bite that grows with the level
+            default: return clampf (1.5f * foldTriAll (d), -1.0f, 1.0f);                                     // folded and clipped
+        }
+    }
+
     std::vector<float> line;
-    int w = 0, used = 0;
+    int w = 0, used = 0, mode_ = 0;
     float phase = 0.0f, phase2 = 0.0f, inc = 0.0f, k1 = 0.0f, k2 = 0.0f, k3 = 0.0f, held = 0.0f, sm = 0.0f, lp = 0.0f, hpz = 0.0f, fb = 0.0f, count = 0.0f, prevI = 0.0f;
     float ap[8][4] = {};
     Svf res[4];

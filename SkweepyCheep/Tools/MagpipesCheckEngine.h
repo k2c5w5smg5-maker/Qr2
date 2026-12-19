@@ -2019,4 +2019,285 @@ inline void lfoChecks()
     }
 }
 
+namespace a6
+{
+    // one effect unit on its own at the check's rate: a 50 ms noise burst (or one click) at `at` seconds, then `secs` in all.
+    // Gives what the effect added to the input (for Reverb and Delay: the wet sound alone), left and right.
+    struct FxTake { std::vector<float> l, r; };
+    inline FxTake fxRun (const FxParams& p, double secs, double at = 0.0, bool click = false, double bpm = 120.0)
+    {
+        auto u = std::make_unique<FxUnit>();
+        u->prepare (sr);
+        u->configure (p, bpm);
+        const int n = roundToInt (secs * sr), start = roundToInt (at * sr);
+        std::vector<float> l ((size_t) n, 0.0f), r ((size_t) n, 0.0f);
+        skweepy::star::dsp::Rng rng;
+        if (click) l[(size_t) start] = r[(size_t) start] = 1.0f;
+        else for (int i = start; i < jmin (n, start + roundToInt (0.05 * sr)); ++i) { l[(size_t) i] = 0.5f * rng.next();  r[(size_t) i] = 0.5f * rng.next(); }
+        auto dl = l, dr = r;
+        for (int i = 0; i < n; i += block) u->process (l.data() + i, r.data() + i, jmin (block, n - i));
+        for (int i = 0; i < n; ++i) { l[(size_t) i] -= dl[(size_t) i];  r[(size_t) i] -= dr[(size_t) i]; }
+        return { l, r };
+    }
+    // the loudness of a take in windows of 10 ms (both sides)
+    inline std::vector<float> envelope (const FxTake& t)
+    {
+        const int win = roundToInt (0.01 * sr);
+        std::vector<float> e;
+        for (size_t i = 0; i + (size_t) win <= t.l.size(); i += (size_t) win)
+        {
+            double sum = 0.0;
+            for (size_t j = i; j < i + (size_t) win; ++j) sum += t.l[j] * t.l[j] + t.r[j] * t.r[j];
+            e.push_back ((float) std::sqrt (sum / (2.0 * win)));
+        }
+        return e;
+    }
+    // how long the tail lasts: the end of the last 10 ms window louder than 40 dB under the loudest one, in ms
+    inline double tailMs (const FxTake& t)
+    {
+        const auto e = envelope (t);
+        const float top = a4::most (e);
+        int last = 0;
+        for (size_t i = 0; i < e.size(); ++i) if (e[i] > 0.01f * top) last = (int) i;
+        return 10.0 * (last + 1);
+    }
+    // the first sample at or after `fromMs` louder than `x` on one side, in ms (-1: none)
+    inline double firstOver (const std::vector<float>& v, float x, double fromMs)
+    {
+        for (size_t i = (size_t) jmax (0, roundToInt (fromMs * sr / 1000.0)); i < v.size(); ++i) if (std::abs (v[i]) > x) return 1000.0 * (double) i / sr;
+        return -1.0;
+    }
+    inline bool sameTake (const FxTake& a, const FxTake& b, double fromSecs = 0.0)
+    {
+        for (size_t i = (size_t) roundToInt (fromSecs * sr); i < a.l.size(); ++i) if (! a4::exact (a.l[i], b.l[i]) || ! a4::exact (a.r[i], b.r[i])) return false;
+        return true;
+    }
+    inline bool cleanTake (const FxTake& t)
+    {
+        for (size_t i = 0; i < t.l.size(); ++i) if (! std::isfinite (t.l[i]) || ! std::isfinite (t.r[i]) || std::abs (t.l[i]) >= 1.0f || std::abs (t.r[i]) >= 1.0f) return false;
+        return true;
+    }
+    // Free Time (0..1) for a delay of `ms`: 10 ms x 200 ^ p4
+    inline float freeTime (double ms)   { return (float) (std::log (ms / 10.0) / std::log (200.0)); }
+}
+
+inline void insertFxChecks()
+{
+    std::cout << "---- A6: insert and effect modes, reverb decay and early, free delay time" << std::endl;
+    using namespace a3;
+    using namespace a4;
+    using namespace a6;
+    using Set = std::function<void (StarProcessor&)>;
+
+    {   // the new parameters come after every older one, with defaults that leave a sound as it was, and each reaches its place in the engine
+        StarProcessor p;
+        StringArray ids;
+        for (auto* prm : p.getParameters()) if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm)) ids.add (w->paramID);
+        StringArray added;
+        for (int k = 0; k < numIns; ++k) added.add (pid::ins (k, "mode"));
+        for (int k = 0; k < numFx; ++k) for (auto* w : { "mode", "p4", "p5" }) added.add (pid::fx (k, w));
+        const int last = ids.indexOf (pid::mod (numMod - 1, "fast"));
+        bool after = last >= 0;
+        for (const auto& id : added) after = after && ids.indexOf (id) > last;
+        check (after && added.size() == 12, "the 12 new insert and effect parameters come after every older one");
+
+        Params q;
+        Binding (p.apvts).read (q);
+        const Params plain;
+        bool defaults = true;
+        for (const auto& i : q.ins) defaults = defaults && i.mode == 0;
+        for (const auto& f : q.fx) defaults = defaults && f.mode == 0 && exact (f.p4, 0.5f) && exact (f.p5, 0.0f);
+        defaults = defaults && plain.ins[0].mode == 0 && plain.fx[0].mode == 0 && exact (plain.fx[0].p4, 0.5f) && exact (plain.fx[0].p5, 0.0f);
+        check (defaults, "and start where an older sound is unchanged: every mode 0, Control 4 at 50 %, Control 5 at 0");
+
+        for (int k = 0; k < numIns; ++k) setParam (p, pid::ins (k, "mode"), (float) (k + 1));
+        for (int k = 0; k < numFx; ++k)
+        {
+            setParam (p, pid::fx (k, "mode"), (float) (3 - k));  setParam (p, pid::fx (k, "p4"), 0.1f + 0.2f * (float) k);  setParam (p, pid::fx (k, "p5"), 0.9f - 0.3f * (float) k);
+        }
+        Binding (p.apvts).read (q);
+        bool reach = true;
+        for (int k = 0; k < numIns; ++k) reach = reach && q.ins[(size_t) k].mode == k + 1;
+        for (int k = 0; k < numFx; ++k)
+        {
+            const auto& f = q.fx[(size_t) k];
+            reach = reach && f.mode == 3 - k && std::abs (f.p4 - (0.1f + 0.2f * (float) k)) < 1.0e-4f && std::abs (f.p5 - (0.9f - 0.3f * (float) k)) < 1.0e-4f;
+        }
+        check (reach, "each new parameter reaches its own place in the engine (three inserts, three effects)");
+
+        bool named = true;
+        for (int t = 0; t < numInsTypes; ++t)
+        {
+            StringArray n;
+            for (int m = 0; m < insModeCount (t); ++m) n.addIfNotAlreadyThere (insModeName (t, m));
+            named = named && n.size() == insModeCount (t) && insModeCount (t) <= numInsModes;
+        }
+        for (int t = 0; t < numFxTypes; ++t)
+        {
+            StringArray n;
+            for (int m = 0; m < fxModeCount (t); ++m) n.addIfNotAlreadyThere (fxModeName (t, m));
+            named = named && n.size() == fxModeCount (t) && fxModeCount (t) <= numFxModes;
+        }
+        named = named && insModeCount (itPhase) == 4 && insModeCount (itDist) == 4 && insModeCount (itFold) == 4 && fxModeCount (fxReverb) == 4 && fxModeCount (fxDelay) == 4
+                && String (fxLabel (fxReverb, 3)) == "Decay" && String (fxLabel (fxReverb, 4)) == "Early" && String (fxLabel (fxDelay, 3)) == "Free Time"
+                && String (fxLabel (fxDelay, 4)) == "Spread" && String (fxLabel (fxChorus, 3)) == "-";
+        check (named, "every mode of a type has its own name; Phase Mod, Distortion, Wavefolder, Reverb and Stereo Delay have four; the new controls are named per type");
+    }
+
+    {   // every insert mode differs from mode 0, and stays finite and under full scale
+        String said;
+        bool ok = true;
+        for (int t = 1; t < numInsTypes; ++t)
+            for (int m = 1; m < insModeCount (t); ++m)
+                for (float drive : { 0.25f, 0.85f })
+                {
+                    const auto set = [t, drive] (int mode) -> Set
+                    {
+                        return [t, drive, mode] (StarProcessor& p)
+                        {
+                            setParam (p, "o1_level", 0.5f);  setParam (p, "o2_on", 1.0f);  setParam (p, "o2_level", 0.3f);  setParam (p, "o2_semi", 7.0f);
+                            setParam (p, "insA_type", (float) t);  setParam (p, "insA_p1", drive);  setParam (p, "insA_p2", 0.6f);  setParam (p, "insA_mode", (float) mode);
+                        };
+                    };
+                    bool c0 = false, c1 = false;
+                    const auto a = take (set (0), note (48, 0.5), &c0), b = take (set (m), note (48, 0.5), &c1);
+                    const float d = diff (a, b);
+                    ok = ok && c0 && c1 && d > heard;
+                    if (drive > 0.5f) said << (said.isEmpty() ? "" : ", ") << insNames()[(size_t) t] << " " << insModeName (t, m) << " " << String (d, 3);
+                }
+        check (ok, "every insert mode differs from mode 0 and is finite and under full scale, at two drives (" + said + ")");
+    }
+
+    {   // Phase Mod: each of PM 1, PM 2 and Aux moves the sound in its own way; the depth sets how far
+        const auto set = [] (int mode, float depth) -> Set
+        {
+            return [mode, depth] (StarProcessor& p)
+            {
+                setParam (p, "o1_level", 0.5f);  setParam (p, "o2_on", 1.0f);  setParam (p, "o2_level", 0.3f);  setParam (p, "o2_semi", 5.0f);
+                setParam (p, "pm2_ratio", 3.0f);  setParam (p, "insA_type", (float) itPhase);  setParam (p, "insA_p2", depth);  setParam (p, "insA_mode", (float) mode);
+            };
+        };
+        const auto pm1 = take (set (1, 0.7f), note (48)), pm2 = take (set (2, 0.7f), note (48)), aux = take (set (3, 0.7f), note (48));
+        const auto still1 = take (set (1, 0.0f), note (48)), still3 = take (set (3, 0.0f), note (48));
+        const float d12 = diff (pm1, pm2), d13 = diff (pm1, aux), d23 = diff (pm2, aux), d0 = diff (still1, still3), dDepth = diff (pm1, still1);
+        check (d12 > heard && d13 > heard && d23 > heard && exact (d0, 0.0f) && dDepth > heard,
+               "Phase Mod By PM 1, By PM 2 and By Aux differ from each other (" + String (d12, 3) + ", " + String (d13, 3) + ", " + String (d23, 3)
+               + "); at depth 0 the source makes no difference (" + String (d0, 6) + ") and depth 70 % moves the sound (" + String (dDepth, 3) + ")");
+    }
+
+    {   // every effect mode differs from mode 0, and stays finite and under full scale
+        String said;
+        bool ok = true;
+        for (int t = 1; t < numFxTypes; ++t)
+            for (int m = 1; m < fxModeCount (t); ++m)
+            {
+                const auto set = [t] (int mode) -> Set
+                {
+                    return [t, mode] (StarProcessor& p)
+                    {
+                        setParam (p, "o1_level", 0.5f);  setParam (p, "amp_release", 50.0f);
+                        setParam (p, "fxX_type", (float) t);  setParam (p, "fxX_mix", 0.6f);  setParam (p, "fxX_p2", 0.6f);  setParam (p, "fxX_mode", (float) mode);
+                    };
+                };
+                const auto play = [] (Player& pl) { pl.on (48);  pl.run (0.3);  pl.off (48);  pl.run (1.2); };
+                bool c0 = false, c1 = false;
+                const auto a = take (set (0), play, &c0), b = take (set (m), play, &c1);
+                const float d = diff (a, b);
+                ok = ok && c0 && c1 && d > heard;
+                said << (said.isEmpty() ? "" : ", ") << fxNames()[(size_t) t] << " " << fxModeName (t, m) << " " << String (d, 4);
+            }
+        check (ok, "every effect mode differs from mode 0 and is finite and under full scale (" + said + ")");
+        // and straight from the unit, at its extremes: the largest size, the longest decay, full early and feedback
+        bool clean = true;
+        for (int t = 1; t < numFxTypes; ++t)
+            for (int m = 0; m < fxModeCount (t) && fxModeCount (t) > 1; ++m)
+            {
+                FxParams f;
+                f.type = t;  f.mode = m;  f.p1 = f.p2 = f.p3 = f.p4 = f.p5 = 1.0f;  f.mix = 1.0f;
+                clean = clean && cleanTake (fxRun (f, 3.0));
+                f.p1 = f.p2 = f.p3 = f.p4 = f.p5 = 0.0f;
+                clean = clean && cleanTake (fxRun (f, 1.0));
+            }
+        check (clean, "Reverb and Stereo Delay stay finite and under full scale in every mode with all five controls at 0 and at 100 %");
+    }
+
+    {   // Reverb Decay: the tail's length changes with the size fixed; 50 % is the length the size always gave
+        FxParams f;
+        f.type = fxReverb;  f.mix = 1.0f;  f.p1 = 0.5f;
+        String said;
+        std::vector<double> len;
+        for (float d : { 0.3f, 0.5f, 0.7f })
+        {
+            f.p4 = d;
+            len.push_back (tailMs (fxRun (f, 5.0)));
+            said << (said.isEmpty() ? "" : ", ") << roundToInt (100.0f * d) << " % " << roundToInt (len.back()) << " ms";
+        }
+        f.p4 = 0.3f;  const float startShort = a4::most (envelope (fxRun (f, 0.25)));
+        f.p4 = 0.7f;  const float startLong = a4::most (envelope (fxRun (f, 0.25)));
+        f.p1 = 0.2f;  f.p4 = 0.5f;  const double smallRoom = tailMs (fxRun (f, 5.0));
+        check (len[0] * 1.4 < len[1] && len[1] * 1.4 < len[2] && std::abs (startShort - startLong) < 0.1f * startLong && smallRoom < len[1],
+               "Reverb Decay sets the tail's length at a fixed size (" + said + "), the first 250 ms as loud (" + String (startShort, 3) + " and " + String (startLong, 3)
+               + "); Size still sets it too (size 20 %: " + String (roundToInt (smallRoom)) + " ms)");
+
+        FxParams c;
+        c.type = fxReverb;  c.mix = 1.0f;
+        String chars;
+        bool differ = true;
+        const auto room = fxRun (c, 3.0);
+        for (int m = 1; m < numFxModes; ++m)
+        {
+            c.mode = m;
+            const auto t = fxRun (c, 3.0);
+            differ = differ && ! sameTake (room, t);
+            chars << (m > 1 ? ", " : "") << fxModeName (fxReverb, m) << " " << roundToInt (tailMs (t)) << " ms";
+        }
+        check (differ, "the four reverb characters ring differently (Room " + String (roundToInt (tailMs (room))) + " ms, " + chars + ")");
+
+        FxParams e;
+        e.type = fxReverb;  e.mix = 1.0f;
+        const auto none = fxRun (e, 2.0);
+        e.p5 = 1.0f;
+        const auto early = fxRun (e, 2.0);
+        const auto part = [] (const FxTake& t, double a, double b)
+        {
+            double sum = 0.0;
+            for (int i = roundToInt (a * sr); i < roundToInt (b * sr); ++i) sum += t.l[(size_t) i] * t.l[(size_t) i] + t.r[(size_t) i] * t.r[(size_t) i];
+            return sum;
+        };
+        const double before = part (none, 0.06, 0.10), with = part (early, 0.06, 0.10);
+        check (with > 3.0 * before && sameTake (none, early, 0.4),
+               "Reverb Early adds first echoes before the tail (" + String (with / jmax (1.0e-12, before), 1) + " times the sound from 60 to 100 ms) and leaves the tail after 400 ms as it was");
+    }
+
+    {   // the free delay time sets the echo spacing; the synced modes ignore it; Spread puts the right side's echo later
+        FxParams f;
+        f.type = fxDelay;  f.mix = 1.0f;  f.p2 = 0.5f;  f.p3 = 1.0f;
+        String said;
+        bool ok = true;
+        for (double ms : { 90.0, 260.0 })
+        {
+            f.p4 = freeTime (ms);
+            f.mode = 1;                                                  // ping-pong: left at the time, right at twice it
+            const auto pp = fxRun (f, 2.5, 1.0, true);
+            const double l1 = firstOver (pp.l, 0.05f, 1000.0) - 1000.0, r1 = firstOver (pp.r, 0.05f, 1000.0) - 1000.0;
+            f.mode = 3;                                                  // straight: both sides at the time, then twice it
+            const auto st = fxRun (f, 2.5, 1.0, true);
+            const double s1 = firstOver (st.l, 0.05f, 1000.0) - 1000.0, s2 = firstOver (st.l, 0.05f, 1000.0 + s1 + 5.0) - 1000.0, sr1 = firstOver (st.r, 0.05f, 1000.0) - 1000.0;
+            ok = ok && std::abs (l1 - ms) < 0.5 && std::abs (r1 - 2.0 * ms) < 0.5 && std::abs (s1 - ms) < 0.5 && std::abs (s2 - 2.0 * ms) < 0.5 && std::abs (sr1 - ms) < 0.5;
+            said << (said.isEmpty() ? "" : "; ") << roundToInt (ms) << " ms: ping-pong " << String (l1, 1) << " / " << String (r1, 1) << ", straight " << String (s1, 1) << " then " << String (s2, 1);
+        }
+        f.mode = 3;  f.p4 = freeTime (200.0);  f.p5 = 1.0f;
+        const auto spread = fxRun (f, 2.5, 1.0, true);
+        const double sl = firstOver (spread.l, 0.05f, 1000.0) - 1000.0, srr = firstOver (spread.r, 0.05f, 1000.0) - 1000.0;
+        FxParams a = f, b = f;
+        a.mode = b.mode = 0;  a.p5 = b.p5 = 0.0f;  a.p4 = 0.1f;  b.p4 = 0.9f;
+        const bool synced = sameTake (fxRun (a, 2.0, 0.5, true), fxRun (b, 2.0, 0.5, true));
+        a.mode = b.mode = 1;
+        const bool free = ! sameTake (fxRun (a, 2.0, 0.5, true), fxRun (b, 2.0, 0.5, true));
+        check (ok && std::abs (sl - 200.0) < 0.5 && std::abs (srr - 300.0) < 0.5 && synced && free,
+               "Stereo Delay's Free Time sets the echo spacing (" + said + "); Spread 100 % puts the right echo at " + String (srr, 1)
+               + " ms against " + String (sl, 1) + "; the synced modes ignore Free Time");
+    }
+}
+
 } // namespace magcheck

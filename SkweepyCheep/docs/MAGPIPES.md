@@ -71,6 +71,16 @@ In the split layouts, the odd oscillators (1, 3, 5, 7) take the first path and t
 Three slots: Oscillator, Phase Mod, Bit Crusher, Distortion, Wavefolder, Freq Shifter, Ring Mod, Sample & Hold, Track Delay, Utility and
 Anima. Each has two controls (their names change with the type) and a mix. **KEYS** makes a pitched insert follow the note.
 
+**Mode** (0 to 3) picks a choice inside three of the types. Mode 0 is how the type always sounded. The other types ignore it.
+- **Phase Mod**: what moves the phase of what. 0 *Into Sine*: the sound moves the phase of the insert's own sine (Pitch sets the sine).
+  1 *By PM 1*, 2 *By PM 2*, 3 *By Aux*: the sound itself is read a moment late, and how late follows phase modulator 1, phase modulator 2
+  or the aux source (whatever oscillator 1's **aux from** is set to). **Depth** sets how far, up to 1 ms either way. Pitch does nothing here.
+- **Distortion**: four families of four shapes. **Type** walks through the shapes of the family. 0 *Classic* (soft, hard, tube,
+  rectified fold), 1 *Warm* (gentle, cubic, leaning to one side, diode), 2 *Digital* (sine, nine steps, wrapped round, nearly square),
+  3 *Fuzz* (quiet parts cut out, clipped harder below, a bite that grows with the level, folded and clipped).
+- **Wavefolder**: the shape of the fold. 0 *Sine*, 1 *Triangle*, 2 *Wrap* (past the top it jumps to the bottom: harsh),
+  3 *One Side* (the top folds over, the bottom only rounds off).
+
 ### Filter
 Nine types (Ladder, Mono Ladder, Comb, Creak, Vowel, Scanner, SVF, SVF Parallel, SVF Serial), each with up to six modes. The controls are
 cutoff, resonance, a third control (drive, damping, spread, throat or scan, depending on the type), mix, key tracking, gain and **fm**:
@@ -159,6 +169,17 @@ it.
 ### Effects
 FX X, Y and Z: Dimension, Equalizer, Flanger, Nonlinear Lab, Phaser, Quad Chorus, Reverb, Stereo Delay and Stereo Expander, each with
 three controls and a mix. **FX order** runs them in a chain or side by side.
+
+Each slot also has a **Mode** (0 to 3) and a **Control 4** and **Control 5**. Only Reverb and Stereo Delay use them. Their defaults
+(mode 0, Control 4 at 50 %, Control 5 at 0) leave a sound as it always was.
+- **Reverb**: Mode is the character. 0 *Room* (a small room, stretched by Size), 1 *Hall* (longer, softer at the start), 2 *Plate*
+  (short, dense and bright), 3 *Cloud* (the attack smeared into a slow swell). Control 4 is **Decay**: at 50 % the tail is as long as
+  Size makes it; each 25 % from there doubles or halves it, with the size kept. Control 5 is **Early**: a few first echoes off the walls,
+  before the tail starts.
+- **Stereo Delay**: Mode 0 *Ping-Pong* (as before: synced to the tempo, the echo crosses from side to side), 1 *Ping-Pong Free*,
+  2 *Straight* (each side echoes itself), 3 *Straight Free*. The two Free modes take their time from Control 4, **Free Time**, not
+  from the tempo: 10 ms at 0, about 140 ms at 50 %, 2 s at 100 %. Control 5 is **Spread**: the right side's echo comes later, up to half
+  as long again.
 
 ### Voices, unison and NuRAD
 - **Voice mode**: poly, mono or legato, with up to sixteen voices.

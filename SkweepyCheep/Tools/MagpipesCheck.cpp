@@ -10,6 +10,7 @@
 //       (out.f32 in place of out.wav: the samples as raw 32-bit floats, to compare two builds bit for bit)
 //   skweepy_magpipes_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
 //   skweepy_magpipes_check --preset-ref out.h                               measure the thirty reference presets and write MagpipesPresetRef.h
+//   skweepy_magpipes_check --features out.h                                 measure every factory preset for "sounds from audio": StarPresetFeatures.h
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -218,6 +219,9 @@ int main (int argc, char** argv)
     if (argc == 3 && String (argv[1]) == "--preset-ref")
         return writePresetRef (File::getCurrentWorkingDirectory().getChildFile (argv[2]));
 
+    if (argc == 3 && String (argv[1]) == "--features")                   // A9: write StarPresetFeatures.h
+        return writePresetFeatures (File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+
     if (argc >= 3 && String (argv[1]) == "--png")
     {
         StarProcessor p;
@@ -278,6 +282,7 @@ int main (int argc, char** argv)
     insertFxChecks();                                       // A6: insert and effect modes, reverb decay, free delay time
     padChecks();                                            // A7: the pad and the animator
     varyChecks();                                           // A8: variations and character
+    fromAudioChecks();                                      // A9: sounds from an audio file
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

@@ -132,6 +132,7 @@ StarProcessor::StarProcessor()
 
 StarProcessor::~StarProcessor()
 {
+    fromAudio.reset();                                      // the worker stops before anything it reads goes
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             apvts.removeParameterListener (r->getParameterID(), this);
@@ -549,6 +550,45 @@ void StarProcessor::resetCharacter()
 {
     character = CharacterState();
     varyRevision.fetch_add (1);
+}
+
+// ---- From Audio: sounds made from a recording (StarMatch.h) ---------------------------------------------------------------------------
+void StarProcessor::makeFromAudio (const File& file, double start, double end, const match::Settings& settings)
+{
+    if (fromAudio == nullptr) fromAudio = std::make_unique<match::Worker> (factory);
+    fromAudio->start ({ file, start, end, settings });
+}
+
+void StarProcessor::cancelFromAudio()                  { if (fromAudio != nullptr) fromAudio->cancel(); }
+bool StarProcessor::isMakingFromAudio() const          { return fromAudio != nullptr && fromAudio->isBusy(); }
+float StarProcessor::getFromAudioProgress() const      { return fromAudio != nullptr ? fromAudio->getProgress() : 0.0f; }
+int StarProcessor::getFromAudioRevision() const        { return fromAudio != nullptr ? fromAudio->getRevision() : 0; }
+match::Result StarProcessor::getFromAudioResult() const { return fromAudio != nullptr ? fromAudio->getResult() : match::Result(); }
+Thread::ThreadID StarProcessor::getFromAudioThreadId() const   { return fromAudio != nullptr ? fromAudio->getThreadId() : nullptr; }
+
+bool StarProcessor::auditionFromAudio (int k)
+{
+    if (fromAudio == nullptr || ! isPositiveAndBelow (k, match::numVariants)) return false;
+    const auto r = fromAudio->getResult();
+    if (! r.ok) return false;
+    auto target = getSound();
+    const auto& made = r.variant[(size_t) k].sound;
+    for (int i = 0; i < target.size() && i < made.size(); ++i)
+        if (! match::keeps (i)) target.v[(size_t) i] = made.v[(size_t) i];
+    setSound (target, "Sound from audio " + String (k + 1));
+    resetCharacter();
+    return true;
+}
+
+int StarProcessor::getFromAudioAuditioned() const
+{
+    if (fromAudio == nullptr) return -1;
+    const auto r = fromAudio->getResult();
+    if (! r.ok) return -1;
+    std::vector<int> own;
+    for (int i = 0; i < (int) soundValue.size(); ++i) if (! match::keeps (i)) own.push_back (i);
+    for (int k = 0; k < match::numVariants; ++k) if (soundIs (r.variant[(size_t) k].sound, &own)) return k;
+    return -1;
 }
 
 // ---- presets ---------------------------------------------------------------------------------------------------------------------------

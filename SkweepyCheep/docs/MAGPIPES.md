@@ -266,6 +266,41 @@ back the sound exactly.
 If you turn another knob, the next character move starts from the sound as it then is, so nothing jumps. Loading a preset
 puts the knobs back to 0 and drops the four variations.
 
+## From Audio: sounds from a recording
+
+From Audio turns a short recording into four Magpipes sounds. It lives in the side panel's From Audio tab. Use one note:
+a bass hit, a stab, a pluck, a pad or a sung vowel. It reads WAV, AIFF, FLAC, MP3 and Ogg.
+
+- Choose up to 4 seconds of the file. The start and end stay inside the file; if you ask for more than 4 seconds, the end
+  moves in.
+- Make sounds measures the part you chose: its pitch, how fast it gets loud and how it fades, its average spectrum, where
+  its brightness sits and how it moves (a filter sweep), how noisy it is, odd against even harmonics, how fast and how
+  deep it wobbles, and how wide it is.
+- The same things were measured once for every factory preset, playing C3. The presets nearest to your recording are the
+  starting points. Tone is compared as if both played the same note.
+- Then a few controls are fitted: the amp envelope, the brightness, the noise and the wobble, first straight from the
+  numbers, then by a short search that renders the sound and keeps each change that brings it closer.
+- Match to Imagine: at Match you get the fit and nothing else. Towards Imagine less of the fit is kept and more of Vary's
+  variation is added on top.
+- Diversity: at 0 all four start from the nearest preset. Higher, they start further down the list (at full: the 1st,
+  3rd, 5th and 7th nearest) and their variations differ more.
+- The same file, part, settings and seed always give the same four sounds.
+- It works in the background, with a progress bar and a cancel. The sound you hear does not change until you press one
+  of the four buttons. Each press is one step of UNDO.
+- A sound from audio never changes the master level, voices, macros, wind controller settings, bend range, loudness
+  settings, the pad or the animator. Your MAP routes, the performers' drawn patterns and your own wavetables stay too.
+- Each of the four sounds at the recording's pitch on a key of its own (a bass preset may sit an octave under the key),
+  and that key comes with it.
+- If nothing can be made, it says why: the part is too short (under 0.05 s), there is nothing to hear, the file cannot be
+  read, or the stored preset measurements are out of date.
+
+What it does not do: separate a mix into parts, follow chords or several notes, rebuild the recording's own effects, or
+copy its tone sample for sample. The four sounds are factory presets moved towards the recording. They share its pitch,
+its loudness shape and its brightness, not its exact tone.
+
+When the factory presets or the engine's sound change, measure the presets again:
+`skweepy_magpipes_check --features Source/star/StarPresetFeatures.h`. The check tool fails until you do.
+
 ## MAP routes from Magpipes' own sources
 
 In the MAP panel every matrix source can be dragged onto a control: the amp envelope, the modulators, performers, trackers,

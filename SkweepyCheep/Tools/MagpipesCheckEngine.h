@@ -2,7 +2,8 @@
 // breath, the performers, state, user presets, every factory preset, the loudness controls and the MAP as the engine hears it,
 // and a NuRAD played into it (nuradChecks), what the engine shows the screen (statusChecks), whole-synth routes and names
 // (routesAndNamesChecks), and the oscillators' new switches, the PM shapes, the noises' pitch and the glide button (oscPmNoiseChecks, at the end),
-// then the envelopes, LFOs, inserts and effects, the pad, and the variations and character moves of the side panel (varyChecks).
+// then the envelopes, LFOs, inserts and effects, the pad, the variations and character moves of the side panel (varyChecks), and
+// sounds made from an audio file (fromAudioChecks; --features writes the preset measurements they use).
 // Track A (the engine) adds its checks here. The editor's checks are in MagpipesCheckUi.h.
 #pragma once
 
@@ -2985,6 +2986,339 @@ inline void varyChecks()
                "Character: the knobs move the sound and back to 0 give it exactly; after a knob is turned by hand the next move starts from there (500 Hz -> " + String (now, 1)
                + " Hz for 0.1 more); a preset load puts them back to 0 and drops the variations");
     }
+}
+
+// ---- A9: sounds from an audio file (StarMatch.h) --------------------------------------------------------------------------------
+// --features out.h: every factory preset measured the way StarMatch.h measures a recording, written as StarPresetFeatures.h
+inline int writePresetFeatures (const File& file)
+{
+    const auto presets = presets::factory();
+    auto engine = std::make_unique<Engine>();
+    const auto t0 = Time::getMillisecondCounterHiRes();
+    String body;
+    body << "// Written by skweepy_magpipes_check --features: do not edit by hand.\n"
+         << "// Each factory preset played at MIDI note " << match::testNote << " (velocity 100) for " << match::testHold << " s, measured over "
+         << match::testLength << " s at " << (int) match::renderRate << " Hz.\n"
+         << "// One row per preset, in the bank's order: the numbers StarMatch.h's analyse() gives (see its Feature list).\n"
+         << "#pragma once\n\nnamespace skweepy::star::match::stored\n{\n"
+         << "inline constexpr int version = " << match::analysisVersion << ";\n"
+         << "inline constexpr int count = " << (int) presets.size() << ";\n"
+         << "inline constexpr int width = " << (int) match::numFeatures << ";\n"
+         << "inline const char* const names[] = {\n";
+    for (const auto& pr : presets) body << "    \"" << String (pr.name).replace ("\\", "\\\\").replace ("\"", "\\\"") << "\",\n";
+    body << "};\ninline const float values[] = {\n";
+    int bad = 0;
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        const auto a = match::measurePreset (*engine, presets[i]);
+        if (! a.ok()) { ++bad;  std::cout << "preset " << (int) i << " " << presets[i].name << ": " << a.message << std::endl; }
+        body << "    ";
+        for (int k = 0; k < match::numFeatures; ++k) body << String (a.f[(size_t) k], 5) << "f,";
+        body << "   // " << (int) i << " " << String (presets[i].name).replace ("\\", "/") << "\n";
+    }
+    body << "};\n} // namespace skweepy::star::match::stored\n";
+    file.deleteFile();
+    if (! file.replaceWithText (body)) { std::cerr << "cannot write " << file.getFullPathName() << std::endl;  return 1; }
+    std::cout << "wrote " << file.getFullPathName() << ": " << (int) presets.size() << " presets, " << (int) match::numFeatures << " numbers each, in "
+              << String ((Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) << " s" << (bad > 0 ? ", " + String (bad) + " could not be measured" : String()) << std::endl;
+    return 0;
+}
+
+namespace a9
+{
+    // a factory preset through the plug-in (the processor, at 48 kHz): `note` held testHold seconds, testLength in all
+    inline AudioBuffer<float> playPreset (StarProcessor& p, int index, int note = match::testNote)
+    {
+        p.loadFactoryPreset (index);
+        Player t (p);
+        t.on (note, 100);  t.run (match::testHold);  t.off (note);  t.run (match::testLength - match::testHold);
+        return t.out;
+    }
+    inline bool writeAudio (const File& f, const AudioBuffer<float>& b, double rate, bool flac = false)
+    {
+        f.deleteFile();
+        std::unique_ptr<AudioFormat> format;
+        if (flac) format = std::make_unique<FlacAudioFormat>();
+        else      format = std::make_unique<WavAudioFormat>();
+        auto stream = std::make_unique<FileOutputStream> (f);
+        if (! stream->openedOk()) return false;
+        std::unique_ptr<AudioFormatWriter> w (format->createWriterFor (stream.get(), rate, (unsigned int) b.getNumChannels(), flac ? 24 : 24, {}, 0));
+        if (w == nullptr) return false;
+        stream.release();
+        return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    // a band-limited saw at `hz` with an amplitude curve, mono, `seconds` long at 48 kHz
+    inline AudioBuffer<float> saw (float hz, double seconds, const std::function<float (double)>& amp)
+    {
+        const int n = (int) (seconds * sr);
+        AudioBuffer<float> b (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / sr;
+            float x = 0.0f;
+            for (int h = 1; h * hz < 8000.0f; ++h) x += (float) (std::sin (6.283185307179586 * h * hz * t) / h);
+            b.setSample (0, i, 0.3f * amp (t) * x);
+        }
+        b.copyFrom (1, 0, b, 0, 0, n);
+        return b;
+    }
+    inline bool waitFor (StarProcessor& p, int revision, double seconds)
+    {
+        const auto until = Time::getMillisecondCounterHiRes() + seconds * 1000.0;
+        while (Time::getMillisecondCounterHiRes() < until)
+        {
+            if (p.getFromAudioRevision() != revision && ! p.isMakingFromAudio()) return true;
+            Thread::sleep (5);
+        }
+        return false;
+    }
+    // what the plug-in makes of a sound: a held note of 1.2 s and 0.6 s of release
+    struct Heard { float peak = 0.0f, rms = 0.0f;  bool finite = true; };
+    inline Heard hear (StarProcessor& p, int note)
+    {
+        Player t (p);
+        t.on (note, 100);  t.run (1.2);  t.off (note);  t.run (0.6);
+        return { t.peak(), t.out.getRMSLevel (0, 0, t.out.getNumSamples()), t.finite() };
+    }
+}
+
+inline void fromAudioChecks()
+{
+    using namespace a9;
+    using mutate::Sound;
+    const auto t0 = Time::getMillisecondCounterHiRes();
+    const auto dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_a9_" + String (Time::getMillisecondCounter()));
+    dir.createDirectory();
+    StarProcessor bank;
+    const auto& factory = bank.getFactoryPresets();
+    const int n = (int) factory.size();
+
+    // the stored measurements belong to these presets and to this analysis, and three of them measure the same again
+    {
+        auto engine = std::make_unique<Engine>();
+        float worst = 0.0f;
+        for (int i : { 0, n / 2, n - 1 })
+        {
+            const auto a = match::measurePreset (*engine, factory[(size_t) i]);
+            const auto st = match::storedFeatures (i);
+            for (int k = 0; k < match::numFeatures; ++k) worst = jmax (worst, std::abs (a.f[(size_t) k] - st[(size_t) k]));
+        }
+        check (match::tableIsCurrent (factory) && worst < 1.0e-3f,
+               "From audio: StarPresetFeatures.h holds " + String (match::stored::count) + " presets x " + String (match::stored::width) + " numbers for this bank and this analysis, and presets 1, "
+               + String (n / 2 + 1) + " and " + String (n) + " measure the same again (largest difference " + String (worst, 6) + ")");
+    }
+
+    // the range: inside the file and at most 4 s
+    {
+        const auto a = match::limitRange (0.0, 10.0, 600.0), b = match::limitRange (5.0, 1.0, 600.0), c = match::limitRange (2.0, 9.0, 600.0, true),
+                   d = match::limitRange (590.0, 620.0, 600.0), e = match::limitRange (-3.0, 2.0, 1.5);
+        const auto is = [] (const match::Range& r, double s0, double e0) { return std::abs (r.start - s0) < 1.0e-9 && std::abs (r.end - e0) < 1.0e-9; };
+        check (is (a, 0.0, 4.0) && is (b, 1.0, 5.0) && is (c, 5.0, 9.0) && is (d, 590.0, 594.0) && is (e, 0.0, 1.5),
+               "From audio: the range stays inside the file and at most 4 s long (0-10 s -> 0-4; 5-1 -> 1-5; 2-9 keeping the end -> 5-9; 590-620 of 600 -> "
+               + String (d.start, 0) + "-" + String (d.end, 0) + "; -3-2 of 1.5 -> " + String (e.start, 1) + "-" + String (e.end, 1) + ")");
+    }
+
+    // a rendered test file of a factory preset loads, as WAV and as FLAC; a 10 minute file gives only the 4 s asked for
+    StarProcessor player;
+    const int testPreset = 40 % n;
+    {
+        const auto audio = playPreset (player, testPreset);
+        const auto wav = dir.getChildFile ("preset.wav"), flac = dir.getChildFile ("preset.flac");
+        const bool written = writeAudio (wav, audio, sr) && writeAudio (flac, audio, sr, true);
+        const auto cw = match::readClip (wav, 0.0, 100.0), cf = match::readClip (flac, 0.5, 1.5);
+        float diff = 0.0f;
+        for (int i = 0; i < jmin (cw.size(), audio.getNumSamples()); ++i) diff = jmax (diff, std::abs (cw.left[(size_t) i] - audio.getSample (0, i)), std::abs (cw.right[(size_t) i] - audio.getSample (1, i)));
+        const auto noFile = match::readClip (dir.getChildFile ("not there.wav"), 0.0, 1.0);
+        check (written && cw.ok() && cf.ok() && std::abs (cw.rate - sr) < 0.5 && cw.size() == audio.getNumSamples() && diff < 1.0e-5f
+                   && std::abs (cf.seconds() - 1.0) < 0.001 && std::abs (cw.fileSeconds - match::testLength) < 0.01 && ! noFile.ok() && noFile.error.isNotEmpty(),
+               "From audio: a rendered test file of preset " + String (testPreset + 1) + " loads as WAV (" + String (cw.seconds(), 2) + " s, " + String ((int) cw.rate) + " Hz, within "
+               + String (diff, 7) + ") and as FLAC (0.5-1.5 s gives " + String (cf.seconds(), 3) + " s); a missing file says \"" + noFile.error + "\"");
+
+        AudioBuffer<float> long10 (1, 600 * 8000);
+        for (int i = 0; i < long10.getNumSamples(); ++i) long10.setSample (0, i, 0.25f * (float) std::sin (6.283185307 * 220.0 * i / 8000.0));
+        const auto longFile = dir.getChildFile ("ten minutes.wav");
+        const bool longWritten = writeAudio (longFile, long10, 8000.0);
+        const auto lc = match::readClip (longFile, 300.0, 600.0);
+        check (longWritten && lc.ok() && std::abs (lc.seconds() - 4.0) < 0.001 && std::abs (lc.range.start - 300.0) < 1.0e-9 && std::abs (lc.fileSeconds - 600.0) < 0.01
+                   && std::abs (match::fileSeconds (longFile) - 600.0) < 0.01,
+               "From audio: from a 10 minute file, 300-600 s reads only " + String (lc.seconds(), 3) + " s (the 4 s limit)");
+    }
+
+    // the nearest match for a rendered factory preset is that preset, or among the five nearest (30 presets across the bank)
+    {
+        int first = 0, top5 = 0, tried = 0;
+        String missed;
+        for (int slot = 0; slot < 30; ++slot)
+        {
+            const int index = (slot * n) / 30 + 3 * (slot % 3);
+            if (index >= n) continue;
+            const auto audio = playPreset (player, index);
+            const auto f = dir.getChildFile ("near.wav");
+            writeAudio (f, audio, sr);
+            const auto a = match::analyse (match::readClip (f, 0.0, 10.0));
+            const auto near = match::nearest (a.f, 5);
+            ++tried;
+            if (! near.empty() && near[0].preset == index) ++first;
+            bool in = false;
+            for (const auto& nb : near) in = in || nb.preset == index;
+            if (in) ++top5;
+            else missed << " " << (index + 1) << " (" << String (factory[(size_t) index].name) << " -> " << (near.empty() ? String ("none") : String (factory[(size_t) near[0].preset].name)) << ")";
+        }
+        check (tried == 30 && top5 >= 24,
+               "From audio: a factory preset rendered to a file and fed back in finds itself first for " + String (first) + " of " + String (tried) + ", and among the five nearest for "
+               + String (top5) + " (24 needed)" + (missed.isNotEmpty() ? "; not found:" + missed : String()));
+    }
+
+    // four sounds from a rendered preset: they all sound, are finite and under full scale, and each is closer than Init and
+    // than a preset from far down the list; loading one is one UNDO step and leaves the player's settings alone
+    {
+        StarProcessor p;
+        const int src = 150 % n;
+        const auto f = dir.getChildFile ("source.wav");
+        writeAudio (f, playPreset (player, src), sr);
+        p.loadFactoryPreset (7 % n);
+        // the player's own settings, which a sound from audio must not change
+        setParam (p, "master", -4.5f);
+        setParam (p, "voices", 3.0f);
+        setParam (p, pid::macro (0), 0.7f);
+        setParam (p, "lufs_trim", 2.0f);
+        setParam (p, "xy_x", 0.3f);
+        p.setPadCorner (1, 2, 0.6f);
+        p.setPadLinked (2, true);
+        const int padRev = p.getPadRevision();
+        const auto before = p.getSound();
+        const int rev = p.getFromAudioRevision();
+        const auto started = Time::getMillisecondCounterHiRes();
+        p.makeFromAudio (f, 0.0, 10.0, { 0.0f, 0.5f, 7u });
+        const bool returnedAtOnce = Time::getMillisecondCounterHiRes() - started < 50.0 && p.isMakingFromAudio();
+        const bool finished = waitFor (p, rev, 60.0);
+        const double took = Time::getMillisecondCounterHiRes() - started;
+        const auto r = p.getFromAudioResult();
+        const bool untouched = p.getSound() == before;            // the worker writes nothing
+        bool allSound = r.ok, kept = true, oneStep = true, closer = true, distinct = false;
+        String levels, names;
+        auto engine = std::make_unique<Engine>();
+        const auto target = match::analyse (match::readClip (f, 0.0, 10.0));
+        const double length = jmin (match::maxSeconds, jmax (0.3, target.seconds - target.onset)), hold = jlimit (0.05, length, target.noteOff - target.onset);
+        const auto distanceOf = [&] (const Sound& s, int key)
+        {
+            std::vector<float> l, rr;
+            match::render (*engine, s, key, hold, length, match::renderRate, l, rr);
+            return match::distance (target.f, match::analyse (l.data(), rr.data(), (int) l.size(), match::renderRate).f);
+        };
+        const int far = r.nearest.empty() ? 0 : (r.nearest[0].preset + n / 2) % n;
+        for (int k = 0; k < match::numVariants && r.ok; ++k)
+        {
+            const auto& v = r.variant[(size_t) k];
+            const auto mid = p.getSound();
+            p.auditionFromAudio (k);
+            const auto now = p.getSound();
+            for (int i = 0; i < now.size(); ++i)
+            {
+                const bool keep = match::keeps (i);
+                if (keep && std::abs (now.v[(size_t) i] - before.v[(size_t) i]) > 1.0e-6f) kept = false;
+                if (! keep && std::abs (now.v[(size_t) i] - v.sound.v[(size_t) i]) > 1.0e-3f * (1.0f + std::abs (v.sound.v[(size_t) i]))) kept = false;
+            }
+            kept = kept && p.getFromAudioAuditioned() == k && p.getPadRevision() == padRev && p.isPadLinked (2);
+            const auto h = hear (p, v.playNote);
+            allSound = allSound && h.finite && h.rms > 1.0e-4f && h.peak < 1.0f;
+            levels << (k > 0 ? ", " : "") << String (Decibels::gainToDecibels (h.peak), 1);
+            names << (k > 0 ? ", " : "") << v.presetName;
+            if (k > 0 && v.sound != r.variant[0].sound) distinct = true;
+            p.undoManager.undo();
+            oneStep = oneStep && p.getSound() == mid;
+            p.auditionFromAudio (k);
+            const float dInit = distanceOf (Sound(), v.playNote), dFar = distanceOf (Sound (factory[(size_t) far].values), v.playNote);
+            closer = closer && v.distance < dInit && v.distance < dFar;
+            if (k == 0) names << " (" << String (v.distance, 2) << " against Init " << String (dInit, 2) << " and " << String (factory[(size_t) far].name) << " " << String (dFar, 2) << ")";
+        }
+        check (finished && r.ok && returnedAtOnce && untouched,
+               "From audio: making sounds from a rendered preset (" + String (factory[(size_t) src].name) + ") runs on the worker: the call returns at once, the sound is not touched while it works, and it ends in "
+               + String (took / 1000.0, 2) + " s (" + String (r.renders) + " renders): " + r.message);
+        check (allSound && distinct,
+               "From audio: the four sounds all sound, are finite and under full scale (peaks " + levels + " dB) and are not all the same: " + names);
+        check (closer, "From audio: each of the four is closer to the file than Init and than a preset from far down the list");
+        check (kept && oneStep,
+               "From audio: loading one is one UNDO step and leaves the master level, voices, macros, loudness controls, pad and animator as they were; everything else is the sound made");
+    }
+
+    // a pluck gives a short sustain, a pad a slow attack; Match to Imagine and Diversity do what they say; the same seed gives the same
+    {
+        const auto pluck = saw (110.0f, 2.0, [] (double t) { return (float) std::exp (-t / 0.18); });
+        const auto pad = saw (220.0f, 3.0, [] (double t) { return (float) jmin (1.0, t / 0.6); });
+        const auto ap = match::analyse (pluck.getReadPointer (0), pluck.getReadPointer (1), pluck.getNumSamples(), sr);
+        const auto aq = match::analyse (pad.getReadPointer (0), pad.getReadPointer (1), pad.getNumSamples(), sr);
+        const auto rp = match::make (ap, factory, { 0.0f, 0.0f, 1u });
+        const auto rq = match::make (aq, factory, { 0.0f, 0.0f, 1u });
+        const float sus = rp.ok ? rp.variant[0].sound.get ("amp_sustain") : 1.0f;
+        const float att = rq.ok ? rq.variant[0].sound.get ("amp_attack") : 0.0f;
+        const bool same4 = rp.ok && rp.variant[1].sound == rp.variant[0].sound && rp.variant[3].sound == rp.variant[0].sound;
+        check (rp.ok && rq.ok && sus < 0.2f && att > 100.0f && rp.note == 45 && rq.note == 57,
+               "From audio: a plucked saw (A2) gives sustain " + String (sus * 100.0f, 1) + " % (under 20 %) from " + rp.variant[0].presetName + "; a slow saw pad (A3) gives an attack of "
+               + String (roundToInt (att)) + " ms (over 100) from " + rq.variant[0].presetName + "; pitches found: " + match::noteName (rp.note) + ", " + match::noteName (rq.note));
+        const auto again = match::make (ap, factory, { 0.0f, 0.0f, 1u });
+        const auto wide = match::make (ap, factory, { 0.8f, 1.0f, 5u });
+        bool apart = wide.ok, sameAgain = again.ok;
+        for (int k = 0; k < match::numVariants; ++k)
+        {
+            sameAgain = sameAgain && again.variant[(size_t) k].sound == rp.variant[(size_t) k].sound;
+            for (int j = 0; j < k; ++j) apart = apart && wide.variant[(size_t) k].sound != wide.variant[(size_t) j].sound;
+        }
+        check (same4 && sameAgain && apart && wide.variant[3].preset != wide.variant[0].preset,
+               "From audio: at Match with diversity 0 the four are the same sound; the same seed gives the same four; towards Imagine with diversity 1 all four differ and start from different presets ("
+               + wide.variant[0].presetName + ", " + wide.variant[1].presetName + ", " + wide.variant[2].presetName + ", " + wide.variant[3].presetName + ")");
+    }
+
+    // silence, noise, 20 ms and a sound that is too quiet return with a plain message (noise makes sounds)
+    {
+        std::vector<float> silence (48000, 0.0f), shortOne (960), noise (96000);
+        Random rnd (3);
+        for (auto& x : shortOne) x = rnd.nextFloat() - 0.5f;
+        for (auto& x : noise) x = 0.6f * (rnd.nextFloat() - 0.5f);
+        const auto rs = match::make (match::analyse (silence.data(), nullptr, 48000, sr), factory, {});
+        const auto rt = match::make (match::analyse (shortOne.data(), nullptr, 960, sr), factory, {});
+        const auto rn = match::make (match::analyse (noise.data(), nullptr, 96000, sr), factory, { 0.0f, 0.0f, 1u });
+        check (! rs.ok && rs.message.isNotEmpty() && ! rt.ok && rt.message.isNotEmpty() && rn.ok && rn.note < 0,
+               "From audio: silence says \"" + rs.message + "\"; 20 ms says \"" + rt.message + "\"; white noise makes sounds without a pitch (from " + (rn.ok ? rn.variant[0].presetName : String ("-")) + ")");
+    }
+
+    // cancel works; a new job while one runs replaces it; the worker never touches the audio thread
+    {
+        StarProcessor p;
+        p.loadFactoryPreset (20 % n);
+        const auto f = dir.getChildFile ("source.wav");
+        const auto before = p.getSound();
+        // the plug-in's sound while nothing runs, and again while the worker works: the same, sample for sample
+        Player quiet (p);
+        quiet.on (48);  quiet.run (0.8);
+        int rev = p.getFromAudioRevision();
+        p.makeFromAudio (f, 0.0, 10.0, { 0.0f, 1.0f, 11u });
+        const bool busyWhile = p.isMakingFromAudio();
+        Player busy (p);
+        busy.on (48);  busy.run (0.8);
+        const bool stillBusy = p.isMakingFromAudio();
+        const bool sameWhile = sameSamples (quiet.out, busy.out);
+        const auto worker = p.getFromAudioThreadId();
+        p.cancelFromAudio();
+        const auto cancelledAt = Time::getMillisecondCounterHiRes();
+        const bool stopped = waitFor (p, rev, 10.0);
+        const double stopMs = Time::getMillisecondCounterHiRes() - cancelledAt;
+        const auto rc = p.getFromAudioResult();
+        check (busyWhile && stillBusy && sameWhile && stopped && ! rc.ok && rc.message.startsWith ("Cancel") && ! p.isMakingFromAudio() && p.getSound() == before
+                   && worker != nullptr && worker != Thread::getCurrentThreadId(),
+               "From audio: cancel stops the worker in " + String (roundToInt (stopMs)) + " ms (\"" + rc.message + "\"); while it worked the plug-in played sample for sample as without it, on its own thread, and no parameter moved");
+        rev = p.getFromAudioRevision();
+        p.makeFromAudio (f, 0.0, 10.0, { 0.0f, 0.0f, 1u });
+        Thread::sleep (20);
+        p.makeFromAudio (f, 0.0, 1.0, { 0.0f, 0.0f, 2u });     // a new job while one runs: only the new one ends up shown
+        const bool done = waitFor (p, rev, 60.0);
+        const auto rn = p.getFromAudioResult();
+        check (done && rn.ok && std::abs (rn.range.end - 1.0) < 1.0e-9 && p.getFromAudioRevision() == rev + 1 && p.getSound() == before,
+               "From audio: a second job while one runs replaces it: one result comes back, the second's (0-" + String (rn.range.end, 1) + " s)");
+    }
+
+    dir.deleteRecursively();
+    std::cout << "      (sounds from audio: " << String ((Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) << " s)" << std::endl;
 }
 
 } // namespace magcheck

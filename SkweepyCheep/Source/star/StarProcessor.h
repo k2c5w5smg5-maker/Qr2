@@ -14,6 +14,7 @@
 #include "../midi/PolyMidi.h"
 #include "StarAnimator.h"
 #include "StarEngine.h"
+#include "StarMatch.h"
 #include "StarMutate.h"
 #include "StarParameters.h"
 #include "StarPresets.h"
@@ -124,6 +125,25 @@ public:
     void setCharacter (int which, float amount);
     void resetCharacter();                             // all six back to 0, without changing the sound
     int getVaryRevision() const                               { return varyRevision.load(); }   // goes up when the variations or the knobs change
+
+    // ---- From Audio: four sounds made from a recording (StarMatch.h) ----
+    // Message thread. makeFromAudio() hands the job to a background worker and returns at once (a job already running is
+    // cancelled and this one follows); nothing here waits for the worker, and the worker never touches the audio thread or the
+    // parameters. Poll getFromAudioRevision(): it goes up when a job ends, made or not (getFromAudioResult().message says why).
+    // start and end are seconds into the file; match::limitRange() keeps them inside it and at most match::maxSeconds apart.
+    void makeFromAudio (const juce::File& file, double start, double end, const match::Settings& settings);
+    void cancelFromAudio();
+    bool isMakingFromAudio() const;
+    float getFromAudioProgress() const;                // 0..1 while it works
+    int getFromAudioRevision() const;
+    match::Result getFromAudioResult() const;          // the last job's outcome: ok, message, note, nearest presets, four variants
+    // a variant button: sound k (0..3) of the last result is heard. One step of UNDO ("Sound from audio k"). The master level,
+    // the voices, the macros, the wind settings, the bend range, the loudness controls, the pad and the animator are never
+    // written (match::keeps). The MAP routes, the performers' drawn patterns and the user's wavetables stay as they are.
+    // The character knobs go back to 0. False when there is no such sound.
+    bool auditionFromAudio (int k);
+    int getFromAudioAuditioned() const;                // which one the sound is now: 0..3, or -1
+    juce::Thread::ThreadID getFromAudioThreadId() const;   // the worker's thread (nullptr before the first job), for the check tool
 
     // presets
     const std::vector<StarPreset>& getFactoryPresets() const  { return factory; }
@@ -260,6 +280,9 @@ private:
     } character;
     void dropReplaced();                                // forget the variations and the knobs if a new sound came in
     bool soundIs (const mutate::Sound&, const std::vector<int>* only = nullptr) const;
+
+    // From Audio: the worker (made at the first job; destroyed first, as it reads `factory`)
+    std::unique_ptr<match::Worker> fromAudio;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarProcessor)
 };

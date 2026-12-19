@@ -1,7 +1,8 @@
 // The Magpipes check tool: the checks of the sound and the parameters. Every oscillator mode, insert, filter, route and effect,
 // breath, the performers, state, user presets, every factory preset, the loudness controls and the MAP as the engine hears it,
 // and a NuRAD played into it (nuradChecks), what the engine shows the screen (statusChecks), whole-synth routes and names
-// (routesAndNamesChecks), and the oscillators' new switches, the PM shapes, the noises' pitch and the glide button (oscPmNoiseChecks, at the end).
+// (routesAndNamesChecks), and the oscillators' new switches, the PM shapes, the noises' pitch and the glide button (oscPmNoiseChecks, at the end),
+// then the envelopes, LFOs, inserts and effects, the pad, and the variations and character moves of the side panel (varyChecks).
 // Track A (the engine) adds its checks here. The editor's checks are in MagpipesCheckUi.h.
 #pragma once
 
@@ -2595,6 +2596,394 @@ inline void padChecks()
         check (kept && padReset && keptUser && notKept && ! l.isModified(),
                "Lock keeps the animator's settings through a factory or user preset load (the corners still come from the preset); without Lock they reset");
         temp.deleteRecursively();
+    }
+}
+
+// ---- A8: variations and character -------------------------------------------------------------------------------------------------
+namespace a8
+{
+    using mutate::Sound;
+    // what one take sounds like, from a note held for `held` seconds and let go for `tail` seconds
+    struct Feat
+    {
+        float level = -120.0f;         // dB, the held part
+        float centroid = 0.0f;         // Hz, the held part
+        float low = 0.0f;              // the share of the held part's strength under 300 Hz
+        float flat = 0.0f;             // how much like noise the held part is: geometric over arithmetic mean of the power, 100 Hz..12 kHz
+        float entropy = 0.0f;          // how spread the held part's strength is over 50 Hz..10 kHz (0..1): more partials, more spread
+        float tail = 0.0f;             // the energy after the key is let go, over the energy while it is held (per second)
+        float attackMs = 0.0f;         // when the level first reaches half its most
+        float wobble = 0.0f;           // how much brightness and level move from frame to frame while held (after the first 150 ms)
+    };
+    inline AudioBuffer<float> play (StarProcessor& p, Player& t, int note, double held, double tail)
+    {
+        p.reset();  t.clear();
+        t.on (note, 100);  t.run (held);  t.off (note);  t.run (tail);
+        return t.out;
+    }
+    // the strengths of the bins of the frames from `from` to `to` (both channels), frames of 4096 half over one another
+    inline std::vector<double> spectrum (const AudioBuffer<float>& a, int from, int to)
+    {
+        constexpr int frame = 4096, hop = 2048;
+        std::vector<double> strength ((size_t) frame / 2, 0.0);
+        std::vector<std::complex<double>> x ((size_t) frame);
+        for (int c = 0; c < 2; ++c)
+            for (int start = from; start + frame <= to; start += hop)
+            {
+                for (int i = 0; i < frame; ++i) x[(size_t) i] = a.getSample (c, start + i) * (0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / frame));
+                refFft (x);
+                for (int k = 1; k < frame / 2; ++k) strength[(size_t) k] += std::abs (x[(size_t) k]);
+            }
+        return strength;
+    }
+    inline double energy (const AudioBuffer<float>& a, int from, int to)
+    {
+        double e = 0.0;
+        for (int c = 0; c < 2; ++c) for (int i = from; i < to; ++i) e += (double) a.getSample (c, i) * a.getSample (c, i);
+        return e;
+    }
+    inline Feat measure (const AudioBuffer<float>& a, double held)
+    {
+        Feat f;
+        const int h = jmin (a.getNumSamples(), roundToInt (held * sr)), n = a.getNumSamples();
+        const double eh = energy (a, 0, h), et = energy (a, h, n);
+        f.level = eh > 1.0e-12 ? (float) (10.0 * std::log10 (eh / (2.0 * h))) : -120.0f;
+        f.tail = eh > 1.0e-12 ? (float) ((et / jmax (1, n - h)) / (eh / h)) : 0.0f;
+        const auto s = spectrum (a, 0, h);
+        const double bin = sr / 4096.0;
+        double sum = 0.0, weighted = 0.0, low = 0.0, logSum = 0.0, powSum = 0.0, eSum = 0.0;  int nFlat = 0;
+        for (size_t k = 1; k < s.size(); ++k)
+        {
+            const double hz = (double) k * bin;
+            sum += s[k];  weighted += s[k] * hz;
+            if (hz < 300.0) low += s[k];
+            if (hz >= 100.0 && hz <= 12000.0) { const double pw = s[k] * s[k] + 1.0e-20;  logSum += std::log (pw);  powSum += pw;  ++nFlat; }
+            if (hz >= 50.0 && hz <= 10000.0) eSum += s[k];
+        }
+        f.centroid = sum > 0.0 ? (float) (weighted / sum) : 0.0f;
+        f.low = sum > 0.0 ? (float) (low / sum) : 0.0f;
+        f.flat = nFlat > 0 && powSum > 0.0 ? (float) (std::exp (logSum / nFlat) / (powSum / nFlat)) : 0.0f;
+        double ent = 0.0;  int nEnt = 0;
+        for (size_t k = 1; k < s.size(); ++k)
+        {
+            const double hz = (double) k * bin;
+            if (hz < 50.0 || hz > 10000.0) continue;
+            ++nEnt;
+            if (eSum > 0.0 && s[k] > 0.0) { const double q = s[k] / eSum;  ent -= q * std::log (q); }
+        }
+        f.entropy = nEnt > 1 ? (float) (ent / std::log ((double) nEnt)) : 0.0f;
+        // the level in 5 ms steps: when it first reaches half its most
+        const int step = roundToInt (0.005 * sr);
+        std::vector<double> env;
+        for (int i = 0; i + step <= h; i += step) env.push_back (energy (a, i, i + step));
+        double most = 0.0;  for (auto e : env) most = jmax (most, e);
+        for (size_t i = 0; i < env.size(); ++i) if (env[i] >= 0.25 * most) { f.attackMs = (float) (i * 5.0);  break; }       // energy: half the level
+        // frames of 1024 while held, after 150 ms: how far the log of the level and of the brightness spread
+        constexpr int frame = 1024;
+        std::vector<double> lv, br;
+        std::vector<std::complex<double>> x ((size_t) frame);
+        for (int start = roundToInt (0.15 * sr); start + frame <= h; start += frame / 2)
+        {
+            for (int i = 0; i < frame; ++i) x[(size_t) i] = (a.getSample (0, start + i) + a.getSample (1, start + i)) * (0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / frame));
+            refFft (x);
+            double m = 0.0, w = 0.0;
+            for (int k = 1; k < frame / 2; ++k) { const double v = std::abs (x[(size_t) k]);  m += v;  w += v * k; }
+            if (m <= 1.0e-9) continue;
+            lv.push_back (std::log (m));  br.push_back (std::log (w / m));
+        }
+        const auto spread = [] (const std::vector<double>& v)
+        {
+            if (v.size() < 2) return 0.0;
+            double mean = 0.0;  for (auto q : v) mean += q;  mean /= (double) v.size();
+            double var = 0.0;  for (auto q : v) var += (q - mean) * (q - mean);
+            return std::sqrt (var / (double) v.size());
+        };
+        f.wobble = (float) (spread (lv) + spread (br));
+        return f;
+    }
+    inline bool clean (const AudioBuffer<float>& a, float& peak)
+    {
+        peak = 0.0f;
+        for (int c = 0; c < a.getNumChannels(); ++c)
+            for (int i = 0; i < a.getNumSamples(); ++i)
+            {
+                const float x = a.getSample (c, i);
+                if (! std::isfinite (x)) return false;
+                peak = jmax (peak, std::abs (x));
+            }
+        return true;
+    }
+    inline std::vector<int> neverIndices()
+    {
+        std::vector<int> v;
+        const auto& d = paramDefs();
+        for (size_t i = 0; i < d.size(); ++i) if (mutate::neverMoves (d[i].id)) v.push_back ((int) i);
+        return v;
+    }
+    inline bool keepsNever (const Sound& a, const Sound& b, const std::vector<int>& never)
+    {
+        for (int i : never) if (a.v[(size_t) i] < b.v[(size_t) i] || b.v[(size_t) i] < a.v[(size_t) i]) return false;
+        return true;
+    }
+    inline int changed (const Sound& a, const Sound& b)   { return (int) a.changesFrom (b).size(); }
+    inline String dbText (float x)                          { return String (x, 1) + " dB"; }
+}
+
+inline void varyChecks()
+{
+    std::cout << "---- A8: variations and character" << std::endl;
+    using namespace a8;
+    const auto never = neverIndices();
+    StarProcessor bank;
+    const int nPresets = (int) bank.getFactoryPresets().size();
+
+    {   // the same seed, the same four; diversity 0, four equal sounds; amount 0, the sound itself
+        const Sound base (bank.getFactoryPresets()[(size_t) (40 % nPresets)].values);
+        const auto a = mutate::variations (base, 1234, { 0.7f, 0.6f, mutate::allGroups });
+        const auto b = mutate::variations (base, 1234, { 0.7f, 0.6f, mutate::allGroups });
+        const auto c = mutate::variations (base, 1235, { 0.7f, 0.6f, mutate::allGroups });
+        bool same = true, differ = false, apart = true;
+        for (int k = 0; k < 4; ++k) { same = same && a[(size_t) k] == b[(size_t) k];  differ = differ || a[(size_t) k] != c[(size_t) k];  apart = apart && a[(size_t) k] != base; }
+        for (int k = 1; k < 4; ++k) apart = apart && a[(size_t) k] != a[0];
+        StarProcessor p, q;
+        p.loadFactoryPreset (40 % nPresets);  q.loadFactoryPreset (40 % nPresets);
+        p.makeVariations (99, 0.8f, 0.5f);  q.makeVariations (99, 0.8f, 0.5f);
+        bool sameProc = p.hasVariations();
+        for (int k = 0; k < 4; ++k)
+        {
+            const auto x = p.getVariation (k), y = q.getVariation (k);
+            sameProc = sameProc && ! x.empty() && x.size() == y.size();
+            for (size_t i = 0; sameProc && i < x.size(); ++i) sameProc = x[i].first == y[i].first && a7::is (x[i].second, y[i].second);
+        }
+        check (same && differ && apart && sameProc, "Vary: the same seed, amount and diversity give the same four sounds (in StarMutate and through the processor); another seed gives others; the four differ from each other and from the original");
+
+        const auto z = mutate::variations (base, 77, { 0.8f, 0.0f, mutate::allGroups });
+        const auto none = mutate::variations (base, 77, { 0.0f, 1.0f, mutate::allGroups });
+        bool equal = z[0] != base, still = true;
+        for (int k = 1; k < 4; ++k) equal = equal && z[(size_t) k] == z[0];
+        for (int k = 0; k < 4; ++k) still = still && none[(size_t) k] == base;
+        // and the four equal sounds sound the same
+        const auto t0 = a3::take ([&z] (StarProcessor& r) { r.setSound (z[0]); }, a3::note (48, 0.2));
+        const auto t3 = a3::take ([&z] (StarProcessor& r) { r.setSound (z[3]); }, a3::note (48, 0.2));
+        check (equal && still && a3::diff (t0, t3) < 1.0e-6f, "Vary: diversity 0 gives four equal sounds (and they sound the same); amount 0 gives the original four times");
+
+        // more amount, more change; the groups keep to themselves
+        int small = 0, big = 0;
+        bool groupsOk = true;
+        for (juce::uint32 seed = 1; seed <= 20; ++seed)
+        {
+            small += changed (mutate::variation (base, seed, 0, { 0.15f, 1.0f, mutate::allGroups }), base);
+            big += changed (mutate::variation (base, seed, 0, { 1.0f, 1.0f, mutate::allGroups }), base);
+            const auto fxOnly = mutate::variation (base, seed, 0, { 1.0f, 1.0f, mutate::gFx });
+            for (const auto& [id, v] : fxOnly.changesFrom (base)) groupsOk = groupsOk && id.startsWith ("fx");
+            const auto filterOnly = mutate::variation (base, seed, 0, { 1.0f, 1.0f, mutate::gFilter });
+            for (const auto& [id, v] : filterOnly.changesFrom (base)) groupsOk = groupsOk && (id.startsWith ("fil_") || id.startsWith ("ins"));
+        }
+        check (big > small && small > 0 && groupsOk, "Vary: a bigger amount moves more (" + String (small) + " parameter moves at 15 %, " + String (big) + " at 100 %, over 20 seeds); with only Effects (or only Filter) ticked nothing else moves");
+    }
+
+    {   // 10 presets x 100 seeds x 4 variations at full amount and diversity: each one sounds, stays finite and under full scale,
+        // and leaves what Vary never moves alone. Short notes (40 ms and 10 ms of release), one plug-in per preset.
+        const auto started = std::chrono::steady_clock::now();
+        constexpr double held = 0.04, tail = 0.01;
+        int sounded = 0, total = 0, cleanCount = 0, kept = 0, audible = 0;
+        float quietest = 0.0f, loudest = -200.0f, peakMost = 0.0f;
+        String quietWhere, loudWhere;
+        for (int n = 0; n < 10; ++n)
+        {
+            const int index = (n * nPresets) / 10 + 3;
+            StarProcessor p;  Player t (p);
+            p.loadFactoryPreset (index);
+            const Sound base = p.getSound();
+            const auto ref = play (p, t, 48, held, tail);
+            const float refDb = measure (ref, held).level;
+            for (juce::uint32 seed = 1; seed <= 100; ++seed)
+            {
+                const auto four = mutate::variations (base, seed * 7919u + (juce::uint32) index, { 1.0f, 1.0f, mutate::allGroups });
+                for (int k = 0; k < 4; ++k)
+                {
+                    ++total;
+                    const auto& v = four[(size_t) k];
+                    kept += keepsNever (v, base, never) ? 1 : 0;
+                    p.setSound (v);
+                    const auto take = play (p, t, 48, held, tail);
+                    float peak = 0.0f;
+                    const bool fin = clean (take, peak);
+                    const float level = measure (take, held).level, db = level - refDb;
+                    peakMost = jmax (peakMost, peak);
+                    if (fin && peak < 1.0f) ++cleanCount;
+                    if (fin && level > -60.0f) ++sounded;
+                    if (a3::diff (take, ref) > a3::heard) ++audible;
+                    const auto where = [&] { return String (bank.getFactoryPresets()[(size_t) index].name) + " seed " + String (seed) + " #" + String (k + 1); };
+                    if (db < quietest) { quietest = db;  quietWhere = where(); }
+                    if (db > loudest)  { loudest = db;  loudWhere = where(); }
+                }
+            }
+        }
+        const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count();
+        check (sounded == total && cleanCount == total && kept == total,
+               "Vary: 10 presets x 100 seeds x 4 variations at full amount and diversity all sound (" + String (sounded) + " / " + String (total) + " above -60 dB), are finite and under full scale ("
+               + String (cleanCount) + ", highest peak " + String (peakMost, 3) + "), and never touch the master, voices, pitch, wind, macros, performers, routing, pad or animator ("
+               + String (kept) + ")");
+        // the first 40 ms of a slow pad is mostly its attack, so this window is wide
+        check (loudest < 15.0f && quietest > -24.0f && audible * 10 >= total * 9,
+               "Vary: and their first 40 ms stay near the original's (from " + dbText (quietest) + ", " + quietWhere + ", to +" + dbText (loudest) + ", " + loudWhere + ") while " + String (audible) + " of "
+               + String (total) + " are heard to differ (" + String (secs, 1) + " s)");
+    }
+
+    {   // the character controls: each moves its feature the right way on four sounds (Init and three factory presets)
+        const int presets[] = { -1, 120 % nPresets, 210 % nPresets, 271 % nPresets };
+        const double held = 0.6, tail = 0.6;
+        String firstWrong;
+        bool allOk = true, allKept = true;
+        for (int c = 0; c < mutate::numCharacters; ++c)
+        {
+            String line;
+            for (int pi : presets)
+            {
+                Feat f[3];
+                for (int s = 0; s < 3; ++s)                     // a new plug-in for each, so the same sound gives the same take
+                {
+                    StarProcessor p;
+                    if (pi >= 0) p.loadFactoryPreset (pi);
+                    const Sound base = p.getSound();
+                    p.setCharacter (c, (float) (s - 1));
+                    allKept = allKept && keepsNever (p.getSound(), base, never);
+                    Player t (p);
+                    f[s] = measure (play (p, t, 48, held, tail), held);
+                }
+                // the feature each one moves, and how much more (or less) at +1 than at 0 counts
+                const auto pick = [c] (const Feat& x, int which) -> float
+                {
+                    switch (c)
+                    {
+                        case mutate::chBrightness:  return x.centroid;
+                        case mutate::chThin:        return -x.low;
+                        case mutate::chHaze:        return which == 0 ? x.flat : x.tail;
+                        case mutate::chWobble:      return x.wobble;
+                        case mutate::chBloom:       return which == 0 ? x.attackMs : x.tail;
+                        case mutate::chComplexity:  return x.entropy;
+                        default:                    return 0.0f;
+                    }
+                };
+                const int features = c == mutate::chHaze || c == mutate::chBloom ? 2 : 1;
+                for (int w = 0; w < features; ++w)
+                {
+                    const float down = pick (f[0], w), mid = pick (f[1], w), up = pick (f[2], w);
+                    const float margin = 0.02f * jmax (std::abs (mid), 1.0e-3f);
+                    const bool downCounts = ! (c == mutate::chHaze && w == 0);     // a drier reverb can make the held part look more like noise
+                    const bool ok = up > mid + margin && (down <= mid + margin || ! downCounts);
+                    allOk = allOk && ok;
+                    line << (line.isEmpty() ? "" : ", ") << (ok ? "" : "WRONG ") << String (down, 3) << " < " << String (mid, 3) << " < " << String (up, 3);
+                }
+            }
+            std::cout << "      " << mutate::characterName (c) << ": " << line << std::endl;
+            if (! allOk && firstWrong.isEmpty()) firstWrong = mutate::characterName (c);
+        }
+        check (allOk, "Character: at -1, 0 and +1 on Init and three factory presets, Brightness raises the spectrum's centre, Thin the share above 300 Hz, Haze the noise and the tail,"
+                      " Wobble the movement while held, Bloom the attack time and the tail, Complexity the spread of the spectrum (and -1 never raises them)" + (firstWrong.isEmpty() ? String() : " (first wrong: " + firstWrong + ")"));
+        check (allKept, "Character: the six moves never touch the master, voices, pitch, wind, macros, performers, routing, pad or animator");
+    }
+
+    {   // every character at -1 and +1, and all six at once either way, on the same ten presets: each sounds, finite and under full scale
+        int total = 0, good = 0;
+        float peakMost = 0.0f;
+        String bad;
+        for (int n = 0; n < 10; ++n)
+        {
+            const int index = (n * nPresets) / 10 + 3;
+            StarProcessor p;  Player t (p);
+            p.loadFactoryPreset (index);
+            const Sound base = p.getSound();
+            for (int c = 0; c <= mutate::numCharacters; ++c)
+                for (float a : { -1.0f, 1.0f })
+                {
+                    std::array<float, mutate::numCharacters> am {};
+                    for (int w = 0; w < mutate::numCharacters; ++w) am[(size_t) w] = (c == mutate::numCharacters || c == w) ? a : 0.0f;
+                    p.setSound (mutate::withCharacter (base, am));
+                    const auto take = play (p, t, 48, 0.15, 0.05);
+                    float peak = 0.0f;
+                    const bool ok = clean (take, peak) && peak < 1.0f && measure (take, 0.15).level > -60.0f;
+                    peakMost = jmax (peakMost, peak);
+                    ++total;  good += ok ? 1 : 0;
+                    if (! ok && bad.isEmpty()) bad = String (bank.getFactoryPresets()[(size_t) index].name) + " " + (c < mutate::numCharacters ? mutate::characterName (c) : "all six") + " " + String (a, 0);
+                }
+        }
+        check (good == total, "Character: each move at -1 and +1, and all six at once either way, on ten presets: all " + String (good) + " / " + String (total)
+                              + " sound, finite and under full scale (highest peak " + String (peakMost, 3) + ")" + (bad.isEmpty() ? String() : " (first wrong: " + bad + ")"));
+    }
+
+    {   // the processor: one audition is one undo step; the original comes back; keep; a preset load starts again; the pad stays
+        StarProcessor p;
+        p.loadFactoryPreset (40 % nPresets);
+        p.setPadCorner (2, 3, 0.7f);  p.setPadLinked (3, true);
+        const int padRev = p.getPadRevision();
+        const Sound original = p.getSound();
+        p.undoManager.clearUndoHistory();
+        p.makeVariations (5, 0.8f, 0.7f);
+        const bool nothingYet = p.getSound() == original && ! p.undoManager.canUndo() && p.getAuditioned() == -1;
+        const auto soundOf = [&p] (int k) { Sound s = p.getSound();  for (const auto& [id, v] : p.getVariation (k)) s.set (id, v);  return s; };
+        const Sound v1 = soundOf (0), v2 = soundOf (1), v3 = soundOf (2);
+        const auto near = [&p] (const Sound& s) { const auto now = p.getSound();  for (size_t i = 0; i < s.v.size(); ++i) if (std::abs (now.v[i] - s.v[i]) > 1.0e-4f * (1.0f + std::abs (s.v[i]))) return false;  return true; };
+        p.auditionVariation (0);
+        const bool heard1 = near (v1) && p.getAuditioned() == 0 && p.undoManager.canUndo();
+        p.undoManager.undo();
+        const bool back = near (original) && p.getAuditioned() == -1;
+        p.undoManager.redo();
+        const bool again = near (v1) && p.getAuditioned() == 0;
+        p.auditionVariation (1);
+        p.auditionVariation (2);
+        const bool heard3 = near (v3) && p.getAuditioned() == 2;
+        p.undoManager.undo();
+        const bool to2 = near (v2) && p.getAuditioned() == 1;
+        p.undoManager.undo();
+        const bool to1 = near (v1) && p.getAuditioned() == 0;
+        p.undoManager.undo();
+        const bool to0 = near (original) && p.getAuditioned() == -1;
+        check (nothingYet && heard1 && back && again && heard3 && to2 && to1 && to0,
+               "Vary: making variations changes nothing; each audition is one UNDO step (variation 1, UNDO gives the original, REDO variation 1; 2 then 3, three UNDOs walk back through 2 and 1 to the original)");
+
+        // a knob the variations do not move keeps what you did; auditioning the original is a step too
+        p.auditionVariation (3);
+        setParam (p, "master", -3.0f);
+        p.auditionVariation (-1);
+        const bool masterKept = std::abs (getParam (p, "master") + 3.0f) < 1.0e-4f && p.getAuditioned() == -1;
+        p.undoManager.undo();
+        const bool undoneBack = p.getAuditioned() == 3;
+        p.auditionVariation (1);
+        p.keepVariation();
+        Sound v2master = v2;
+        v2master.set ("master", -3.0f);
+        const bool keptIt = ! p.hasVariations() && near (v2master) && p.getAuditioned() == -2;
+        p.makeVariations (6, 0.5f, 0.5f);
+        p.auditionVariation (2);
+        p.auditionVariation (-1);
+        const bool fromKept = near (v2master);
+        bool padSame = p.getPadRevision() == padRev && a7::is (p.getPadCorner (2, 3), 0.7f) && p.isPadLinked (3);
+        check (masterKept && undoneBack && keptIt && fromKept && padSame,
+               "Vary: a parameter the variations never move keeps your change through an audition; the original is one UNDO step too; Keep drops the four and the next ones start from the kept sound; the pad's corners and links stay");
+
+        // the character knobs: back to 0 gives the sound exactly; after a knob is turned by hand the next move starts from there
+        StarProcessor c;
+        c.loadFactoryPreset (40 % nPresets);
+        const Sound start = c.getSound();
+        c.setCharacter (mutate::chBrightness, 0.5f);
+        c.setCharacter (mutate::chHaze, 0.7f);
+        const bool movedIt = c.getSound() != start && a7::is (c.getCharacter (mutate::chBrightness), 0.5f);
+        c.setCharacter (mutate::chBrightness, 0.0f);
+        c.setCharacter (mutate::chHaze, 0.0f);
+        const bool exact = c.getSound() == start;
+        c.setCharacter (mutate::chBrightness, 0.4f);
+        const float opened = getParam (c, pid::fil ("cutoff"));
+        setParam (c, pid::fil ("cutoff"), 500.0f);                                    // by hand
+        c.setCharacter (mutate::chBrightness, 0.5f);                                  // 0.1 more: 0.3 octave up from 500 Hz
+        const float now = getParam (c, pid::fil ("cutoff"));
+        const bool fromHand = c.getSound().on (pid::fil ("on")) ? std::abs (now - 500.0f * std::exp2 (0.3f)) < 2.0f : true;
+        c.loadFactoryPreset (41 % nPresets);
+        const bool reset = a7::is (c.getCharacter (mutate::chBrightness), 0.0f) && ! c.hasVariations();
+        check (movedIt && exact && fromHand && reset && opened > 0.0f,
+               "Character: the knobs move the sound and back to 0 give it exactly; after a knob is turned by hand the next move starts from there (500 Hz -> " + String (now, 1)
+               + " Hz for 0.1 more); a preset load puts them back to 0 and drops the variations");
     }
 }
 

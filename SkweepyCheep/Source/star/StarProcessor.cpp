@@ -121,6 +121,12 @@ StarProcessor::StarProcessor()
         statusMacro[(size_t) i].store (macroKnob[(size_t) i]->load());
     }
     for (auto& c : padCorner) c.store (0.0f);
+    for (const auto& d : paramDefs())                       // Vary reads and writes the sound in paramDefs() order
+    {
+        soundParam.push_back (dynamic_cast<RangedAudioParameter*> (apvts.getParameter (d.id)));
+        soundValue.push_back (apvts.getRawParameterValue (d.id));
+        jassert (soundParam.back() != nullptr && soundValue.back() != nullptr);
+    }
     applyNames (nullptr);                                   // the names of the sound as it starts: "Macro 1".. and "Mod Wheel"
 }
 
@@ -420,6 +426,131 @@ float StarProcessor::getMacroHeard (int macro) const   { return isPositiveAndBel
 
 AudioProcessorEditor* StarProcessor::createEditor()   { return new StarEditor (*this); }
 
+// ---- Vary: variations and character (StarMutate.h) ----------------------------------------------------------------------------------
+namespace
+{
+    // the same value but for rounding: closer than a millionth of the knob's travel (a skewed knob's own scale, so a few
+    // hundredths of a millisecond near zero count)
+    bool sameValue (const RangedAudioParameter& p, float a, float b)
+    {
+        if (! (a < b) && ! (b < a)) return true;
+        return std::abs (p.convertTo0to1 (a) - p.convertTo0to1 (b)) <= 1.0e-6f;
+    }
+}
+
+mutate::Sound StarProcessor::getSound() const
+{
+    mutate::Sound s;
+    for (size_t i = 0; i < soundValue.size(); ++i) s.v[i] = soundValue[i]->load();
+    return s;
+}
+
+bool StarProcessor::soundIs (const mutate::Sound& s, const std::vector<int>* only) const
+{
+    const auto same = [this, &s] (size_t i) { return sameValue (*soundParam[i], soundValue[i]->load(), s.v[i]); };
+    if (only != nullptr) { for (int i : *only) if (! same ((size_t) i)) return false;  return true; }
+    for (size_t i = 0; i < soundValue.size(); ++i) if (! same (i)) return false;
+    return true;
+}
+
+void StarProcessor::setSound (const mutate::Sound& sound, const String& undoName)
+{
+    const bool step = undoName.isNotEmpty();
+    if (step) { apvts.copyState();  undoManager.beginNewTransaction (undoName); }      // copyState puts every pending change in the tree first
+    for (size_t i = 0; i < soundParam.size() && i < sound.v.size(); ++i)
+        if (! sameValue (*soundParam[i], soundValue[i]->load(), sound.v[i]))
+            soundParam[i]->setValueNotifyingHost (soundParam[i]->convertTo0to1 (sound.v[i]));
+    if (step) { apvts.copyState();  undoManager.beginNewTransaction(); }               // the change is in this step; what follows is not
+}
+
+void StarProcessor::dropReplaced()
+{
+    if (! soundReplaced.exchange (false)) return;
+    vary = Variations();
+    character = CharacterState();
+}
+
+void StarProcessor::makeVariations (juce::uint32 seed, float amount, float diversity, int groups)
+{
+    dropReplaced();
+    vary.original = getSound();
+    vary.variant = mutate::variations (vary.original, seed, { amount, diversity, groups });
+    vary.moved.clear();
+    for (int i = 0; i < vary.original.size(); ++i)
+    {
+        bool moved = false;
+        for (const auto& v : vary.variant) moved = moved || ! sameValue (*soundParam[(size_t) i], v.v[(size_t) i], vary.original.v[(size_t) i]);
+        if (moved) vary.moved.push_back (i);
+    }
+    vary.made = true;
+    varyRevision.fetch_add (1);
+}
+
+bool StarProcessor::hasVariations() const     { return vary.made && ! soundReplaced.load(); }
+
+mutate::Values StarProcessor::getVariation (int k) const
+{
+    if (! hasVariations() || ! isPositiveAndBelow (k, mutate::numVariations)) return {};
+    return vary.variant[(size_t) k].changesFrom (vary.original);
+}
+
+bool StarProcessor::auditionVariation (int k)
+{
+    dropReplaced();
+    if (! vary.made || k < -1 || k >= mutate::numVariations) return false;
+    const auto& from = k < 0 ? vary.original : vary.variant[(size_t) k];
+    auto target = getSound();                               // only what the variations move is written
+    for (int i : vary.moved) target.v[(size_t) i] = from.v[(size_t) i];
+    setSound (target, k < 0 ? String ("Back to the original") : "Variation " + String (k + 1));
+    resetCharacter();
+    return true;
+}
+
+int StarProcessor::getAuditioned() const
+{
+    if (! hasVariations()) return -2;
+    for (int k = 0; k < mutate::numVariations; ++k) if (soundIs (vary.variant[(size_t) k], &vary.moved)) return k;
+    return soundIs (vary.original, &vary.moved) ? -1 : -2;
+}
+
+void StarProcessor::keepVariation()
+{
+    dropReplaced();
+    vary = Variations();
+    varyRevision.fetch_add (1);
+}
+
+float StarProcessor::getCharacter (int which) const
+{
+    return isPositiveAndBelow (which, mutate::numCharacters) && ! soundReplaced.load() ? character.amount[(size_t) which] : 0.0f;
+}
+
+void StarProcessor::setCharacter (int which, float amount)
+{
+    if (! isPositiveAndBelow (which, mutate::numCharacters)) return;
+    dropReplaced();
+    auto& c = character;
+    if (! c.valid || ! soundIs (c.written))                 // something else changed the sound: move on from it as it is now
+    {
+        c.base = getSound();
+        c.rest = c.amount;
+        c.valid = true;
+    }
+    c.amount[(size_t) which] = jlimit (-1.0f, 1.0f, amount);
+    std::array<float, mutate::numCharacters> by {};
+    for (size_t i = 0; i < by.size(); ++i) by[i] = jlimit (-1.0f, 1.0f, c.amount[i] - c.rest[i]);
+    c.written = mutate::withCharacter (c.base, by);
+    setSound (c.written);
+    c.written = getSound();                                 // as the parameters hold it (their own rounding)
+    varyRevision.fetch_add (1);
+}
+
+void StarProcessor::resetCharacter()
+{
+    character = CharacterState();
+    varyRevision.fetch_add (1);
+}
+
 // ---- presets ---------------------------------------------------------------------------------------------------------------------------
 void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name)
 {
@@ -436,6 +567,8 @@ void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& va
         applyNames (nullptr);
     }
     loading.store (false);
+    soundReplaced.store (true);                             // Vary: the variations and the character knobs start again
+    varyRevision.fetch_add (1);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();
@@ -490,6 +623,8 @@ bool StarProcessor::loadUserPreset (const String& name)
         applyNames (&extras);
     }
     loading.store (false);
+    soundReplaced.store (true);
+    varyRevision.fetch_add (1);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
     presetBroadcaster.sendChangeMessage();
@@ -853,6 +988,8 @@ void StarProcessor::setStateInformation (const void* data, int size)
     addSoundRoutes (extras.routes);                         // the sound's modulator routes (Assign)
     applyNames (&extras);
     loading.store (false);
+    soundReplaced.store (true);
+    varyRevision.fetch_add (1);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (xml->getIntAttribute ("modified", 0) != 0);
     presetBroadcaster.sendChangeMessage();

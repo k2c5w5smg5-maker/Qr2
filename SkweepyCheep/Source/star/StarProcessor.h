@@ -14,6 +14,7 @@
 #include "../midi/PolyMidi.h"
 #include "StarAnimator.h"
 #include "StarEngine.h"
+#include "StarMutate.h"
 #include "StarParameters.h"
 #include "StarPresets.h"
 
@@ -98,6 +99,31 @@ public:
     anim::Point getPadPosition() const                 // Status::padX / padY without the rest
         { return { statusPadX.load (std::memory_order_relaxed), statusPadY.load (std::memory_order_relaxed) }; }
     static bool isAnimatorId (const juce::String& id)        { return id.startsWith ("anim_"); }   // what the Lock keeps
+
+    // ---- Vary: variations of the sound and the six character moves (StarMutate.h) ----
+    // Message thread. Loading a preset, Init or a project drops the four variations and puts the character amounts back to 0.
+    // The pad's corners and links, the performers' patterns, the MAP routes and the names are never touched.
+    mutate::Sound getSound() const;                    // every parameter as it stands
+    // writes the parameters that differ from `sound`. With a name, the whole change is one step of UNDO under that name.
+    void setSound (const mutate::Sound& sound, const juce::String& undoName = {});
+    // "New variations": the sound as it stands becomes the original, and four variations of it are made (StarMutate.h says how
+    // amount 0..1, diversity 0..1 and the groups work). Nothing is heard until one is auditioned.
+    void makeVariations (juce::uint32 seed, float amount, float diversity, int groups = mutate::allGroups);
+    bool hasVariations() const;
+    mutate::Values getVariation (int k) const;         // what variation k (0..3) changes: (id, value) where it differs from the original
+    // a variant button: variation k (0..3) is heard, or the original with k = -1. Each audition is one step of UNDO.
+    // Only what the variations move is written, so a knob the variations never touch keeps what you did to it.
+    bool auditionVariation (int k);
+    int getAuditioned() const;                         // which one the sound is now: 0..3, -1 the original, -2 neither (or none made)
+    void keepVariation();                              // the sound as it stands is kept: the four are dropped, the next ones start from it
+    // the six character knobs, -1..+1 (mutate::Character: Brightness, Thin, Haze, Wobble, Bloom, Complexity). Each knob moves the
+    // sound from where it was when the knobs were last at rest: after any other change (a knob, UNDO) the next move starts
+    // from the sound as it then is, with the knobs where they stand, so nothing jumps. Not an UNDO step by itself (the editor
+    // makes one per drag, as for any knob).
+    float getCharacter (int which) const;
+    void setCharacter (int which, float amount);
+    void resetCharacter();                             // all six back to 0, without changing the sound
+    int getVaryRevision() const                               { return varyRevision.load(); }   // goes up when the variations or the knobs change
 
     // presets
     const std::vector<StarPreset>& getFactoryPresets() const  { return factory; }
@@ -213,6 +239,27 @@ private:
     private:
         std::vector<std::pair<juce::AudioProcessorParameter*, float>> saved;
     };
+
+    // Vary: each parameter in paramDefs() order, and what the variations and the character knobs remember (message thread)
+    std::vector<juce::RangedAudioParameter*> soundParam;
+    std::vector<std::atomic<float>*> soundValue;
+    std::atomic<bool> soundReplaced { false };          // a preset, Init or a project came in: the variations and the knobs start again
+    std::atomic<int> varyRevision { 0 };
+    struct Variations
+    {
+        bool made = false;
+        mutate::Sound original;
+        std::array<mutate::Sound, mutate::numVariations> variant;
+        std::vector<int> moved;                         // the parameters any of the four changes
+    } vary;
+    struct CharacterState
+    {
+        std::array<float, mutate::numCharacters> amount {}, rest {};     // the knobs, and where they stood when `base` was taken
+        bool valid = false;
+        mutate::Sound base, written;                    // the sound they move from, and what they last wrote
+    } character;
+    void dropReplaced();                                // forget the variations and the knobs if a new sound came in
+    bool soundIs (const mutate::Sound&, const std::vector<int>* only = nullptr) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarProcessor)
 };

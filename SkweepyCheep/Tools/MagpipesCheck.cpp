@@ -277,6 +277,7 @@ int main (int argc, char** argv)
     lfoChecks();                                            // A5: the LFOs
     insertFxChecks();                                       // A6: insert and effect modes, reverb decay, free delay time
     padChecks();                                            // A7: the pad and the animator
+    varyChecks();                                           // A8: variations and character
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

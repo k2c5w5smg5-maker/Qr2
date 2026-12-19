@@ -233,6 +233,39 @@ Four Petals, Two Rings, Six Petals and Eight Petals. While it runs, Pad X and Pa
 
 With the animator off and no macro linked, a sound is exactly as it was.
 
+## Vary: variations and character
+
+Vary makes new sounds close to the one you have. It lives in the side panel's Vary tab.
+
+- New variations takes the sound as it stands as the original and makes four variations of it. Nothing changes until you
+  press one of the four buttons. Each press is one step of UNDO, and so is going back to the original.
+- Amount sets how far each control moves. Diversity sets how different the four are from each other: at 0 they are the
+  same sound, at full each one goes its own way. The same seed, amount and diversity always give the same four.
+- Tick boxes choose what may change: oscillators (position, mode controls, their own filters, pan, fine tune and level,
+  phase-mod depth, now and then another wavetable, noise, unison), filter (cutoff, resonance, key tracking, drive, the
+  inserts in use), modulation (the envelopes, free-running LFO rates, the depth of matrix rows in use) and effects (the mix
+  and main controls of each effect that is on).
+- Each control moves only a little, inside a range that stays musical. Vary never touches the master level, voices, glide,
+  pitch and bend, the wind controller settings, the macros, the performers, the trackers, the routing, the pad or the
+  animator, and never the pad's corners and links or the loudness settings.
+- Keep makes the sound as it stands the new original. The next variations start from it.
+
+The six character knobs each make one fixed move, from -1 to +1. At 0 they change nothing, and putting a knob back gives
+back the sound exactly.
+
+- Brightness: the filter cutoff (up to 3 octaves either way) and each oscillator's own low-pass filter.
+- Thin: a low cut on each oscillator, fewer and less detuned unison voices, quieter sub oscillators. Below 0 the subs get
+  louder, and a sound with no sub gets a round one an octave down.
+- Haze: noise and reverb. A quiet hiss comes in if there is no noise, and a reverb goes into a free effect slot if there
+  is none.
+- Wobble: how far the LFOs move the wavetable position and the cutoff. If nothing moves them yet, an LFO is put on them.
+- Bloom: a slower attack, a longer release and a bigger, longer reverb.
+- Complexity: up to two more oscillators (an octave up, then a fifth above that), deeper phase modulation and deeper
+  modulation. Below 0 the other oscillators fade and the modulation gets shallower.
+
+If you turn another knob, the next character move starts from the sound as it then is, so nothing jumps. Loading a preset
+puts the knobs back to 0 and drops the four variations.
+
 ## MAP routes from Magpipes' own sources
 
 In the MAP panel every matrix source can be dragged onto a control: the amp envelope, the modulators, performers, trackers,

@@ -272,6 +272,7 @@ int main (int argc, char** argv)
     loudnessAndMapChecks();
     statusChecks();                                         // A1: what the engine shows the screen
     routesAndNamesChecks();                                 // A2: whole-synth routes and names
+    oscPmNoiseChecks();                                     // A3: oscillators, phase modulation, noise and pitch
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

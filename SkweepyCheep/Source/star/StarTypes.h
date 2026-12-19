@@ -35,6 +35,10 @@ inline constexpr int auxOfOsc (int osc)  { return osc < numWtFirst ? osc : 6 + o
 enum NoiseType { ntWhite = 0, ntPink, ntBrown, ntViolet, ntDigital, ntCrackle, ntMetal, ntWind, ntHiss, ntRumble, ntStatic, ntGeiger, numNoiseTypes };
 inline const StrList& noiseNames()     { static const StrList n { "White", "Pink", "Brown", "Violet", "Digital", "Crackle", "Metal", "Wind", "Hiss", "Rumble", "Static", "Geiger" }; return n; }
 
+// ---- the phase-modulation oscillators: the shape of the wave that pushes the phase ------------------------------------------------
+enum PmShape { pmSine = 0, pmTriangle, numPmShapes };
+inline const StrList& pmShapeNames()   { static const StrList n { "Sine", "Triangle" }; return n; }
+
 // ---- the three insert slots ----------------------------------------------------------------------------------------------------
 enum InsType { itOff = 0, itOsc, itPhase, itCrush, itDist, itFold, itShift, itRing, itHold, itComb, itUtil, itAnima, numInsTypes };
 inline const StrList& insNames()       { static const StrList n { "Off", "Oscillator", "Phase Mod", "Bit Crusher", "Distortion", "Wavefolder", "Freq Shifter", "Ring Mod",
@@ -151,6 +155,8 @@ enum Dest { dNone = 0, dPitch, dOsc0, dPm1Pitch = dOsc0 + numWtFirst * numOscDes
             dIns0, dCutoff = dIns0 + numIns * 3, dRes, dFilThird, dFilMix, dAmp, dPan, dFeedback, dUniDetune, dUniSpread, dFx0, dModRate0 = dFx0 + numFx * 3,
             dOscMore0 = dModRate0 + numMod,                                                   // oscillators 3 to 8: added later, so they come after everything older
             dUniPos = dOscMore0 + (numWt - numWtFirst) * numOscDests, dFilFm,
+            dOscFilter0,                                                                      // added later again: each oscillator's own filter (1 to 8),
+            dNoise1Pitch = dOscFilter0 + numWt, dNoise2Pitch, dAuxLevel,                      // each noise's pitch and the overall aux amount
             numDests };
 inline constexpr int oscDest (int osc, int which)  { return (osc < numWtFirst ? dOsc0 + osc * numOscDests : dOscMore0 + (osc - numWtFirst) * numOscDests) + which; }
 inline constexpr int insDest (int slot, int which) { return dIns0 + slot * 3 + which; }          // 0 first control, 1 second, 2 mix
@@ -171,6 +177,8 @@ inline const StrList& destNames()
         for (int i = 1; i <= numMod; ++i) v.push_back ("Mod " + std::to_string (i) + " Rate");
         for (int o = numWtFirst + 1; o <= numWt; ++o) for (auto* w : what) v.push_back ("Osc " + std::to_string (o) + " " + w);
         for (auto* s : { "Unison Position Spread", "Filter FM" }) v.push_back (s);
+        for (int o = 1; o <= numWt; ++o) v.push_back ("Osc " + std::to_string (o) + " Filter");
+        for (auto* s : { "Noise 1 Pitch", "Noise 2 Pitch", "Aux Level" }) v.push_back (s);
         return v;
     }();
     return n;
@@ -178,7 +186,7 @@ inline const StrList& destNames()
 // how far one unit of (source x amount) moves each destination, in the destination's own units
 inline float destScale (int d)
 {
-    if (d == dPitch || d == dPm1Pitch || d == dPm2Pitch) return 24.0f;                     // semitones
+    if (d == dPitch || d == dPm1Pitch || d == dPm2Pitch || d == dNoise1Pitch || d == dNoise2Pitch) return 24.0f;   // semitones
     if ((d >= dOsc0 && d < dPm1Pitch) || (d >= dOscMore0 && d < dUniPos))
     {
         const int w = (d - (d < dPm1Pitch ? (int) dOsc0 : (int) dOscMore0)) % numOscDests;

@@ -1,6 +1,7 @@
 // The Magpipes check tool: the checks of the sound and the parameters. Every oscillator mode, insert, filter, route and effect,
 // breath, the performers, state, user presets, every factory preset, the loudness controls and the MAP as the engine hears it,
-// and a NuRAD played into it (nuradChecks), and what the engine shows the screen (statusChecks, at the end).
+// and a NuRAD played into it (nuradChecks), what the engine shows the screen (statusChecks), whole-synth routes and names
+// (routesAndNamesChecks), and the oscillators' new switches, the PM shapes, the noises' pitch and the glide button (oscPmNoiseChecks, at the end).
 // Track A (the engine) adds its checks here. The editor's checks are in MagpipesCheckUi.h.
 #pragma once
 
@@ -1351,6 +1352,228 @@ inline void routesAndNamesChecks()
                "every factory preset has its used macros (" + String (used) + ") and its mod wheel named, and the unused ones are Macro N (" + String (presets) + " presets)");
     }
     temp.deleteRecursively();
+}
+
+// ---- A3: the oscillators' new switches and filter, the PM shapes, the aux amount, the noises' pitch, fine pitch and the glide button ----
+namespace a3
+{
+    // one take: a new plug-in, a setup, then what the script plays. `clean` says it stayed finite and under full scale.
+    inline AudioBuffer<float> take (const std::function<void (StarProcessor&)>& set, const std::function<void (Player&)>& play, bool* clean = nullptr)
+    {
+        StarProcessor p;
+        if (set) set (p);
+        Player t (p);
+        play (t);
+        if (clean != nullptr) *clean = t.finite() && t.peak() < 1.0f;
+        return t.out;
+    }
+    inline std::function<void (Player&)> note (int n, double secs = 0.4)   { return [n, secs] (Player& t) { t.on (n);  t.run (secs); }; }
+    // the average difference of two takes, sample by sample (the same measure as soundChecks' `difference`)
+    inline float diff (const AudioBuffer<float>& a, const AudioBuffer<float>& b)
+    {
+        const int n = jmin (a.getNumSamples(), b.getNumSamples());
+        double d = 0.0;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) d += std::abs (a.getSample (c, i) - b.getSample (c, i));
+        return n > 0 ? (float) (d / (2.0 * n)) : 0.0f;
+    }
+    // the brightness of a take: the centre of its spectrum in Hz (frames of 4096, half over one another, both channels)
+    inline float bright (const AudioBuffer<float>& a)
+    {
+        constexpr int frame = 4096, hop = 2048;
+        std::vector<double> strength ((size_t) frame / 2, 0.0);
+        std::vector<std::complex<double>> x ((size_t) frame);
+        for (int c = 0; c < 2; ++c)
+            for (int start = 0; start + frame <= a.getNumSamples(); start += hop)
+            {
+                for (int i = 0; i < frame; ++i) x[(size_t) i] = a.getSample (c, start + i) * (0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / frame));
+                refFft (x);
+                for (int k = 1; k < frame / 2; ++k) strength[(size_t) k] += std::abs (x[(size_t) k]);
+            }
+        double sum = 0.0, weighted = 0.0;
+        for (int k = 1; k < frame / 2; ++k) { sum += strength[(size_t) k];  weighted += strength[(size_t) k] * (k * sr / frame); }
+        return sum > 0.0 ? (float) (weighted / sum) : 0.0f;
+    }
+    // the threshold soundChecks' `report` uses: an average difference above this is a change you hear
+    inline constexpr float heard = 0.005f;
+}
+
+inline void oscPmNoiseChecks()
+{
+    std::cout << "---- A3: oscillators, phase modulation, noise and pitch" << std::endl;
+    using namespace a3;
+    using Set = std::function<void (StarProcessor&)>;
+    const auto both = [] (Set a, Set b) -> Set { return [a, b] (StarProcessor& p) { if (a) a (p);  if (b) b (p); }; };
+    const auto setTo = [] (const String& id, float v) -> Set { return [id, v] (StarProcessor& p) { setParam (p, id, v); }; };
+
+    {   // the new parameters come after every older one, with defaults that leave a sound as it was
+        StarProcessor p;
+        StringArray ids;
+        for (auto* prm : p.getParameters()) if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm)) ids.add (w->paramID);
+        StringArray added;
+        for (int k = 0; k < numWt; ++k) for (auto* w : { "interp", "filter", "strong" }) added.add (pid::osc (k, w));
+        for (int k = 0; k < numPm; ++k) added.add (pid::pm (k, "shape"));
+        added.add ("aux_level");
+        for (int k = 0; k < numNoise; ++k) { added.add (pid::noise (k, "pitch"));  added.add (pid::noise (k, "track")); }
+        added.add ("pitchfine");  added.add ("glideon");
+        const int last = ids.indexOf ("lipvib");
+        bool after = last >= 0;
+        for (const auto& id : added) after = after && ids.indexOf (id) > last;
+        bool defaults = true;
+        for (int k = 0; k < numWt; ++k)
+            defaults = defaults && getParam (p, pid::osc (k, "interp")) > 0.5f && std::abs (getParam (p, pid::osc (k, "filter"))) < 1.0e-9f && getParam (p, pid::osc (k, "strong")) < 0.5f;
+        for (int k = 0; k < numPm; ++k) defaults = defaults && (int) getParam (p, pid::pm (k, "shape")) == pmSine;
+        for (int k = 0; k < numNoise; ++k) defaults = defaults && std::abs (getParam (p, pid::noise (k, "pitch"))) < 1.0e-9f && getParam (p, pid::noise (k, "track")) < 0.5f;
+        defaults = defaults && std::abs (getParam (p, "aux_level") - 1.0f) < 1.0e-9f && std::abs (getParam (p, "pitchfine")) < 1.0e-9f && getParam (p, "glideon") > 0.5f;
+        check (after && added.size() == 33, "the 33 new parameters come after every older one");
+        check (defaults, "and start where an older sound is unchanged: frames blended, no oscillator filter, Strong off, sine PM, aux at 100 %, noise pitch 0, fine 0, glide on");
+    }
+
+    // each oscillator alone (the first one off), with a table and place chosen for the control being checked
+    const auto alone = [] (int k, int table, float pos) -> Set
+    {
+        return [k, table, pos] (StarProcessor& p)
+        {
+            setParam (p, pid::osc (0, "on"), 0.0f);  setParam (p, pid::osc (k, "on"), 1.0f);
+            setParam (p, pid::osc (k, "table"), (float) table);  setParam (p, pid::osc (k, "pos"), pos);
+        };
+    };
+    // the same control on all eight oscillators: every one must change the note by more than `heard`; `extra` may ask more of the pair
+    const auto everyOsc = [&] (const String& what, std::function<Set (int)> base, std::function<Set (int)> changed,
+                               std::function<bool (const AudioBuffer<float>&, const AudioBuffer<float>&)> extra = nullptr)
+    {
+        StringArray bad;
+        float least = 1.0e9f;
+        for (int k = 0; k < numWt; ++k)
+        {
+            bool c1 = true, c2 = true;
+            const auto a = take (base (k), note (48), &c1);
+            const auto b = take (both (base (k), changed (k)), note (48), &c2);
+            const float d = diff (a, b);
+            least = jmin (least, d);
+            if (! (d > heard && c1 && c2 && (extra == nullptr || extra (a, b)))) bad.add ("osc " + String (k + 1) + " (" + String (d, 4) + ")");
+        }
+        check (bad.isEmpty(), what + " (smallest difference " + String (least, 4) + ")" + (bad.isEmpty() ? String() : ": " + bad.joinIntoString (", ")));
+    };
+
+    {   // Blend Frames off: the nearest frame. Between the last two frames of Stairs (four steps, then three) that is a different wave.
+        const int stairs = Tables::indexOf ("Stairs");
+        const auto& t = Tables::get().table (stairs);
+        const float between = ((float) t.numFrames - 1.5f) / (float) (t.numFrames - 1);
+        everyOsc ("Blend Frames off reads the nearest frame, on every oscillator", [=] (int k) { return alone (k, stairs, between); },
+                  [&] (int k) { return setTo (pid::osc (k, "interp"), 0.0f); });
+    }
+    {   // the oscillator's own filter: to the left it dulls, to the right it thins
+        const auto saw = [&] (int k) { return alone (k, 0, 0.66f); };
+        everyOsc ("an oscillator's filter to the left dulls it, on every oscillator", saw, [&] (int k) { return setTo (pid::osc (k, "filter"), -0.8f); },
+                  [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b) { return bright (b) < 0.8f * bright (a); });
+        everyOsc ("an oscillator's filter to the right thins it, on every oscillator", saw, [&] (int k) { return setTo (pid::osc (k, "filter"), 0.8f); },
+                  [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b) { return bright (b) > 1.2f * bright (a); });
+        const auto a = take (saw (0), note (48)), dull = take (both (saw (0), setTo ("o1_filter", -0.8f)), note (48)), thin = take (both (saw (0), setTo ("o1_filter", 0.8f)), note (48));
+        std::cout << "      oscillator 1's filter: brightness " << String (bright (dull), 0) << " Hz at -80 %, " << String (bright (a), 0) << " Hz in the middle, "
+                  << String (bright (thin), 0) << " Hz at +80 %" << std::endl;
+    }
+    {   // Strong: the mode's first control reaches twice as far
+        everyOsc ("Strong doubles the reach of the mode's first control (Bend at 50 %), on every oscillator",
+                  [&] (int k) { return both (alone (k, 0, 0.3f), [k] (StarProcessor& p) { setParam (p, pid::osc (k, "mode"), (float) omBend);  setParam (p, pid::osc (k, "a"), 0.5f); }); },
+                  [&] (int k) { return setTo (pid::osc (k, "strong"), 1.0f); });
+        StringArray bad;
+        for (int m = 0; m < numOscModes; ++m)
+        {
+            bool clean = true;
+            StarProcessor p;
+            setParam (p, "o1_mode", (float) m);  setParam (p, "o1_a", 1.0f);  setParam (p, "o1_b", 0.6f);  setParam (p, "o1_strong", 1.0f);
+            float pk = 0.0f;
+            const float r = noteRms (p, 36, 0.5, &pk, &clean);
+            if (! clean || r < 0.02f || pk > 1.0f) bad.add (String (oscModeNames()[(size_t) m]) + " (rms " + String (r, 3) + ", peak " + String (pk, 2) + ")");
+        }
+        check (bad.isEmpty(), "every oscillator mode with Strong on and its first control at full sounds, cleanly" + (bad.isEmpty() ? String() : ": " + bad.joinIntoString ("; ")));
+    }
+
+    const auto report = [] (const String& what, float d, bool ok = true) { check (d > heard && ok, what + " (difference " + String (d, 4) + ")"); };
+    const auto same = [] (const String& what, float d, float most) { check (d <= most, what + " (difference " + String (d, 9) + ")"); };
+
+    {   // the phase-modulation shapes
+        bool c1 = true, c2 = true;
+        report ("a triangle from PM 1 pushes the phase differently from a sine",
+                diff (take (setTo ("o1_pm1", 0.7f), note (48), &c1), take (both (setTo ("o1_pm1", 0.7f), setTo ("pm1_shape", (float) pmTriangle)), note (48), &c2)), c1 && c2);
+        report ("and from PM 2",
+                diff (take (setTo ("o1_pm2", 0.7f), note (48), &c1), take (both (setTo ("o1_pm2", 0.7f), setTo ("pm2_shape", (float) pmTriangle)), note (48), &c2)), c1 && c2);
+    }
+    {   // the overall aux amount
+        const Set aux = [] (StarProcessor& p) { setParam (p, "o2_on", 1.0f);  setParam (p, "o2_semi", 7.0f);  setParam (p, "o1_aux", 0.6f);  setParam (p, "o1_auxsrc", 1.0f); };
+        bool c1 = true, c2 = true;
+        report ("Aux Level at 30 % pulls back the aux push", diff (take (aux, note (48), &c1), take (both (aux, setTo ("aux_level", 0.3f)), note (48), &c2)), c1 && c2);
+        same ("Aux Level at 0 is the same as no aux depth at all",
+              diff (take (both (aux, setTo ("aux_level", 0.0f)), note (48)), take (both (aux, setTo ("o1_aux", 0.0f)), note (48))), 0.0f);
+    }
+    {   // the noises' pitch
+        const auto noise = [] (int k, int type) -> Set
+        {
+            return [k, type] (StarProcessor& p) { setParam (p, "o1_on", 0.0f);  setParam (p, pid::noise (k, "on"), 1.0f);  setParam (p, pid::noise (k, "type"), (float) type);
+                                                  setParam (p, pid::noise (k, "level"), 0.7f);  setParam (p, "fil_on", 0.0f); };      // no filter: the noise's own brightness
+        };
+        for (int k = 0; k < numNoise; ++k)
+        {
+            bool c1 = true, c2 = true, c3 = true;
+            const String n = "noise " + String (k + 1);
+            const auto plain = take (noise (k, ntWhite), note (48), &c1), down = take (both (noise (k, ntWhite), setTo (pid::noise (k, "pitch"), -24.0f)), note (48), &c2);
+            const auto pink = take (noise (k, ntPink), note (48)), up = take (both (noise (k, ntPink), setTo (pid::noise (k, "pitch"), 12.0f)), note (48), &c3);
+            std::cout << "      " << n << ": white " << String (bright (plain), 0) << " Hz, two octaves down " << String (bright (down), 0)
+                      << " Hz; pink " << String (bright (pink), 0) << " Hz, an octave up " << String (bright (up), 0) << " Hz" << std::endl;
+            report (n + "'s pitch two octaves down makes it duller", diff (plain, down), c1 && c2 && bright (down) < 0.6f * bright (plain));
+            report (n + "'s pitch an octave up makes it brighter", diff (pink, up), c3 && bright (up) > 1.2f * bright (pink));
+            bool c4 = true;
+            report (n + "'s pitch follows the keys (C6)", diff (take (noise (k, ntPink), note (84)), take (both (noise (k, ntPink), setTo (pid::noise (k, "track"), 1.0f)), note (84), &c4)), c4);
+            same ("and at C3 (60) following the keys changes nothing",
+                  diff (take (noise (k, ntPink), note (60)), take (both (noise (k, ntPink), setTo (pid::noise (k, "track"), 1.0f)), note (60))), 0.0f);
+        }
+    }
+    {   // fine pitch
+        bool c1 = true, c2 = true;
+        report ("Pitch Fine at +50 cents moves the note", diff (take (nullptr, note (48), &c1), take (setTo ("pitchfine", 50.0f), note (48), &c2)), c1 && c2);
+        same ("Pitch Fine at +100 cents is the same as Pitch at +1 semitone",
+              diff (take (setTo ("pitchfine", 100.0f), note (48)), take (setTo ("pitch", 1.0f), note (48))), 1.0e-6f);
+    }
+    {   // the glide button
+        const Set mono = [] (StarProcessor& p) { setParam (p, "vmode", 1.0f);  setParam (p, "glide", 200.0f); };
+        const auto legato = [] (Player& t) { t.on (48);  t.run (0.2);  t.on (60);  t.run (0.4); };
+        bool c1 = true, c2 = true;
+        report ("Glide On off stops the glide", diff (take (mono, legato, &c1), take (both (mono, setTo ("glideon", 0.0f)), legato, &c2)), c1 && c2);
+        same ("and is the same as a glide time of 0",
+              diff (take (both (mono, setTo ("glideon", 0.0f)), legato), take (both (mono, setTo ("glide", 0.0f)), legato)), 0.0f);
+    }
+
+    {   // the matrix: the new destinations come after every older one, so a saved row keeps its meaning
+        const auto& n = destNames();
+        bool names = (int) n.size() == numDests && numDests == 138 && dFilFm == 126 && n[(size_t) dFilFm] == "Filter FM" && dUniPos == 125 && dOscMore0 == 65
+                     && dCutoff == 39 && n[(size_t) dCutoff] == "Filter Cutoff" && n[(size_t) dNoise1Pitch] == "Noise 1 Pitch" && n[(size_t) dNoise2Pitch] == "Noise 2 Pitch"
+                     && n[(size_t) dAuxLevel] == "Aux Level" && dOscFilter0 == dFilFm + 1;
+        for (int k = 0; k < numWt; ++k) names = names && n[(size_t) (dOscFilter0 + k)] == "Osc " + std::to_string (k + 1) + " Filter";
+        check (names, "the matrix destinations Osc 1-8 Filter, Noise 1-2 Pitch and Aux Level come after every older one (older rows keep their numbers)");
+
+        // a row from a macro at full does what the control does
+        const auto row = [] (int dst, float amount) -> Set
+        {
+            return [dst, amount] (StarProcessor& p) { setParam (p, pid::macro (0), 1.0f);  setParam (p, "m01_src", (float) sMacro1);  setParam (p, "m01_dst", (float) dst);
+                                                      setParam (p, "m01_amt", amount); };
+        };
+        StringArray bad;
+        const auto viaRow = [&] (const String& what, Set base, Set control, int dst, float amount)
+        {
+            const auto plain = take (base, note (48)), byControl = take (both (base, control), note (48)), byRow = take (both (base, row (dst, amount)), note (48));
+            const float moved = diff (plain, byRow), apart = diff (byControl, byRow);
+            if (! (moved > heard && apart < 1.0e-4f)) bad.add (what + " (moved " + String (moved, 4) + ", against the control " + String (apart, 6) + ")");
+        };
+        for (int k = 0; k < numWt; ++k)
+            viaRow ("Osc " + String (k + 1) + " Filter", alone (k, 0, 0.66f), setTo (pid::osc (k, "filter"), -0.8f), dOscFilter0 + k, -0.8f);
+        for (int k = 0; k < numNoise; ++k)
+            viaRow ("Noise " + String (k + 1) + " Pitch",
+                    [k] (StarProcessor& p) { setParam (p, "o1_on", 0.0f);  setParam (p, pid::noise (k, "on"), 1.0f);  setParam (p, pid::noise (k, "type"), (float) ntPink);  setParam (p, pid::noise (k, "level"), 0.7f); },
+                    setTo (pid::noise (k, "pitch"), 12.0f), k == 0 ? dNoise1Pitch : dNoise2Pitch, 0.5f);
+        viaRow ("Aux Level", [] (StarProcessor& p) { setParam (p, "o2_on", 1.0f);  setParam (p, "o2_semi", 7.0f);  setParam (p, "o1_aux", 0.6f);  setParam (p, "o1_auxsrc", 1.0f); },
+                setTo ("aux_level", 0.3f), dAuxLevel, -0.7f);
+        check (bad.isEmpty(), "a matrix row to each new destination moves the sound just as its control does (11 destinations)" + (bad.isEmpty() ? String() : ": " + bad.joinIntoString ("; ")));
+    }
 }
 
 } // namespace magcheck

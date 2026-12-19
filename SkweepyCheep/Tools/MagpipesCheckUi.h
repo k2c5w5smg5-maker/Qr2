@@ -609,6 +609,7 @@ inline void frameChecks()
             const int onFrame = count();
             for (int k = 0; k < numWt; ++k) { ed->selectOscillator (k);  dropOnAll(); }
             for (int page : { 1, 2, 3, 4, 9 }) { ed->showPage (page);  dropOnAll(); }
+            for (int page = StarEditor::pageNames().size(); page < ed->pageCount(); ++page) { ed->showPage (page);  dropOnAll(); }   // the MORE sheets, if any
             ed->showPage (-1);
             skweepy::ui::LoudnessButton::openAllIn (*ed);                          // the loudness controls are behind the LUFS pill
             dropOnAll();
@@ -618,12 +619,12 @@ inline void frameChecks()
             StringArray none;
             for (int i = 0; i < m.numParams(); ++i) if (! reached[(size_t) i]) none.add (m.paramId (i));
             say (String (onStart) + " parameters take a drop on the screen as it opens, " + String (onFrame) + " on the frame with its twenty tabs, "
-                 + String (count()) + " of " + String (m.numParams()) + " with the cards that open from the sections' \"...\" buttons and the loudness panel");
+                 + String (count()) + " of " + String (m.numParams()) + " with the cards that open from the sections' \"...\" buttons, the MORE sheets and the loudness panel");
             if (! none.isEmpty()) say ("^ no control takes a drop for: " + none.joinIntoString (" "));
             int off = 0;
             for (int i = 0; i < m.numParams(); ++i) if (std::abs (m.param (i)->getValue() - was[(size_t) i]) > 1.0e-6f) ++off;
             check (none.isEmpty() && onFrame > onStart && m.numRoutes() == 0 && off == 0,
-                   "every parameter has a control that a MAP drop reaches on the frame, on a section's card or behind the LUFS pill, and every parameter is where it was afterwards");
+                   "every parameter has a control that a MAP drop reaches on the frame, on a section's card, on a MORE sheet or behind the LUFS pill, and every parameter is where it was afterwards");
             pill->close();
         }
         m.clear();

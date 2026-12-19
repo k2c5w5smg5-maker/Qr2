@@ -27,6 +27,9 @@ struct OscParams                     // a wavetable oscillator
     bool unison = true;              // the unison voices play this oscillator (off: one voice in the middle, e.g. a solid sub under a wide layer)
     bool reverse = false;            // the wave is read backwards
     bool invert = false;             // upside down: against another oscillator this cancels where it used to add
+    bool interp = true;              // blend between the two frames either side of the position (off: the nearest frame, in steps)
+    float filter = 0.0f;             // -1..1: its own filter. Left of the middle dulls it (low-pass), right thins it (high-pass)
+    bool strong = false;             // the mode's first control reaches twice as far
 };
 
 struct PmParams                      // a phase-modulation oscillator: a sine at a ratio of the note
@@ -35,6 +38,7 @@ struct PmParams                      // a phase-modulation oscillator: a sine at
     float fine = 0.0f;               // cents
     float level = 1.0f;
     bool fixed = false;              // a fixed frequency (ratio x 100 Hz) in place of a ratio of the note
+    int shape = pmSine;              // pmShapeNames()
 };
 
 struct NoiseParams
@@ -43,6 +47,8 @@ struct NoiseParams
     int type = ntWhite;
     float color = 0.5f, level = 0.3f;
     float key = 0.0f;                // -1..1: how far the colour follows the note (brighter up the keyboard, or the other way)
+    float pitch = 0.0f;              // semitones: how fast the generator runs (0 = as it always ran)
+    bool track = false;              // the pitch follows the note (no change at middle C, C3 = 60)
 };
 
 struct InsParams
@@ -157,6 +163,9 @@ struct Params
     bool uniWide = false;            // detune reaches an octave, not half a semitone
     float bendRange = 2.0f;          // semitones
     float pitch = 0.0f;              // semitones, the whole synth
+    float pitchFine = 0.0f;          // cents, the whole synth
+    bool glideOn = true;             // off: no glide, whatever the glide time
+    float auxLevel = 1.0f;           // 0..1: the aux bus's push into every oscillator, on top of each one's own aux depth
 
     // a wind controller
     int wind = 0;                    // windNames(): auto notices breath arriving

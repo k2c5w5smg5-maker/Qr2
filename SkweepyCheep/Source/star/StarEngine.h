@@ -150,6 +150,9 @@ namespace detail
         uint32_t ph[maxUnison] = {}, inc[maxUnison] = {};
         float incF[maxUnison] = {}, gl[maxUnison] = {}, gr[maxUnison] = {}, prev[maxUnison] = {}, rndT[maxUnison] = {}, wob[maxUnison] = {};
         float level = 0.0f, levelInc = 0.0f, pm1 = 0.0f, pm1Inc = 0.0f, pm2 = 0.0f, pm2Inc = 0.0f, aux = 0.0f, auxInc = 0.0f;
+        int filMode = 0;                                                           // its own filter: 0 off, 1 low-pass, 2 high-pass
+        float filG = 0.0f;
+        dsp::Svf fil[2];                                                           // left and right
     };
 
     // one sample of one unison voice: base is its own phase, ph the same with the phase modulation added
@@ -215,7 +218,7 @@ namespace detail
             {
                 if (base < o.inc[u]) o.rndT[u] = rng.next();                                            // a new bend each cycle
                 o.wob[u] += (o.rndT[u] - o.wob[u]) * o.k2;
-                const float p = (float) ph * toF, x = 0.8f * o.k1 * o.wob[u], c = (1.0f - x) / (1.0f + x);
+                const float p = (float) ph * toF, x = clampf (0.8f * o.k1 * o.wob[u], -0.98f, 0.98f), c = (1.0f - x) / (1.0f + x);
                 return t.read (pk, u32 (p / (p + (1.0f - p) * c)), o.mip);
             }
             case omJitter:
@@ -284,7 +287,7 @@ public:
         if (params.voiceMode == 0)
         {
             Voice& v = allocate (note);
-            const bool glideNow = params.glide > 0.5f && lastNote >= 0.0f && (params.glideAlways || overlap);
+            const bool glideNow = glideMs() > 0.5f && lastNote >= 0.0f && (params.glideAlways || overlap);
             start (v, note, velocity01, channel, glideNow ? lastNote : (float) note);
         }
         else
@@ -294,11 +297,11 @@ public:
             if (params.voiceMode == 2 && sounding)                                 // legato: the note moves, nothing starts again
             {
                 v.note = note;  v.channel = channel;
-                if (params.glide <= 0.5f) v.pitch = (float) note;
+                if (glideMs() <= 0.5f) v.pitch = (float) note;
             }
             else
             {
-                const bool glideNow = params.glide > 0.5f && v.active && (params.glideAlways || overlap);
+                const bool glideNow = glideMs() > 0.5f && v.active && (params.glideAlways || overlap);
                 start (v, note, velocity01, channel, glideNow ? v.pitch : (float) note);
             }
         }
@@ -327,7 +330,7 @@ public:
             {
                 const Held& h = held.back();
                 v.note = h.note;  v.channel = h.channel;
-                if (params.glide <= 0.5f) v.pitch = (float) h.note;
+                if (glideMs() <= 0.5f) v.pitch = (float) h.note;
                 if (params.voiceMode == 1) { const float from = v.pitch;  start (v, h.note, h.velocity, h.channel, from); }
             }
             else if (sustain) v.sustained = true;
@@ -356,10 +359,10 @@ public:
     {
         if (isRemote (note)) { remotePattern = note - remoteBase (params.remote); return; }
         Voice& v = voices[0];
-        const bool own = params.glide > 0.5f;                                      // the preset glides by itself
+        const bool own = glideMs() > 0.5f;                                         // the preset glides by itself
         if (slur && v.active && v.gate)
         {
-            const float ms = own ? params.glide : biteOn ? biteAmount * windBiteGlideMs : 0.0f;
+            const float ms = own ? glideMs() : biteOn ? biteAmount * windBiteGlideMs : 0.0f;
             v.note = note;
             windGlideCoef = glideCoefFor (ms);
             if (ms <= 0.5f) v.pitch = (float) note;
@@ -367,7 +370,7 @@ public:
         else
         {
             const bool glideNow = own && params.glideAlways && v.active;
-            windGlideCoef = glideCoefFor (own ? params.glide : 0.0f);
+            windGlideCoef = glideCoefFor (own ? glideMs() : 0.0f);
             start (v, note, detail::clamp01 (velocity01), 0, glideNow ? v.pitch : (float) note);
             for (int i = 0; i < numMod; ++i) if (params.mod[(size_t) i].global && params.mod[(size_t) i].retrig) detail::modStart (gmod[i], params.mod[(size_t) i], grng, true);
             for (int i = 0; i < numPerf; ++i) if (params.perf[(size_t) i].trig == 1) perf[i].beats = 0.0;
@@ -470,6 +473,7 @@ private:
     static constexpr float windVibratoHz = 5.5f;                                   // the lip sensor's vibrato
     static constexpr float windBrightOctaves = 4.0f;                               // how far the filter closes at no breath, with Breath > Bright at 100 %
     float glideCoefFor (float ms) const          { return ms > 0.5f ? 1.0f - std::exp (-dtMs / (ms * 0.33f)) : 1.0f; }
+    float glideMs() const                        { return params.glideOn ? params.glide : 0.0f; }   // the glide button off: no glide
     // Breath opens a filter that lets more through as its cutoff goes up. A comb's cutoff is a pitch, and a high-pass
     // thins the sound as it goes up, so those are left alone.
     static bool breathOpens (int type, int mode)
@@ -500,6 +504,9 @@ private:
         bool noiseOn[numNoise] = {};
         int noiseType[numNoise] = {};
         float noiseLevel[numNoise] = {}, noiseColor[numNoise] = {};
+        float noiseStep[numNoise] = {}, noiseAt[numNoise] = {}, noisePrev[numNoise] = {}, noiseCur[numNoise] = {};   // a pitched noise: generator steps per sample
+        bool noisePitched[numNoise] = {};
+        int pmShape[numPm] = {};
         dsp::Insert ins[numIns][2];
         int insType[numIns] = {};
         float insMix[numIns] = {};
@@ -532,7 +539,8 @@ private:
             for (auto& a : aux) a = 0.0f;
             for (int i = 0; i < 4; ++i) nodeL[i] = nodeR[i] = 0.0f;
             modAud[0] = modAud[1] = modAudInc[0] = modAudInc[1] = 0.0f;
-            for (auto& o : osc) { o.level = o.levelInc = 0.0f; for (int u = 0; u < maxUnison; ++u) o.prev[u] = o.wob[u] = o.rndT[u] = 0.0f; }
+            for (auto& o : osc) { o.level = o.levelInc = 0.0f; for (int u = 0; u < maxUnison; ++u) o.prev[u] = o.wob[u] = o.rndT[u] = 0.0f;  o.filMode = 0;  o.fil[0].reset();  o.fil[1].reset(); }
+            for (int k = 0; k < numNoise; ++k) noiseAt[k] = noisePrev[k] = noiseCur[k] = 0.0f;
             for (auto& d : dest) d = 0.0f;
         }
         void flush()
@@ -544,6 +552,7 @@ private:
             if (std::abs (fbLpL) < 1.0e-20f) fbLpL = 0.0f;
             if (std::abs (fbLpR) < 1.0e-20f) fbLpR = 0.0f;
             for (int i = 0; i < 4; ++i) { if (std::abs (nodeL[i]) < 1.0e-20f) nodeL[i] = 0.0f;  if (std::abs (nodeR[i]) < 1.0e-20f) nodeR[i] = 0.0f; }
+            for (auto& o : osc) if (o.filMode != 0) { o.fil[0].flush();  o.fil[1].flush(); }
         }
     };
 
@@ -651,7 +660,7 @@ private:
             }
         }
         fbHpCoef = 1.0f - std::exp (-6.2831853f * 150.0f / (float) osRate);
-        glideCoef = params.glide > 0.5f ? 1.0f - std::exp (-dtMs / (params.glide * 0.33f)) : 1.0f;
+        glideCoef = glideMs() > 0.5f ? 1.0f - std::exp (-dtMs / (glideMs() * 0.33f)) : 1.0f;
         breathCoef = 1.0f - std::exp (-dtMs / std::max (1.0f, params.breathSmooth));
     }
 
@@ -791,6 +800,7 @@ private:
 
         float notePitch = v.pitch + P.pitch + bend * P.bendRange + chBend[v.channel & 15] + d[dPitch];
         if (line) notePitch += windVibrato;
+        notePitch += P.pitchFine * 0.01f;
         const float noteFreq = detail::noteHz (notePitch);
 
         // the wavetable oscillators
@@ -807,6 +817,7 @@ private:
             norm += weight[u] * weight[u];
         }
         norm = 1.0f / std::sqrt (std::max (0.05f, norm));
+        const float auxLevel = detail::clamp01 (P.auxLevel + d[dAuxLevel]);           // the overall aux amount: 1 leaves each depth as it is
         v.numOn = 0;
         for (int k = 0; k < numWt; ++k)
         {
@@ -820,13 +831,18 @@ private:
             o.tab = table[k];  o.mode = op.mode;  o.uni = ou;  o.auxSrc = std::max (0, std::min (numAux - 1, op.auxSrc));  o.rev = op.reverse;
             const float pos = detail::clamp01 (op.pos + d[oscDest (k, odPos)]), sign = op.invert ? -1.0f : 1.0f;
             const float a = detail::clamp01 (op.a + d[oscDest (k, odA)]), b = detail::clamp01 (op.b + d[oscDest (k, odB)]);
-            const float base = (op.keytrack ? notePitch : 60.0f + P.pitch) + (float) (12 * op.octave + op.semi) + (op.fine + d[oscDest (k, odFine)]) * 0.01f + d[oscDest (k, odPitch)];
+            const float base = (op.keytrack ? notePitch : 60.0f + P.pitch + P.pitchFine * 0.01f) + (float) (12 * op.octave + op.semi) + (op.fine + d[oscDest (k, odFine)]) * 0.01f + d[oscDest (k, odPitch)];
             const float pan = op.pan + d[oscDest (k, odPan)];
             float maxInc = 0.0f;
             for (int u = 0; u < ou; ++u)
             {
                 const float pl = ou > 1 ? place[u] : 0.0f, wt = (ou > 1 ? weight[u] * norm : 1.0f) * sign;
                 o.pk[u] = o.tab->pick (posSpread > 0.0f ? detail::clamp01 (pos + pl * posSpread) : pos);
+                if (! op.interp && o.pk[u].blend)                                  // no blending: the nearest frame, so the table steps
+                {
+                    if (o.pk[u].frac >= 0.5f) ++o.pk[u].f0;
+                    o.pk[u].frac = 0.0f;  o.pk[u].blend = false;
+                }
                 const float pitch = base + detune * pl * (1.0f + 0.13f * (float) (u & 1)) + (float) chord[u];
                 const float incF = std::min (0.45f, detail::noteHz (pitch) / os);
                 o.incF[u] = incF;  o.inc[u] = detail::u32 (incF);  maxInc = std::max (maxInc, incF);
@@ -836,18 +852,21 @@ private:
             }
             float rich = 1.0f;                                                     // how much brighter the mode makes the table: a duller mip keeps it clean
             o.mipFrac = 0.0f;
+            const float ax = op.strong ? 2.0f * a : a;                             // Strong: the first control goes twice as far
             switch (op.mode)
             {
-                case omBend:     o.k1 = std::exp2 (-5.0f * a);  o.k2 = b;  rich = 1.0f + 4.0f * a; break;
-                case omMirror:   o.k1 = a;  o.k2 = 0.5f + 0.45f * b;  rich = 1.0f + a * (1.0f + 4.0f * b); break;
-                case omSync:     o.k1 = 1.0f + 7.0f * a;  o.k2 = b;  rich = o.k1; break;
-                case omWrap:     o.k1 = 1.0f + 7.0f * a;  o.k2 = b;  rich = 1.0f + 2.0f * a; break;
-                case omFormant:  o.k1 = 1.0f + 7.0f * a;  o.k2 = b;  rich = o.k1; break;
-                case omFracture: o.k1 = std::exp2 (8.0f - 7.0f * a);  o.k2 = b; break;
-                case omBeast:    o.k1 = 0.6f * a;  o.k2 = b;  rich = 1.0f + 3.0f * a; break;
-                case omRandom:   o.k1 = a;  o.k2 = std::exp (-7.0f * b);  rich = 1.0f + 3.0f * a; break;
-                case omJitter:   o.k2 = std::exp (-7.0f * b);  o.k1 = a * a * 0.05f * std::min (30.0f, 1.0f / std::sqrt (o.k2)); break;
-                default:         o.k1 = a < 0.002f ? 0.5f : 0.5f - 0.45f * a;  rich = 1.0f + 2.0f * a; break;
+                case omBend:     o.k1 = std::exp2 (-5.0f * ax);  o.k2 = b;  rich = 1.0f + 4.0f * ax; break;
+                case omMirror:   o.k1 = ax;  o.k2 = 0.5f + 0.45f * b;  rich = 1.0f + ax * (1.0f + 4.0f * b); break;
+                case omSync:     o.k1 = 1.0f + 7.0f * ax;  o.k2 = b;  rich = o.k1; break;
+                case omWrap:     o.k1 = 1.0f + 7.0f * ax;  o.k2 = b;  rich = 1.0f + 2.0f * ax; break;
+                case omFormant:  o.k1 = 1.0f + 7.0f * ax;  o.k2 = b;  rich = o.k1; break;
+                case omFracture: o.k1 = std::max (2.0f, std::exp2 (8.0f - 7.0f * ax));  o.k2 = b; break;       // two steps at the most
+                case omBeast:    o.k1 = 0.6f * ax;  o.k2 = b;  rich = 1.0f + 3.0f * ax; break;
+                case omRandom:   o.k1 = ax;  o.k2 = std::exp (-7.0f * b);  rich = 1.0f + 3.0f * ax; break;
+                case omJitter:   o.k2 = std::exp (-7.0f * b);  o.k1 = ax * ax * 0.05f * std::min (30.0f, 1.0f / std::sqrt (o.k2)); break;
+                default:                                                           // Skew: past its normal end it keeps going, ten times sharper again
+                    o.k1 = ax < 0.002f ? 0.5f : ax <= 1.0f ? 0.5f - 0.45f * ax : 0.05f * std::pow (10.0f, 1.0f - ax);
+                    rich = 1.0f + 2.0f * ax + (ax > 1.0f ? 8.0f * (ax - 1.0f) : 0.0f); break;
             }
             o.mip = Table::mipFor (maxInc * rich);
             o.mip2 = std::min (wt::numMips - 1, o.mip + 1);
@@ -858,9 +877,22 @@ private:
             }
             const float level = detail::clampf (op.level + d[oscDest (k, odLevel)], 0.0f, 1.5f);
             const float pm1 = detail::clampf (op.pm1 + d[oscDest (k, odPm1)], 0.0f, 1.0f) * 2.0f, pm2 = detail::clampf (op.pm2 + d[oscDest (k, odPm2)], 0.0f, 1.0f) * 2.0f;
-            const float aux = detail::clampf (op.aux + d[oscDest (k, odAux)], 0.0f, 1.0f) * 2.0f;
+            const float aux = detail::clampf (op.aux + d[oscDest (k, odAux)], 0.0f, 1.0f) * 2.0f * auxLevel;
             o.levelInc = (level - o.level) * inv;  o.pm1Inc = (pm1 - o.pm1) * inv;  o.pm2Inc = (pm2 - o.pm2) * inv;  o.auxInc = (aux - o.aux) * inv;
             if (first) { o.level = level;  o.pm1 = pm1;  o.pm2 = pm2;  o.aux = aux;  o.levelInc = o.pm1Inc = o.pm2Inc = o.auxInc = 0.0f; }
+
+            // its own filter, set from the oscillator's note: to the left a low-pass from far above the note down to the note itself,
+            // to the right a high-pass from two octaves under the note up to five octaves over it. The middle is no filter at all.
+            const float fa = detail::clampf (op.filter + d[dOscFilter0 + k], -1.0f, 1.0f);
+            const int fm = fa < 0.0f ? 1 : fa > 0.0f ? 2 : 0;
+            if (fm != 0)
+            {
+                if (o.filMode == 0) { o.fil[0].reset();  o.fil[1].reset(); }
+                const float f0 = detail::noteHz (base), amt = std::abs (fa);
+                const float fc = f0 * (fm == 1 ? std::exp2 (10.0f * (1.0f - amt)) : std::exp2 (7.0f * amt - 2.0f));
+                o.filG = std::tan (dsp::pi * detail::clampf (fc, 16.0f, 0.45f * os) / os);
+            }
+            o.filMode = fm;
         }
 
         // the phase-modulation oscillators
@@ -871,6 +903,7 @@ private:
             const float hz = (pp.fixed ? 100.0f * pp.ratio : noteFreq * pp.ratio) * std::exp2 (semis * (1.0f / 12.0f));
             v.pmInc[k] = std::min (0.45f, hz / os);
             v.pmLevel[k] = detail::clampf (pp.level + d[k == 0 ? dPm1Level : dPm2Level], 0.0f, 1.0f);
+            v.pmShape[k] = pp.shape;
         }
 
         // noise
@@ -880,6 +913,10 @@ private:
             v.noiseOn[k] = np.on;  v.noiseType[k] = np.type;
             v.noiseLevel[k] = detail::clampf (np.level + d[k == 0 ? dNoise1Level : dNoise2Level], 0.0f, 1.0f);
             v.noiseColor[k] = detail::clamp01 (np.color + d[k == 0 ? dNoise1Color : dNoise2Color] + np.key * (v.pitch - 60.0f) * (1.0f / 48.0f));
+            // its pitch: how many steps the generator takes for each sample (1: one, as it always did)
+            const float semis = detail::clampf (np.pitch + d[k == 0 ? dNoise1Pitch : dNoise2Pitch] + (np.track ? notePitch - 60.0f : 0.0f), -48.0f, 36.0f);
+            v.noisePitched[k] = std::abs (semis) >= 1.0e-4f;
+            v.noiseStep[k] = v.noisePitched[k] ? std::exp2 (semis * (1.0f / 12.0f)) : 1.0f;
         }
 
         // inserts and the filter
@@ -957,7 +994,8 @@ private:
             for (int k = 0; k < numPm; ++k)
             {
                 v.pmPh[k] += v.pmInc[k];  if (v.pmPh[k] >= 1.0f) v.pmPh[k] -= 1.0f;
-                pm[k] = detail::sinC (v.pmPh[k]) * v.pmLevel[k];
+                const float ph = v.pmPh[k];
+                pm[k] = (v.pmShape[k] == pmTriangle ? (ph < 0.25f ? 4.0f * ph : ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f) : detail::sinC (ph)) * v.pmLevel[k];
             }
             // the wavetable oscillators: the odd ones (1, 3, 5, 7) are summed as one group and the even ones as another
             float ol[numWt], orr[numWt], g1l = 0.0f, g1r = 0.0f, g2l = 0.0f, g2r = 0.0f;
@@ -977,13 +1015,29 @@ private:
                     const float s = detail::oscRead (o, u, base, o.rev ? 0u - ph : ph, v.rng);
                     sl += s * o.gl[u];  sr2 += s * o.gr[u];
                 }
+                if (o.filMode != 0)                                                    // its own filter
+                {
+                    o.fil[0].tick (sl, o.filG, 1.4142f);  o.fil[1].tick (sr2, o.filG, 1.4142f);
+                    sl = o.filMode == 1 ? o.fil[0].lp : o.fil[0].hp;  sr2 = o.filMode == 1 ? o.fil[1].lp : o.fil[1].hp;
+                }
                 ol[k] = sl * o.level;  orr[k] = sr2 * o.level;
                 v.aux[auxOfOsc (k)] = 0.5f * (ol[k] + orr[k]);
                 if ((k & 1) == 0) { g1l += ol[k];  g1r += orr[k]; } else { g2l += ol[k];  g2r += orr[k]; }
             }
             float nz[numNoise] = {};
             for (int k = 0; k < numNoise; ++k)
-                if (v.noiseOn[k]) nz[k] = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os) * v.noiseLevel[k];
+                if (v.noiseOn[k])
+                {
+                    float y;
+                    if (! v.noisePitched[k]) y = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os);
+                    else                                                               // pitched: the generator runs faster or slower, read in between
+                    {
+                        v.noiseAt[k] += v.noiseStep[k];
+                        while (v.noiseAt[k] >= 1.0f) { v.noiseAt[k] -= 1.0f;  v.noisePrev[k] = v.noiseCur[k];  v.noiseCur[k] = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os); }
+                        y = v.noisePrev[k] + (v.noiseCur[k] - v.noisePrev[k]) * v.noiseAt[k];
+                    }
+                    nz[k] = y * v.noiseLevel[k];
+                }
             v.aux[auxNoise1] = nz[0];  v.aux[auxNoise2] = nz[1];
             v.modAud[0] += v.modAudInc[0];  v.modAud[1] += v.modAudInc[1];
             v.aux[auxModAudio] = v.modAud[0];  v.aux[auxModAudio + 1] = v.modAud[1];

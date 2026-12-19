@@ -246,6 +246,30 @@ namespace
         // Breath To Brightness is for sounds with no matrix row from Breath to the cutoff. A sound that has one keeps its own amount.
         B.f ("breathbright", "Breath To Brightness", unit, 0.5f, percent, [] (Params& p, float x) { p.breathBright = x; });
         B.f ("lipvib", "Lip Vibrato", Range (0.0f, 100.0f), 35.0f, cents, [] (Params& p, float x) { p.lipVibrato = x; });
+        // added later again (oscillators, phase modulation, noise and pitch). Each default leaves an older sound as it was.
+        for (int k = 0; k < numWt; ++k)
+        {
+            const size_t z = (size_t) k;
+            const String n = "Osc " + String (k + 1) + " ";
+            B.b (pid::osc (k, "interp"), n + "Blend Frames", true, [z] (Params& p, float x) { p.osc[z].interp = yes (x); });
+            B.f (pid::osc (k, "filter"), n + "Filter", bipolarUnit, 0.0f, signedPercent, [z] (Params& p, float x) { p.osc[z].filter = x; });
+            B.b (pid::osc (k, "strong"), n + "Strong", false, [z] (Params& p, float x) { p.osc[z].strong = yes (x); });
+        }
+        for (int k = 0; k < numPm; ++k)
+        {
+            const size_t z = (size_t) k;
+            B.c (pid::pm (k, "shape"), "PM " + String (k + 1) + " Shape", list (pmShapeNames()), pmSine, [z] (Params& p, float x) { p.pm[z].shape = whole (x); });
+        }
+        B.f ("aux_level", "Aux Level", unit, 1.0f, percent, [] (Params& p, float x) { p.auxLevel = x; });
+        for (int k = 0; k < numNoise; ++k)
+        {
+            const size_t z = (size_t) k;
+            const String n = "Noise " + String (k + 1) + " ";
+            B.f (pid::noise (k, "pitch"), n + "Pitch", Range (-24.0f, 24.0f), 0.0f, semis, [z] (Params& p, float x) { p.noise[z].pitch = x; });
+            B.b (pid::noise (k, "track"), n + "Pitch Follows Keys", false, [z] (Params& p, float x) { p.noise[z].track = yes (x); });
+        }
+        B.f ("pitchfine", "Pitch Fine", Range (-100.0f, 100.0f), 0.0f, cents, [] (Params& p, float x) { p.pitchFine = x; });
+        B.b ("glideon", "Glide On", true, [] (Params& p, float x) { p.glideOn = yes (x); });
         return std::move (B.v);
     }
 }

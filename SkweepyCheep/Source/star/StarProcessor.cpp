@@ -75,8 +75,12 @@ namespace
             case dUniSpread:  return "Spread";
             case dUniPos:     return "Unison Pos";
             case dFilFm:      return "Filter FM";
+            case dNoise1Pitch:
+            case dNoise2Pitch: return "Noise " + String (d - dNoise1Pitch + 1) + " Pitch";
+            case dAuxLevel:   return "Aux";
             default:          break;
         }
+        if (d >= dOscFilter0 && d < dOscFilter0 + numWt) return d == dOscFilter0 ? String ("Osc Filter") : "Osc " + String (d - dOscFilter0 + 1) + " Filter";
         if (d >= dFx0 && d < dModRate0)
         {
             const int slot = (d - dFx0) / 3, w = (d - dFx0) % 3, type = whole (pid::fx (slot, "type"));

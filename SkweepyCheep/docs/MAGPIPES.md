@@ -117,7 +117,9 @@ solid mono sub.
 Two noises, **1** and **2**. Each has a switch, a **level** fader and a type: White, Pink, Brown, Violet, Digital, Crackle, Metal,
 Wind, Hiss, Rumble, Static, Geiger or Recorded.
 
-- **Recorded** plays the air that MAKE WAVETABLE's Full took from a recording (see From Audio). It loops. **pitch** (and KEYS) play it
+- **Recorded** plays the air that MAKE WAVETABLE's Full took from a recording (see From Audio). It goes on for as long as the note
+  is held, however long: after playing through once it carries on as short stretches taken from random places in it, each
+  crossfaded into the next, so it never runs out and never repeats. **pitch** (and KEYS) play it
   faster or slower, like a tape. **colour** darkens it from the right (fully right, it is as recorded). With no recording it is
   silent. The air is saved with the sound, in your presets and the project.
 
@@ -472,7 +474,7 @@ at first). That oscillator's Wavetable is set to User Wavetable. **Detail** says
     last frame.
   - The recording minus its harmonics is its air: breath, noise and the attack's click.
     - When the air goes on under the held note (a breath, a bow, a reed), a noise of the type **Recorded** plays the recording's own
-      air, looped, so a held note keeps breathing for as long as you hold it. Its formants and rattles stay as recorded.
+      air, and keeps it going for as long as you blow or hold the key, without repeating. Its formants and rattles stay as recorded.
     - When the air is mostly the attack (a pluck, a hit), a noise kind shaped to its spectrum plays it, and a mod envelope gives it
       the attack's short burst.
   - The amp envelope follows the recording's loudness: its attack, decay, sustain and release.
@@ -506,7 +508,8 @@ What it does not do:
 
 - The four sounds are factory presets moved towards the recording. They share its pitch, its loudness shape and its brightness, not
   its exact tone. For its exact tone, make a wavetable.
-- The recording's air is up to 4 seconds of it, looped; a very long breath that changes over time repeats after that. The part right
+- The recording's air is up to 4 seconds of it. A held note goes on with stretches of that, so a breath that changes over a long
+  time (gets rougher, say) stays as it was in those 4 seconds. The part right
   under the lowest harmonics cannot be told apart from the tone, so it is filled in from the air around it.
 - Pitch moves come back as one vibrato (with its delay and fade), one scoop and one drift. A vibrato that changes rate, or a melody
   of several notes, does not.

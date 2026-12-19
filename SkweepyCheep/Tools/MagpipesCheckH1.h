@@ -166,6 +166,46 @@ inline void fullLimitsChecks()
         say ("air held " + String (3.0 * hold, 1) + " s: late against early " + String (ratioDb, 1) + " dB, largest step " + String (jump, 3) + " (peak " + String (longNote.getMagnitude (0, 0, longNote.getNumSamples()), 3) + ")");
         check (finite && std::abs (ratioDb) <= 3.0 && jump < 0.5f * longNote.getMagnitude (0, 0, longNote.getNumSamples()),
                "H1: the recording's air carries on (looped) for a note held three times as long, as loud late as early (within 3 dB) and without a jump");
+
+        // blown for 40 seconds, the air alone: it never runs out, stays as loud, and never repeats (no copy of itself one loop later)
+        if (nz >= 0)
+        {
+            std::array<float, numWt> oscWas {};
+            for (int k = 0; k < numWt; ++k) { oscWas[(size_t) k] = getParam (p, pid::osc (k, "on"));  setParam (p, pid::osc (k, "on"), 0.0f); }
+            const double secs = 40.0;
+            const auto airOnly = g1::playNote (p, flute.note, secs);
+            for (int k = 0; k < numWt; ++k) setParam (p, pid::osc (k, "on"), oscWas[(size_t) k]);
+            const auto air = p.getUserAir (nz);
+            const float* x = airOnly.getReadPointer (0);
+            double lo = 1.0e9, hi = 0.0;
+            for (double t = 1.0; t + 1.0 <= secs; t += 1.0)
+            {
+                const double r = airOnly.getRMSLevel (0, (int) (t * sr), (int) sr);
+                lo = std::min (lo, r);  hi = std::max (hi, r);
+            }
+            const double spreadDb = 20.0 * std::log10 (std::max (1.0e-9, hi) / std::max (1.0e-9, lo));
+            const auto corrAt = [&] (int lag)
+            {
+                double xy = 0.0, xx = 0.0, yy = 0.0;
+                for (int i = (int) (5.0 * sr); i + lag < (int) ((secs - 1.0) * sr); ++i)
+                {
+                    xy += (double) x[i] * x[i + lag];  xx += (double) x[i] * x[i];  yy += (double) x[i + lag] * x[i + lag];
+                }
+                return xy / std::max (1.0e-12, std::sqrt (xx * yy));
+            };
+            double repeat = 0.0;
+            int period = 0;
+            if (air != nullptr && air->loopTo > air->loopFrom)
+            {
+                period = (int) std::lround ((air->loopTo - air->loopFrom) * sr / air->rate);
+                for (int m = 1; m <= 3; ++m)
+                    for (int d = -3; d <= 3; ++d) repeat = std::max (repeat, std::abs (corrAt (m * period + d)));
+            }
+            say ("air blown " + String (secs, 0) + " s: louder and quieter seconds within " + String (spreadDb, 1) + " dB, its likeness to itself one, two and three loops ("
+                 + String (period / sr, 2) + " s) later " + String (repeat, 3) + " (a plain loop gives about 1)");
+            check (period > 0 && lo > 1.0e-4 && spreadDb <= 3.0 && repeat < 0.15,
+                   "H1: blown for 40 seconds the recording's air never runs out, keeps its level (every second within 3 dB of the others) and never repeats itself");
+        }
     }
     {
         const auto pluck = g1::record (g1::pluckedBass());

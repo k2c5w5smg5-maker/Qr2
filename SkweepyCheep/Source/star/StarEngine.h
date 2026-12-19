@@ -609,6 +609,8 @@ private:
         float noiseStep[numNoise] = {}, noiseAt[numNoise] = {}, noisePrev[numNoise] = {}, noiseCur[numNoise] = {};   // a pitched noise: generator steps per sample
         bool noisePitched[numNoise] = {};
         double airPos[numNoise] = {};                                                  // Recorded: where in the air it plays (samples at its rate)
+        double airPosB[numNoise] = {}, airFade[numNoise] = {}, airNext[numNoise] = {}; // the next stretch, how far into the crossfade to it, where the next one starts
+        std::uint32_t airRnd[numNoise] = { 0x9E3779B9u, 0x7F4A7C15u };                // where the next stretch is taken from
         float airLp[numNoise] = {};
         int pmShape[numPm] = {};
         dsp::Insert ins[numIns][2];
@@ -645,7 +647,7 @@ private:
             for (int i = 0; i < 4; ++i) nodeL[i] = nodeR[i] = 0.0f;
             modAud[0] = modAud[1] = modAudInc[0] = modAudInc[1] = 0.0f;
             for (auto& o : osc) { o.level = o.levelInc = 0.0f; for (int u = 0; u < maxUnison; ++u) o.prev[u] = o.wob[u] = o.rndT[u] = 0.0f;  o.filMode = 0;  o.fil[0].reset();  o.fil[1].reset(); }
-            for (int k = 0; k < numNoise; ++k) { noiseAt[k] = noisePrev[k] = noiseCur[k] = 0.0f;  airPos[k] = 0.0;  airLp[k] = 0.0f; }
+            for (int k = 0; k < numNoise; ++k) { noiseAt[k] = noisePrev[k] = noiseCur[k] = 0.0f;  airPos[k] = airPosB[k] = 0.0;  airFade[k] = -1.0;  airNext[k] = -1.0;  airLp[k] = 0.0f; }
             for (auto& d : dest) d = 0.0f;
         }
         void flush()
@@ -1173,17 +1175,57 @@ private:
                         if (const auto* a = air[k])
                         {
                             const int size = (int) a->data.size();
-                            double& at = v.airPos[k];
-                            if (at < (double) size)
+                            const auto read = [a, size] (double at)                    // 4-point Hermite: flat to the top of the air's band
                             {
-                                const int i0 = (int) at;                               // 4-point Hermite: flat to the top of the air's band
+                                const int i0 = std::clamp ((int) at, 0, size - 1);
                                 const float t = (float) (at - i0);
                                 const float ym = a->data[(size_t) std::max (0, i0 - 1)], y0 = a->data[(size_t) i0];
                                 const float y1 = a->data[(size_t) std::min (size - 1, i0 + 1)], y2 = a->data[(size_t) std::min (size - 1, i0 + 2)];
                                 const float c1 = 0.5f * (y1 - ym), c2 = ym - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym) + 1.5f * (y0 - y1);
-                                y = ((c3 * t + c2) * t + c1) * t + y0;
-                                at += a->rate / os * v.noiseStep[k];
-                                if (a->loopTo > a->loopFrom && a->loopTo <= size && at >= (double) a->loopTo) at -= (double) (a->loopTo - a->loopFrom);
+                                return ((c3 * t + c2) * t + c1) * t + y0;
+                            };
+                            const double step = a->rate / os * v.noiseStep[k];
+                            const bool looped = a->loopTo > a->loopFrom && a->loopTo <= size;
+                            // While the note is held the air never runs out and never repeats: after it has played through once it goes
+                            // on as stretches taken from random places in its loop, each crossfaded into the next (equal power).
+                            const double loopLen = looped ? (double) (a->loopTo - a->loopFrom) : 0.0;
+                            const double fade = std::min (std::clamp (loopLen / 8.0, 0.02 * a->rate, 0.1 * a->rate), loopLen / 4.0);
+                            double& at = v.airPos[k];
+                            if (! looped)
+                            {
+                                if (at < (double) size) { y = read (at);  at += step; }
+                            }
+                            else if (fade < 64.0)                                      // too short to cut up: plain loop
+                            {
+                                y = read (at);  at += step;
+                                if (at >= (double) a->loopTo) at -= loopLen;
+                            }
+                            else
+                            {
+                                if (v.airNext[k] < 0.0) v.airNext[k] = (double) a->loopTo - fade;
+                                if (v.airFade[k] < 0.0)
+                                {
+                                    y = read (at);  at += step;
+                                    if (at >= v.airNext[k])                            // start the next stretch
+                                    {
+                                        auto& r = v.airRnd[k];
+                                        r ^= r << 13;  r ^= r >> 17;  r ^= r << 5;
+                                        const double room = std::max (0.0, loopLen - 3.0 * fade);
+                                        v.airPosB[k] = (double) a->loopFrom + room * (double) (r >> 8) * (1.0 / 16777216.0);
+                                        v.airFade[k] = 0.0;
+                                    }
+                                }
+                                else
+                                {
+                                    const float th = (float) (v.airFade[k] / fade) * 1.5707963f;
+                                    y = read (at) * std::cos (th) + read (v.airPosB[k]) * std::sin (th);
+                                    at += step;  v.airPosB[k] += step;  v.airFade[k] += step;
+                                    if (v.airFade[k] >= fade)
+                                    {
+                                        at = v.airPosB[k];  v.airFade[k] = -1.0;
+                                        v.airNext[k] = at + fade;
+                                    }
+                                }
                             }
                             const float c = 0.02f + 0.98f * v.noiseColor[k] * v.noiseColor[k];   // Colour: a one-pole low-pass, open at 1
                             v.airLp[k] += c * (y - v.airLp[k]);

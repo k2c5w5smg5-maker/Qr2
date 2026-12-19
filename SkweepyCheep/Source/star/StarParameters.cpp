@@ -288,6 +288,18 @@ namespace
             B.b (pid::mod (k, "reset"), n + "Reset", true, [z] (Params& p, float x) { p.mod[z].reset = yes (x); });
             B.b (pid::mod (k, "noteoff"), n + "Starts At Note Off", false, [z] (Params& p, float x) { p.mod[z].noteOff = yes (x); });
         }
+        // added later again (the LFOs). Each default leaves an older sound as it was.
+        for (int k = 0; k < numMod; ++k)
+        {
+            const size_t z = (size_t) k;
+            const String n = "Mod " + String (k + 1) + " ";
+            B.f (pid::mod (k, "ajitter"), n + "Amp Jitter", unit, 0.0f, percent, [z] (Params& p, float x) { p.mod[z].ajitter = x; });
+            B.f (pid::mod (k, "thresh"), n + "Threshold", unit, 0.0f, percent, [z] (Params& p, float x) { p.mod[z].thresh = x; });
+            B.f (pid::mod (k, "ldelay"), n + "LFO Delay", skewed (0.0f, 5000.0f, 300.0f), 0.0f, millis, [z] (Params& p, float x) { p.mod[z].ldelay = x; });
+            B.f (pid::mod (k, "fall"), n + "Fall", skewed (0.0f, 10000.0f, 500.0f), 0.0f, millis, [z] (Params& p, float x) { p.mod[z].fall = x; });
+            B.b (pid::mod (k, "once"), n + "Once", false, [z] (Params& p, float x) { p.mod[z].once = yes (x); });
+            B.b (pid::mod (k, "fast"), n + "Fast", false, [z] (Params& p, float x) { p.mod[z].fast = yes (x); });
+        }
         return std::move (B.v);
     }
 }

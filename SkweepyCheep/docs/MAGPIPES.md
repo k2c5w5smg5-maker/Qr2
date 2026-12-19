@@ -114,10 +114,23 @@ Eight modulators, chosen on the left; each lamp shows how far its modulator is m
   decay, holds for hold 2 and lets go by itself; **Loop** starts the attack again and again while the key is down. **RESET** off makes a
   new note go on from where the envelope is, in place of from zero. **NOTE OFF** makes it wait at zero and start when the key is let go.
   With **GLOBAL** on, one envelope serves all notes: every new note starts it again, and it lets go when no key is held.
-- **LFO**: sine, triangle, two saws, square, random or smooth random. Its rate is free or synced to the song. It has phase, fade in,
-  jitter and smooth.
-- **Random LFO**: smooth wandering.
+- **LFO**: sine, triangle, two saws, square, random or smooth random. Its rate is free or synced to the song. It has a phase and a
+  rise (fade in).
+- **Random LFO**: a new random value every cycle. **Shape** (smooth) takes it from hard steps to a smooth wander, and **freq jitter**
+  makes its steps uneven in length. These two work on the Random LFO only: the plain LFO and the Switcher LFO ignore them.
 - **Switcher LFO**: two shapes. **Switch every** changes from one to the other every so many cycles; at 0 it blends them with **morph**.
+- All three LFOs also have:
+  - **Level**: how far it goes, before the amounts it is routed with.
+  - **Amp jitter**: each cycle comes out a little lower, by chance (at 100 % a cycle can be anywhere from full height to nothing).
+  - **Threshold**: values nearer zero than this give zero; the rest is stretched so the LFO still reaches its full swing. On a
+    unipolar LFO that is the bottom part of the wave, on a bipolar one the part around the middle.
+  - **Delay**: it gives zero this long after it starts, then begins from its phase. **Rise** then fades it in, and **fall** fades it out
+    again to zero (fall 0: it stays).
+  - **ONCE**: it runs one cycle and stays where that cycle ends (LOOPS: it repeats).
+  - **FAST**: a new random value every control period, whatever the rate, for a noise-like wobble. That is 1/8 of the sample rate
+    (6000 values a second at 48 kHz), so it roughens a sound but is not full audio-rate noise.
+  - Delay, rise, fall and ONCE start again whenever the phase does: on each note with **RETRIG** on, or, for a shared LFO, on the
+    first note after silence.
 
 **RETRIG** restarts it on each note, **BIPOLAR** swings it both ways and **GLOBAL** shares one modulator across every note (VOICE gives
 each note its own). Modulators do nothing until they are routed on the matrix (or patched in as audio).

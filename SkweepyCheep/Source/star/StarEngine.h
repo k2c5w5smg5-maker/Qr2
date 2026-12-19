@@ -108,6 +108,9 @@ namespace detail
         int cycles = 0;                          // switcher: whole cycles since it started
         bool waiting = false;                    // an envelope that starts at note off: the key is still down
         bool startedAtOff = false;               // ... and it has started: letting go again does not stop it
+        float jit = 0.0f;                        // an LFO: this cycle's draw for Amp Jitter, 0..1
+        float waited = 0.0f, gone = 0.0f;        // ... ms of its delay so far; ms of its fall so far
+        float travel = 0.0f;                     // ... how far its phase has run since it started (Once stops it at one cycle)
     };
     inline float lfoWave (int shape, float ph, const ModState& m)
     {
@@ -141,14 +144,24 @@ namespace detail
         const double beats = wt::lfoSyncBeats (p.sync);
         float hz = beats > 0.0 ? (float) (bpm / (60.0 * beats)) : p.rate;
         if (std::abs (rateOct) > 1.0e-6f) hz *= std::exp2 (rateOct);
-        m.phase += hz * dtMs * 0.001f * m.speed;
+        if (p.ldelay > 0.0f && m.waited < p.ldelay) { m.waited += dtMs;  return m.out = 0.0f; }     // Delay: zero, and the phase waits
+        float step = hz * dtMs * 0.001f * m.speed;
+        bool stopped = false;
+        if (p.once)                                                            // Once: the phase stops just short of one whole cycle
+        {
+            static constexpr float end = 1.0f - 1.0e-5f;
+            if (m.travel + step >= end) { step = std::max (0.0f, end - m.travel);  stopped = true; }
+            m.travel += step;
+        }
+        m.phase += step;
         bool wrapped = false;
         while (m.phase >= 1.0f) { m.phase -= 1.0f; wrapped = true; }
         if (wrapped)
         {
             ++m.cycles;
             m.cur = m.next;  m.next = rng.next();
-            m.speed = p.type == mtRandom ? std::exp2 (1.5f * p.jitter * rng.next()) : 1.0f;
+            m.speed = p.type == mtRandom ? std::exp2 (1.5f * p.jitter * rng.next()) : 1.0f;      // Freq Jitter: the Random LFO only
+            if (p.ajitter > 0.0f) m.jit = rng.uni();
         }
         float v = 0.0f;
         if (p.type == mtRandom)
@@ -165,8 +178,26 @@ namespace detail
         }
         else
             v = lfoWave (p.shape, m.phase, m);
+        if (p.fast)                                                            // Fast: a new random value every control period
+        {
+            if (! stopped) m.cur = rng.next();                               // (once it has stopped it keeps its last value)
+            v = m.cur;
+        }
+        float u = p.bipolar ? v : 0.5f + 0.5f * v;
+        if (p.ajitter > 0.0f) u *= 1.0f - clamp01 (p.ajitter) * m.jit;         // Amp Jitter: each cycle a little lower (nearer zero), by chance
+        if (p.thresh > 0.0f)                                                   // Threshold: what is nearer zero gives zero
+        {
+            const float t = clamp01 (p.thresh), a = std::abs (u);
+            u = t >= 0.999f || a <= t ? 0.0f : std::copysign ((a - t) / (1.0f - t), u);
+        }
         m.fade = p.fadeIn > 0.5f ? std::min (1.0f, m.fade + dtMs / p.fadeIn) : 1.0f;
-        return m.out = (p.bipolar ? v : 0.5f + 0.5f * v) * m.fade * p.level;
+        float out = u * m.fade * p.level;
+        if (p.fall > 0.5f && m.fade >= 1.0f)                                   // Fall: once it has risen, it fades out
+        {
+            m.gone = std::min (m.gone + dtMs, p.fall);
+            out *= 1.0f - m.gone / p.fall;
+        }
+        return m.out = out;
     }
     inline bool isEnvelope (const ModParams& p)  { return p.type == mtEnv || p.type == mtExciter; }
     // a note starts: an envelope from zero (Reset off: from where it is), or, if it starts at note off, it waits at zero
@@ -180,7 +211,16 @@ namespace detail
     inline void modStart (ModState& m, const ModParams& p, dsp::Rng& rng, bool fromZero)
     {
         envStart (m, p, fromZero);
-        if (p.retrig) { m.phase = p.phase - std::floor (p.phase);  m.fade = 0.0f;  m.cycles = 0;  m.cur = rng.next();  m.next = rng.next();  m.speed = 1.0f; }
+        if (p.retrig)
+        {
+            m.phase = p.phase - std::floor (p.phase);  m.fade = 0.0f;  m.cycles = 0;  m.cur = rng.next();  m.next = rng.next();  m.speed = 1.0f;
+            m.waited = m.gone = m.travel = 0.0f;
+            if (! isEnvelope (p))
+            {
+                if (p.ajitter > 0.0f) m.jit = rng.uni();                       // the first cycle's height (no number is drawn when it is off)
+                if (p.ldelay > 0.0f) m.out = 0.0f;                             // a delayed LFO shows zero from the very first period
+            }
+        }
     }
 
     // the key is let go: an envelope releases (after its second hold), one that waits for this starts, a one shot goes on

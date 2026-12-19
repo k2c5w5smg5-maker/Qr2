@@ -274,6 +274,7 @@ int main (int argc, char** argv)
     routesAndNamesChecks();                                 // A2: whole-synth routes and names
     oscPmNoiseChecks();                                     // A3: oscillators, phase modulation, noise and pitch
     envelopeChecks();                                       // A4: the envelopes
+    lfoChecks();                                            // A5: the LFOs
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

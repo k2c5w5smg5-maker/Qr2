@@ -111,6 +111,13 @@ struct ModParams                     // one of the eight modulators: an envelope
     bool noteOff = false;            // envelope: it waits at zero and starts when the key is let go
                                      // `global` on an envelope or exciter: one envelope for all notes. Every new note starts it again;
                                      // it lets go when no key is held
+    // the LFOs again (LFO, Random LFO, Switcher LFO). Delay, rise, fall and once start again where the phase and fade do (RETRIG)
+    float ajitter = 0.0f;            // 0..1: how much each cycle's height wanders (a new height every cycle)
+    float thresh = 0.0f;             // 0..1: values nearer zero than this give zero; the rest is stretched to keep the full swing
+    float ldelay = 0.0f;             // ms it gives zero after it starts, before it rises
+    float fall = 0.0f;               // ms it takes to fade out, once it has risen (0: it stays)
+    bool once = false;               // it runs one cycle, then stays where that cycle ends
+    bool fast = false;               // a new random value every control period, whatever the rate (noise, up to about 1/8 of the sample rate)
 };
 
 struct PerfParams                    // a performer: a drawn pattern of sixteen steps, twelve of them to choose from

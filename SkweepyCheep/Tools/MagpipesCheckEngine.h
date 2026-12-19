@@ -1840,4 +1840,183 @@ inline void envelopeChecks()
     }
 }
 
+namespace a5
+{
+    // an LFO of the kind given, alone in a Rig: free, bipolar, starting at its phase with each note
+    inline void lfo (ModParams& m, int type, float hz, float phase = 0.0f)
+    {
+        m = ModParams();
+        m.type = type;  m.rate = hz;  m.sync = 0;  m.phase = phase;  m.retrig = true;  m.bipolar = true;
+    }
+    // play one note and keep modulator 1's value after every control period
+    inline std::vector<float> trace (const std::function<void (ModParams&)>& setUp, double secs)
+    {
+        a4::Rig r;
+        setUp (r.p().mod[0]);
+        r.p().amp.sustain = 1.0f;
+        r.e->noteOn (48, 0.8f);
+        return r.run (secs, sMod1);
+    }
+    inline std::vector<float> part (const std::vector<float>& v, double fromMs, double toMs)
+    {
+        const size_t a = (size_t) jlimit (0, (int) v.size(), roundToInt (fromMs / a4::periodMs)), b = (size_t) jlimit (0, (int) v.size(), roundToInt (toMs / a4::periodMs));
+        return std::vector<float> (v.begin() + (long) a, v.begin() + (long) jmax (a, b));
+    }
+    inline float swing (const std::vector<float>& v)        { return v.empty() ? 0.0f : a4::most (v) - a4::least (v); }
+    inline float biggest (const std::vector<float>& v)      { float m = 0.0f;  for (auto x : v) m = jmax (m, std::abs (x));  return m; }
+    inline float zeroShare (const std::vector<float>& v)    { int n = 0;  for (auto x : v) n += std::abs (x) < 1.0e-6f ? 1 : 0;  return v.empty() ? 0.0f : (float) n / (float) v.size(); }
+    inline int changes (const std::vector<float>& v)        { int n = 0;  for (size_t i = 1; i < v.size(); ++i) n += a4::exact (v[i], v[i - 1]) ? 0 : 1;  return n; }
+    // how many control periods each whole step of a stepped trace lasts (the part-steps at the two ends left out)
+    inline std::vector<float> stepLengths (const std::vector<float>& v)
+    {
+        std::vector<float> len;
+        int last = -1;
+        for (size_t i = 1; i < v.size(); ++i)
+            if (! a4::exact (v[i], v[i - 1])) { if (last >= 0) len.push_back ((float) ((int) i - last));  last = (int) i; }
+        return len;
+    }
+}
+
+inline void lfoChecks()
+{
+    std::cout << "---- A5: the LFOs" << std::endl;
+    using namespace a4;
+    using namespace a5;
+    const char* kinds[] = { "LFO", "Random LFO", "Switcher LFO" };
+    const int types[] = { mtLfo, mtRandom, mtSwitcher };
+
+    {   // the new parameters come after every older one, with defaults that leave a sound as it was, and each reaches its place in the engine
+        StarProcessor p;
+        StringArray ids;
+        for (auto* prm : p.getParameters()) if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm)) ids.add (w->paramID);
+        StringArray added;
+        for (int k = 0; k < numMod; ++k) for (auto* w : { "ajitter", "thresh", "ldelay", "fall", "once", "fast" }) added.add (pid::mod (k, w));
+        const int last = ids.indexOf (pid::mod (numMod - 1, "noteoff"));
+        bool after = last >= 0;
+        for (const auto& id : added) after = after && ids.indexOf (id) > last;
+        check (after && added.size() == 48, "the 48 new LFO parameters come after every older one");
+
+        Params q;
+        Binding (p.apvts).read (q);
+        const Params plain;
+        bool defaults = true;
+        for (const auto& m : q.mod) defaults = defaults && exact (m.ajitter, 0.0f) && exact (m.thresh, 0.0f) && exact (m.ldelay, 0.0f) && exact (m.fall, 0.0f) && ! m.once && ! m.fast;
+        defaults = defaults && exact (plain.mod[0].ajitter, 0.0f) && exact (plain.mod[0].thresh, 0.0f) && exact (plain.mod[0].ldelay, 0.0f) && exact (plain.mod[0].fall, 0.0f)
+                            && ! plain.mod[0].once && ! plain.mod[0].fast;
+        check (defaults, "and start where an older sound is unchanged: no amp jitter, no threshold, no delay, no fall, looping, not fast");
+
+        for (int k = 0; k < numMod; ++k)
+        {
+            setParam (p, pid::mod (k, "ajitter"), 0.1f + 0.1f * (float) k);  setParam (p, pid::mod (k, "thresh"), 0.8f - 0.1f * (float) k);
+            setParam (p, pid::mod (k, "ldelay"), 50.0f + 25.0f * (float) k);  setParam (p, pid::mod (k, "fall"), 300.0f + 100.0f * (float) k);
+            setParam (p, pid::mod (k, "once"), (float) (k & 1));  setParam (p, pid::mod (k, "fast"), (float) ((k >> 1) & 1));
+        }
+        Binding (p.apvts).read (q);
+        const auto close = [] (float a, float b) { return std::abs (a - b) < 1.0e-3f * jmax (1.0f, std::abs (b)); };
+        bool reach = true;
+        for (int k = 0; k < numMod; ++k)
+        {
+            const auto& m = q.mod[(size_t) k];
+            reach = reach && close (m.ajitter, 0.1f + 0.1f * (float) k) && close (m.thresh, 0.8f - 0.1f * (float) k) && close (m.ldelay, 50.0f + 25.0f * (float) k)
+                    && close (m.fall, 300.0f + 100.0f * (float) k) && m.once == ((k & 1) != 0) && m.fast == (((k >> 1) & 1) != 0);
+        }
+        check (reach, "each new parameter reaches its own place in the engine (all eight modulators)");
+    }
+
+    {   // Level: scales the swing of every kind of LFO
+        String said;
+        bool ok = true;
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto full = trace ([&] (ModParams& m) { lfo (m, types[i], 7.0f); }, 1.0), half = trace ([&] (ModParams& m) { lfo (m, types[i], 7.0f);  m.level = 0.5f; }, 1.0);
+            const float a = swing (full), b = swing (half);
+            ok = ok && a > 0.5f && std::abs (b - 0.5f * a) < 1.0e-4f;
+            said << (i > 0 ? ", " : "") << kinds[i] << " " << String (a, 3) << " to " << String (b, 3);
+        }
+        check (ok, "Level at 50 % halves the swing of each kind of LFO (" + said + ")");
+    }
+
+    {   // Delay: zero until it has waited, then it starts from its phase
+        const auto t = trace ([] (ModParams& m) { lfo (m, mtLfo, 5.0f, 0.25f);  m.ldelay = 200.0f; }, 0.6);
+        const float during = biggest (part (t, 0.0, 199.0)), right = biggest (part (t, 201.0, 210.0)), later = swing (part (t, 210.0, 600.0));
+        check (exact (during, 0.0f) && right > 0.99f && later > 1.9f,
+               "Delay at 200 ms holds an LFO at zero (largest " + String (during, 6) + "), then it starts at its phase (" + String (right, 3) + ") and swings (" + String (later, 3) + ")");
+        a4::Rig r;                                                     // a shared LFO waits too, from the first note after silence
+        lfo (r.p().mod[0], mtRandom, 9.0f);  r.p().mod[0].global = true;  r.p().mod[0].ldelay = 150.0f;  r.p().amp.sustain = 1.0f;
+        r.e->noteOn (48, 0.8f);
+        const auto g = r.run (0.5, sMod1);
+        check (exact (biggest (part (g, 0.0, 149.0)), 0.0f) && swing (part (g, 151.0, 500.0)) > 0.2f,
+               "and a shared Random LFO waits its 150 ms at zero too (then swings " + String (swing (part (g, 151.0, 500.0)), 3) + ")");
+    }
+
+    {   // Once: one cycle, then it stays where the cycle ends
+        const auto loops = trace ([] (ModParams& m) { lfo (m, mtLfo, 5.0f); }, 0.8), once = trace ([] (ModParams& m) { lfo (m, mtLfo, 5.0f);  m.once = true; }, 0.8);
+        const float first = swing (part (once, 0.0, 200.0)), after = swing (part (once, 202.0, 800.0)), still = swing (part (loops, 202.0, 800.0));
+        const auto saw = trace ([] (ModParams& m) { lfo (m, mtLfo, 5.0f);  m.shape = skweepy::wt::lsSawUp;  m.once = true; }, 0.5);
+        check (first > 1.9f && exact (after, 0.0f) && still > 1.9f && saw.back() > 0.99f,
+               "Once runs one 200 ms cycle (swing " + String (first, 3) + ") and stops (swing after it " + String (after, 6) + "; looping " + String (still, 3)
+               + "); a rising saw stays at its top (" + String (saw.back(), 3) + ")");
+    }
+
+    {   // Threshold: what is nearer zero than it gives zero, so more of the time is zero; the full swing is kept
+        String said;
+        bool ok = true;
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto plain = trace ([&] (ModParams& m) { lfo (m, types[i], 20.0f);  m.shape2 = skweepy::wt::lsTriangle; }, 3.0),
+                       held = trace ([&] (ModParams& m) { lfo (m, types[i], 20.0f);  m.shape2 = skweepy::wt::lsTriangle;  m.thresh = 0.5f; }, 3.0);
+            const float z0 = zeroShare (plain), z1 = zeroShare (held);
+            ok = ok && z1 > z0 + 0.15f && z0 < 0.05f && (i == 1 || biggest (held) > 0.99f);
+            said << (i > 0 ? ", " : "") << kinds[i] << " " << String (100.0f * z0, 1) << " % to " << String (100.0f * z1, 1) << " %";
+        }
+        const auto sine = trace ([] (ModParams& m) { lfo (m, mtLfo, 3.0f);  m.thresh = 0.5f; }, 3.0);
+        ok = ok && std::abs (zeroShare (sine) - 1.0f / 3.0f) < 0.02f;                       // |sin| < 0.5 for a third of each cycle
+        check (ok, "Threshold at 50 % raises the share of zero output (" + said + "; a sine: " + String (100.0f * zeroShare (sine), 1) + " %, a third)");
+    }
+
+    {   // Fall: once it has risen, it fades out to zero and stays there
+        const auto t = trace ([] (ModParams& m) { lfo (m, mtLfo, 6.0f, 0.25f);  m.fall = 300.0f; }, 0.8);
+        const float early = biggest (part (t, 0.0, 40.0)), gone = biggest (part (t, 301.0, 800.0)), mid = biggest (part (t, 140.0, 170.0));
+        const auto risen = trace ([] (ModParams& m) { lfo (m, mtLfo, 6.0f, 0.25f);  m.fadeIn = 200.0f;  m.fall = 300.0f; }, 0.8);
+        check (early > 0.9f && mid < 0.6f && mid > 0.4f && exact (gone, 0.0f) && biggest (part (risen, 300.0, 450.0)) > 0.3f && exact (biggest (part (risen, 502.0, 800.0)), 0.0f),
+               "Fall at 300 ms fades an LFO out (at the start " + String (early, 3) + ", halfway " + String (mid, 3) + ", after it " + String (gone, 6)
+               + "); with a 200 ms rise it falls after the rise and reaches zero by 500 ms");
+    }
+
+    {   // Amp Jitter: each cycle's height wanders; without it every cycle is as high
+        const auto heights = [] (float aj)
+        {
+            const auto t = trace ([aj] (ModParams& m) { lfo (m, mtLfo, 10.0f);  m.ajitter = aj; }, 3.0);
+            std::vector<float> h;
+            for (int c = 0; c < 30; ++c) h.push_back (biggest (part (t, c * 100.0 + 5.0, c * 100.0 + 95.0)));
+            return h;
+        };
+        const auto steady = heights (0.0f), wander = heights (0.8f);
+        check (least (steady) > 0.999f && least (wander) < 0.6f && most (wander) <= 1.0f && swing (wander) > 0.4f,
+               "Amp Jitter at 80 % makes each cycle's height wander (" + String (least (wander), 3) + " to " + String (most (wander), 3) + "; without it all at " + String (least (steady), 3) + ")");
+        // Freq Jitter works on the Random LFO only (as the guide says)
+        const auto lfoA = trace ([] (ModParams& m) { lfo (m, mtLfo, 8.0f); }, 1.0), lfoB = trace ([] (ModParams& m) { lfo (m, mtLfo, 8.0f);  m.jitter = 1.0f; }, 1.0);
+        const auto rndA = trace ([] (ModParams& m) { lfo (m, mtRandom, 8.0f); }, 2.0), rndB = trace ([] (ModParams& m) { lfo (m, mtRandom, 8.0f);  m.jitter = 1.0f; }, 2.0);
+        float lfoGap = 0.0f;
+        for (size_t i = 0; i < lfoA.size(); ++i) lfoGap = jmax (lfoGap, std::abs (lfoA[i] - lfoB[i]));
+        const auto evenSteps = stepLengths (rndA), unevenSteps = stepLengths (rndB);
+        const float even = swing (evenSteps) * (float) periodMs, uneven = swing (unevenSteps) * (float) periodMs;
+        check (exact (lfoGap, 0.0f) && evenSteps.size() > 10 && unevenSteps.size() > 10 && even < 0.5f && uneven > 50.0f,
+               "Freq Jitter makes the Random LFO's steps uneven (longest less shortest: " + String (even, 2) + " ms to " + String (uneven, 1)
+               + " ms) and leaves the plain LFO alone, as the guide says");
+    }
+
+    {   // Fast: a new random value every control period, whatever the rate
+        const auto slow = trace ([] (ModParams& m) { lfo (m, mtRandom, 1.0f); }, 1.0), fast = trace ([] (ModParams& m) { lfo (m, mtRandom, 1.0f);  m.fast = true; }, 1.0);
+        const auto lfoFast = trace ([] (ModParams& m) { lfo (m, mtLfo, 1.0f);  m.fast = true;  m.bipolar = false; }, 1.0);
+        double sum = 0.0;
+        for (auto x : fast) sum += x;
+        const float mean = (float) (sum / (double) fast.size());
+        check (changes (slow) <= 2 && changes (fast) >= (int) fast.size() - 2 && least (fast) < -0.9f && most (fast) > 0.9f && std::abs (mean) < 0.1f
+                   && changes (lfoFast) >= (int) lfoFast.size() - 2 && least (lfoFast) >= 0.0f && most (lfoFast) <= 1.0f,
+               "Fast gives a new value every control period (" + String (changes (fast)) + " of " + String ((int) fast.size() - 1) + " periods; " + String (changes (slow))
+               + " at 1 Hz without it), spread both ways around zero (mean " + String (mean, 3) + "), and from zero up when unipolar");
+    }
+}
+
 } // namespace magcheck

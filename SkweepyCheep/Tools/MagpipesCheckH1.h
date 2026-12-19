@@ -252,6 +252,43 @@ inline void fullLimitsChecks()
                "H1: a vibrato that starts late and grows gets the LFO's Delay and Fade In, at its full depth");
     }
     {
+        // a vibrato that speeds up from 4.5 to 7.5 Hz between 0.4 and 1.8 s
+        auto spec = h1::moving ("speeding vibrato", 262.0, 2.4);
+        const auto rateAt = [] (double t) { return t < 0.4 ? 4.5 : t < 1.8 ? 4.5 + 3.0 * (t - 0.4) / 1.4 : 7.5; };
+        spec.semis = [rateAt] (double t)
+        {
+            double ph = 0.0;                                       // cycles so far, the integral of the rate
+            const double dt = 0.0005;
+            for (double u = 0.0; u < t; u += dt) ph += rateAt (u) * dt;
+            return 0.3 * std::sin (6.283185307179586 * ph);
+        };
+        const auto r = g1::record (spec);
+        const auto f = write (r, "Speeding Vibrato");
+        StarProcessor p;
+        g1::makeTable (p, f, r.audio.getNumSamples() / sr, 0, match::detailFull);
+        const auto L = p.getMadeLayer();
+        const auto heard = g1::playNote (p, r.note, spec.hold);
+        const auto heardRate = [&] (const AudioBuffer<float>& b, double a, double z)          // upward crossings of the mean pitch
+        {
+            std::vector<double> y;
+            for (double t = a; t < z; t += 0.004) y.push_back (h1::semisAt (b, t, spec.hz));
+            double mean = 0.0;
+            for (auto v : y) mean += v;
+            mean /= (double) y.size();
+            std::vector<double> ups;
+            for (size_t i = 1; i < y.size(); ++i)
+                if (y[i - 1] < mean && y[i] >= mean) ups.push_back (a + 0.004 * ((double) i - 1.0 + (mean - y[i - 1]) / (y[i] - y[i - 1])));
+            return ups.size() >= 2 ? (double) (ups.size() - 1) / (ups.back() - ups.front()) : 0.0;
+        };
+        const double recEarly = heardRate (r.audio, 0.15, 0.75), recLate = heardRate (r.audio, 1.75, 2.35);
+        const double early = heardRate (heard, 0.15, 0.75), late = heardRate (heard, 1.75, 2.35);
+        say ("speeding vibrato: found " + String ((int) L.vibRamp) + ", " + String (L.vibHz, 2) + " Hz to " + String (L.vibHzTo, 2) + " Hz from " + String (L.vibRampFromMs, 0)
+             + " ms over " + String (L.vibRampMs, 0) + " ms; heard " + String (early, 2) + " Hz early and " + String (late, 2) + " Hz late (the recording " + String (recEarly, 2)
+             + " and " + String (recLate, 2) + "); \"" + p.getWavetableFromAudioMessage() + "\"");
+        check (L.vibRamp && std::abs (early / recEarly - 1.0) <= 0.12 && std::abs (late / recLate - 1.0) <= 0.12 && p.getWavetableFromAudioMessage().contains ("speeds up"),
+               "H1: a vibrato that speeds up gets an envelope on its LFO's rate, and the made sound's vibrato is as fast as the recording's early and late (within 12 %)");
+    }
+    {
         auto spec = h1::moving ("drift", 247.0, 2.0);
         spec.semis = [] (double t) { return t < 0.5 ? 0.0 : t < 1.6 ? -0.35 * (t - 0.5) / 1.1 : -0.35; };
         const auto r = g1::record (spec);
@@ -270,8 +307,8 @@ inline void fullLimitsChecks()
         StarProcessor p;
         g1::makeTable (p, fluteFile, fluteSeconds, 0, match::detailFull);
         const auto L = p.getMadeLayer();
-        check (! L.scoop && ! L.drift && L.vibDelayMs == 0.0f && L.vibFadeMs == 0.0f,
-               "H1: a steady note gets no scoop, no drift and no late vibrato (scoop " + String ((int) L.scoop) + " drift " + String ((int) L.drift) + ")");
+        check (! L.scoop && ! L.drift && ! L.vibRamp && L.vibDelayMs == 0.0f && L.vibFadeMs == 0.0f,
+               "H1: a steady note gets no scoop, no drift, no late vibrato and no change of vibrato speed (scoop " + String ((int) L.scoop) + " drift " + String ((int) L.drift) + ")");
     }
 
     // ---- 3. UNDO gives back the table and the air from before

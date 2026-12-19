@@ -480,7 +480,8 @@ at first). That oscillator's Wavetable is set to User Wavetable. **Detail** says
   - The amp envelope follows the recording's loudness: its attack, decay, sustain and release.
   - When the tone comes in slower than the air, a mod envelope gives the oscillator its own attack.
   - A clear vibrato gets an LFO on the pitch at the same rate and depth. When it starts late or grows in, the LFO gets the same
-    delay and fade.
+    delay and fade. When it speeds up or slows down through the note, a slow mod envelope moves the LFO's rate from its early speed
+    to its late speed, at the same time as in the recording.
   - A note that slides in from below or above (a scoop) gets a one-shot mod envelope on the pitch with the same size and speed.
   - A note whose pitch drifts while it is held gets a slow mod envelope on the pitch that starts and ends where the drift does.
   - A wide recording gets two unison voices.
@@ -511,8 +512,8 @@ What it does not do:
 - The recording's air is up to 4 seconds of it. A held note goes on with stretches of that, so a breath that changes over a long
   time (gets rougher, say) stays as it was in those 4 seconds. The part right
   under the lowest harmonics cannot be told apart from the tone, so it is filled in from the air around it.
-- Pitch moves come back as one vibrato (with its delay and fade), one scoop and one drift. A vibrato that changes rate, or a melody
-  of several notes, does not.
+- Pitch moves come back as one vibrato (with its delay, fade and one change of speed), one scoop and one drift. A vibrato that
+  speeds up and then slows down again comes back as its early and late speeds only, and a melody of several notes does not come back.
 - Full plays the recording's timeline on every note. A short key press cuts the sweep and the envelopes short, and a long one rests
   on the last frame.
 - Tone and Hits split one recording by how steady it is. It does not separate a mix into instruments, follow chords or several notes,

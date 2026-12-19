@@ -20,7 +20,7 @@
 //    Recorded (makeAir). It is divided by the amp envelope, so that envelope gives it back its own rise and fall, and the
 //    held part's second half loops (crossfaded) for as long as the key is held. A click at the start stays a click.
 // 6. The pitch, from a pitch point every 5 ms: vibrato, when it wobbles clearly (an LFO at that rate and depth, with the
-//    LFO's Delay and Fade In when the wobble starts late or grows); a scoop, when the note starts off its pitch and slides in
+//    LFO's Delay and Fade In when the wobble starts late or grows, and an envelope on its rate when it speeds up or slows down); a scoop, when the note starts off its pitch and slides in
 //    (a one-shot envelope on the pitch, fitted to the slide); and a drift, when the held pitch moves slowly by more than a
 //    tenth of a semitone (an envelope that waits, then rises along the drift).
 // 7. Width: a recording wider than wideFrom (side against mid) gets two unison voices, spread by its width, barely detuned.
@@ -90,6 +90,8 @@ struct Layer
     bool vibrato = false;
     float vibHz = 0.0f, vibSemis = 0.0f;            // its rate and how far it goes either way
     float vibDelayMs = 0.0f, vibFadeMs = 0.0f;      // the wobble starts this late, and grows to its depth over this long
+    bool vibRamp = false;                           // the wobble changes speed: from vibHz to vibHzTo, from vibRampFromMs over vibRampMs
+    float vibHzTo = 0.0f, vibRampFromMs = 0.0f, vibRampMs = 0.0f;
     bool scoop = false;                             // the note slides into its pitch
     float scoopSemis = 0.0f;                        // from this far off (semitones, + above)
     EnvShape scoopEnv;                              // falling from 1 to 0 along the slide (attack ~0, sustain 0)
@@ -668,12 +670,64 @@ namespace detail
             }
         }
 
+        // the vibrato's speed through the note: the time between its upward crossings of the slow pitch (taken over 250 ms,
+        // longer than one cycle of any vibrato), early in the note against late
+        std::vector<float> resR;
+        {
+            const int wR = std::max (wSlow, (int) std::lround (250.0 / dtMs));
+            const auto centre = movingAverage (pt, wR);
+            std::vector<float> res ((size_t) N);
+            for (int i = 0; i < N; ++i) res[(size_t) i] = pt[(size_t) i] - centre[(size_t) i];
+            resR = res;
+            std::vector<float> times, rates;
+            float lastUp = -1.0f, peak = 0.0f;
+            const float from = 0.0f;                                        // (a stretch with no wobble has no crossing that counts)
+            for (int i = 1; i < N; ++i)
+            {
+                peak = std::max (peak, std::abs (res[(size_t) i]));
+                if (res[(size_t) i - 1] < 0.0f && res[(size_t) i] >= 0.0f)
+                {
+                    const float frac = res[(size_t) i - 1] / (res[(size_t) i - 1] - res[(size_t) i]);
+                    const float t = (float) ((i - 1 + frac + 0.5) * dtMs);
+                    if (t >= from && lastUp >= 0.0f && peak >= 0.02f)
+                    {
+                        const float hz = 1000.0f / (t - lastUp);
+                        if (hz >= 2.0f && hz <= 12.0f) { times.push_back (0.5f * (t + lastUp));  rates.push_back (hz); }
+                    }
+                    if (t >= from) { lastUp = t;  peak = 0.0f; }
+                }
+            }
+            const int m = (int) rates.size();
+            if (m >= 6)
+            {
+                const auto medianOf = [] (std::vector<float> v) { std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());  return v[v.size() / 2]; };
+                const int third = std::max (2, m / 3);
+                const float early = medianOf ({ rates.begin(), rates.begin() + third }), late = medianOf ({ rates.end() - third, rates.end() });
+                const float tEarly = medianOf ({ times.begin(), times.begin() + third }), tLate = medianOf ({ times.end() - third, times.end() });
+                if (std::abs (std::log2 (late / early)) >= std::log2 (1.15f) && tLate - tEarly >= 200.0f)
+                {
+                    if (! L.vibrato)
+                    {
+                        double v = 0.0;
+                        for (int i = 0; i < N; ++i) v += (double) res[(size_t) i] * res[(size_t) i];
+                        L.vibrato = true;
+                        L.vibSemis = juce::jlimit (0.0f, 2.0f, (float) std::sqrt (v / N) * 1.41421356f);
+                    }
+                    L.vibRamp = true;
+                    L.vibHz = early;  L.vibHzTo = late;
+                    L.vibRampFromMs = tEarly;  L.vibRampMs = tLate - tEarly;
+                }
+            }
+        }
+
         // the vibrato's delay and growth: its depth (one cycle's RMS around the slow pitch) against its depth late in the note
-        if (L.vibrato && N >= 4 * wSlow)
+        // (for a vibrato that changes speed: around the 250 ms centre, over one cycle of its slowest speed)
+        const int wDepth = L.vibRamp ? std::max (3, (int) std::lround (1000.0 / std::min (L.vibHz, L.vibHzTo) / dtMs)) : wSlow;
+        if (L.vibrato && N >= 4 * wDepth)
         {
             std::vector<float> r2 ((size_t) N);
-            for (int i = 0; i < N; ++i) { const float r = pt[(size_t) i] - slow[(size_t) i];  r2[(size_t) i] = r * r; }
-            auto depth = movingAverage (r2, wSlow);
+            for (int i = 0; i < N; ++i) { const float r = L.vibRamp ? resR[(size_t) i] : pt[(size_t) i] - slow[(size_t) i];  r2[(size_t) i] = r * r; }
+            auto depth = movingAverage (r2, wDepth);
             for (auto& d : depth) d = std::sqrt (std::max (0.0f, d)) * 1.41421356f;
             std::vector<float> late (depth.begin() + N / 2, depth.begin() + std::max (N / 2 + 1, (int) (0.95 * N)));
             std::nth_element (late.begin(), late.begin() + (long) late.size() / 2, late.end());
@@ -684,7 +738,7 @@ namespace detail
                 while (i50 < N / 2 && depth[(size_t) i50] < 0.5f * full) ++i50;
                 i90 = i50;
                 while (i90 < N / 2 && depth[(size_t) i90] < 0.9f * full) ++i90;
-                const float half = 0.5f * wSlow * (float) dtMs;                 // the depth window reaches half a cycle ahead
+                const float half = 0.5f * wDepth * (float) dtMs;                 // the depth window reaches half a cycle ahead
                 const float delay = std::max (0.0f, at (i50) - half), grow = at (i90) - at (i50);
                 if (delay >= 120.0f) L.vibDelayMs = delay;
                 if (grow >= 80.0f) L.vibFadeMs = grow;
@@ -697,7 +751,7 @@ namespace detail
 // What applyLayer put where (-1: not placed), and what to say about it
 struct Placed
 {
-    int sweepMod = -1, toneMod = -1, airMod = -1, vibMod = -1, scoopMod = -1, driftMod = -1, noise = -1;
+    int sweepMod = -1, toneMod = -1, airMod = -1, vibMod = -1, vibRampMod = -1, scoopMod = -1, driftMod = -1, noise = -1;
     juce::StringArray said;
 };
 
@@ -882,6 +936,22 @@ inline Placed applyLayer (mutate::Sound& s, const Layer& L, bool whole, juce::ui
                 if (L.vibDelayMs > 0.0f) said << ", from " << juce::String (juce::roundToInt (L.vibDelayMs)) << " ms";
                 if (L.vibFadeMs > 0.0f) said << ", growing over " << juce::String (juce::roundToInt (L.vibFadeMs)) << " ms";
                 P.said.add (said + ".");
+                // a vibrato that changes speed: an envelope that waits, then moves the LFO's rate to the late speed and stays
+                if (L.vibRamp && L.vibHz > 0.0f && L.vibHzTo > 0.0f)
+                    if (const int r = takeMod(); r >= 0)
+                    {
+                        if (route (sMod1 + r, dModRate0 + m, std::log2 (L.vibHzTo / L.vibHz) / destScale (dModRate0 + m)))
+                        {
+                            EnvShape e;
+                            e.attack = std::max (1.0f, L.vibRampMs);  e.decay = 10.0f;  e.sustain = 1.0f;  e.release = 5000.0f;  e.curve = 0.0f;
+                            detail::setEnvMod (s, r, e, mtrGate);
+                            s.set (pid::mod (r, "delay"), juce::jlimit (0.0f, 5000.0f, L.vibRampFromMs));
+                            P.vibRampMod = r;
+                            P.said.add ("Mod " + juce::String (r + 1) + ": the vibrato " + (L.vibHzTo > L.vibHz ? "speeds up" : "slows down") + " to "
+                                        + juce::String (L.vibHzTo, 1) + " Hz.");
+                        }
+                        else takenMods &= ~(1u << r);
+                    }
             }
             else takenMods &= ~(1u << m);
         }
@@ -1255,6 +1325,8 @@ inline void writeLayer (juce::XmlElement& x, const Layer& L)
     x.setAttribute ("airDb", (double) L.airDb);  x.setAttribute ("recordedAir", L.recordedAir ? 1 : 0);
     x.setAttribute ("vibrato", L.vibrato ? 1 : 0);  x.setAttribute ("vibHz", (double) L.vibHz);  x.setAttribute ("vibSemis", (double) L.vibSemis);
     x.setAttribute ("vibDelayMs", (double) L.vibDelayMs);  x.setAttribute ("vibFadeMs", (double) L.vibFadeMs);
+    x.setAttribute ("vibRamp", L.vibRamp ? 1 : 0);  x.setAttribute ("vibHzTo", (double) L.vibHzTo);
+    x.setAttribute ("vibRampFromMs", (double) L.vibRampFromMs);  x.setAttribute ("vibRampMs", (double) L.vibRampMs);
     x.setAttribute ("scoop", L.scoop ? 1 : 0);  x.setAttribute ("scoopSemis", (double) L.scoopSemis);  x.setAttribute ("scoopEnv", detail::envText (L.scoopEnv));
     x.setAttribute ("drift", L.drift ? 1 : 0);  x.setAttribute ("driftSemis", (double) L.driftSemis);
     x.setAttribute ("driftFromMs", (double) L.driftFromMs);  x.setAttribute ("driftMs", (double) L.driftMs);
@@ -1277,6 +1349,7 @@ inline Layer readLayer (const juce::XmlElement& x)
     L.airEnv = detail::envFrom (x.getStringAttribute ("airEnv"));  L.airDb = f ("airDb", -100.0f);  L.recordedAir = b ("recordedAir");
     L.vibrato = b ("vibrato");  L.vibHz = f ("vibHz", 0.0f);  L.vibSemis = f ("vibSemis", 0.0f);
     L.vibDelayMs = f ("vibDelayMs", 0.0f);  L.vibFadeMs = f ("vibFadeMs", 0.0f);
+    L.vibRamp = b ("vibRamp");  L.vibHzTo = f ("vibHzTo", 0.0f);  L.vibRampFromMs = f ("vibRampFromMs", 0.0f);  L.vibRampMs = f ("vibRampMs", 0.0f);
     L.scoop = b ("scoop");  L.scoopSemis = f ("scoopSemis", 0.0f);  L.scoopEnv = detail::envFrom (x.getStringAttribute ("scoopEnv"));
     L.drift = b ("drift");  L.driftSemis = f ("driftSemis", 0.0f);  L.driftFromMs = f ("driftFromMs", 0.0f);  L.driftMs = f ("driftMs", 0.0f);
     L.width = f ("width", 0.0f);  L.tooLoud = b ("tooLoud");

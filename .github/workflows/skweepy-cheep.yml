@@ -27,7 +27,7 @@ jobs:
           - { name: macOS,   os: macos-latest }
           # Windows is left out for now (the player builds for Mac only); put this line back to build it again:
           # - { name: Windows, os: windows-latest }
-          - { name: Linux,   os: ubuntu-latest }
+          # - { name: Linux,   os: ubuntu-latest }   # Mac only for now
 
     steps:
       - uses: actions/checkout@v4

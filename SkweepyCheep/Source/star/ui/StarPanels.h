@@ -1,9 +1,10 @@
 // Magpipes: the eleven panels. Each holds every control of one part of the synth: the oscillators, the phase modulators
 // and noise, the inserts, the filter, the amp envelope, the routing, the modulators, the performers and trackers, the matrix,
 // the effects and the voices.
-// Five of them have their home in the frame's lower editor (StarEditorHost.h) and are laid out for it, 1264 by 300: the
-// routing, the modulators, the performers and trackers, the matrix and the voices. The other six open from a section's
-// "..." button, on a card over the dimmed screen (StarEditor.cpp).
+// Four of them have their home in the frame's lower editor (StarEditorHost.h) and are laid out for it, 1264 by 300: the
+// routing, the performers and trackers, the matrix and the voices. The other seven open on a card over the dimmed screen
+// (StarEditor.cpp): six from a section's "..." button, and the modulators' panel from a modulator card's "..." button (the
+// lower editor shows the modulators as cards, StarModCard.h).
 #pragma once
 
 #include "StarUiBase.h"

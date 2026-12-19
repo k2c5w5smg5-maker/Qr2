@@ -1,8 +1,8 @@
 // Magpipes: the editor itself. The frame (the chrome band, the top row, the strip, the lower editor, the macros, the pattern keys
 // and the keyboard), the card that holds one panel at a time over the dimmed screen, and what the check tool asks of it. The
 // parts are in headers beside this file: StarUiBase.h (the page, the helpers, the pictures), StarPanels.h (the eleven panels),
-// StarTopRow.h (the seven sections), StarNav.h (the strip), StarEditorHost.h (the lower editor), StarMacroStrip.h (the macros
-// and the pattern keys), StarMore.h (the MORE panel).
+// StarTopRow.h (the seven sections), StarNav.h (the strip), StarEditorHost.h (the lower editor), StarModCard.h (the modulator
+// and tracker cards in it), StarMacroStrip.h (the macros and the pattern keys), StarMore.h (the MORE panel).
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
@@ -14,6 +14,7 @@
 #include "StarTopRow.h"
 #include "StarNav.h"
 #include "StarEditorHost.h"
+#include "StarModCard.h"
 #include "StarMacroStrip.h"
 #include "StarMore.h"
 
@@ -94,7 +95,7 @@ public:
     static const PopInfo& popInfo (int i)
     {
         static const PopInfo info[] = { { "OSCILLATORS", 1080, 350 }, { "PHASE MODULATORS AND NOISE", 1000, 320 }, { "INSERTS", 1000, 320 }, { "FILTER", 1000, 270 },
-                                        { "AMP ENVELOPE", 900, 340 }, { "ROUTING", 1120, 580 }, { "MODULATORS", 1240, 560 }, { "PERFORMERS AND TRACKERS", 1240, 460 },
+                                        { "AMP ENVELOPE", 900, 340 }, { "ROUTING", 1120, 580 }, { "MODULATORS", 1240, 420 }, { "PERFORMERS AND TRACKERS", 1240, 460 },
                                         { "MODULATION MATRIX", 1240, 580 }, { "EFFECTS", 1100, 340 }, { "VOICES, UNISON AND NURAD", 1240, 320 } };
         return info[jlimit (0, numPops - 1, i)];
     }
@@ -142,9 +143,9 @@ public:
         pops.push_back (std::make_unique<MatrixPage> (p));
         pops.push_back (std::make_unique<FxPanel> (p));
         pops.push_back (std::make_unique<VoicePanel> (p));
-        host = std::make_unique<EditorHost> (p, *pops[popVoice], *pops[popRouting], motion(), perform(), *pops[popMatrix]);
+        host = std::make_unique<EditorHost> (p, *pops[popVoice], *pops[popRouting], perform(), *pops[popMatrix]);
         for (int i = 0; i < numPops; ++i)
-            if (! inLowerEditor (i)) overlay.addChildComponent (*pops[(size_t) i]);
+            if (! inLowerEditor (i) || i == popMods) overlay.addChildComponent (*pops[(size_t) i]);   // the modulators' full panel opens from a card's "..."
         overlay.onClose = [this] { closeCard(); };
 
         // the frame
@@ -158,7 +159,8 @@ public:
         top.amp.onMore     = [this] { open (popAmp); };
         top.fx.onMore      = [this] { open (popFx); };
         nav.onPick = [this] (int tab) { selectTab (tab); };
-        motion().onPick  = [this] (int k) { selectTab (NavStrip::tabMod1 + k); };
+        motion().onPick  = [this] (int k) { nav.select (NavStrip::tabMod1 + k);  host->show (NavStrip::tabMod1 + k);  tabTouched = true; };   // the card stays open
+        host->modCards().onMore = [this] (int slot) { if (slot == 0) open (popAmp); else openModulators (slot - 1); };
         perform().onPick = [this] (int k) { selectTab (NavStrip::tabPerf1 + k); };
 
         // the chrome band
@@ -209,6 +211,17 @@ public:
             return;
         }
         if (pop == popOsc) { dynamic_cast<OscPopup&> (*pops[(size_t) pop]).select (item);  top.osc.put (item); }
+        showOnCard (pop);
+    }
+    // every control of the eight modulators, on the card over the screen, with this one chosen
+    void openModulators (int k)
+    {
+        motion().select (k);
+        showOnCard (popMods);
+    }
+    // a page on the card over the screen
+    void showOnCard (int pop)
+    {
         current = pop;
         PopInfo in = popInfo (pop);
         String name (in.name);
@@ -255,6 +268,11 @@ public:
     String tabName (int tab) const                         { return nav.tabName (tab); }
     int shownTab() const                                   { return host->shownTab(); }
     Component* shownTabPanel() const                       { return host->shownPanel(); }
+    String tabCaption (int tab) const                      { return nav.tabCaption (tab); }
+    Colour tabColour (int tab) const                       { return nav.tabColour (tab); }
+    int shownModGroup() const                              { return NavStrip::isModTab (host->shownTab()) ? host->modCards().shownGroup() : -1; }
+    ModCard& modCard (int slot)                            { return host->modCards().card (slot); }
+    TrackCard& trackCard (int k)                           { return host->trackCards().card (k); }
 
     // MORE: a control for every parameter that the frame, the eleven pages and the two pills do not claim. Each fifty make a
     // sheet, shown as one more page on the card after the eleven, and a MORE button on the chrome band opens the first.
@@ -374,7 +392,7 @@ public:
         keyboard.setBounds (area ("keyboard"));
         keyboard.setKeyWidth ((float) area ("keyboard").getWidth() / 43.0f);       // notes 24 to 96: 43 white keys
         overlay.setBounds (getLocalBounds());
-        if (current >= 0 && overlay.isVisible()) open (current);
+        if (current >= 0 && overlay.isVisible()) { if (current == popMods) showOnCard (popMods); else open (current); }
     }
 
     void presetMenu()
@@ -428,6 +446,7 @@ private:
     void showTab (int tab)
     {
         overlay.hide();
+        if (tab >= NavStrip::tabMod1 && tab < NavStrip::tabPerf1) motion().select (tab - NavStrip::tabMod1);
         nav.select (tab);
         host->show (tab);
         tabTouched = true;
@@ -623,5 +642,40 @@ void StarEditor::selectTab (int tab)                  { content->selectTab (tab)
 int StarEditor::shownTab() const                      { return content->shownTab(); }
 Component* StarEditor::shownTabPanel() const          { return content->shownTabPanel(); }
 Rectangle<int> StarEditor::frameArea (const String& name) const   { return Content::area (name); }
+
+String StarEditor::tabCaption (int tab) const          { return content->tabCaption (tab); }
+Colour StarEditor::tabColour (int tab) const           { return content->tabColour (tab); }
+int StarEditor::shownModGroup() const                 { return content->shownModGroup(); }
+Component* StarEditor::modCard (int slot) const        { return isPositiveAndBelow (slot, 1 + numMod) ? &content->modCard (slot) : nullptr; }
+int StarEditor::modCardFace (int slot) const          { return isPositiveAndBelow (slot, 1 + numMod) ? content->modCard (slot).face() : -1; }
+Component* StarEditor::trackCard (int tracker) const   { return isPositiveAndBelow (tracker, (int) numTrack) ? &content->trackCard (tracker) : nullptr; }
+bool StarEditor::dragCurvePoint (int slot, int point, float x, float y)
+{
+    if (! isPositiveAndBelow (slot, 1 + numMod)) return false;
+    auto& curve = content->modCard (slot).envelope();
+    for (auto* q = (Component*) &curve; q != nullptr && q != this; q = q->getParentComponent()) if (! q->isVisible()) return false;
+    if (! curve.grab (point)) return false;
+    const auto a = curve.plot();
+    curve.dragTo ({ a.getX() + jlimit (0.0f, 1.0f, x) * a.getWidth(), a.getBottom() - jlimit (0.0f, 1.0f, y) * a.getHeight() });
+    curve.letGo();
+    return true;
+}
+bool StarEditor::dragTrackPoint (int tracker, int point, float y)
+{
+    if (! isPositiveAndBelow (tracker, (int) numTrack)) return false;
+    auto& curve = content->trackCard (tracker).shape();
+    for (auto* q = (Component*) &curve; q != nullptr && q != this; q = q->getParentComponent()) if (! q->isVisible()) return false;
+    if (! curve.grab (point)) return false;
+    const auto a = curve.plot();
+    curve.dragTo (a.getBottom() - jlimit (0.0f, 1.0f, y) * a.getHeight());
+    curve.letGo();
+    return true;
+}
+std::vector<float> StarEditor::modTrace (int slot) const
+{
+    if (! isPositiveAndBelow (slot - 1, (int) numMod)) return {};
+    if (auto* t = content->modCard (slot).liveTrace()) return t->played();
+    return {};
+}
 
 } // namespace skweepy::star

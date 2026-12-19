@@ -107,6 +107,46 @@ public:
     StarProcessor& proc;
 };
 
+// ---- a colour for each kind of modulation source: the tabs, the cards and the curves use it ----------------------------------------
+namespace hue
+{
+    inline Colour envelope()                               { return Colour (0xff4db8ff); }
+    inline Colour lfo()                                    { return Colour (0xff3dffb0); }
+    inline Colour exciter()                                { return Colour (0xff7de3ff); }
+    inline Colour performer()                              { return Colour (0xffffb347); }
+    inline Colour tracker()                                { return Colour (0xffffe066); }
+    inline Colour random()                                 { return Colour (0xffff6f91); }
+    inline Colour macro()                                  { return Colour (0xffb08cff); }
+    inline Colour keys()                                   { return Colour (0xfff2f5f8); }      // bend, wheel, pressure, velocity, key, breath
+    inline Colour plain()                                  { return Colour (0xffc9d3dc); }      // a tab that is no source (voices, routing, matrix)
+    // a modulator's colour, from its kind (modTypeNames() order)
+    inline Colour ofModType (int type)                     { return type == mtEnv ? envelope() : type == mtExciter ? exciter() : lfo(); }
+}
+// a modulator's kind, short, as its tab names it: "Env", "Exc", "LFO", "Rnd", "Sw"
+inline String shortModType (int type)
+{
+    static const char* n[] = { "Env", "Exc", "LFO", "Rnd", "Sw" };
+    return n[jlimit (0, numModTypes - 1, type)];
+}
+
+// a menu that is a parameter, with no caption: the box fills its bounds
+class ParamMenu final : public ComboBox
+{
+public:
+    ParamMenu (APVTS& s, const String& paramId)
+    {
+        if (auto* c = dynamic_cast<AudioParameterChoice*> (s.getParameter (paramId)))
+        {
+            addItemList (c->choices, 1);
+            attachment = std::make_unique<ParameterAttachment> (*c, [this] (float v) { setSelectedItemIndex (roundToInt (v), dontSendNotification); });
+            attachment->sendInitialUpdate();
+        }
+        onChange = [this] { if (attachment != nullptr) attachment->setValueAsCompleteGesture ((float) getSelectedItemIndex()); };
+    }
+private:
+    std::unique_ptr<ParameterAttachment> attachment;
+};
+
 // a phosphor trace with its glow
 inline void trace (Graphics& g, const Path& p, Colour c, float thickness, float alpha = 1.0f)   { sleek::glowStroke (g, p, c, thickness, alpha); }
 

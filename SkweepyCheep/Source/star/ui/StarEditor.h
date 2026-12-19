@@ -11,6 +11,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <memory>
+#include <vector>
 
 #include "../../bass/ui/BitternLook.h"
 
@@ -72,6 +73,21 @@ public:
     int shownTab() const;                              // the tab whose part the lower editor shows
     juce::Component* shownTabPanel() const;            // what the lower editor shows for it
     juce::Rectangle<int> frameArea (const juce::String& name) const;   // where a part of the frame lies: "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard"
+
+    // the modulator cards and the trackers' cards (for the check tool). A slot is 0 for the amp envelope, 1 to 8 for Mod 1 to 8;
+    // the modulator tabs show three slots at a time, group = slot / 3.
+    juce::String tabCaption (int tab) const;           // what is written on a tab now ("LFO 5"); tabName() is what the tab stands for ("Mod 5")
+    juce::Colour tabColour (int tab) const;            // the colour of its kind
+    int shownModGroup() const;                         // the group of three cards the lower editor shows (0 to 2), or -1
+    juce::Component* modCard (int slot) const;
+    int modCardFace (int slot) const;                  // 0: the envelope's face, 1: the LFO's, 2: every control (the MAP panel is open)
+    juce::Component* trackCard (int tracker) const;
+    // as if a point of a card's envelope curve were dragged to (x, y), as fractions of the curve's area (0, 0: bottom left).
+    // Points: 0 delay, 1 peak (attack, and the peak level), 2 hold, 3 sustain (decay and sustain), 4 hold 2, 5 release.
+    // False when the card's curve is not on the screen or the point is not there.
+    bool dragCurvePoint (int slot, int point, float x, float y);
+    bool dragTrackPoint (int tracker, int point, float y);        // as if a tracker's point were dragged to that height (0..1)
+    std::vector<float> modTrace (int slot) const;      // what a modulator card's live trace holds, oldest first
 
     static constexpr int baseWidth = 1280, baseHeight = 900;
 

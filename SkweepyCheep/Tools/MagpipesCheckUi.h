@@ -686,6 +686,287 @@ inline void frameChecks()
     }
 }
 
+// ---- B2: the modulator cards ---------------------------------------------------------------------------------------------------------
+// The modulator tabs show three cards at a time, each drawn for its kind; an envelope's curve has points to drag; an LFO's card has a
+// live trace; the tabs are named and coloured for their kind; the trackers' tab shows four cards with curves to drag.
+// SKWEEPY_B2_SHOTS=folder writes pictures of the cards into that folder.
+inline void modCardChecks()
+{
+    using mapcheck::screen::Witness;
+    std::cout << "---- B2: the modulator cards" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    StarProcessor p;
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    check (ed != nullptr, "the modulator cards: Magpipes' editor opens");
+    if (ed == nullptr) return;
+    ed->refreshForTests();
+    const auto showing = [ed] (Component* c)
+    {
+        if (c == nullptr) return false;
+        for (auto* q = c; q != nullptr && q != ed; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return true;
+    };
+    constexpr int ampTab = 2, slots = 1 + numMod;               // tab 2 is the amp envelope (slot 0), tabs 3 to 10 are Mod 1 to 8
+    constexpr int ptPeak = 1, ptSustain = 3;                    // points of an envelope's curve (StarEditor::dragCurvePoint)
+
+    // ---- choosing tab k shows group k / 3: its three cards side by side in the lower editor, the other six hidden
+    {
+        const auto lower = ed->frameArea ("lower editor");
+        bool each = true;
+        StringArray bad;
+        for (int slot = 0; slot < slots; ++slot)
+        {
+            ed->selectTab (ampTab + slot);
+            ed->refreshForTests();
+            const int group = slot / 3;
+            bool ok = ed->shownModGroup() == group && ed->shownTab() == ampTab + slot;
+            Rectangle<int> last;
+            for (int s = 0; s < slots; ++s)
+            {
+                auto* card = ed->modCard (s);
+                const bool inGroup = s / 3 == group;
+                ok = ok && card != nullptr && showing (card) == inGroup;
+                if (card == nullptr || ! inGroup) continue;
+                const auto at = ed->getLocalArea (card, card->getLocalBounds());
+                ok = ok && lower.contains (at) && at.getWidth() >= 400 && at.getHeight() >= lower.getHeight() - 2 && (last.isEmpty() || at.getX() >= last.getRight());
+                last = at;
+            }
+            if (! ok) { each = false;  bad.add ("tab " + String (ampTab + slot)); }
+        }
+        if (! bad.isEmpty()) say ("^ wrong group for: " + bad.joinIntoString (", "));
+        ed->selectModulator (6);
+        const bool hook = ed->shownModGroup() == 2 && ed->currentPage() == 6;
+        ed->selectTab (0);
+        const bool none = ed->shownModGroup() == -1;
+        check (each && hook && none, "choosing the amp envelope or a modulator's tab (slot k) shows group k / 3: those three cards side by side across the lower editor, the other six hidden");
+    }
+
+    // ---- a tab is named and coloured for its modulator's kind
+    {
+        const StringArray want { "Env 2", "Exc 2", "LFO 2", "Rnd 2", "Sw 2" };
+        StringArray got;
+        std::set<uint32> colours;
+        for (int type = 0; type < numModTypes; ++type)
+        {
+            setParam (p, pid::mod (1, "type"), (float) type);
+            ed->refreshForTests();
+            got.add (ed->tabCaption (4));
+            colours.insert (ed->tabColour (4).getARGB());
+        }
+        say ("Mod 2's tab, for each kind: " + got.joinIntoString (", "));
+        check (got == want && ed->tabName (4) == "Mod 2", "the tab's name follows mod2_type (Env, Exc, LFO, Rnd, Sw), and the tab still stands for Mod 2");
+        check (colours.size() == 3 && ed->tabColour (ampTab) == ed->tabColour (3) && ed->tabColour (11) != ed->tabColour (14) && ed->tabColour (14) != ed->tabColour (18),
+               "a colour per kind: envelopes, the exciter and the LFOs differ; the amp envelope wears the envelopes' colour; performers, trackers and the random values have their own");
+    }
+
+    // ---- a card is drawn for its kind; with the MAP panel open it shows every control
+    {
+        ed->selectTab (3);
+        int faces[numModTypes] {};
+        for (int type = 0; type < numModTypes; ++type)
+        {
+            setParam (p, pid::mod (0, "type"), (float) type);
+            ed->refreshForTests();
+            faces[type] = ed->modCardFace (1);
+        }
+        check (faces[mtEnv] == 0 && faces[mtExciter] == 0 && faces[mtLfo] == 1 && faces[mtRandom] == 1 && faces[mtSwitcher] == 1 && ed->modCardFace (0) == 0,
+               "a card shows the envelope's face for an envelope or an exciter, the LFO's face for the three LFOs; the amp envelope's card is an envelope");
+        setParam (p, pid::mod (0, "type"), (float) mtEnv);
+        auto* pill = skweepy::ui::MapButton::findIn (*ed);
+        if (pill != nullptr) pill->mouseUp (mapcheck::screen::click (*pill));
+        ed->refreshForTests();
+        const bool all = ed->modCardFace (1) == 2 && ed->modCardFace (2) == 2 && ed->modCardFace (0) == 0;
+        // every Mod 1 parameter has a control showing on its card
+        std::set<String> onCard;
+        std::vector<Component*> inside;
+        mapcheck::screen::collect (*ed->modCard (1), inside, nullptr);
+        for (auto* c : inside)
+        {
+            if (! showing (c)) continue;
+            if (auto* k = dynamic_cast<skweepy::bass::ui::Knob*> (c)) onCard.insert (k->paramId());
+        }
+        int menusAndSwitches = 0;
+        for (auto* c : inside) if (showing (c) && (dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<ToggleButton*> (c) != nullptr || (dynamic_cast<TextButton*> (c) != nullptr && dynamic_cast<TextButton*> (c)->getClickingTogglesState()))) ++menusAndSwitches;
+        int mod1 = 0, mod1Knobs = 0;
+        for (auto* prm : p.getParameters())
+            if (auto* w = dynamic_cast<RangedAudioParameter*> (prm); w != nullptr && w->paramID.startsWith ("mod1_"))
+            {
+                ++mod1;
+                if (dynamic_cast<AudioParameterChoice*> (w) == nullptr && dynamic_cast<AudioParameterBool*> (w) == nullptr) { ++mod1Knobs;  if (onCard.count (w->paramID) == 0) say ("^ no knob showing for " + w->paramID); }
+            }
+        const bool everyOne = (int) onCard.size() == mod1Knobs && (int) onCard.size() + menusAndSwitches == mod1;
+        if (pill != nullptr) pill->close();
+        ed->refreshForTests();
+        check (pill != nullptr && all && everyOne && ed->modCardFace (1) == 0,
+               "with the MAP panel open the modulator cards show every control of their modulator (" + String (mod1) + " for Mod 1, the other kind's too), and go back when it closes");
+    }
+
+    // ---- dragging a point of the curve sets attack and sustain
+    {
+        Witness witness;
+        for (auto* q : p.getParameters()) q->addListener (&witness);
+        setParam (p, pid::mod (0, "type"), (float) mtEnv);
+        setParam (p, pid::mod (0, "attack"), 10.0f);
+        setParam (p, pid::mod (0, "sustain"), 0.6f);
+        ed->selectTab (3);
+        ed->refreshForTests();
+        witness.reset();
+        const bool grabbed = ed->dragCurvePoint (1, ptPeak, 0.45f, 1.0f);
+        const float attackFar = getParam (p, pid::mod (0, "attack"));
+        const bool back = ed->dragCurvePoint (1, ptPeak, 0.02f, 1.0f);
+        const float attackNear = getParam (p, pid::mod (0, "attack"));
+        const bool sus = ed->dragCurvePoint (1, ptSustain, 0.6f, 0.25f);
+        const float sustain = getParam (p, pid::mod (0, "sustain"));
+        say ("Mod 1's peak dragged to 45 % across: attack " + String (attackFar, 1) + " ms; to 2 %: " + String (attackNear, 1) + " ms; the sustain point to a quarter: sustain " + String (sustain, 3));
+        check (grabbed && back && sus && attackFar > 200.0f && attackNear < attackFar * 0.5f && std::abs (sustain - 0.25f) < 0.02f && witness.begins == witness.ends && witness.begins >= 3,
+               "dragging Mod 1's curve: the peak point sets the attack (further right, longer), the sustain point the sustain level, each drag one gesture");
+        // the amp envelope's card, the same
+        ed->selectTab (ampTab);
+        ed->refreshForTests();
+        setParam (p, pid::amp ("attack"), 5.0f);
+        const bool ampPeak = ed->dragCurvePoint (0, ptPeak, 0.35f, 1.0f);
+        const bool ampSus = ed->dragCurvePoint (0, ptSustain, 0.55f, 0.5f);
+        check (ampPeak && ampSus && getParam (p, pid::amp ("attack")) > 100.0f && std::abs (getParam (p, pid::amp ("sustain")) - 0.5f) < 0.02f,
+               "and the amp envelope's curve: attack " + String (getParam (p, pid::amp ("attack")), 1) + " ms, sustain " + String (getParam (p, pid::amp ("sustain")), 3));
+        // a hidden curve, an LFO's card, an exciter's sustain: nothing to drag
+        const float was = getParam (p, pid::mod (5, "attack"));
+        const bool hidden = ! ed->dragCurvePoint (6, ptPeak, 0.5f, 1.0f) && mapcheck::screen::same (getParam (p, pid::mod (5, "attack")), was);
+        setParam (p, pid::mod (0, "type"), (float) mtLfo);
+        ed->selectTab (3);
+        ed->refreshForTests();
+        const bool lfo = ! ed->dragCurvePoint (1, ptPeak, 0.5f, 1.0f);
+        setParam (p, pid::mod (0, "type"), (float) mtExciter);
+        ed->refreshForTests();
+        const float susWas = getParam (p, pid::mod (0, "sustain"));
+        const bool ex = ed->dragCurvePoint (1, ptSustain, 0.6f, 0.9f) && mapcheck::screen::same (getParam (p, pid::mod (0, "sustain")), susWas);
+        setParam (p, pid::mod (0, "type"), (float) mtEnv);
+        check (hidden && lfo && ex, "a curve that is not on the screen cannot be dragged, an LFO's card has none, and an exciter's sustain point sets only the decay");
+        for (auto* q : p.getParameters()) q->removeListener (&witness);
+    }
+
+    // ---- an LFO's card shows what it puts out, live
+    {
+        setParam (p, pid::mod (4, "type"), (float) mtLfo);
+        setParam (p, pid::mod (4, "rate"), 3.0f);
+        ed->selectTab (3 + 4);
+        ed->refreshForTests();
+        const auto before = ed->modTrace (5);
+        Player t (p);
+        t.on (48);
+        for (int frame = 0; frame < 45; ++frame) { t.run (1.0 / 30.0);  ed->refreshForTests(); }
+        const auto trace = ed->modTrace (5);
+        float lo = 1.0f, hi = -1.0f;
+        for (float v : trace) { lo = jmin (lo, v);  hi = jmax (hi, v); }
+        say ("Mod 5's trace after a second and a half of a held note: " + String ((int) trace.size()) + " values from " + String (lo, 2) + " to " + String (hi, 2));
+        check (before.empty() && trace.size() >= 40 && hi - lo > 0.8f && ed->modCardFace (5) == 1, "an LFO's card traces what it puts out while a note plays (nothing before), swinging as the LFO swings");
+        t.off (48);
+        t.run (0.5);
+    }
+
+    // ---- the trackers' tab: four cards, a point dragged sets that point
+    {
+        ed->selectTab (15);
+        ed->refreshForTests();
+        bool four = true;
+        Rectangle<int> last;
+        for (int k = 0; k < numTrack; ++k)
+        {
+            auto* c = ed->trackCard (k);
+            four = four && showing (c);
+            if (c == nullptr) continue;
+            const auto at = ed->getLocalArea (c, c->getLocalBounds());
+            four = four && ed->frameArea ("lower editor").contains (at) && (last.isEmpty() || at.getX() >= last.getRight());
+            last = at;
+        }
+        const bool dragged = ed->dragTrackPoint (1, 2, 0.8f);
+        const float v = getParam (p, pid::track (1, "p3"));
+        ed->selectTab (3);
+        const bool hidden = ! ed->dragTrackPoint (1, 2, 0.1f) && std::abs (getParam (p, pid::track (1, "p3")) - v) < 1.0e-6f;
+        check (four && dragged && std::abs (v - 0.8f) < 0.01f && hidden, "a tracker's tab shows the four trackers side by side; dragging tracker 2's middle point to 80 % sets trk2_p3 (" + String (v, 3) + ")");
+    }
+
+    // ---- a modulator card's "..." opens every control of the modulators on the card over the screen, that modulator chosen
+    const auto moreOf = [] (Component* card) -> TextButton*
+    {
+        std::vector<TextButton*> buttons;
+        if (card != nullptr) mapcheck::screen::collect (*card, buttons, nullptr);
+        for (auto* b : buttons) if (b->getButtonText() == String::fromUTF8 ("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2") && ! b->getClickingTogglesState()) return b;
+        return nullptr;
+    };
+    {
+        ed->selectTab (3 + 3);                                  // Mod 4: the second group
+        auto* more = moreOf (ed->modCard (4));
+        if (more != nullptr) more->onClick();
+        const bool opened = more != nullptr && ed->currentPage() == 6 && ed->shownTab() == 3 + 3;
+        // the panel's own switch for Mod 8 shows Mod 8's group below it, and the card stays open
+        std::vector<TextButton*> buttons;
+        mapcheck::screen::collect (*ed, buttons, nullptr);
+        TextButton* eight = nullptr;
+        for (auto* b : buttons) if (b->getButtonText() == "MOD 8" && showing (b)) eight = b;
+        if (eight != nullptr) eight->onClick();
+        const bool followed = eight != nullptr && ed->currentPage() == 6 && ed->shownTab() == 3 + 7 && ed->shownModGroup() == 2;
+        auto* ampMore = moreOf (ed->modCard (0));
+        ed->selectTab (ampTab);
+        if (ampMore != nullptr) ampMore->onClick();
+        const bool amp = ampMore != nullptr && ed->currentPage() == 4;
+        ed->showPage (-1);
+        check (opened && followed && amp && ed->currentPage() == -1,
+               "a modulator card's \"...\" opens every control of the modulators on a card over the screen (its MOD switches move the strip below), the amp envelope's opens the amp envelope's card");
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B2_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        const auto write = [&folder, ed] (const String& name)
+        {
+            ed->refreshForTests();
+            auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        bool ok = true;
+        // Mod 3 to 5: an exciter, a random LFO and a switcher, with a note playing
+        setParam (p, pid::mod (2, "type"), (float) mtExciter);
+        setParam (p, pid::mod (3, "type"), (float) mtRandom);
+        setParam (p, pid::mod (3, "rate"), 6.0f);
+        setParam (p, pid::mod (3, "smooth"), 0.3f);
+        setParam (p, pid::mod (4, "type"), (float) mtSwitcher);
+        setParam (p, pid::mod (4, "rate"), 1.5f);
+        setParam (p, pid::mod (4, "every"), 1.0f);
+        setParam (p, pid::mod (1, "type"), (float) mtLfo);
+        setParam (p, pid::mod (1, "shape"), 1.0f);
+        ed->selectTab (5);
+        Player t (p);
+        t.on (48);
+        for (int frame = 0; frame < 120; ++frame) { t.run (1.0 / 30.0);  ed->refreshForTests(); }
+        ok = write ("group2_kinds.png") && ok;
+        ed->selectTab (4);
+        ok = write ("group1_playing.png") && ok;
+        ed->selectTab (8);
+        ok = write ("group3.png") && ok;
+        auto* pill = skweepy::ui::MapButton::findIn (*ed);
+        if (pill != nullptr) pill->mouseUp (mapcheck::screen::click (*pill));
+        ed->selectTab (5);
+        ok = write ("group2_map_open.png") && ok;
+        if (pill != nullptr) pill->close();
+        ed->selectTab (16);
+        ok = write ("trackers.png") && ok;
+        ed->selectTab (3 + 3);
+        if (auto* more = moreOf (ed->modCard (4))) more->onClick();
+        ok = write ("modulators_full_panel.png") && ok;
+        ed->showPage (-1);
+        t.off (48);
+        t.run (0.3);
+        say ("pictures of the cards in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+}
+
 // ---- the MORE panel ------------------------------------------------------------------------------------------------------------------
 // A made-up plug-in: two parameters that a page claims, then new ones of every kind that no page knows, as a later version of
 // the engine might add them. `extra` adds that many plain values after them.

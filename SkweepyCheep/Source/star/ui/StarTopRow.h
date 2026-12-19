@@ -13,24 +13,6 @@ namespace skweepy::star::gui
 {
 
 // ---- small controls the sections share ------------------------------------------------------------------------------------------------
-// a menu that is a parameter, with no caption: the box fills its bounds
-class ParamMenu final : public ComboBox
-{
-public:
-    ParamMenu (APVTS& s, const String& paramId)
-    {
-        if (auto* c = dynamic_cast<AudioParameterChoice*> (s.getParameter (paramId)))
-        {
-            addItemList (c->choices, 1);
-            attachment = std::make_unique<ParameterAttachment> (*c, [this] (float v) { setSelectedItemIndex (roundToInt (v), dontSendNotification); });
-            attachment->sendInitialUpdate();
-        }
-        onChange = [this] { if (attachment != nullptr) attachment->setValueAsCompleteGesture ((float) getSelectedItemIndex()); };
-    }
-private:
-    std::unique_ptr<ParameterAttachment> attachment;
-};
-
 // a value to drag: written in a small window; drag up or down (or turn the wheel) to change it, double-click for its default
 class NumberDrag final : public Slider
 {

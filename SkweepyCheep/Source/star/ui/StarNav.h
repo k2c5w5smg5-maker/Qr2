@@ -1,7 +1,9 @@
 // Magpipes: the navigation strip of the frame. Twenty tabs in one row under the top row: the voices, the routing, the amp
 // envelope and the eight modulators, the three performers, the four trackers, the two per-note random values and the matrix.
 // A click on a tab shows that part in the lower editor (StarEditorHost.h).
-// The tabs are plain here: a small word that says what the part is set to, its name, and a bar that moves with it.
+// Each tab has a small live picture of its part on top and its name under it, both in the colour of its kind (hue:: in
+// StarUiBase.h). A modulator's tab is named for its kind: "Env 3", "LFO 5", "Rnd 6", "Sw 7", "Exc 2". The modulator tabs come in
+// three groups of three (the amp envelope with Mod 1 and 2, Mod 3 to 5, Mod 6 to 8); the group the lower editor shows is lit.
 #pragma once
 
 #include "StarUiBase.h"
@@ -9,61 +11,52 @@
 namespace skweepy::star::gui
 {
 
-// one tab: a word, a name, a small bar, and a line under it when its part is shown. It is not a parameter.
+// one tab: a picture, a caption, and a line under it when its part is shown. It is not a parameter.
 class NavTab final : public Component, public SettableTooltipClient
 {
 public:
-    explicit NavTab (const String& nameOnIt) : name (nameOnIt)   { setMouseCursor (MouseCursor::PointingHandCursor); }
-    const String name;
+    explicit NavTab (const String& nameOnIt) : name (nameOnIt), caption (nameOnIt)   { setMouseCursor (MouseCursor::PointingHandCursor); }
+    const String name;                                     // what the tab stands for ("Mod 3"); the caption says what it is now ("LFO 3")
     std::function<void()> onClick;
-    void setWord (const String& w)                         { if (w != word) { word = w;  repaint(); } }
-    void setLevel (float v)                                { v = jlimit (0.0f, 1.0f, v);  if (std::abs (v - level) > 0.004f) { level = v;  repaint(); } }
+    std::function<void (Graphics&, Rectangle<float>, Colour)> drawPicture;   // the small live picture
+    void setCaption (const String& c)                      { if (c != caption) { caption = c;  repaint(); } }
+    const String& getCaption() const                       { return caption; }
+    void setColour (Colour c)                              { if (c != colour) { colour = c;  repaint(); } }
+    Colour getColour() const                               { return colour; }
     void setShown (bool s)                                 { if (s != shown) { shown = s;  repaint(); } }
-    void setHasBar (bool b)                                { hasBar = b; }
     bool isShown() const                                   { return shown; }
+    Rectangle<float> pictureArea() const                   { return getLocalBounds().toFloat().reduced (8.0f, 0.0f).withY (9.0f).withHeight (25.0f); }
     void paint (Graphics& g) override
     {
-        const auto& pal = palOf (*this);
         const auto r = getLocalBounds().toFloat().reduced (1.5f, 4.0f);
         const bool hot = isMouseOver();
-        g.setColour (shown ? pal.accent.withAlpha (0.14f) : Colours::white.withAlpha (hot ? 0.08f : 0.035f));
-        g.fillRoundedRectangle (r, 7.0f);
-        if (shown)
+        if (shown || hot)
         {
-            g.setColour (pal.accent.withAlpha (0.55f));
-            g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, 1.0f);
+            g.setColour (shown ? colour.withAlpha (0.10f) : Colours::white.withAlpha (0.05f));
+            g.fillRoundedRectangle (r, 7.0f);
         }
-        auto in = r.toNearestInt().reduced (3, 0);
-        g.setColour (pal.label.withMultipliedAlpha (shown ? 0.9f : 0.55f));
-        g.setFont (spaced (8.5f, 0.1f));
-        g.drawFittedText (word, in.withY (roundToInt (r.getY()) + 6).withHeight (11), Justification::centred, 1, 0.7f);
-        g.setColour (shown ? pal.line : (hot ? Colours::white : pal.title.withMultipliedAlpha (0.85f)));
-        g.setFont (thin (13.5f));
-        g.drawFittedText (name, in.withY (roundToInt (r.getY()) + 19).withHeight (18), Justification::centred, 1, 0.75f);
-        if (hasBar)                                        // how far the part is out now
+        if (drawPicture)
         {
-            const auto slot = Rectangle<float> (r.getX() + 9.0f, r.getY() + 41.0f, r.getWidth() - 18.0f, 3.0f);
-            g.setColour (Colours::white.withAlpha (0.10f));
-            g.fillRoundedRectangle (slot, 1.5f);
-            if (level > 0.004f)
-            {
-                g.setColour (runningLight());
-                g.fillRoundedRectangle (slot.withWidth (jmax (3.0f, slot.getWidth() * level)), 1.5f);
-            }
+            Graphics::ScopedSaveState keep (g);
+            g.reduceClipRegion (pictureArea().expanded (2.0f).toNearestInt());
+            drawPicture (g, pictureArea(), colour.withMultipliedAlpha (shown || hot ? 1.0f : 0.8f));
         }
+        g.setColour (shown ? colour.brighter (0.25f) : (hot ? colour.brighter (0.2f) : colour.withMultipliedAlpha (0.85f)));
+        g.setFont (thin (13.0f));
+        g.drawFittedText (caption, getLocalBounds().reduced (3, 0).withY (37).withHeight (17), Justification::centred, 1, 0.75f);
         if (shown)                                         // the line under the tab whose part is shown
         {
-            g.setColour (pal.accent);
-            g.fillRoundedRectangle (r.getX() + 6.0f, r.getBottom() - 4.5f, r.getWidth() - 12.0f, 3.0f, 1.5f);
+            g.setColour (colour);
+            g.fillRoundedRectangle (r.getX() + 6.0f, r.getBottom() - 4.0f, r.getWidth() - 12.0f, 3.0f, 1.5f);
         }
     }
     void mouseEnter (const MouseEvent&) override           { repaint(); }
     void mouseExit (const MouseEvent&) override            { repaint(); }
     void mouseUp (const MouseEvent& e) override            { if (e.mouseWasClicked() && onClick) onClick(); }
 private:
-    String word;
-    float level = 0.0f;
-    bool shown = false, hasBar = false;
+    String caption;
+    Colour colour { hue::plain() };
+    bool shown = false;
 };
 
 class NavStrip final : public Component
@@ -71,39 +64,55 @@ class NavStrip final : public Component
 public:
     // the tabs, left to right
     enum { tabVoice = 0, tabRouting, tabAmpEnv, tabMod1, tabPerf1 = tabMod1 + numMod, tabTrack1 = tabPerf1 + numPerf, tabRandom = tabTrack1 + numTrack, tabMatrix, numTabs };
+    // the amp envelope and the eight modulators: slot 0 is the amp envelope, slots 1 to 8 Mod 1 to 8; three slots make a group
+    static bool isModTab (int tab)                         { return tab >= tabAmpEnv && tab < tabPerf1; }
+    static int slotOf (int tab)                            { return tab - tabAmpEnv; }
 
     explicit NavStrip (StarProcessor& p) : proc (p)
     {
-        const auto add = [this] (const String& name, const String& tip, bool bar = false)
+        const auto add = [this] (const String& name, const String& tip)
         {
             auto* t = tabs.add (new NavTab (name));
             const int index = tabs.size() - 1;
             t->setTooltip (tip);
-            t->setHasBar (bar);
             t->onClick = [this, index] { if (onPick) onPick (index); };
             addAndMakeVisible (t);
+            return t;
         };
-        add ("Voice", "Voices, unison, glide and the wind controller");
-        add ("Routing", "The signal flow, the feedback and the custom patch grid");
-        add ("Amp Env", "The amp envelope: every note's loudness over time");
-        for (int k = 0; k < numMod; ++k) add ("Mod " + String (k + 1), "Modulator " + String (k + 1) + ": an envelope or an LFO (route it on the Matrix tab)", true);
-        for (int k = 0; k < numPerf; ++k) add ("Perf " + String (k + 1), "Performer " + String (k + 1) + ": sixteen steps you draw, twelve patterns", true);
-        for (int k = 0; k < numTrack; ++k) add ("Track " + String (k + 1), "Tracker " + String (k + 1) + ": bends a source through a curve of five points");
-        add ("Random", "Random 1 and 2: a new value for every note");
-        add ("Matrix", "The modulation matrix: what moves what, in thirty-two rows");
+        add ("Voice", "Voices, unison, glide and the wind controller")->drawPicture = [this] (Graphics& g, Rectangle<float> r, Colour c) { drawVoices (g, r, c); };
+        add ("Routing", "The signal flow, the feedback and the custom patch grid")->drawPicture = [this] (Graphics& g, Rectangle<float> r, Colour c) { drawRouting (g, r, c); };
+        add ("Amp Env", "The amp envelope: every note's loudness over time")->drawPicture = [this] (Graphics& g, Rectangle<float> r, Colour c) { drawEnvelope (g, r, c, -1); };
+        for (int k = 0; k < numMod; ++k)
+            add ("Mod " + String (k + 1), "Modulator " + String (k + 1) + ": an envelope or an LFO (route it on the Matrix tab)")->drawPicture
+                = [this, k] (Graphics& g, Rectangle<float> r, Colour c) { drawModulator (g, r, c, k); };
+        for (int k = 0; k < numPerf; ++k)
+            add ("Perf " + String (k + 1), "Performer " + String (k + 1) + ": sixteen steps you draw, twelve patterns")->drawPicture
+                = [this, k] (Graphics& g, Rectangle<float> r, Colour c) { drawPerformer (g, r, c, k); };
+        for (int k = 0; k < numTrack; ++k)
+            add ("Track " + String (k + 1), "Tracker " + String (k + 1) + ": bends a source through a curve of five points")->drawPicture
+                = [this, k] (Graphics& g, Rectangle<float> r, Colour c) { drawTracker (g, r, c, k); };
+        add ("Random", "Random 1 and 2: a new value for every note")->drawPicture = [] (Graphics& g, Rectangle<float> r, Colour c) { drawRandom (g, r, c); };
+        add ("Matrix", "The modulation matrix: what moves what, in thirty-two rows")->drawPicture = [this] (Graphics& g, Rectangle<float> r, Colour c) { drawMatrix (g, r, c); };
         jassert (tabs.size() == numTabs);
+        tabs[tabAmpEnv]->setColour (hue::envelope());
+        for (int k = 0; k < numPerf; ++k) tabs[tabPerf1 + k]->setColour (hue::performer());
+        for (int k = 0; k < numTrack; ++k) { tabs[tabTrack1 + k]->setColour (hue::tracker());  tabs[tabTrack1 + k]->setCaption ("Trk " + String (k + 1)); }
+        tabs[tabRandom]->setColour (hue::random());
         select (tabAmpEnv);
         tick();
     }
     std::function<void (int)> onPick;                      // a tab was clicked
     int count() const                                      { return tabs.size(); }
     String tabName (int i) const                           { return isPositiveAndBelow (i, tabs.size()) ? tabs[i]->name : String(); }
+    String tabCaption (int i) const                        { return isPositiveAndBelow (i, tabs.size()) ? tabs[i]->getCaption() : String(); }
+    Colour tabColour (int i) const                         { return isPositiveAndBelow (i, tabs.size()) ? tabs[i]->getColour() : Colour(); }
     int selected() const                                   { return shown; }
     NavTab* tab (int i) const                              { return tabs[i]; }
     void select (int i)
     {
         shown = jlimit (0, tabs.size() - 1, i);
         for (int t = 0; t < tabs.size(); ++t) tabs[t]->setShown (t == shown);
+        repaint();
     }
 
     // the width of each tab, and where a wider gap parts two groups of tabs
@@ -117,40 +126,30 @@ public:
     }
     static constexpr int groupGap = 8;
 
+    // the captions and colours follow the modulators' kinds; the pictures move with what plays
     void tick()
     {
-        auto& s = proc.apvts;
-        const auto st = proc.getStatus();
-        static const char* voiceMode[] = { "POLY", "MONO", "LEGATO" };
-        tabs[tabVoice]->setWord (voiceMode[jlimit (0, 2, whole (s, "vmode"))]);
-        tabs[tabRouting]->setWord (whole (s, "route") == rCustom ? "CUSTOM" : "FLOW " + String (whole (s, "route") + 1));
-        tabs[tabAmpEnv]->setWord ("ENV");
-        static const char* kind[] = { "ENV", "EXCITER", "LFO", "RANDOM", "SWITCH" };
         for (int k = 0; k < numMod; ++k)
         {
-            tabs[tabMod1 + k]->setWord (kind[jlimit (0, numModTypes - 1, whole (s, pid::mod (k, "type")))]);
-            tabs[tabMod1 + k]->setLevel (std::abs (st.mod[(size_t) k]));
+            const int type = jlimit (0, numModTypes - 1, whole (proc.apvts, pid::mod (k, "type")));
+            tabs[tabMod1 + k]->setCaption (shortModType (type) + " " + String (k + 1));
+            tabs[tabMod1 + k]->setColour (hue::ofModType (type));
         }
-        for (int k = 0; k < numPerf; ++k)
-        {
-            const bool on = whole (s, pid::perf (k, "on")) != 0;
-            const int steps = jlimit (1, perfSteps, whole (s, pid::perf (k, "steps")));
-            tabs[tabPerf1 + k]->setWord (on ? "PAT " + String (st.pattern[(size_t) k] + 1) : String ("OFF"));
-            tabs[tabPerf1 + k]->setLevel (on ? (float) (st.step[(size_t) k] + 1) / (float) steps : 0.0f);
-        }
-        static const char* input[] = { "KEY", "VEL", "WHEEL", "AT", "BREATH", "BEND", "RND", "MAC 1", "MAC 2", "MAC 3", "MAC 4" };   // trackSrcNames(), short
-        for (int k = 0; k < numTrack; ++k)
-            tabs[tabTrack1 + k]->setWord (input[jlimit (0, 10, whole (s, pid::track (k, "src")))]);
-        tabs[tabRandom]->setWord ("PER NOTE");
-        int routes = 0;
-        for (int i = 0; i < numSlots; ++i)
-            if (whole (s, pid::slot (i, "src")) != 0 && whole (s, pid::slot (i, "dst")) != 0 && std::abs (real (s, pid::slot (i, "amt"))) > 1.0e-4f) ++routes;
-        tabs[tabMatrix]->setWord (String (routes) + (routes == 1 ? " ROUTE" : " ROUTES"));
+        for (auto* t : tabs) t->repaint (t->pictureArea().expanded (3.0f).toNearestInt());      // small areas: cheap to draw each frame
     }
 
     void paint (Graphics& g) override
     {
         sleek::card (g, getLocalBounds().toFloat(), 10.0f);
+        if (isModTab (shown))                              // the group of three the lower editor shows
+        {
+            const int first = tabAmpEnv + slotOf (shown) / 3 * 3;
+            const auto box = tabs[first]->getBounds().getUnion (tabs[first + 2]->getBounds()).toFloat().reduced (0.5f, 3.0f);
+            g.setColour (Colours::white.withAlpha (0.045f));
+            g.fillRoundedRectangle (box, 8.0f);
+            g.setColour (Colours::white.withAlpha (0.12f));
+            g.drawRoundedRectangle (box, 8.0f, 1.0f);
+        }
         g.setColour (Colours::white.withAlpha (0.07f));
         for (int i = 1; i < tabs.size(); ++i)                                    // a hairline where one group of tabs ends
             if (gapBefore (i)) g.fillRect (tabs[i]->getX() - groupGap / 2, 14, 1, getHeight() - 28);
@@ -165,7 +164,173 @@ public:
             x += widthOf (i);
         }
     }
+
 private:
+    // ---- the pictures -------------------------------------------------------------------------------------------------------------------
+    // the voice mode: a chord of three lines, one line, or one line tied over
+    void drawVoices (Graphics& g, Rectangle<float> r, Colour c) const
+    {
+        const int mode = jlimit (0, 2, whole (proc.apvts, "vmode"));
+        const auto in = r.withSizeKeepingCentre (26.0f, 18.0f);
+        g.setColour (c);
+        if (mode == 0)
+            for (int i = 0; i < 3; ++i) g.fillRoundedRectangle (in.getX() + (float) i * 3.0f, in.getY() + 2.0f + (float) i * 6.0f, 18.0f, 3.0f, 1.5f);
+        else
+        {
+            g.fillRoundedRectangle (in.getX(), in.getCentreY() + 3.0f, in.getWidth(), 3.0f, 1.5f);
+            if (mode == 2)
+            {
+                Path tie;
+                tie.startNewSubPath (in.getX() + 2.0f, in.getCentreY());
+                tie.quadraticTo (in.getCentreX(), in.getY() - 2.0f, in.getRight() - 2.0f, in.getCentreY());
+                g.strokePath (tie, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+            }
+        }
+        const int voices = proc.getStatus().voices;
+        for (int i = 0; i < jmin (8, voices); ++i)                               // a lamp for each voice that sounds
+        {
+            g.setColour (runningLight());
+            g.fillEllipse (r.getRight() - 5.0f, r.getBottom() - 4.0f - (float) i * 3.2f, 2.6f, 2.6f);
+        }
+    }
+    // the signal flow: two boxes into one, or a little grid for the custom layout
+    void drawRouting (Graphics& g, Rectangle<float> r, Colour c) const
+    {
+        const int route = whole (proc.apvts, "route");
+        const auto in = r.withSizeKeepingCentre (34.0f, 20.0f);
+        g.setColour (c);
+        if (route == rCustom)
+        {
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < 4; ++x)
+                    g.fillRect (in.getX() + 4.0f + (float) x * 7.5f, in.getY() + 2.0f + (float) y * 6.5f, 3.5f, 3.5f);
+            return;
+        }
+        const auto box = [&g] (float x, float y) { g.drawRoundedRectangle (x, y, 8.0f, 7.0f, 1.5f, 1.2f); };
+        box (in.getX(), in.getY() + 1.0f);
+        box (in.getX(), in.getBottom() - 8.0f);
+        box (in.getRight() - 8.0f, in.getCentreY() - 3.5f);
+        Path wire;
+        wire.startNewSubPath (in.getX() + 8.0f, in.getY() + 4.5f);
+        wire.lineTo (in.getRight() - 8.0f, in.getCentreY());
+        wire.startNewSubPath (in.getX() + 8.0f, in.getBottom() - 4.5f);
+        wire.lineTo (in.getRight() - 8.0f, in.getCentreY());
+        g.strokePath (wire, PathStrokeType (1.1f));
+        g.setFont (strong (8.0f));
+        g.drawText (String (route + 1), in.withTrimmedLeft (12.0f).withWidth (10.0f).withTrimmedTop (12.0f), Justification::centred);
+    }
+    // an envelope's shape: the amp envelope (-1) or a modulator
+    void drawEnvelope (Graphics& g, Rectangle<float> r, Colour c, int k) const
+    {
+        auto& s = proc.apvts;
+        const auto v = [&] (const char* w) { return real (s, k < 0 ? pid::amp (w) : pid::mod (k, w)); };
+        const bool ex = k >= 0 && whole (s, pid::mod (k, "type")) == mtExciter;
+        const auto p = envelopePath (r.reduced (1.0f, 2.0f), k < 0 ? 0.0f : v ("delay"), v ("attack"), v ("hold"), v ("decay"), ex ? 0.0f : v ("sustain"), v ("release"), v ("curve"));
+        Path fill (p);
+        fill.lineTo (r.getRight(), r.getBottom() - 2.0f);
+        fill.closeSubPath();
+        g.setColour (c.withAlpha (0.18f));
+        g.fillPath (fill);
+        g.setColour (c);
+        g.strokePath (p, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    // a modulator: its envelope or two cycles of its wave, and a lamp at the right as high as it is now
+    void drawModulator (Graphics& g, Rectangle<float> r, Colour c, int k) const
+    {
+        auto& s = proc.apvts;
+        const int type = whole (s, pid::mod (k, "type"));
+        if (type == mtEnv || type == mtExciter) drawEnvelope (g, r.withTrimmedRight (6.0f), c, k);
+        else
+        {
+            const int shape = type == mtRandom ? (real (s, pid::mod (k, "smooth")) < 0.5f ? 5 : 6) : whole (s, pid::mod (k, "shape"));
+            const int shape2 = whole (s, pid::mod (k, "shape2")), every = whole (s, pid::mod (k, "every"));
+            const auto in = r.reduced (1.0f, 3.0f).withTrimmedRight (6.0f);
+            Path p;
+            for (int i = 0; i <= 60; ++i)
+            {
+                const float u = (float) i / 60.0f, at = u * 2.0f + real (s, pid::mod (k, "phase")), ph = std::fmod (at, 1.0f);
+                float w = lfoShapeAt (shape, ph);
+                if (type == mtSwitcher) { const float w2 = lfoShapeAt (shape2, ph);  w = every > 0 ? (((int) at & 1) == 0 ? w : w2) : w + (w2 - w) * real (s, pid::mod (k, "morph")); }
+                const float x = in.getX() + u * in.getWidth(), y = in.getCentreY() - w * in.getHeight() * 0.5f;
+                if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            }
+            Path fill (p);
+            fill.lineTo (in.getRight(), in.getBottom());
+            fill.lineTo (in.getX(), in.getBottom());
+            fill.closeSubPath();
+            g.setColour (c.withAlpha (0.16f));
+            g.fillPath (fill);
+            g.setColour (c);
+            g.strokePath (p, PathStrokeType (1.3f, PathStrokeType::curved, PathStrokeType::rounded));
+        }
+        const auto st = proc.getStatus();
+        const float now = jlimit (-1.0f, 1.0f, st.mod[(size_t) k]);
+        const bool bip = type != mtEnv && type != mtExciter && whole (s, pid::mod (k, "bipolar")) != 0;
+        const float y = bip ? r.getCentreY() - now * r.getHeight() * 0.45f : r.getBottom() - 2.0f - std::abs (now) * (r.getHeight() - 4.0f);
+        g.setColour (Colours::white.withAlpha (0.12f));
+        g.fillRect (r.getRight() - 2.5f, r.getY() + 1.0f, 1.0f, r.getHeight() - 2.0f);
+        g.setColour (st.voices > 0 ? runningLight() : Colours::white.withAlpha (0.3f));
+        g.fillEllipse (r.getRight() - 5.0f, y - 2.5f, 5.0f, 5.0f);
+    }
+    // a performer's pattern, the step it is on lit
+    void drawPerformer (Graphics& g, Rectangle<float> r, Colour c, int k) const
+    {
+        const bool on = whole (proc.apvts, pid::perf (k, "on")) != 0;
+        const auto st = proc.getStatus();
+        const int pat = jlimit (0, perfPatterns - 1, st.pattern[(size_t) k]);
+        const int n = jlimit (1, perfSteps, whole (proc.apvts, pid::perf (k, "steps")));
+        const auto in = r.reduced (0.0f, 2.0f);
+        const float w = in.getWidth() / (float) perfSteps;
+        for (int i = 0; i < perfSteps; ++i)
+        {
+            const float v = jmax (0.08f, proc.getPerfValue (k, pat, i));
+            const bool lit = on && i == st.step[(size_t) k];
+            g.setColour ((lit ? Colours::white : c).withAlpha (i >= n ? 0.15f : on ? (lit ? 1.0f : 0.75f) : 0.35f));
+            g.fillRect (in.getX() + (float) i * w + 0.5f, in.getBottom() - v * in.getHeight(), jmax (1.0f, w - 1.0f), v * in.getHeight());
+        }
+    }
+    // a tracker's five points, joined
+    void drawTracker (Graphics& g, Rectangle<float> r, Colour c, int k) const
+    {
+        const auto in = r.reduced (3.0f, 3.0f);
+        Path p;
+        for (int j = 0; j < trackPoints; ++j)
+        {
+            const float v = real (proc.apvts, pid::track (k, ("p" + String (j + 1)).toRawUTF8()));
+            const Point<float> at (in.getX() + in.getWidth() * (float) j / (float) (trackPoints - 1), in.getBottom() - v * in.getHeight());
+            if (j == 0) p.startNewSubPath (at); else p.lineTo (at);
+            g.setColour (c);
+            g.fillEllipse (Rectangle<float> (3.6f, 3.6f).withCentre (at));
+        }
+        g.strokePath (p, PathStrokeType (1.2f));
+    }
+    // two dice: one dot and two dots
+    static void drawRandom (Graphics& g, Rectangle<float> r, Colour c)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto die = Rectangle<float> (15.0f, 15.0f).withCentre ({ r.getCentreX() + (i == 0 ? -9.5f : 9.5f), r.getCentreY() + (i == 0 ? 2.0f : -2.0f) });
+            g.setColour (c.withAlpha (0.16f));
+            g.fillRoundedRectangle (die, 3.5f);
+            g.setColour (c);
+            g.drawRoundedRectangle (die.reduced (0.5f), 3.5f, 1.1f);
+            if (i == 0) g.fillEllipse (Rectangle<float> (3.4f, 3.4f).withCentre (die.getCentre()));
+            else for (auto d : { Point<float> (-3.2f, -3.2f), Point<float> (3.2f, 3.2f) }) g.fillEllipse (Rectangle<float> (3.4f, 3.4f).withCentre (die.getCentre() + d));
+        }
+    }
+    // the thirty-two rows of the matrix as dots, the rows in use lit
+    void drawMatrix (Graphics& g, Rectangle<float> r, Colour c) const
+    {
+        const auto in = r.withSizeKeepingCentre (38.0f, 20.0f);
+        for (int i = 0; i < numSlots; ++i)
+        {
+            const bool used = whole (proc.apvts, pid::slot (i, "src")) != 0 && whole (proc.apvts, pid::slot (i, "dst")) != 0 && std::abs (real (proc.apvts, pid::slot (i, "amt"))) > 1.0e-4f;
+            const float x = in.getX() + (float) (i % 8) * 5.0f + 1.0f, y = in.getY() + (float) (i / 8) * 5.0f + 1.0f;
+            g.setColour (used ? hue::lfo() : c.withAlpha (0.25f));
+            g.fillEllipse (x, y, 3.2f, 3.2f);
+        }
+    }
+
     StarProcessor& proc;
     OwnedArray<NavTab> tabs;
     int shown = 0;

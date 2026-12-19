@@ -77,7 +77,7 @@ inline void soundChecks (const File& temp)
     sweep ("route (feedback 50 %)", "route", numRoutes, [] (StarProcessor& p) { setParam (p, "insA_type", (float) itDist);  setParam (p, "insB_type", (float) itFold);  setParam (p, "feedback", 0.5f);  setParam (p, "o2_on", 1.0f); }, 0.01f);
     sweep ("feedback tap (feedback 90 %)", "fbtap", 3, [] (StarProcessor& p) { setParam (p, "feedback", 0.9f); }, 0.01f);
     sweep ("effect in slot X (mix 60 %)", "fxX_type", numFxTypes, [] (StarProcessor& p) { setParam (p, "fxX_mix", 0.6f); }, 0.01f);
-    sweep ("noise type", "n1_type", numNoiseTypes, [] (StarProcessor& p) { setParam (p, "n1_on", 1.0f);  setParam (p, "o1_on", 0.0f);  setParam (p, "n1_level", 0.7f); }, 0.0004f);   // Geiger is single clicks: low on average by design
+    sweep ("noise type", "n1_type", (int) ntRecorded, [] (StarProcessor& p) { setParam (p, "n1_on", 1.0f);  setParam (p, "o1_on", 0.0f);  setParam (p, "n1_level", 0.7f); }, 0.0004f);   // Geiger is single clicks: low on average by design. Recorded needs an air (MagpipesCheckH1.h)
     sweep ("unison chord (8 voices)", "harmony", (int) harmonyNames().size(), [] (StarProcessor& p) { setParam (p, "unison", 8.0f); }, 0.02f);
 
     {   // phase modulation changes the sound

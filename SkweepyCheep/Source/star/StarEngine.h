@@ -336,7 +336,7 @@ class Engine
 public:
     Params params;
 
-    Engine()                                     { for (auto& t : userTable) t.store (nullptr); }
+    Engine()                                     { for (auto& t : userTable) t.store (nullptr);  for (auto& a : userAir) a.store (nullptr); }
 
     void prepare (double sampleRate)
     {
@@ -492,6 +492,8 @@ public:
     void setBreath (float v)                     { breathTarget = detail::clamp01 (v); }
     void setBreathOn (bool on)                   { breathFound = on; }
     void setUserTable (int osc, const Table* t)  { if (osc >= 0 && osc < numWt) userTable[osc].store (t, std::memory_order_release); }
+    // the air noise k plays when its type is Recorded (nullptr: silence). The caller keeps it alive while the engine may read it.
+    void setUserAir (int k, const dsp::AirSample* a)  { if (k >= 0 && k < numNoise) userAir[k].store (a, std::memory_order_release); }
     void setTempo (double bpm, double ppqAtBlockStart)   { hostBpm = bpm > 1.0 && bpm < 1000.0 ? bpm : 120.0; hostPpq = ppqAtBlockStart; }
 
     // ---- for the screen ------------------------------------------------------------------------------------------------------------
@@ -606,6 +608,8 @@ private:
         float noiseLevel[numNoise] = {}, noiseColor[numNoise] = {};
         float noiseStep[numNoise] = {}, noiseAt[numNoise] = {}, noisePrev[numNoise] = {}, noiseCur[numNoise] = {};   // a pitched noise: generator steps per sample
         bool noisePitched[numNoise] = {};
+        double airPos[numNoise] = {};                                                  // Recorded: where in the air it plays (samples at its rate)
+        float airLp[numNoise] = {};
         int pmShape[numPm] = {};
         dsp::Insert ins[numIns][2];
         int insType[numIns] = {}, insMode[numIns] = {}, insAuxSrc = 0;
@@ -641,7 +645,7 @@ private:
             for (int i = 0; i < 4; ++i) nodeL[i] = nodeR[i] = 0.0f;
             modAud[0] = modAud[1] = modAudInc[0] = modAudInc[1] = 0.0f;
             for (auto& o : osc) { o.level = o.levelInc = 0.0f; for (int u = 0; u < maxUnison; ++u) o.prev[u] = o.wob[u] = o.rndT[u] = 0.0f;  o.filMode = 0;  o.fil[0].reset();  o.fil[1].reset(); }
-            for (int k = 0; k < numNoise; ++k) noiseAt[k] = noisePrev[k] = noiseCur[k] = 0.0f;
+            for (int k = 0; k < numNoise; ++k) { noiseAt[k] = noisePrev[k] = noiseCur[k] = 0.0f;  airPos[k] = 0.0;  airLp[k] = 0.0f; }
             for (auto& d : dest) d = 0.0f;
         }
         void flush()
@@ -1116,6 +1120,10 @@ private:
     void renderVoice (Voice& v, float* outL, float* outR, int n)
     {
         const float os = (float) osRate;
+        const dsp::AirSample* air[numNoise] = {};
+        for (int k = 0; k < numNoise; ++k)
+            if (v.noiseOn[k] && v.noiseType[k] == ntRecorded)
+                if (const auto* a = userAir[k].load (std::memory_order_acquire); a != nullptr && a->ok()) air[k] = a;
         for (int i = 0; i < n; ++i)
         {
             // the modulating sines
@@ -1159,7 +1167,30 @@ private:
                 if (v.noiseOn[k])
                 {
                     float y;
-                    if (! v.noisePitched[k]) y = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os);
+                    if (v.noiseType[k] == ntRecorded)                                  // the recording's air, read in between its samples
+                    {
+                        y = 0.0f;
+                        if (const auto* a = air[k])
+                        {
+                            const int size = (int) a->data.size();
+                            double& at = v.airPos[k];
+                            if (at < (double) size)
+                            {
+                                const int i0 = (int) at;                               // 4-point Hermite: flat to the top of the air's band
+                                const float t = (float) (at - i0);
+                                const float ym = a->data[(size_t) std::max (0, i0 - 1)], y0 = a->data[(size_t) i0];
+                                const float y1 = a->data[(size_t) std::min (size - 1, i0 + 1)], y2 = a->data[(size_t) std::min (size - 1, i0 + 2)];
+                                const float c1 = 0.5f * (y1 - ym), c2 = ym - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym) + 1.5f * (y0 - y1);
+                                y = ((c3 * t + c2) * t + c1) * t + y0;
+                                at += a->rate / os * v.noiseStep[k];
+                                if (a->loopTo > a->loopFrom && a->loopTo <= size && at >= (double) a->loopTo) at -= (double) (a->loopTo - a->loopFrom);
+                            }
+                            const float c = 0.02f + 0.98f * v.noiseColor[k] * v.noiseColor[k];   // Colour: a one-pole low-pass, open at 1
+                            v.airLp[k] += c * (y - v.airLp[k]);
+                            y = v.airLp[k];
+                        }
+                    }
+                    else if (! v.noisePitched[k]) y = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os);
                     else                                                               // pitched: the generator runs faster or slower, read in between
                     {
                         v.noiseAt[k] += v.noiseStep[k];
@@ -1279,6 +1310,7 @@ private:
     int live[numSlots] = {}, numLive = 0, toTick = 0, remotePattern = -1;
     const Table* table[numWt] = {};
     std::atomic<const Table*> userTable[numWt];
+    std::atomic<const dsp::AirSample*> userAir[numNoise];
     Decimator2x decL, decR;
     FxRack fx;
     float levelMeter = 0.0f;

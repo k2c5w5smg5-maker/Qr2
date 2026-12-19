@@ -16,10 +16,13 @@
 //    the whole (a click, a breath), the attack is as fast as the air's.
 // 4. The tone's level: when the tone's share of the loudness moves (an attack slower than the amp envelope's, or a fall the
 //    amp envelope lacks), an envelope on the oscillator's level follows that share.
-// 5. The air (when it is less than 28 dB under the tone): a noise source whose spectrum comes closest to the air's (seven
-//    kinds of noise, their Colour and their Pitch, against the air in third-octave bands), and an envelope on its level that
-//    follows the air's share of the loudness. A click at the start shows up as a short peak of that envelope.
-// 6. Vibrato: when the pitch heard every two cycles wobbles clearly, an LFO moves the pitch at that rate and depth.
+// 5. The air (when it is less than 28 dB under the tone): the recording's own air, played by a noise source of the type
+//    Recorded (makeAir). It is divided by the amp envelope, so that envelope gives it back its own rise and fall, and the
+//    held part's second half loops (crossfaded) for as long as the key is held. A click at the start stays a click.
+// 6. The pitch, from a pitch point every 5 ms: vibrato, when it wobbles clearly (an LFO at that rate and depth, with the
+//    LFO's Delay and Fade In when the wobble starts late or grows); a scoop, when the note starts off its pitch and slides in
+//    (a one-shot envelope on the pitch, fitted to the slide); and a drift, when the held pitch moves slowly by more than a
+//    tenth of a semitone (an envelope that waits, then rises along the drift).
 // 7. Width: a recording wider than wideFrom (side against mid) gets two unison voices, spread by its width, barely detuned.
 // 8. The levels. The sound is played twice on a private engine, once without the air and once without the tone, and both are
 //    split as in step 1. The oscillator's level and the air's amount are then set so the tone and the air each come out with
@@ -40,6 +43,8 @@ inline const char* detailName (int d)               { return d == detailClean ? 
 inline constexpr int maxFullFrames = 128;           // the most frames Full gives a table
 inline constexpr float airFloorDb = -28.0f;         // air further under the tone than this is left out
 inline constexpr float wideFrom = 0.15f;            // side against mid from which Full adds a second unison voice
+inline constexpr float maxAirAttackShare = 0.5f;    // air with more of its energy in its attack (a pluck's) is played by a noise kind
+inline constexpr float maxAirTonal = 0.6f;          // air with more of its energy at the harmonics is the tone's leftovers: a noise kind plays it
 
 // An envelope as the engine runs it with a straight attack (the attack shape cancels the curve): ms, and levels 0..1.
 struct EnvShape
@@ -79,8 +84,17 @@ struct Layer
     float airAmount = 0.0f;                         // the noise level at the top of its envelope
     EnvShape airEnv;
     float airDb = -100.0f;                          // the air against the tone in the recording, dB
+    float airTonal = 0.0f;                          // the share of the air's energy at the tone's harmonics (noise: about 0.4)
+    bool recordedAir = false;                       // the air is the recording's own (noise type Recorded), not a noise kind
+    std::shared_ptr<const dsp::AirSample> airSample;
     bool vibrato = false;
     float vibHz = 0.0f, vibSemis = 0.0f;            // its rate and how far it goes either way
+    float vibDelayMs = 0.0f, vibFadeMs = 0.0f;      // the wobble starts this late, and grows to its depth over this long
+    bool scoop = false;                             // the note slides into its pitch
+    float scoopSemis = 0.0f;                        // from this far off (semitones, + above)
+    EnvShape scoopEnv;                              // falling from 1 to 0 along the slide (attack ~0, sustain 0)
+    bool drift = false;                             // the held pitch moves slowly
+    float driftSemis = 0.0f, driftFromMs = 0.0f, driftMs = 0.0f;   // by this much, starting this late, over this long
     float width = 0.0f;                             // the recording's side against mid
     bool tooLoud = false;                           // the recording is louder than one oscillator plays at full level
 };
@@ -403,12 +417,287 @@ namespace detail
         s.set (pid::mod (m, "vel"), 0.0f);
         s.set (pid::mod (m, "trig"), (float) trig);
     }
+
+    // The share of x[from..to)'s energy within a fifth of the harmonic spacing of hz0's harmonics (Welch, Hann windows of at
+    // least eight cycles). Noise gives about 0.4; what is left of a tone gives more.
+    inline float harmonicShare (const float* x, int from, int to, double rate, double hz0)
+    {
+        int N = 1024;
+        while (N < 8.0 * rate / hz0 && N < 32768) N *= 2;
+        if (to - from < N / 2 || hz0 <= 0.0) return 0.0f;
+        std::vector<double> w ((size_t) N), avg ((size_t) N / 2 + 1, 0.0);
+        for (int i = 0; i < N; ++i) w[(size_t) i] = 0.5 - 0.5 * std::cos (6.283185307179586 * i / N);
+        std::vector<std::complex<double>> buf ((size_t) N);
+        for (int s = from; s + N / 2 <= to; s += N / 2)
+        {
+            for (int i = 0; i < N; ++i) buf[(size_t) i] = s + i < to ? w[(size_t) i] * x[s + i] : 0.0;
+            wt::fft (buf.data(), N, false);
+            for (int k = 0; k <= N / 2; ++k) avg[(size_t) k] += std::norm (buf[(size_t) k]);
+        }
+        const double binHz = rate / N;
+        double near = 0.0, all = 0.0;
+        for (int k = 1; k <= N / 2 && k * binHz < 0.45 * rate; ++k)
+        {
+            const double f = k * binHz, h = f / hz0, off = std::abs (h - std::round (h));
+            all += avg[(size_t) k];
+            if (std::round (h) >= 1.0 && off <= 0.2) near += avg[(size_t) k];
+        }
+        return all > 0.0 ? (float) (near / all) : 0.0f;
+    }
+
+    // The split reads four cycles at a time, so over the first two cycles after the onset its tone rises too slowly and the
+    // air holds what it missed of the tone. There the air is taken again against a tone read from the first four cycles and
+    // shaped by the amp envelope (phase-true, so it cancels), sliding back to the split's air over the next two cycles.
+    inline void fixAttackAir (const float* x, int n, double rate, double hz0, int onset, int to, const EnvShape& amp, std::vector<float>& air)
+    {
+        const double period = rate / hz0;
+        const int M = std::max (8, (int) std::lround (4.0 * period));
+        if (onset + M > std::min (n, to)) return;
+        const int H = std::max (1, std::min (maxTableHarmonics, (int) std::floor (0.45 * rate / hz0)));
+        std::vector<std::complex<double>> A;
+        harmonics (x, n, onset + 0.5 * M, hz0, rate, H, A);             // its window starts at the onset
+        double ew = 0.0, wsum = 0.0;                                     // the amp envelope's mean under that window
+        for (int i = 0; i < M; ++i)
+        {
+            const double w = 0.5 - 0.5 * std::cos (6.283185307179586 * (i + 0.5) / M);
+            ew += w * amp.at ((float) ((i + 0.5) / rate * 1000.0));  wsum += w;
+        }
+        if (! (ew > 1.0e-6)) return;
+        const double norm = wsum / ew, omega = 6.283185307179586 * hz0 / rate;
+        for (int i = 0; i < M; ++i)
+        {
+            double tone = 0.0;
+            for (int h = 1; h <= H; ++h) tone += std::real (A[(size_t) h] * std::polar (1.0, h * omega * i));
+            tone *= amp.at ((float) ((i + 0.5) / rate * 1000.0)) * norm;
+            const double fix = x[onset + i] - tone;
+            const double w = i < M / 2 ? 1.0 : 0.5 + 0.5 * std::cos (3.141592653589793 * (i - M / 2) / std::max (1, M - M / 2));
+            air[(size_t) (onset + i)] = (float) (w * fix + (1.0 - w) * air[(size_t) (onset + i)]);
+        }
+    }
+
+    // The split takes the air's share at each harmonic into the tone (and leaves a little of the tone there): near every
+    // harmonic of hz0 the air's spectrum dips or bumps. Over x[from..to), frame by frame (Hann windows of at least six cycles,
+    // overlapping by three quarters), each bin within a quarter of the spacing of a harmonic gets the mean level of the bins
+    // between that harmonic and the next, keeping its phase; under the fundamental no bin is louder than those just above it.
+    inline void fillHarmonics (std::vector<float>& x, int from, int to, double rate, double hz0)
+    {
+        int N = 1024;
+        while (N < 6.0 * rate / hz0 && N < 16384) N *= 2;
+        const double binHz = rate / N;
+        if (hz0 < 4.0 * binHz || to - from < N) return;
+        const int hop = N / 4;
+        std::vector<double> w ((size_t) N), out ((size_t) (to - from + N), 0.0), norm ((size_t) (to - from + N), 0.0);
+        for (int i = 0; i < N; ++i) w[(size_t) i] = 0.5 - 0.5 * std::cos (6.283185307179586 * i / N);
+        std::vector<std::complex<double>> buf ((size_t) N);
+        std::vector<double> mag ((size_t) N / 2 + 1);
+        for (int s = from - N + hop; s < to; s += hop)
+        {
+            for (int i = 0; i < N; ++i) { const int at = s + i;  buf[(size_t) i] = at >= from && at < to ? w[(size_t) i] * x[(size_t) at] : 0.0; }
+            wt::fft (buf.data(), N, false);
+            for (int k = 0; k <= N / 2; ++k) mag[(size_t) k] = std::abs (buf[(size_t) k]);
+            {   // under the fundamental the split cannot tell the tone's swell from air: no louder there than just above it
+                double sum = 0.0;  int m = 0;
+                for (int k = (int) std::ceil (1.3 * hz0 / binHz); k <= (int) std::floor (1.7 * hz0 / binHz) && k <= N / 2; ++k) { sum += mag[(size_t) k];  ++m; }
+                const double cap = m > 0 ? sum / m : 0.0;
+                for (int k = 1; k < (int) std::ceil (0.75 * hz0 / binHz) && k < N / 2; ++k)
+                    if (mag[(size_t) k] > cap && mag[(size_t) k] > 1.0e-20)
+                    {
+                        buf[(size_t) k] *= cap / mag[(size_t) k];
+                        buf[(size_t) (N - k)] = std::conj (buf[(size_t) k]);
+                    }
+                buf[0] = 0.0;
+            }
+            for (int h = 1; (h + 0.5) * hz0 < 0.5 * rate; ++h)
+            {
+                double sum = 0.0;  int m = 0;                                    // between harmonic h and h + 1
+                for (int k = (int) std::ceil ((h + 0.3) * hz0 / binHz); k <= (int) std::floor ((h + 0.7) * hz0 / binHz) && k <= N / 2; ++k) { sum += mag[(size_t) k];  ++m; }
+                if (m == 0) continue;
+                const double level = sum / m;
+                for (int k = (int) std::ceil ((h - 0.25) * hz0 / binHz); k <= (int) std::floor ((h + 0.25) * hz0 / binHz) && k <= N / 2; ++k)
+                {
+                    if (k <= 0) continue;
+                    const double a = mag[(size_t) k];
+                    buf[(size_t) k] = a > 1.0e-20 ? buf[(size_t) k] * (level / a) : std::complex<double> (level, 0.0);
+                    if (k < N / 2) buf[(size_t) (N - k)] = std::conj (buf[(size_t) k]);
+                }
+            }
+            wt::fft (buf.data(), N, true);
+            for (int i = 0; i < N; ++i)
+                if (const int at = s + i; at >= from && at < to)
+                {
+                    out[(size_t) (at - from)] += w[(size_t) i] * buf[(size_t) i].real() / N;   // (the inverse FFT does not divide by N)
+                    norm[(size_t) (at - from)] += w[(size_t) i] * w[(size_t) i];
+                }
+        }
+        for (int i = from; i < to; ++i) if (norm[(size_t) (i - from)] > 1.0e-6) x[(size_t) i] = (float) (out[(size_t) (i - from)] / norm[(size_t) (i - from)]);
+    }
+
+    // ---- 5. the recording's own air -----------------------------------------------------------------------------------------------
+    // The air from `from` to `to` (the held part, at most maxSeconds), divided by the amp envelope `amp` (so that envelope
+    // gives it back its rise and fall), its second half looped with an equal-power crossfade, at 0.3 RMS in the loop.
+    inline std::shared_ptr<const dsp::AirSample> makeAir (const float* air, int from, int to, double rate, const EnvShape& amp)
+    {
+        const int len = std::min (to - from, (int) std::floor (maxSeconds * rate));
+        if (len < (int) (0.05 * rate) || rate <= 0.0) return nullptr;
+        auto a = std::make_shared<dsp::AirSample>();
+        a->rate = rate;
+        a->data.resize ((size_t) len);
+        for (int i = 0; i < len; ++i)
+        {
+            const float model = amp.at ((float) ((i + 0.5) / rate * 1000.0));
+            a->data[(size_t) i] = air[from + i] / std::max (0.05f, model);
+        }
+        a->loopFrom = (int) (0.45 * len);
+        a->loopTo = len;
+        const int X = std::max (1, std::min ((a->loopTo - a->loopFrom) / 3, (int) (0.04 * rate)));
+        for (int j = 0; j < X; ++j)                                                // before loopTo, slide into what comes before loopFrom
+        {
+            const double t = (j + 0.5) / X, wIn = std::sin (1.5707963267948966 * t), wOut = std::cos (1.5707963267948966 * t);
+            auto& y = a->data[(size_t) (a->loopTo - X + j)];
+            y = (float) (wOut * y + wIn * a->data[(size_t) (a->loopFrom - X + j)]);
+        }
+        double e = 0.0;
+        for (int i = a->loopFrom; i < a->loopTo; ++i) e += (double) a->data[(size_t) i] * a->data[(size_t) i];
+        const double rms = std::sqrt (e / std::max (1, a->loopTo - a->loopFrom));
+        if (! (rms > 1.0e-9) || ! std::isfinite (rms)) return nullptr;
+        const float g = (float) (0.3 / rms);
+        for (auto& y : a->data) y *= g;
+        return a;
+    }
+
+    // ---- 6. how the pitch moves ---------------------------------------------------------------------------------------------------
+    inline std::vector<float> movingAverage (const std::vector<float>& x, int w)
+    {
+        const int n = (int) x.size(), h = std::max (0, w / 2);
+        std::vector<float> y ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const int a = std::max (0, i - h), b = std::min (n - 1, i + h);
+            double s = 0.0;
+            for (int j = a; j <= b; ++j) s += x[(size_t) j];
+            y[(size_t) i] = (float) (s / (b - a + 1));
+        }
+        return y;
+    }
+    inline float meanOf (const std::vector<float>& x, int a, int b)       // over [a, b)
+    {
+        a = juce::jlimit (0, (int) x.size(), a);  b = juce::jlimit (a, (int) x.size(), b);
+        if (b <= a) return x.empty() ? 0.0f : x[(size_t) std::min (a, (int) x.size() - 1)];
+        double s = 0.0;
+        for (int i = a; i < b; ++i) s += x[(size_t) i];
+        return (float) (s / (b - a));
+    }
+
+    // From a pitch point every 5 ms over the held part (semitones from hz0): the vibrato's delay and growth (when L.vibrato),
+    // the scoop and the drift. `base`: the pitch the table is tuned to (where the drift starts, else the held pitch).
+    inline void pitchMoves (const float* mid, int n, double rate, double hz0, int onset, int heldTo, Layer& L, float& base)
+    {
+        base = 0.0f;
+        const double dtMs = 5.0, period = rate / hz0;
+        const int hop = std::max (1, (int) std::lround (rate * dtMs * 0.001)), pw = std::max (64, (int) std::lround (3.0 * period));
+        if (n < pw || heldTo - onset < 4 * hop) return;
+        std::vector<float> pt;
+        std::vector<bool> clear;
+        std::vector<std::complex<double>> buf;
+        for (int c = onset; c < heldTo; c += hop)
+        {
+            const int ps = juce::jlimit (0, n - pw, c - pw / 2 + hop / 2);
+            float clarity = 0.0f;
+            const double hz = pitchOf (mid + ps, pw, rate, clarity, buf);
+            const bool ok = hz > 0.0 && clarity >= 0.5f && std::abs (12.0 * std::log2 (hz / hz0)) < 4.0;
+            pt.push_back (ok ? (float) (12.0 * std::log2 (hz / hz0)) : 0.0f);
+            clear.push_back (ok);
+        }
+        const int N = (int) pt.size();
+        int first = 0;
+        while (first < N && ! clear[(size_t) first]) ++first;
+        if (first >= N) return;
+        for (int i = 0; i < first; ++i) pt[(size_t) i] = pt[(size_t) first];     // the unclear points hold the nearest clear one
+        for (int i = first + 1; i < N; ++i) if (! clear[(size_t) i]) pt[(size_t) i] = pt[(size_t) i - 1];
+        const double heldMs = N * dtMs;
+        const auto at = [dtMs] (int i) { return (float) ((i + 0.5) * dtMs); };
+
+        // the slow pitch: averaged over one vibrato cycle (else 60 ms), and a quicker one for the start (at most 25 ms)
+        const int wSlow = L.vibrato && L.vibHz > 0.0f ? std::max (3, (int) std::lround (1000.0 / L.vibHz / dtMs)) : 12;
+        const auto slow = movingAverage (pt, wSlow);
+        const auto quick = movingAverage (pt, std::min (wSlow, 5));
+
+        // the drift: the slow pitch at 30 % and at 90 % of the held part, when it is long enough
+        const int iA = (int) (0.3 * N), iB = (int) (0.9 * N);
+        const float cA = meanOf (slow, iA - N / 20, iA + N / 20 + 1), cB = meanOf (slow, iB - N / 20, iB + N / 20 + 1);
+        std::vector<float> mids (slow.begin() + iA, slow.begin() + std::max (iA + 1, iB));
+        std::nth_element (mids.begin(), mids.begin() + (long) mids.size() / 2, mids.end());
+        const float held = mids[mids.size() / 2];
+        if (heldMs >= 600.0 && std::abs (cB - cA) >= 0.12f)
+        {
+            L.drift = true;
+            L.driftSemis = juce::jlimit (-2.0f, 2.0f, cB - cA);
+            L.driftFromMs = at (iA);
+            L.driftMs = at (iB) - at (iA);
+            base = cA;
+        }
+        else base = held;
+
+        // the scoop: how far off the note starts (the first 15 ms), and the slide from there, over the first 30 %
+        {
+            const float startOff = meanOf (quick, 0, 3) - base;
+            const float least = std::max (0.15f, L.vibrato ? 1.2f * L.vibSemis : 0.0f);
+            const int span = std::max (4, (int) (0.3 * N));
+            if (std::abs (startOff) >= least)
+            {
+                std::vector<float> y ((size_t) span);
+                for (int i = 0; i < span; ++i) y[(size_t) i] = juce::jlimit (-0.3f, 1.3f, (quick[(size_t) std::min (i, N - 1)] - base) / startOff);
+                double best = 1.0e30;
+                EnvShape e, trial;
+                trial.attack = 0.5f;  trial.sustain = 0.0f;  trial.release = 50.0f;
+                for (int di = 0; di < 48; ++di)
+                    for (float c : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+                    {
+                        trial.decay = 3.0f * std::pow (1000.0f, (float) di / 47.0f);
+                        trial.curve = c;
+                        double err = 0.0;
+                        for (int i = 0; i < span; ++i) { const double d = trial.at (at (i)) - y[(size_t) i];  err += d * d; }
+                        if (err < best) { best = err;  e = trial; }
+                    }
+                if (e.decay >= 8.0f)
+                {
+                    L.scoop = true;
+                    L.scoopSemis = juce::jlimit (-4.0f, 4.0f, startOff);
+                    L.scoopEnv = e;
+                }
+            }
+        }
+
+        // the vibrato's delay and growth: its depth (one cycle's RMS around the slow pitch) against its depth late in the note
+        if (L.vibrato && N >= 4 * wSlow)
+        {
+            std::vector<float> r2 ((size_t) N);
+            for (int i = 0; i < N; ++i) { const float r = pt[(size_t) i] - slow[(size_t) i];  r2[(size_t) i] = r * r; }
+            auto depth = movingAverage (r2, wSlow);
+            for (auto& d : depth) d = std::sqrt (std::max (0.0f, d)) * 1.41421356f;
+            std::vector<float> late (depth.begin() + N / 2, depth.begin() + std::max (N / 2 + 1, (int) (0.95 * N)));
+            std::nth_element (late.begin(), late.begin() + (long) late.size() / 2, late.end());
+            const float full = late[late.size() / 2];
+            if (full >= 0.03f)
+            {
+                int i50 = 0, i90 = 0;
+                while (i50 < N / 2 && depth[(size_t) i50] < 0.5f * full) ++i50;
+                i90 = i50;
+                while (i90 < N / 2 && depth[(size_t) i90] < 0.9f * full) ++i90;
+                const float half = 0.5f * wSlow * (float) dtMs;                 // the depth window reaches half a cycle ahead
+                const float delay = std::max (0.0f, at (i50) - half), grow = at (i90) - at (i50);
+                if (delay >= 120.0f) L.vibDelayMs = delay;
+                if (grow >= 80.0f) L.vibFadeMs = grow;
+                if (L.vibDelayMs > 0.0f || L.vibFadeMs > 0.0f) L.vibSemis = juce::jlimit (0.0f, 2.0f, full);
+            }
+        }
+    }
 }
 
 // What applyLayer put where (-1: not placed), and what to say about it
 struct Placed
 {
-    int sweepMod = -1, toneMod = -1, airMod = -1, vibMod = -1, noise = -1;
+    int sweepMod = -1, toneMod = -1, airMod = -1, vibMod = -1, scoopMod = -1, driftMod = -1, noise = -1;
     juce::StringArray said;
 };
 
@@ -549,13 +838,15 @@ inline Placed applyLayer (mutate::Sound& s, const Layer& L, bool whole, juce::ui
         {
             detail::resetGroup (s, "n" + juce::String (k + 1) + "_");
             s.set (pid::noise (k, "on"), 1.0f);
-            s.set (pid::noise (k, "type"), (float) L.noiseType);
-            s.set (pid::noise (k, "color"), L.noiseColour);
-            s.set (pid::noise (k, "pitch"), L.noisePitch);
-            s.set (pid::noise (k, "level"), juce::jlimit (0.0f, 1.0f, airAmount * L.airEnv.sustain));
+            s.set (pid::noise (k, "type"), (float) (L.recordedAir ? (int) ntRecorded : L.noiseType));
+            s.set (pid::noise (k, "color"), L.recordedAir ? 1.0f : L.noiseColour);
+            s.set (pid::noise (k, "pitch"), L.recordedAir ? 0.0f : L.noisePitch);
+            s.set (pid::noise (k, "level"), juce::jlimit (0.0f, 1.0f, L.recordedAir ? airAmount : airAmount * L.airEnv.sustain));
             P.noise = k;
-            juce::String air = "Air: Noise " + juce::String (k + 1) + " (" + juce::String (noiseNames()[(size_t) L.noiseType]) + ")";
-            if (const int m = takeMod(); m >= 0)
+            juce::String air = L.recordedAir ? "Air: Noise " + juce::String (k + 1) + " plays the recording's own air"
+                                             : "Air: Noise " + juce::String (k + 1) + " (" + juce::String (noiseNames()[(size_t) L.noiseType]) + ")";
+            if (L.recordedAir) {}                                            // its rise and fall are in the air itself
+            else if (const int m = takeMod(); m >= 0)
             {
                 if (route (sMod1 + m, k == 0 ? dNoise1Level : dNoise2Level, airAmount))
                 {
@@ -584,8 +875,41 @@ inline Placed applyLayer (mutate::Sound& s, const Layer& L, bool whole, juce::ui
                 s.set (pid::mod (m, "rate"), L.vibHz);
                 s.set (pid::mod (m, "bipolar"), 1.0f);
                 s.set (pid::mod (m, "retrig"), 1.0f);
+                s.set (pid::mod (m, "ldelay"), juce::jlimit (0.0f, 5000.0f, L.vibDelayMs));
+                s.set (pid::mod (m, "fade"), juce::jlimit (0.0f, 5000.0f, L.vibFadeMs));
                 P.vibMod = m;
-                P.said.add ("Mod " + juce::String (m + 1) + ": vibrato " + juce::String (L.vibHz, 1) + " Hz.");
+                juce::String said = "Mod " + juce::String (m + 1) + ": vibrato " + juce::String (L.vibHz, 1) + " Hz";
+                if (L.vibDelayMs > 0.0f) said << ", from " << juce::String (juce::roundToInt (L.vibDelayMs)) << " ms";
+                if (L.vibFadeMs > 0.0f) said << ", growing over " << juce::String (juce::roundToInt (L.vibFadeMs)) << " ms";
+                P.said.add (said + ".");
+            }
+            else takenMods &= ~(1u << m);
+        }
+
+    // the scoop: a one-shot envelope on the pitch, from scoopSemis off down to the note
+    if (L.full && L.scoop)
+        if (const int m = takeMod(); m >= 0)
+        {
+            if (route (sMod1 + m, dPitch, L.scoopSemis / destScale (dPitch)))
+            {
+                detail::setEnvMod (s, m, L.scoopEnv, mtrOneShot);
+                P.scoopMod = m;
+                P.said.add ("Mod " + juce::String (m + 1) + ": the note slides in from " + juce::String (L.scoopSemis, 2) + " semitones.");
+            }
+            else takenMods &= ~(1u << m);
+        }
+    // the drift: an envelope that waits, then rises along the drift and stays there while the key is held
+    if (L.full && L.drift)
+        if (const int m = takeMod(); m >= 0)
+        {
+            if (route (sMod1 + m, dPitch, L.driftSemis / destScale (dPitch)))
+            {
+                EnvShape e;
+                e.attack = std::max (1.0f, L.driftMs);  e.decay = 10.0f;  e.sustain = 1.0f;  e.release = 5000.0f;  e.curve = 0.0f;
+                detail::setEnvMod (s, m, e, mtrGate);
+                s.set (pid::mod (m, "delay"), juce::jlimit (0.0f, 5000.0f, L.driftFromMs));
+                P.driftMod = m;
+                P.said.add ("Mod " + juce::String (m + 1) + ": the pitch drifts " + juce::String (L.driftSemis, 2) + " semitones.");
             }
             else takenMods &= ~(1u << m);
         }
@@ -605,12 +929,16 @@ struct FullMade
 };
 
 // The sound played with the table in its oscillator, on `engine` (the caller's own). See match::render.
+// `air`: what a noise of the type Recorded plays (in both noises).
 inline bool renderWithTable (Engine& engine, const mutate::Sound& s, const wt::Table* table, int osc, int note, double hold, double length,
-                             double rate, std::vector<float>& left, std::vector<float>& right, const std::atomic<bool>* cancel = nullptr)
+                             double rate, std::vector<float>& left, std::vector<float>& right, const std::atomic<bool>* cancel = nullptr,
+                             const dsp::AirSample* air = nullptr)
 {
     for (int k = 0; k < numWt; ++k) engine.setUserTable (k, k == osc ? table : nullptr);
+    for (int k = 0; k < numNoise; ++k) engine.setUserAir (k, air);
     const bool ok = render (engine, s, note, hold, length, rate, left, right, cancel);
     for (int k = 0; k < numWt; ++k) engine.setUserTable (k, nullptr);
+    for (int k = 0; k < numNoise; ++k) engine.setUserAir (k, nullptr);
     return ok;
 }
 
@@ -686,7 +1014,8 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
     // 1. the split, from the start to where it has faded
     const auto sp = detail::splitTone (mid.data(), n, rate, hz0, onset, soundTo, cancel);
     if (cancelled()) return stop();
-    const double eTone = detail::energy (sp.tone, onset, heldTo), eAir = detail::energy (sp.air, onset, heldTo);
+    const double eTone = detail::energy (sp.tone, onset, heldTo);
+    double eAir = detail::energy (sp.air, onset, heldTo);                                   // (the recorded air's own, once it is made)
     if (! (eTone > 1.0e-12)) { t.message = "Nothing to hear in the chosen part.";  return made; }
 
     // 2. the table, its frames where the sweep plays them
@@ -727,6 +1056,8 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
     if (! (wholeTop > 0.0f)) { t = MadeTable();  t.message = "Nothing to hear in the chosen part.";  return made; }
     for (auto& v : whole) v /= wholeTop;
     L.amp = detail::fitShape (whole, dt, heldPoints, 120.0f);
+    const EnvShape wholeShape = L.amp;                                                      // the loudness's own (the tone's, mostly)
+    std::vector<float> recAir;                                                              // the air as the recording's own air plays it
     L.airDb = (float) (10.0 * std::log10 (std::max (eAir, 1.0e-30) / eTone));
     L.air = L.airDb > airFloorDb;
     // when the air starts sooner than the whole (a click or a breath before the tone), the amp envelope opens as fast as the
@@ -742,6 +1073,19 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
     {
         const auto airAlone = detail::fitShape (ownTop (detail::rmsCurve (sp.air.data(), n, onset, points, hopS)), dt, heldPoints, L.amp.release);
         if (airAlone.attack < L.amp.attack) L.amp.attack = airAlone.attack;
+        // the recording's own air, unless what the split left is mostly the tone's leftovers, or mostly the attack (a pluck,
+        // a hit: a noise kind with an envelope plays that better). It carries its own rise, so the amp envelope opens at once
+        // (the tone gets its own attack in step 4) and the air is never divided by a tiny level
+        L.airTonal = detail::harmonicShare (sp.air.data(), onset, heldTo, rate, hz0);
+        if (L.airTonal <= maxAirTonal)
+        {
+            recAir = sp.air;
+            detail::fixAttackAir (mid.data(), n, rate, hz0, onset, heldTo, wholeShape, recAir);
+            detail::fillHarmonics (recAir, onset, heldTo, rate, hz0);
+            const int attackTo = std::min (heldTo, onset + std::max ((int) std::lround (4.0 * period), (int) (0.03 * rate)));
+            const double eAll = detail::energy (recAir, onset, heldTo), eFirst = detail::energy (recAir, onset, attackTo);
+            if (eAll > 0.0 && eFirst <= maxAirAttackShare * eAll) { L.recordedAir = true;  L.amp.attack = std::min (L.amp.attack, 1.0f); }
+        }
     }
     // each part's share of the loudness the amp envelope gives: the tone's against its middle while held (at most 1), the
     // air's against its top (a click is its top)
@@ -782,10 +1126,21 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
         std::vector<double> power;
         detail::bandPower (sp.air.data(), onset, heldTo, rate, bands, power);
         const auto fit = detail::fitNoise (bands, power, 2.0 * rate);
-        L.noiseType = fit.type;  L.noiseColour = fit.colour;  L.noisePitch = fit.pitch;
+        L.noiseType = fit.type;  L.noiseColour = fit.colour;  L.noisePitch = fit.pitch;   // the nearest noise kind, kept for the record
+        if (L.recordedAir)
+        {
+            L.recordedAir = false;
+            if (auto airSample = detail::makeAir (recAir.data(), onset, heldTo, rate, L.amp); airSample != nullptr)
+            {
+                L.recordedAir = true;
+                L.airSample = std::move (airSample);
+                eAir = detail::energy (recAir, onset, heldTo);                              // without what the split missed of the attack
+            }
+        }
     }
     if (cancelled()) return stop();
-    // 6. vibrato, from the pitch while it is held (after its first 0.15 s)
+    // 6. the pitch: vibrato, from the pitch while it is held (after its first 0.15 s), then its delay and growth, the scoop
+    //    and the drift (pitchMoves)
     {
         std::vector<float> track;
         for (size_t k = 0; k < sp.semis.size(); ++k)
@@ -805,6 +1160,9 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
             }
         }
     }
+    float pitchBase = 0.0f;                                                                 // semitones from hz0 the table is tuned to
+    detail::pitchMoves (mid.data(), n, rate, hz0, onset, heldTo, L, pitchBase);
+    if (cancelled()) return stop();
     // 7. width
     L.width = a.f[fWidth];
 
@@ -812,7 +1170,7 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
     L.ok = true;  L.full = true;
     L.osc = juce::jlimit (0, numWt - 1, osc);
     L.note = t.note;
-    L.fine = (float) (100.0 * (a.f[fNote] - t.note));
+    L.fine = (float) (100.0 * (a.f[fNote] + pitchBase - t.note));
     L.level = 0.5f;
     L.airAmount = 0.5f;
     {
@@ -829,7 +1187,7 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
         std::vector<float> l, r, m;
         const auto parts = [&] (const mutate::Sound& v, double& tone, double& air)
         {
-            if (! renderWithTable (*engine, v, table.get(), L.osc, L.note, hold, length, rate, l, r, cancel)) return false;
+            if (! renderWithTable (*engine, v, table.get(), L.osc, L.note, hold, length, rate, l, r, cancel, L.airSample.get())) return false;
             m.resize (l.size());
             for (size_t i = 0; i < l.size(); ++i) m[i] = 0.5f * (l[i] + r[i]);
             const auto ps = detail::splitTone (m.data(), (int) m.size(), rate, hz0, 0, std::min ((int) m.size(), heldN), cancel);
@@ -846,7 +1204,7 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
             auto airOnly = s;
             for (int k = 0; k < numWt; ++k) airOnly.set (pid::osc (k, "on"), 0.0f);
             if (! parts (airOnly, hn, nn)) return stop();
-            // A hh + B hn = eTone and A nh + B nn = eAir: what the split of each part hears of the other is taken into account
+            // A hh + B hn = eTone and A nh + B nn = eAir: what the split of each part hears of the other is taken into account.
             const double det = hh * nn - hn * nh;
             if (std::abs (det) > 1.0e-30)
             {
@@ -865,6 +1223,87 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
     t.ok = true;
     t.message = "A wavetable of " + juce::String (t.frames) + (t.frames == 1 ? " frame" : " frames") + " at " + noteName (t.note) + ".";
     return made;
+}
+
+// ---- a Layer in a project (the made sounds keep it after the project is opened again) -------------------------------------------
+namespace detail
+{
+    inline juce::String envText (const EnvShape& e)
+    {
+        return juce::String (e.attack) + " " + juce::String (e.decay) + " " + juce::String (e.sustain) + " " + juce::String (e.release) + " " + juce::String (e.curve);
+    }
+    inline EnvShape envFrom (const juce::String& t)
+    {
+        EnvShape e;
+        juce::StringArray p;
+        p.addTokens (t, " ", {});
+        if (p.size() == 5) { e.attack = p[0].getFloatValue();  e.decay = p[1].getFloatValue();  e.sustain = p[2].getFloatValue();  e.release = p[3].getFloatValue();  e.curve = p[4].getFloatValue(); }
+        return e;
+    }
+}
+
+// Every field but the air's samples (the caller saves those: they are usually in a noise already).
+inline void writeLayer (juce::XmlElement& x, const Layer& L)
+{
+    x.setAttribute ("full", L.full ? 1 : 0);  x.setAttribute ("osc", L.osc);  x.setAttribute ("note", L.note);
+    x.setAttribute ("fine", (double) L.fine);  x.setAttribute ("level", (double) L.level);
+    x.setAttribute ("sweep", L.sweep ? 1 : 0);  x.setAttribute ("sweepMs", (double) L.sweepMs);  x.setAttribute ("sweepCurve", (double) L.sweepCurve);
+    x.setAttribute ("amp", detail::envText (L.amp));
+    x.setAttribute ("toneEnv", L.toneEnv ? 1 : 0);  x.setAttribute ("tone", detail::envText (L.tone));
+    x.setAttribute ("air", L.air ? 1 : 0);  x.setAttribute ("noiseType", L.noiseType);  x.setAttribute ("noiseColour", (double) L.noiseColour);
+    x.setAttribute ("noisePitch", (double) L.noisePitch);  x.setAttribute ("airAmount", (double) L.airAmount);  x.setAttribute ("airEnv", detail::envText (L.airEnv));
+    x.setAttribute ("airDb", (double) L.airDb);  x.setAttribute ("recordedAir", L.recordedAir ? 1 : 0);
+    x.setAttribute ("vibrato", L.vibrato ? 1 : 0);  x.setAttribute ("vibHz", (double) L.vibHz);  x.setAttribute ("vibSemis", (double) L.vibSemis);
+    x.setAttribute ("vibDelayMs", (double) L.vibDelayMs);  x.setAttribute ("vibFadeMs", (double) L.vibFadeMs);
+    x.setAttribute ("scoop", L.scoop ? 1 : 0);  x.setAttribute ("scoopSemis", (double) L.scoopSemis);  x.setAttribute ("scoopEnv", detail::envText (L.scoopEnv));
+    x.setAttribute ("drift", L.drift ? 1 : 0);  x.setAttribute ("driftSemis", (double) L.driftSemis);
+    x.setAttribute ("driftFromMs", (double) L.driftFromMs);  x.setAttribute ("driftMs", (double) L.driftMs);
+    x.setAttribute ("width", (double) L.width);  x.setAttribute ("tooLoud", L.tooLoud ? 1 : 0);
+}
+
+inline Layer readLayer (const juce::XmlElement& x)
+{
+    Layer L;
+    const auto f = [&x] (const char* k, float d) { return (float) x.getDoubleAttribute (k, d); };
+    const auto b = [&x] (const char* k) { return x.getIntAttribute (k) != 0; };
+    L.ok = true;
+    L.full = b ("full");  L.osc = juce::jlimit (0, numWt - 1, x.getIntAttribute ("osc"));  L.note = x.getIntAttribute ("note", -1);
+    L.fine = f ("fine", 0.0f);  L.level = f ("level", 0.8f);
+    L.sweep = b ("sweep");  L.sweepMs = f ("sweepMs", 0.0f);  L.sweepCurve = f ("sweepCurve", 0.0f);
+    L.amp = detail::envFrom (x.getStringAttribute ("amp"));
+    L.toneEnv = b ("toneEnv");  L.tone = detail::envFrom (x.getStringAttribute ("tone"));
+    L.air = b ("air");  L.noiseType = juce::jlimit (0, numNoiseTypes - 1, x.getIntAttribute ("noiseType"));
+    L.noiseColour = f ("noiseColour", 0.5f);  L.noisePitch = f ("noisePitch", 0.0f);  L.airAmount = f ("airAmount", 0.0f);
+    L.airEnv = detail::envFrom (x.getStringAttribute ("airEnv"));  L.airDb = f ("airDb", -100.0f);  L.recordedAir = b ("recordedAir");
+    L.vibrato = b ("vibrato");  L.vibHz = f ("vibHz", 0.0f);  L.vibSemis = f ("vibSemis", 0.0f);
+    L.vibDelayMs = f ("vibDelayMs", 0.0f);  L.vibFadeMs = f ("vibFadeMs", 0.0f);
+    L.scoop = b ("scoop");  L.scoopSemis = f ("scoopSemis", 0.0f);  L.scoopEnv = detail::envFrom (x.getStringAttribute ("scoopEnv"));
+    L.drift = b ("drift");  L.driftSemis = f ("driftSemis", 0.0f);  L.driftFromMs = f ("driftFromMs", 0.0f);  L.driftMs = f ("driftMs", 0.0f);
+    L.width = f ("width", 0.0f);  L.tooLoud = b ("tooLoud");
+    return L;
+}
+
+// an AirSample as an XML element's attributes and text, and back
+inline void writeAir (juce::XmlElement& x, const dsp::AirSample& a)
+{
+    x.setAttribute ("rate", a.rate);  x.setAttribute ("loopFrom", a.loopFrom);  x.setAttribute ("loopTo", a.loopTo);
+    juce::MemoryBlock m (a.data.data(), a.data.size() * sizeof (float));
+    x.addTextElement (m.toBase64Encoding());
+}
+inline std::shared_ptr<const dsp::AirSample> readAir (const juce::XmlElement& x)
+{
+    juce::MemoryBlock m;
+    if (! m.fromBase64Encoding (x.getAllSubText().trim()) || m.getSize() < sizeof (float)) return nullptr;
+    auto a = std::make_shared<dsp::AirSample>();
+    a->rate = x.getDoubleAttribute ("rate", 44100.0);
+    a->data.resize (m.getSize() / sizeof (float));
+    std::memcpy (a->data.data(), m.getData(), a->data.size() * sizeof (float));
+    const int size = (int) a->data.size();
+    a->loopTo = juce::jlimit (0, size, x.getIntAttribute ("loopTo"));
+    a->loopFrom = juce::jlimit (0, a->loopTo, x.getIntAttribute ("loopFrom"));
+    for (auto& y : a->data) if (! std::isfinite (y)) y = 0.0f;
+    if (! (a->rate > 1000.0 && a->rate < 1.0e6)) return nullptr;
+    return a;
 }
 
 } // namespace skweepy::star::match

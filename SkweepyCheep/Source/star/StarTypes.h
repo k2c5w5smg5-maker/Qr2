@@ -32,8 +32,8 @@ inline constexpr int numAux = 17, auxNoise1 = 2, auxInsA = 3, auxFilter = 6, aux
 inline constexpr int auxOfOsc (int osc)  { return osc < numWtFirst ? osc : 6 + osc; }
 
 // ---- noise ---------------------------------------------------------------------------------------------------------------------
-enum NoiseType { ntWhite = 0, ntPink, ntBrown, ntViolet, ntDigital, ntCrackle, ntMetal, ntWind, ntHiss, ntRumble, ntStatic, ntGeiger, numNoiseTypes };
-inline const StrList& noiseNames()     { static const StrList n { "White", "Pink", "Brown", "Violet", "Digital", "Crackle", "Metal", "Wind", "Hiss", "Rumble", "Static", "Geiger" }; return n; }
+enum NoiseType { ntWhite = 0, ntPink, ntBrown, ntViolet, ntDigital, ntCrackle, ntMetal, ntWind, ntHiss, ntRumble, ntStatic, ntGeiger, ntRecorded, numNoiseTypes };   // Recorded: the air of a recording (MAKE WAVETABLE, Full)
+inline const StrList& noiseNames()     { static const StrList n { "White", "Pink", "Brown", "Violet", "Digital", "Crackle", "Metal", "Wind", "Hiss", "Rumble", "Static", "Geiger", "Recorded" }; return n; }
 
 // ---- the phase-modulation oscillators: the shape of the wave that pushes the phase ------------------------------------------------
 enum PmShape { pmSine = 0, pmTriangle, numPmShapes };

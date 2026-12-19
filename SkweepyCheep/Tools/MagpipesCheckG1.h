@@ -47,6 +47,8 @@ namespace g1
         std::function<double (int)> harmonic = [] (int h) { return 1.0 / h; };   // each harmonic's amplitude
         double topHz = 10000.0;                     // no harmonics above
         double vibCents = 0.0, vibHz = 5.5;
+        std::function<double (double)> semis;       // (H1) when set: the pitch, semitones from hz, at t seconds
+        std::function<double (double)> vibDepth;    // (H1) when set: how much of vibCents there is at t seconds (0..1)
         double attackMs = 20.0, hold = 1.6, release = 0.25;
         double decay = 0.0;                         // > 0: the tone dies away with this time constant (s) while held (a pluck)
         double airDb = -100.0, airHz = 3000.0, airQ = 0.8, airAttackMs = 5.0;
@@ -82,7 +84,11 @@ namespace g1
         double phase = 0.0;
         for (int i = 0; i < n; ++i)
         {
-            const double t = i / sr, f = s.hz * std::exp2 (s.vibCents / 1200.0 * std::sin (6.283185307179586 * s.vibHz * t));
+            const double t = i / sr;
+            const double f = s.semis == nullptr && s.vibDepth == nullptr
+                                 ? s.hz * std::exp2 (s.vibCents / 1200.0 * std::sin (6.283185307179586 * s.vibHz * t))
+                                 : s.hz * std::exp2 ((s.semis != nullptr ? s.semis (t) / 12.0 : 0.0)
+                                                     + s.vibCents * (s.vibDepth != nullptr ? s.vibDepth (t) : 1.0) / 1200.0 * std::sin (6.283185307179586 * s.vibHz * t));
             phase += f / sr;
             double x = 0.0;
             for (int h = 1; h * s.hz < s.topHz; ++h) x += s.harmonic (h) * std::sin (6.283185307179586 * h * phase);
@@ -373,12 +379,14 @@ inline void wavetableDetailChecks()
         const auto after = p.getSound();
         const auto said = p.getWavetableFromAudioMessage();
         const int nz = airNoise (after);
+        const bool ownAir = nz >= 0 && roundToInt (after.get (pid::noise (nz, "type"))) == ntRecorded && p.getUserAir (nz) != nullptr
+                            && p.getUserAir (nz) == p.getMadeLayer().airSample;
         const bool setUp = made && roundToInt (after.get (pid::osc (1, "table"))) == userSlot && after.on (pid::osc (1, "on")) && nz >= 0
-                           && routesTo (after, oscDest (1, odPos)) && routesTo (after, nz == 0 ? dNoise1Level : dNoise2Level) && routesTo (after, dPitch)
+                           && routesTo (after, oscDest (1, odPos)) && ownAir && routesTo (after, dPitch)
                            && p.getUserWavetableName (1) == "Breathy Saw" && p.getDisplayTable (1) != nullptr && p.getDisplayTable (1)->numFrames > match::maxTableFrames;
         say ("Full into Osc 2 over a factory preset: \"" + said + "\"");
         check (setUp && said.startsWith ("Full") && said.contains ("Osc 2") && said.contains ("Air: Noise") && said.contains ("Mod") && said.contains ("vibrato"),
-               "G1: Full puts a table of more than 64 frames into Osc 2, sweeps its Position with a mod, puts the air on a noise with its own envelope, adds the vibrato, and says what it set up");
+               "G1: Full puts a table of more than 64 frames into Osc 2, sweeps its Position with a mod, plays the recording's own air on a noise (type Recorded), adds the vibrato, and says what it set up");
         const bool canUndo = p.undoManager.canUndo();
         p.undoManager.undo();
         const bool undone = p.getSound() == before;
@@ -451,9 +459,11 @@ inline void wavetableDetailChecks()
             const auto was = p.getSound();
             p.auditionFromAudio (k);
             const auto s = p.getSound();
-            const int nz = airNoise (s);
+            int nz = -1;                                    // the noise that plays the made air (the sound's own noise may be on too)
+            for (int q = 0; q < numNoise; ++q)
+                if (s.on (pid::noise (q, "on")) && roundToInt (s.get (pid::noise (q, "type"))) == airType && p.getUserAir (q) == p.getMadeLayer().airSample) nz = q;
             const bool kept = roundToInt (s.get (pid::osc (1, "table"))) == userSlot && s.on (pid::osc (1, "on")) && p.getDisplayTable (1) == tab
-                              && p.getUserWavetableName (1) == "Breathy Saw" && routesTo (s, oscDest (1, odPos)) && nz >= 0 && roundToInt (s.get (pid::noise (nz, "type"))) == airType
+                              && p.getUserWavetableName (1) == "Breathy Saw" && routesTo (s, oscDest (1, odPos)) && nz >= 0 && airType == ntRecorded
                               && p.getFromAudioAuditioned() == k;
             // the variant's own settings stay where the wavetable leaves them alone (its filter, say)
             const float cut = res.variant[(size_t) k].sound.get (pid::fil ("cutoff"));

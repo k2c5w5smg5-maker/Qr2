@@ -471,10 +471,32 @@ bool StarProcessor::soundIs (const mutate::Sound& s, const std::vector<int>* onl
     return true;
 }
 
-void StarProcessor::setSound (const mutate::Sound& sound, const String& undoName)
+struct StarProcessor::ExtrasSwap final : UndoableAction
+{
+    explicit ExtrasSwap (StarProcessor& o) : p (o) {}
+    StarProcessor& p;
+    int osc = -1, noise = -1;
+    UserTable tableBefore, tableAfter;
+    UserAir airBefore, airAfter;
+    void apply (const UserTable& t, const UserAir& a)
+    {
+        if (osc >= 0) p.putUserTable (osc, t);
+        if (noise >= 0) p.setUserAir (noise, a.air, a.air != nullptr ? a.serial : 0);
+    }
+    bool perform() override        { apply (tableAfter, airAfter);  return true; }
+    bool undo() override           { apply (tableBefore, airBefore);  return true; }
+    int getSizeInUnits() override  { return 1 + (int) ((tableBefore.data.getSize() + tableAfter.data.getSize()) / 1024); }
+};
+
+void StarProcessor::setSound (const mutate::Sound& sound, const String& undoName, UndoableAction* alsoInStep)
 {
     const bool step = undoName.isNotEmpty();
     if (step) { apvts.copyState();  undoManager.beginNewTransaction (undoName); }      // copyState puts every pending change in the tree first
+    if (alsoInStep != nullptr)
+    {
+        if (step) undoManager.perform (alsoInStep);
+        else { std::unique_ptr<UndoableAction> a (alsoInStep);  a->perform(); }
+    }
     for (size_t i = 0; i < soundParam.size() && i < sound.v.size(); ++i)
         if (! sameValue (*soundParam[i], soundValue[i]->load(), sound.v[i]))
             soundParam[i]->setValueNotifyingHost (soundParam[i]->convertTo0to1 (sound.v[i]));
@@ -588,13 +610,30 @@ bool StarProcessor::auditionFromAudio (int k)
 {
     if (fromAudio == nullptr || ! isPositiveAndBelow (k, match::numVariants)) return false;
     if (! fromAudio->getResult().ok) return false;
-    setSound (madeSoundFor (k), "Sound from audio " + String (k + 1));
+    match::Placed placed;
+    const auto sound = madeSoundFor (k, &placed);
+    ExtrasSwap* swap = nullptr;
+    if (const auto& L = madeTable.layer; placed.noise >= 0 && L.recordedAir && L.airSample != nullptr)
+    {
+        swap = new ExtrasSwap (*this);                       // the made air goes into the noise that plays it, in the same step
+        swap->noise = placed.noise;
+        swap->airBefore = userAirs[(size_t) placed.noise];
+        swap->airAfter = { L.airSample, swap->airBefore.air == L.airSample ? swap->airBefore.serial : ++tableSerials };
+    }
+    setSound (sound, "Sound from audio " + String (k + 1), swap);
     resetCharacter();
     return true;
 }
 
+void StarProcessor::setKeepWavetable (bool keep)
+{
+    keepWavetable.store (keep);
+    if (keep) removeViewSetting ("keepWavetable");
+    else setViewSetting ("keepWavetable", 0);
+}
+
 // sound k with the player's own settings (match::keeps) as they are now, and the made wavetable when it is kept
-mutate::Sound StarProcessor::madeSoundFor (int k) const
+mutate::Sound StarProcessor::madeSoundFor (int k, match::Placed* placed) const
 {
     auto target = getSound();
     if (fromAudio == nullptr || ! isPositiveAndBelow (k, match::numVariants)) return target;
@@ -612,7 +651,8 @@ mutate::Sound StarProcessor::madeSoundFor (int k) const
             for (int q = 0; q < numWt; ++q)
                 if (target.on (pid::osc (q, "on"))) level = std::max (level, target.get (pid::osc (q, "level")));
         if (level <= 0.0f) level = 0.8f;
-        match::applyLayer (target, L, false, mapBusyMods(), L.note >= 0 ? L.note - v.playNote : 0, level);
+        const auto p = match::applyLayer (target, L, false, mapBusyMods(), L.note >= 0 ? L.note - v.playNote : 0, level);
+        if (placed != nullptr) *placed = p;
     }
     return target;
 }
@@ -736,6 +776,7 @@ void StarProcessor::dropRetired()
     const auto now = audioBlocks.load (std::memory_order_acquire);
     retiredPreviews.erase (std::remove_if (retiredPreviews.begin(), retiredPreviews.end(), [now] (const auto& r) { return r.second != now; }), retiredPreviews.end());
     retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [now] (const auto& r) { return r.second != now; }), retiredTables.end());
+    retiredAirs.erase (std::remove_if (retiredAirs.begin(), retiredAirs.end(), [now] (const auto& r) { return r.second != now; }), retiredAirs.end());
 }
 
 void StarProcessor::collectFromAudioTools()
@@ -747,7 +788,11 @@ void StarProcessor::collectFromAudioTools()
         {
             const int osc = jlimit (0, numWt - 1, r.osc);
             MemoryBlock data (r.table.data.data(), r.table.data.size() * sizeof (float));
+            auto swap = std::make_unique<ExtrasSwap> (*this);    // UNDO brings back the oscillator's table (and the noise's air) from before
+            swap->osc = osc;
+            swap->tableBefore = userTables[(size_t) osc];
             setUserTableFrames (osc, r.table.name, data, r.table.frames);
+            swap->tableAfter = userTables[(size_t) osc];
             String said;
             match::Layer layer;
             if (r.detail != match::detailClean && r.layer.ok)
@@ -759,16 +804,27 @@ void StarProcessor::collectFromAudioTools()
                 const auto placed = match::applyLayer (full, layer, true, mapBusyMods());
                 auto target = getSound();
                 for (int i = 0; i < target.size(); ++i) if (! match::keeps (i)) target.v[(size_t) i] = full.v[(size_t) i];
-                setSound (target, "Make wavetable");
+                if (layer.recordedAir && layer.airSample != nullptr && placed.noise >= 0)
+                {
+                    swap->noise = placed.noise;
+                    swap->airBefore = userAirs[(size_t) placed.noise];
+                    swap->airAfter = { layer.airSample, ++tableSerials };
+                }
+                setSound (target, "Make wavetable", swap.release());
                 resetCharacter();
                 said = "Full: " + String (r.table.frames) + " frames at " + match::noteName (r.table.note) + ". " + placed.said.joinIntoString (" ");
                 if (layer.tooLoud) said << " The recording is louder than one oscillator: turn the master up.";
             }
             else
             {
-                // Clean: the table alone
+                // Clean: the table alone (one step of UNDO, which brings back the table from before)
+                apvts.copyState();
+                undoManager.beginNewTransaction ("Make wavetable");
+                undoManager.perform (swap.release());
                 if (auto* p = apvts.getParameter (pid::osc (osc, "table")))
                     p->setValueNotifyingHost (p->convertTo0to1 ((float) Tables::userIndex()));
+                apvts.copyState();
+                undoManager.beginNewTransaction();
                 said = r.message.dropLastCharacters (1) + " in Osc " + String (osc + 1) + ".";
                 if (auto* on = apvts.getRawParameterValue (pid::osc (osc, "on")); on != nullptr && on->load() < 0.5f)
                     said << " Osc " << String (osc + 1) << " is off: turn it on to hear it.";
@@ -795,7 +851,7 @@ void StarProcessor::collectFromAudioTools()
         else { const ScopedLock sl (lock);  previewMessage = r.message; }
     }
     dropRetired();
-    if (! tableWorker.isBusy() && ! previewWorker.isBusy() && retiredPreviews.empty() && retiredTables.empty()) toolTimer.stopTimer();
+    if (! tableWorker.isBusy() && ! previewWorker.isBusy() && retiredPreviews.empty() && retiredTables.empty() && retiredAirs.empty()) toolTimer.stopTimer();
 }
 
 // Audio thread: reads the buffer handed over (no allocation, no lock), adds it to the output, and moves the position on.
@@ -1051,6 +1107,33 @@ void StarProcessor::setUserTableFrames (int osc, const String& name, const Memor
     wavetableBroadcaster.sendChangeMessage();
 }
 
+void StarProcessor::putUserTable (int osc, const UserTable& u)
+{
+    auto& now = userTables[(size_t) osc];
+    if (now.table == u.table && now.serial == u.serial) return;
+    engine->setUserTable (osc, u.table.get());
+    std::atomic_thread_fence (std::memory_order_seq_cst);
+    if (now.table != nullptr) retiredTables.push_back ({ now.table, audioBlocks.load (std::memory_order_acquire) });
+    dropRetired();
+    now = u;
+    wavetableBroadcaster.sendChangeMessage();
+    toolTimer.startTimer (40);                              // lets the old one go once a block has ended
+}
+
+void StarProcessor::setUserAir (int k, std::shared_ptr<const dsp::AirSample> air, int serial)
+{
+    if (! isPositiveAndBelow (k, numNoise)) return;
+    auto& now = userAirs[(size_t) k];
+    if (now.air == air && (serial == 0 || now.serial == serial)) return;
+    engine->setUserAir (k, air.get());                      // as with the tables: the old one lives until a block has ended
+    std::atomic_thread_fence (std::memory_order_seq_cst);
+    if (now.air != nullptr) retiredAirs.push_back ({ now.air, audioBlocks.load (std::memory_order_acquire) });
+    dropRetired();
+    now.air = std::move (air);
+    now.serial = now.air == nullptr ? 0 : (serial != 0 ? serial : ++tableSerials);
+    toolTimer.startTimer (40);
+}
+
 void StarProcessor::clearUserWavetable (int osc)
 {
     if (! isPositiveAndBelow (osc, numWt)) return;
@@ -1083,6 +1166,13 @@ void StarProcessor::writeExtras (XmlElement& xml) const
     auto* f = static_cast<float*> (pat.getData());
     for (size_t i = 0; i < (size_t) perfCells; ++i) { f[i] = perfValue[i].load();  f[(size_t) perfCells + i] = perfSlope[i].load(); }
     xml.createNewChildElement ("Performers")->addTextElement (pat.toBase64Encoding());
+    for (int k = 0; k < numNoise; ++k)                          // the recorded airs (noise type Recorded)
+        if (const auto& a = userAirs[(size_t) k].air; a != nullptr)
+        {
+            auto* e = xml.createNewChildElement ("UserAir");
+            e->setAttribute ("noise", k);
+            match::writeAir (*e, *a);
+        }
 
     // The sound's modulator routes in the MAP (from Magpipes' own sources: they belong to the sound, like the matrix). The
     // controller routes and the routes from LFO A and LFO B stay with the project, in the map's own MODMAP tree.
@@ -1132,6 +1222,13 @@ StarProcessor::SoundExtras StarProcessor::readExtras (XmlElement& xml)
             }
         if (frames > 0 || userTables[(size_t) k].table != nullptr) setUserTableFrames (k, name, data, frames);
     }
+    for (int k = 0; k < numNoise; ++k)
+    {
+        std::shared_ptr<const dsp::AirSample> air;
+        for (auto* e : xml.getChildWithTagNameIterator ("UserAir"))
+            if (e->getIntAttribute ("noise", -1) == k) air = match::readAir (*e);
+        if (air != nullptr || userAirs[(size_t) k].air != nullptr) setUserAir (k, std::move (air));
+    }
     resetPerformerPatterns();
     if (auto* e = xml.getChildByName ("Performers"))
     {
@@ -1170,7 +1267,7 @@ StarProcessor::SoundExtras StarProcessor::readExtras (XmlElement& xml)
         padLinks.store (links);
         padRevision.fetch_add (1);
     }
-    for (auto* tag : { "UserWavetable", "Performers", "Assign", "Names", "Pad", "View" })        // View: the screen's, never the sound's
+    for (auto* tag : { "UserWavetable", "UserAir", "Performers", "Assign", "Names", "Pad", "View", "MadeTable" })   // View, MadeTable: the project's, never the sound's
         while (auto* e = xml.getChildByName (tag)) xml.removeChildElement (e, true);
     return x;
 }
@@ -1345,6 +1442,20 @@ void StarProcessor::getStateInformation (MemoryBlock& dest)
     xml->setAttribute ("presetName", getCurrentPresetName());
     xml->setAttribute ("modified", modified.load() ? 1 : 0);
     writeExtras (*xml);
+    // what MAKE WAVETABLE made last, while its table is still in its oscillator: so the made sounds keep it in the reopened project
+    if (const auto& L = madeTable.layer; L.ok && userTables[(size_t) L.osc].table != nullptr && userTables[(size_t) L.osc].serial == madeTable.serial)
+    {
+        auto* e = xml->createNewChildElement ("MadeTable");
+        e->setAttribute ("file", madeTable.file.getFullPathName());
+        match::writeLayer (*e, L);
+        if (L.airSample != nullptr)
+        {
+            int in = -1;
+            for (int k = 0; k < numNoise; ++k) if (userAirs[(size_t) k].air == L.airSample) in = k;
+            if (in >= 0) e->setAttribute ("airNoise", in);      // it is in that noise's UserAir already
+            else match::writeAir (*e->createNewChildElement ("Air"), *L.airSample);
+        }
+    }
     {   // what the screen showed, for the project only (left out when there is nothing to say)
         const ScopedLock sl (lock);
         if (! viewSettings.isEmpty())
@@ -1370,9 +1481,31 @@ void StarProcessor::setStateInformation (const void* data, int size)
         viewSettings = std::move (view);
         const auto* level = viewSettings.getVarPointer ("previewLevel");     // From Audio's preview level knob (tenths of a dB)
         previewLevelDb.store (jlimit (previewLevelMin, previewLevelMax, level != nullptr ? 0.1f * (float) (int) *level : 0.0f));
+        const auto* keep = viewSettings.getVarPointer ("keepWavetable");     // "Keep my wavetable" (saved only when off)
+        keepWavetable.store (keep == nullptr || (int) *keep != 0);
         viewRevision.fetch_add (1);
     }
+    std::unique_ptr<XmlElement> made;                       // read after the tables and airs are in (readExtras takes it out)
+    if (auto* e = xml->getChildByName ("MadeTable")) made = std::make_unique<XmlElement> (*e);
     const auto extras = readExtras (*xml);
+    madeTable = MadeTableInfo();
+    if (made != nullptr)
+    {
+        auto L = match::readLayer (*made);
+        if (L.recordedAir)
+        {
+            if (const int in = made->getIntAttribute ("airNoise", -1); isPositiveAndBelow (in, numNoise)) L.airSample = userAirs[(size_t) in].air;
+            else if (auto* a = made->getChildByName ("Air")) L.airSample = match::readAir (*a);
+            if (L.airSample == nullptr) L.recordedAir = false;
+        }
+        if (userTables[(size_t) L.osc].table != nullptr)
+        {
+            madeTable.layer = L;
+            const auto path = made->getStringAttribute ("file");
+            madeTable.file = File::isAbsolutePath (path) ? File (path) : File();
+            madeTable.serial = userTables[(size_t) L.osc].serial;
+        }
+    }
     const auto state = ValueTree::fromXml (*xml);
     modMap.load (state);                                    // the MAP routes of the project (none saved: none); an older project has its own-source routes here too
     loading.store (true);

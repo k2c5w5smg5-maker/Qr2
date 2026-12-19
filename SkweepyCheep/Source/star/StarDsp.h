@@ -77,6 +77,18 @@ struct Svf
 };
 
 // ---- noise: twelve colours, each shaped by one Colour control -------------------------------------------------------------------
+// The air of a recording, for the noise type Recorded: mono samples at `rate`, played from the start of every new note.
+// Once a note has played to loopTo it goes back to loopFrom, again and again; the samples before loopTo are already
+// crossfaded into those before loopFrom, so the jump is smooth. Made off the audio thread and never changed once the engine
+// has it (a new one replaces it).
+struct AirSample
+{
+    std::vector<float> data;
+    double rate = 44100.0;
+    int loopFrom = 0, loopTo = 0;
+    bool ok() const                               { return ! data.empty() && rate > 0.0; }
+};
+
 struct Noise
 {
     Rng rng;
@@ -99,7 +111,8 @@ struct Noise
             { 10.27f, 3.083f, 1.242f, 0.782f, 0.605f },    // Hiss
             { 0.113f, 0.131f, 0.159f, 0.202f, 0.278f },    // Rumble
             { 0.776f, 0.765f, 0.787f, 0.797f, 1.037f },    // Static
-            { 0.517f, 0.457f, 0.451f, 0.451f, 0.451f } };  // Geiger
+            { 0.517f, 0.457f, 0.451f, 0.451f, 0.451f },    // Geiger
+            { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f } };            // Recorded (never made here: the voice plays an AirSample)
         const int t = type < 0 || type >= numNoiseTypes ? 0 : type;
         const float x = (color < 0.0f ? 0.0f : color > 1.0f ? 1.0f : color) * 4.0f;
         const int k = x >= 4.0f ? 3 : (int) x;

@@ -107,7 +107,8 @@ public:
     // The pad's corners and links, the performers' patterns, the MAP routes and the names are never touched.
     mutate::Sound getSound() const;                    // every parameter as it stands
     // writes the parameters that differ from `sound`. With a name, the whole change is one step of UNDO under that name.
-    void setSound (const mutate::Sound& sound, const juce::String& undoName = {});
+    // alsoInStep (owned): done in the same step of UNDO, and undone with it (the user wavetables and airs a change brings)
+    void setSound (const mutate::Sound& sound, const juce::String& undoName = {}, juce::UndoableAction* alsoInStep = nullptr);
     // "New variations": the sound as it stands becomes the original, and four variations of it are made (StarMutate.h says how
     // amount 0..1, diversity 0..1 and the groups work). Nothing is heard until one is auditioned.
     void makeVariations (juce::uint32 seed, float amount, float diversity, int groups = mutate::allGroups);
@@ -147,11 +148,17 @@ public:
     // with its Position sweep, its air and its vibrato where the sound leaves room (isWavetableKept says whether it applies).
     bool auditionFromAudio (int k);
     int getFromAudioAuditioned() const;                // which one the sound is now: 0..3, or -1
-    void setKeepWavetable (bool keep)                         { keepWavetable.store (keep); }
+    // saved with the project (the <View> setting "keepWavetable", 0 when off; nothing when on), never with a preset. The made
+    // wavetable's settings are saved with the project too, so a made sound keeps it after the project is opened again.
+    void setKeepWavetable (bool keep);
     bool getKeepWavetable() const                             { return keepWavetable.load(); }
     bool isWavetableKept() const;                      // a made sound loaded now would keep the made wavetable
     int getKeptWavetableOsc() const;                   // the oscillator it is in (-1: none)
-    mutate::Sound madeSoundFor (int k) const;          // sound k as auditionFromAudio would write it (the keeps() part from now)
+    mutate::Sound madeSoundFor (int k, match::Placed* placed = nullptr) const;   // sound k as auditionFromAudio would write it (the keeps() part from now)
+    // the air noise k plays when its type is Recorded (MAKE WAVETABLE, Full, puts the recording's air there): nullptr when none.
+    // It travels with the sound (projects and user presets) like the user wavetables, and UNDO brings back the one before.
+    std::shared_ptr<const dsp::AirSample> getUserAir (int k) const   { return juce::isPositiveAndBelow (k, numNoise) ? userAirs[(size_t) k].air : nullptr; }
+    const match::Layer& getMadeLayer() const                  { return madeTable.layer; }   // what MAKE WAVETABLE made last (for the check tool)
     juce::Thread::ThreadID getFromAudioThreadId() const;   // the worker's thread (nullptr before the first job), for the check tool
 
     // ---- From Audio: a wavetable from the recording, and the preview (StarFromAudioTools.h) ----
@@ -298,6 +305,12 @@ private:
     std::vector<std::pair<std::shared_ptr<Table>, juce::uint32>> retiredTables;   // with the block count when retired: freed by dropRetired()
     juce::ChangeBroadcaster wavetableBroadcaster;
     void setUserTableFrames (int osc, const juce::String& name, const juce::MemoryBlock& frames, int frameCount);
+    void putUserTable (int osc, const UserTable& u);    // as it was, its serial too (UNDO)
+    struct UserAir { std::shared_ptr<const dsp::AirSample> air; int serial = 0; };
+    std::array<UserAir, numNoise> userAirs;
+    std::vector<std::pair<std::shared_ptr<const dsp::AirSample>, juce::uint32>> retiredAirs;
+    void setUserAir (int k, std::shared_ptr<const dsp::AirSample> air, int serial = 0);   // serial 0: a new one
+    struct ExtrasSwap;                                  // an UNDO step for a user wavetable and an air
 
     skweepy::PolyMidi polyMidi;
     std::vector<float> monoScratch;

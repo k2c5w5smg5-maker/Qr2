@@ -115,7 +115,11 @@ solid mono sub.
 ### Noise
 
 Two noises, **1** and **2**. Each has a switch, a **level** fader and a type: White, Pink, Brown, Violet, Digital, Crackle, Metal,
-Wind, Hiss, Rumble, Static or Geiger.
+Wind, Hiss, Rumble, Static, Geiger or Recorded.
+
+- **Recorded** plays the air that MAKE WAVETABLE's Full took from a recording (see From Audio). It loops. **pitch** (and KEYS) play it
+  faster or slower, like a tape. **colour** darkens it from the right (fully right, it is as recorded). With no recording it is
+  silent. The air is saved with the sound, in your presets and the project.
 
 - **pitch**: how fast the generator runs, up to 24 semitones either way.
 - **KEYS / FIXED**: the pitch follows the note, or stays the same.
@@ -466,41 +470,48 @@ at first). That oscillator's Wavetable is set to User Wavetable. **Detail** says
   - The table gets up to 128 frames, one cycle each. More of them sit in the attack, where the sound changes fastest.
   - A one-shot mod envelope sweeps Position through the frames over the held note, in the recording's own time. Then it rests on the
     last frame.
-  - The recording minus its harmonics is its air: breath, noise and the attack's click. A noise source plays it. Its type, Colour and
-    Pitch are chosen to match the air's spectrum. A mod envelope follows the air's level, so a click comes out as a short burst.
+  - The recording minus its harmonics is its air: breath, noise and the attack's click.
+    - When the air goes on under the held note (a breath, a bow, a reed), a noise of the type **Recorded** plays the recording's own
+      air, looped, so a held note keeps breathing for as long as you hold it. Its formants and rattles stay as recorded.
+    - When the air is mostly the attack (a pluck, a hit), a noise kind shaped to its spectrum plays it, and a mod envelope gives it
+      the attack's short burst.
   - The amp envelope follows the recording's loudness: its attack, decay, sustain and release.
   - When the tone comes in slower than the air, a mod envelope gives the oscillator its own attack.
-  - A clear vibrato gets an LFO on the pitch at the same rate and depth.
+  - A clear vibrato gets an LFO on the pitch at the same rate and depth. When it starts late or grows in, the LFO gets the same
+    delay and fade.
+  - A note that slides in from below or above (a scoop) gets a one-shot mod envelope on the pitch with the same size and speed.
+  - A note whose pitch drifts while it is held gets a slow mod envelope on the pitch that starts and ends where the drift does.
   - A wide recording gets two unison voices.
   - The oscillator's level and the noise's level are set so the tone and the air each come out as loud as in the recording.
   - The rest of the sound starts from INIT: the other oscillators, the other noise and the filter are off, and the effects and the
     matrix are as INIT has them. It never changes the master level, voices, macros, wind settings, loudness settings, the pad or the
     animator. It leaves alone the mods that MAP routes from.
-  - It is one step of UNDO. The line under the button says what it set up, for example "Osc 1 plays it, swept by Mod 1. Air: Noise 1
-    (Hiss), by Mod 2."
+  - It is one step of UNDO, the table included. The line under the button says what it set up, for example "Osc 1 plays it, swept by
+    Mod 1. Air: Noise 1 plays the recording's own air."
 - **Clean** makes the table alone, as before: up to 64 cycles, spread from the start to where the sound has faded 30 dB. Nothing else
   changes. It warns when the oscillator is off.
 - Each cycle is read at the pitch heard at that moment, drawn at the table's frame length, and turned so the frames line up. It has no
   DC, and every frame is brought up to full level.
 - It works in the background, in a second or so.
-- The table and everything Full set up are saved with the project and with your presets.
+- The table, the air and everything Full set up are saved with the project and with your presets.
+- UNDO takes the table and the air back too: the oscillator gets the wavetable it had before. REDO brings the made ones back.
 - A part with no steady pitch (a noise, a drum, a chord) or one that is too short gives a message, and the oscillator keeps what it had.
 - **Keep my wavetable** (on at first): when you load one of the four made sounds after making a wavetable from the same file, that
   sound keeps your table on its oscillator. With Full it also keeps the sweep, the air and the vibrato, where the sound has a free
   noise, mods and slots. The table is tuned to the key that sound plays on. Turn the switch off and a made sound brings its own
-  wavetable. A table from another file, or one you replaced since, is not kept.
+  wavetable. A table from another file, or one you replaced since, is not kept. The switch and the made table are saved with the
+  project, so after you reopen it the made sounds still keep your table.
 
 What it does not do:
 
 - The four sounds are factory presets moved towards the recording. They share its pitch, its loudness shape and its brightness, not
   its exact tone. For its exact tone, make a wavetable.
-- Full's air is one of Magpipes' noise types, shaped to the air's spectrum and level. It is not the recording's own noise, so a
-  breath with a sharp formant or a pitched rattle comes out smoother.
-- Each frame is one steady cycle. Pitch moves come back only as the one vibrato LFO. A slide, a scoop or a vibrato that changes rate
-  does not.
+- The recording's air is up to 4 seconds of it, looped; a very long breath that changes over time repeats after that. The part right
+  under the lowest harmonics cannot be told apart from the tone, so it is filled in from the air around it.
+- Pitch moves come back as one vibrato (with its delay and fade), one scoop and one drift. A vibrato that changes rate, or a melody
+  of several notes, does not.
 - Full plays the recording's timeline on every note. A short key press cuts the sweep and the envelopes short, and a long one rests
   on the last frame.
-- UNDO takes back the settings. The new table stays in the oscillator's user slot.
 - Tone and Hits split one recording by how steady it is. It does not separate a mix into instruments, follow chords or several notes,
   or rebuild the recording's own effects.
 

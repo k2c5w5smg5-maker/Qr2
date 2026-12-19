@@ -613,6 +613,7 @@ bool StarProcessor::auditionFromAudio (int k)
     match::Placed placed;
     const auto sound = madeSoundFor (k, &placed);
     ExtrasSwap* swap = nullptr;
+    if (placed.noise >= 0) madeAirNoise.store (placed.noise);
     if (const auto& L = madeTable.layer; placed.noise >= 0 && L.recordedAir && L.airSample != nullptr)
     {
         swap = new ExtrasSwap (*this);                       // the made air goes into the noise that plays it, in the same step
@@ -623,6 +624,23 @@ bool StarProcessor::auditionFromAudio (int k)
     setSound (sound, "Sound from audio " + String (k + 1), swap);
     resetCharacter();
     return true;
+}
+
+int StarProcessor::getMadeAirNoise() const
+{
+    const auto on = [this] (int k)
+    {
+        const auto* v = apvts.getRawParameterValue (pid::noise (k, "on"));
+        return v != nullptr && v->load() >= 0.5f;
+    };
+    const auto recorded = [this] (int k)
+    {
+        const auto* t = apvts.getRawParameterValue (pid::noise (k, "type"));
+        return t != nullptr && juce::roundToInt (t->load()) == ntRecorded && userAirs[(size_t) k].air != nullptr;
+    };
+    if (const int k = madeAirNoise.load(); isPositiveAndBelow (k, numNoise) && on (k)) return k;
+    for (int k = 0; k < numNoise; ++k) if (on (k) && recorded (k)) return k;      // a project or preset that plays a made air
+    return -1;
 }
 
 void StarProcessor::setKeepWavetable (bool keep)
@@ -802,6 +820,7 @@ void StarProcessor::collectFromAudioTools()
                 layer.osc = osc;
                 mutate::Sound full;
                 const auto placed = match::applyLayer (full, layer, true, mapBusyMods());
+                madeAirNoise.store (placed.noise);
                 auto target = getSound();
                 for (int i = 0; i < target.size(); ++i) if (! match::keeps (i)) target.v[(size_t) i] = full.v[(size_t) i];
                 if (layer.recordedAir && layer.airSample != nullptr && placed.noise >= 0)

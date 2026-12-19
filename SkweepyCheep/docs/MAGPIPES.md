@@ -123,6 +123,10 @@ Wind, Hiss, Rumble, Static, Geiger or Recorded.
   faster or slower, like a tape. **colour** darkens it from the right (fully right, it is as recorded). With no recording it is
   silent. The air is saved with the sound, in your presets and the project.
 
+- **volume**: the noise's volume after everything else, from -48 dB (off) to +12 dB. 0 dB leaves it as it is. With the type
+  Recorded it is the air's volume.
+- **low air** (type Recorded only): the air under the lowest notes, from -24 to +12 dB. That is the part of the recording's air up to
+  twice its pitch, which sits under the tone's loudest harmonics. 0 dB: as recorded.
 - **pitch**: how fast the generator runs, up to 24 semitones either way.
 - **KEYS / FIXED**: the pitch follows the note, or stays the same.
 - **colour**: darker to the left, brighter to the right.
@@ -498,6 +502,12 @@ at first). That oscillator's Wavetable is set to User Wavetable. **Detail** says
 - It works in the background, in a second or so.
 - The table, the air and everything Full set up are saved with the project and with your presets.
 - UNDO takes the table and the air back too: the oscillator gets the wavetable it had before. REDO brings the made ones back.
+- **AIR** and **LOW AIR**, under MAKE WAVETABLE, turn the made air wherever it plays: the noise that Full, or the made sound you are
+  hearing, put it on. AIR is that noise's volume (0 dB: as loud as in the recording). LOW AIR turns the air under the lowest notes
+  down or up; it works on the recording's own air (type Recorded), and is greyed out for a noise kind. Both are that noise's
+  **volume** and **low air**, so they are saved with the sound, can be automated, and each turn is one step of UNDO.
+- To tell the air from the tone under the lowest notes, Full looks between the harmonics with a fine spectrum (16 cycles at a
+  time, with very little leakage from the loud harmonics beside it) and fills each harmonic's place from the air either side.
 - A part with no steady pitch (a noise, a drum, a chord) or one that is too short gives a message, and the oscillator keeps what it had.
 - **Keep my wavetable** (on at first): when you load one of the four made sounds after making a wavetable from the same file, that
   sound keeps your table on its oscillator. With Full it also keeps the sweep, the air and the vibrato, where the sound has a free
@@ -510,8 +520,8 @@ What it does not do:
 - The four sounds are factory presets moved towards the recording. They share its pitch, its loudness shape and its brightness, not
   its exact tone. For its exact tone, make a wavetable.
 - The recording's air is up to 4 seconds of it. A held note goes on with stretches of that, so a breath that changes over a long
-  time (gets rougher, say) stays as it was in those 4 seconds. The part right
-  under the lowest harmonics cannot be told apart from the tone, so it is filled in from the air around it.
+  time (gets rougher, say) stays as it was in those 4 seconds. Right at each harmonic the air
+  cannot be heard apart from the tone, so it is filled in from the air on either side; a narrow whistle exactly on a harmonic is lost.
 - Pitch moves come back as one vibrato (with its delay, fade and one change of speed), one scoop and one drift. A vibrato that
   speeds up and then slows down again comes back as its early and late speeds only, and a melody of several notes does not come back.
 - Full plays the recording's timeline on every note. A short key press cuts the sweep and the envelopes short, and a long one rests

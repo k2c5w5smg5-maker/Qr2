@@ -158,6 +158,9 @@ public:
     // the air noise k plays when its type is Recorded (MAKE WAVETABLE, Full, puts the recording's air there): nullptr when none.
     // It travels with the sound (projects and user presets) like the user wavetables, and UNDO brings back the one before.
     std::shared_ptr<const dsp::AirSample> getUserAir (int k) const   { return juce::isPositiveAndBelow (k, numNoise) ? userAirs[(size_t) k].air : nullptr; }
+    // the noise that plays the air From Audio made (the recording's own air, or the noise kind Full chose), or -1: what the From
+    // Audio tab's AIR and LOW AIR knobs turn
+    int getMadeAirNoise() const;
     const match::Layer& getMadeLayer() const                  { return madeTable.layer; }   // what MAKE WAVETABLE made last (for the check tool)
     juce::Thread::ThreadID getFromAudioThreadId() const;   // the worker's thread (nullptr before the first job), for the check tool
 
@@ -310,7 +313,8 @@ private:
     std::array<UserAir, numNoise> userAirs;
     std::vector<std::pair<std::shared_ptr<const dsp::AirSample>, juce::uint32>> retiredAirs;
     void setUserAir (int k, std::shared_ptr<const dsp::AirSample> air, int serial = 0);   // serial 0: a new one
-    struct ExtrasSwap;                                  // an UNDO step for a user wavetable and an air
+    struct ExtrasSwap;
+    std::atomic<int> madeAirNoise { -1 };                      // the noise the last Full or made sound put the air on                                  // an UNDO step for a user wavetable and an air
 
     skweepy::PolyMidi polyMidi;
     std::vector<float> monoScratch;

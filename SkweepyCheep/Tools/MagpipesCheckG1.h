@@ -543,6 +543,69 @@ inline void wavetableDetailChecks()
         run();
         const bool full = fa->tableSaid.startsWith ("Full") && airNoise (p.getSound()) >= 0;
         say ("the tab says: \"" + fa->tableSaid + "\"");
+        {   // AIR and LOW AIR: shown, inside the tab, clear of the rest, and they turn the made air's noise's Volume and Low Air
+            const int nz = p.getMadeAirNoise();
+            bool inAir = true;
+            for (Component* comp : { (Component*) &fa->airVol, (Component*) &fa->airLow })
+                inAir = inAir && fa->getLocalBounds().contains (comp->getBounds()) && b8::shownIn (*comp, ed)
+                        && ! comp->getBounds().intersects (fa->makeTable.getBounds()) && ! comp->getBounds().intersects (fa->oscPick.getBounds())
+                        && ! comp->getBounds().intersects (fa->keepTable.getBounds());
+            const bool enabled = nz >= 0 && fa->airVol.isEnabled() && fa->airLow.isEnabled();
+            fa->airVol.setValue (-6.0, sendNotificationSync);
+            fa->airLow.setValue (-9.0, sendNotificationSync);
+            const float vol = nz >= 0 ? getParam (p, pid::noise (nz, "vol")) : 99.0f, low = nz >= 0 ? getParam (p, pid::noise (nz, "low")) : 99.0f;
+            setParam (p, pid::noise (std::max (0, nz), "vol"), 3.0f);                  // and they follow the parameter
+            refresh();
+            const bool follows = std::abs (fa->airVol.getValue() - 3.0) < 0.05;
+            setParam (p, pid::noise (std::max (0, nz), "vol"), 0.0f);
+            setParam (p, pid::noise (std::max (0, nz), "low"), 0.0f);
+            refresh();
+            bool onPanel = true;                                                          // every noise has Volume and Low Air on the Noise pop-up
+            std::function<bool (Component&, const String&)> has = [&has] (Component& c, const String& id)   // anywhere in the editor, pop-ups included
+            {
+                if (auto* arc = dynamic_cast<gui::ArcControl*> (&c); arc != nullptr && arc->paramId() == id) return true;
+                for (auto* child : c.getChildren()) if (has (*child, id)) return true;
+                return false;
+            };
+            for (int k = 0; k < numNoise; ++k)
+                for (const char* what : { "vol", "low" }) onPanel = onPanel && has (*ed, pid::noise (k, what));
+            if (const char* dir = std::getenv ("SKWEEPY_SHOT_DIR"))                         // pictures of the tab and the Noise pop-up, to look at
+            {
+                fa->airVol.setValue (-6.0, sendNotificationSync);
+                fa->airLow.setValue (-9.0, sendNotificationSync);
+                refresh();
+                const auto shoot = [dir] (Component& c, const String& name)
+                {
+                    auto image = c.createComponentSnapshot (c.getLocalBounds(), true, 2.0f);
+                    const auto f = File (dir).getChildFile (name);
+                    f.deleteFile();
+                    FileOutputStream out (f);
+                    PNGImageFormat().writeImageToStream (image, out);
+                };
+                shoot (fa->getParentComponent() != nullptr ? *fa->getParentComponent() : (Component&) *fa, "from_audio_tab.png");
+                std::function<Component* (Component&)> findVol = [&findVol] (Component& c) -> Component*     // Noise 1's Volume knob, then its panel
+                {
+                    if (auto* arc = dynamic_cast<gui::ArcControl*> (&c); arc != nullptr && arc->paramId() == pid::noise (0, "vol")) return &c;
+                    for (auto* child : c.getChildren()) if (auto* f = findVol (*child)) return f;
+                    return nullptr;
+                };
+                if (auto* knob = findVol (*ed))
+                    if (auto* box = knob->getParentComponent(); box != nullptr && box->getParentComponent() != nullptr)
+                    {
+                        auto* panel = box->getParentComponent();
+                        if (panel->getWidth() < 200 || panel->getHeight() < 100) panel->setSize (1160, 300);
+                        shoot (*panel, "noise_panel.png");
+                    }
+                setParam (p, pid::noise (nz, "vol"), 0.0f);
+                setParam (p, pid::noise (nz, "low"), 0.0f);
+                refresh();
+            }
+            say ("AIR and LOW AIR turn Noise " + String (nz + 1) + ": Volume " + String (vol, 1) + " dB, Low Air " + String (low, 1) + " dB (inside " + String ((int) inAir)
+                 + ", on " + String ((int) enabled) + ", follows " + String ((int) follows) + ", on the panel " + String ((int) onPanel) + ")");
+            check (inAir && enabled && std::abs (vol + 6.0f) < 0.05f && std::abs (low + 9.0f) < 0.05f && follows && onPanel,
+                   "From Audio: AIR and LOW AIR sit under MAKE WAVETABLE, clear of the rest, turn the Volume and Low Air of the noise that plays the made air (and follow them), "
+                   "and every noise has Volume and Low Air on its panel");
+        }
         fa->keepTable.setToggleState (false, dontSendNotification);
         fa->keepTable.onClick();
         const bool off = ! p.getKeepWavetable();

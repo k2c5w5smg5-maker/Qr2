@@ -49,6 +49,8 @@ struct NoiseParams
     float key = 0.0f;                // -1..1: how far the colour follows the note (brighter up the keyboard, or the other way)
     float pitch = 0.0f;              // semitones: how fast the generator runs (0 = as it always ran)
     bool track = false;              // the pitch follows the note (no change at middle C, C3 = 60)
+    float vol = 0.0f;                // dB after everything else (at -48 it is silent): the noise's (or its air's) volume
+    float low = 0.0f;                // dB: a Recorded air's part under the lowest notes, up or down
 };
 
 struct InsParams

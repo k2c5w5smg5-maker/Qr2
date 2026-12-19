@@ -483,45 +483,56 @@ namespace detail
     // between that harmonic and the next, keeping its phase; under the fundamental no bin is louder than those just above it.
     inline void fillHarmonics (std::vector<float>& x, int from, int to, double rate, double hz0)
     {
+        // A Blackman-Harris window (its leakage is 92 dB down past 4 bins) over at least 16 periods, so the harmonics are 16 bins
+        // apart: the bins between two harmonics hold air only, even beside the loud lowest harmonics. Each harmonic's bins
+        // (within 0.3 of the spacing) get the air's level from the bins either side of it, at the same energy.
         int N = 1024;
-        while (N < 6.0 * rate / hz0 && N < 16384) N *= 2;
+        while (N < 16.0 * rate / hz0 && N < 32768) N *= 2;
         const double binHz = rate / N;
-        if (hz0 < 4.0 * binHz || to - from < N) return;
+        if (hz0 < 8.0 * binHz || to - from < N) return;
         const int hop = N / 4;
         std::vector<double> w ((size_t) N), out ((size_t) (to - from + N), 0.0), norm ((size_t) (to - from + N), 0.0);
-        for (int i = 0; i < N; ++i) w[(size_t) i] = 0.5 - 0.5 * std::cos (6.283185307179586 * i / N);
+        for (int i = 0; i < N; ++i)
+        {
+            const double t = 6.283185307179586 * i / N;
+            w[(size_t) i] = 0.35875 - 0.48829 * std::cos (t) + 0.14128 * std::cos (2.0 * t) - 0.01168 * std::cos (3.0 * t);
+        }
         std::vector<std::complex<double>> buf ((size_t) N);
         std::vector<double> mag ((size_t) N / 2 + 1);
+        const auto gapRms = [&] (double a, double b)                          // the RMS magnitude of the bins from a to b (in harmonics)
+        {
+            double sum = 0.0;  int m = 0;
+            for (int k = std::max (1, (int) std::ceil (a * hz0 / binHz)); k <= (int) std::floor (b * hz0 / binHz) && k <= N / 2; ++k) { sum += mag[(size_t) k] * mag[(size_t) k];  ++m; }
+            return m > 0 ? std::sqrt (sum / m) : -1.0;
+        };
+        const auto setTo = [&] (int k, double level)
+        {
+            const double a = mag[(size_t) k];
+            buf[(size_t) k] = a > 1.0e-20 ? buf[(size_t) k] * (level / a) : std::complex<double> (level, 0.0);
+            if (k < N / 2) buf[(size_t) (N - k)] = std::conj (buf[(size_t) k]);
+        };
         for (int s = from - N + hop; s < to; s += hop)
         {
             for (int i = 0; i < N; ++i) { const int at = s + i;  buf[(size_t) i] = at >= from && at < to ? w[(size_t) i] * x[(size_t) at] : 0.0; }
             wt::fft (buf.data(), N, false);
             for (int k = 0; k <= N / 2; ++k) mag[(size_t) k] = std::abs (buf[(size_t) k]);
-            {   // under the fundamental the split cannot tell the tone's swell from air: no louder there than just above it
-                double sum = 0.0;  int m = 0;
-                for (int k = (int) std::ceil (1.3 * hz0 / binHz); k <= (int) std::floor (1.7 * hz0 / binHz) && k <= N / 2; ++k) { sum += mag[(size_t) k];  ++m; }
-                const double cap = m > 0 ? sum / m : 0.0;
-                for (int k = 1; k < (int) std::ceil (0.75 * hz0 / binHz) && k < N / 2; ++k)
-                    if (mag[(size_t) k] > cap && mag[(size_t) k] > 1.0e-20)
-                    {
-                        buf[(size_t) k] *= cap / mag[(size_t) k];
-                        buf[(size_t) (N - k)] = std::conj (buf[(size_t) k]);
-                    }
+            std::vector<double> gaps;                                         // gaps[h]: the air between harmonic h and h + 1
+            for (int h = 0; (h + 0.5) * hz0 < 0.5 * rate; ++h) gaps.push_back (gapRms (h + 0.35, h + 0.65));
+            {   // under the fundamental the split cannot tell the tone's swell from air: no louder there than between the
+                // first two harmonics
+                const double cap = gaps.size() > 1 ? gaps[1] : -1.0;
+                if (cap >= 0.0)
+                    for (int k = 1; k < (int) std::ceil (0.7 * hz0 / binHz) && k < N / 2; ++k)
+                        if (mag[(size_t) k] > cap) setTo (k, cap);
                 buf[0] = 0.0;
             }
-            for (int h = 1; (h + 0.5) * hz0 < 0.5 * rate; ++h)
+            for (int h = 1; h < (int) gaps.size(); ++h)
             {
-                double sum = 0.0;  int m = 0;                                    // between harmonic h and h + 1
-                for (int k = (int) std::ceil ((h + 0.3) * hz0 / binHz); k <= (int) std::floor ((h + 0.7) * hz0 / binHz) && k <= N / 2; ++k) { sum += mag[(size_t) k];  ++m; }
-                if (m == 0) continue;
-                const double level = sum / m;
-                for (int k = (int) std::ceil ((h - 0.25) * hz0 / binHz); k <= (int) std::floor ((h + 0.25) * hz0 / binHz) && k <= N / 2; ++k)
-                {
-                    if (k <= 0) continue;
-                    const double a = mag[(size_t) k];
-                    buf[(size_t) k] = a > 1.0e-20 ? buf[(size_t) k] * (level / a) : std::complex<double> (level, 0.0);
-                    if (k < N / 2) buf[(size_t) (N - k)] = std::conj (buf[(size_t) k]);
-                }
+                const double below = gaps[(size_t) h - 1], above = gaps[(size_t) h];
+                if (below < 0.0 && above < 0.0) continue;
+                const double level = below < 0.0 ? above : above < 0.0 ? below : std::sqrt (below * above);
+                for (int k = (int) std::ceil ((h - 0.3) * hz0 / binHz); k <= (int) std::floor ((h + 0.3) * hz0 / binHz) && k <= N / 2; ++k)
+                    if (k > 0) setTo (k, level);
             }
             wt::fft (buf.data(), N, true);
             for (int i = 0; i < N; ++i)
@@ -534,10 +545,34 @@ namespace detail
         for (int i = from; i < to; ++i) if (norm[(size_t) (i - from)] > 1.0e-6) x[(size_t) i] = (float) (out[(size_t) (i - from)] / norm[(size_t) (i - from)]);
     }
 
+    // the part of x under hz (a 2nd-order low-pass run forward and back: 24 dB an octave, half the level at hz, no delay, and x
+    // minus it is the rest exactly)
+    inline std::vector<float> lowPart (const std::vector<float>& x, double hz, double rate)
+    {
+        std::vector<double> y (x.begin(), x.end());
+        const double w0 = 6.283185307179586 * juce::jlimit (10.0, 0.45 * rate, hz) / rate, al = std::sin (w0) / (2.0 * 0.7071067811865476), c = std::cos (w0);
+        const double a0 = 1.0 + al, b0 = (1.0 - c) * 0.5 / a0, b1 = (1.0 - c) / a0, b2 = b0, a1 = -2.0 * c / a0, a2 = (1.0 - al) / a0;
+        for (int dir = 0; dir < 2; ++dir)
+            {
+                double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+                const int n = (int) y.size();
+                for (int j = 0; j < n; ++j)
+                {
+                    const int i = dir == 0 ? j : n - 1 - j;
+                    const double in = y[(size_t) i], o = b0 * in + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                    x2 = x1;  x1 = in;  y2 = y1;  y1 = o;
+                    y[(size_t) i] = o;
+                }
+            }
+        return std::vector<float> (y.begin(), y.end());
+    }
+
     // ---- 5. the recording's own air -----------------------------------------------------------------------------------------------
     // The air from `from` to `to` (the held part, at most maxSeconds), divided by the amp envelope `amp` (so that envelope
     // gives it back its rise and fall), its second half looped with an equal-power crossfade, at 0.3 RMS in the loop.
-    inline std::shared_ptr<const dsp::AirSample> makeAir (const float* air, int from, int to, double rate, const EnvShape& amp)
+    // Its part under the lowest notes (below 2 x hz0: the fundamental and up to the second harmonic) is kept as well, so Low Air
+    // can turn it up or down.
+    inline std::shared_ptr<const dsp::AirSample> makeAir (const float* air, int from, int to, double rate, const EnvShape& amp, double hz0)
     {
         const int len = std::min (to - from, (int) std::floor (maxSeconds * rate));
         if (len < (int) (0.05 * rate) || rate <= 0.0) return nullptr;
@@ -564,6 +599,11 @@ namespace detail
         if (! (rms > 1.0e-9) || ! std::isfinite (rms)) return nullptr;
         const float g = (float) (0.3 / rms);
         for (auto& y : a->data) y *= g;
+        if (hz0 > 0.0)
+        {
+            a->lowHz = 2.0 * hz0;
+            a->low = lowPart (a->data, a->lowHz, rate);
+        }
         return a;
     }
 
@@ -896,6 +936,8 @@ inline Placed applyLayer (mutate::Sound& s, const Layer& L, bool whole, juce::ui
             s.set (pid::noise (k, "color"), L.recordedAir ? 1.0f : L.noiseColour);
             s.set (pid::noise (k, "pitch"), L.recordedAir ? 0.0f : L.noisePitch);
             s.set (pid::noise (k, "level"), juce::jlimit (0.0f, 1.0f, L.recordedAir ? airAmount : airAmount * L.airEnv.sustain));
+            s.set (pid::noise (k, "vol"), 0.0f);                              // as loud as the recording's: Volume and Low Air at 0 dB
+            s.set (pid::noise (k, "low"), 0.0f);
             P.noise = k;
             juce::String air = L.recordedAir ? "Air: Noise " + juce::String (k + 1) + " plays the recording's own air"
                                              : "Air: Noise " + juce::String (k + 1) + " (" + juce::String (noiseNames()[(size_t) L.noiseType]) + ")";
@@ -1200,7 +1242,7 @@ inline FullMade makeFull (const float* left, const float* right, int n, double r
         if (L.recordedAir)
         {
             L.recordedAir = false;
-            if (auto airSample = detail::makeAir (recAir.data(), onset, heldTo, rate, L.amp); airSample != nullptr)
+            if (auto airSample = detail::makeAir (recAir.data(), onset, heldTo, rate, L.amp, hz0); airSample != nullptr)
             {
                 L.recordedAir = true;
                 L.airSample = std::move (airSample);
@@ -1362,6 +1404,11 @@ inline void writeAir (juce::XmlElement& x, const dsp::AirSample& a)
     x.setAttribute ("rate", a.rate);  x.setAttribute ("loopFrom", a.loopFrom);  x.setAttribute ("loopTo", a.loopTo);
     juce::MemoryBlock m (a.data.data(), a.data.size() * sizeof (float));
     x.addTextElement (m.toBase64Encoding());
+    if (a.hasLow())
+    {
+        x.setAttribute ("lowHz", a.lowHz);
+        x.setAttribute ("low", juce::MemoryBlock (a.low.data(), a.low.size() * sizeof (float)).toBase64Encoding());
+    }
 }
 inline std::shared_ptr<const dsp::AirSample> readAir (const juce::XmlElement& x)
 {
@@ -1376,6 +1423,14 @@ inline std::shared_ptr<const dsp::AirSample> readAir (const juce::XmlElement& x)
     a->loopFrom = juce::jlimit (0, a->loopTo, x.getIntAttribute ("loopFrom"));
     for (auto& y : a->data) if (! std::isfinite (y)) y = 0.0f;
     if (! (a->rate > 1000.0 && a->rate < 1.0e6)) return nullptr;
+    juce::MemoryBlock lm;
+    if (x.hasAttribute ("low") && lm.fromBase64Encoding (x.getStringAttribute ("low")) && lm.getSize() == a->data.size() * sizeof (float))
+    {
+        a->low.resize (a->data.size());
+        std::memcpy (a->low.data(), lm.getData(), lm.getSize());
+        for (auto& y : a->low) if (! std::isfinite (y)) y = 0.0f;
+        a->lowHz = x.getDoubleAttribute ("lowHz", 0.0);
+    }
     return a;
 }
 

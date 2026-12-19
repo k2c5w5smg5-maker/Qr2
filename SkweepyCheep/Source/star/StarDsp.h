@@ -84,8 +84,10 @@ struct Svf
 struct AirSample
 {
     std::vector<float> data;
-    double rate = 44100.0;
+    std::vector<float> low;                         // the part of data under the lowest notes (below lowHz), so it can be turned up or down
+    double rate = 44100.0, lowHz = 0.0;
     int loopFrom = 0, loopTo = 0;
+    bool hasLow() const                           { return low.size() == data.size() && ! low.empty(); }
     bool ok() const                               { return ! data.empty() && rate > 0.0; }
 };
 

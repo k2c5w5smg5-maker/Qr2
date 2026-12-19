@@ -529,6 +529,9 @@ public:
             N.pitch = &knob (*noiseBox, pid::noise (k, "pitch"), "pitch", "How fast the generator runs, in semitones up or down");
             N.track = &button (*noiseBox, pid::noise (k, "track"), "PITCH: FIXED", "PITCH: KEYS");
             N.track->setTooltip ("PITCH: KEYS: the noise's pitch follows the note");
+            N.vol = &knob (*noiseBox, pid::noise (k, "vol"), "volume", "The noise's volume after everything else, in dB (0 dB: as it is). With the type Recorded: the air's volume");
+            N.low = &knob (*noiseBox, pid::noise (k, "low"), "low air",
+                           "Type Recorded only: the air under the lowest notes (up to twice the recording's pitch), down or up in dB. 0 dB: as recorded");
         }
     }
     void resized() override
@@ -550,7 +553,7 @@ public:
         for (int k = 0; k < numNoise; ++k)
         {
             auto& N = noise[(size_t) k];
-            lay (nb.removeFromTop (nb.getHeight() / (numNoise - k)), { { N.name, 58 }, { N.on, 48 }, { N.type, 110 }, { N.color, 0 }, { N.level, 0 }, { N.key, 0 }, { N.pitch, 0 }, { N.track, 96 } });
+            lay (nb.removeFromTop (nb.getHeight() / (numNoise - k)), { { N.name, 58 }, { N.on, 48 }, { N.type, 110 }, { N.color, 0 }, { N.level, 0 }, { N.key, 0 }, { N.pitch, 0 }, { N.vol, 0 }, { N.low, 0 }, { N.track, 96 } });
             N.on->setBounds (N.on->getBounds().withSizeKeepingCentre (48, 30));
             N.track->setBounds (N.track->getBounds().withSizeKeepingCentre (96, 30));
             N.type->setBounds (N.type->getBounds().withSizeKeepingCentre (110, 54));
@@ -558,7 +561,7 @@ public:
     }
 private:
     struct Pm { Title* name = nullptr;  ArcKnob *ratio = nullptr, *fine = nullptr, *level = nullptr;  ParamButton* fixed = nullptr;  Choice* shape = nullptr; };
-    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr, *track = nullptr;  Choice* type = nullptr;  ArcKnob *color = nullptr, *level = nullptr, *key = nullptr, *pitch = nullptr; };
+    struct Noise { Title* name = nullptr;  ParamButton* on = nullptr, *track = nullptr;  Choice* type = nullptr;  ArcKnob *color = nullptr, *level = nullptr, *key = nullptr, *pitch = nullptr, *vol = nullptr, *low = nullptr; };
     std::array<Pm, numPm> pm;
     ArcKnob* auxLevel = nullptr;
     std::array<Noise, numNoise> noise;

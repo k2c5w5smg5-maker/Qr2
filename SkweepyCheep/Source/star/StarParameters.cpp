@@ -333,6 +333,15 @@ namespace
             const size_t z = (size_t) k;
             B.f (pid::fx (k, "send"), String ("FX ") + (char) ('X' + k) + " Send", unit, 1.0f, percent, [z] (Params& p, float x) { p.fx[z].send = x; });
         }
+        // added later again (each noise's volume, and a Recorded air's part under the lowest notes). 0 dB leaves every older
+        // sound as it was.
+        for (int k = 0; k < numNoise; ++k)
+        {
+            const size_t z = (size_t) k;
+            const String n = "Noise " + String (k + 1) + " ";
+            B.f (pid::noise (k, "vol"), n + "Volume", Range (-48.0f, 12.0f, 0.1f), 0.0f, decibels, [z] (Params& p, float x) { p.noise[z].vol = x; });
+            B.f (pid::noise (k, "low"), n + "Low Air", Range (-24.0f, 12.0f, 0.1f), 0.0f, decibels, [z] (Params& p, float x) { p.noise[z].low = x; });
+        }
         return std::move (B.v);
     }
 }

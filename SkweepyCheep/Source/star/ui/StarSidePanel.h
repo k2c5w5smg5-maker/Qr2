@@ -680,6 +680,34 @@ public:
         keepTable.setToggleState (proc.getKeepWavetable(), dontSendNotification);
         keepTable.setTooltip ("On: a sound from MAKE SOUNDS keeps the wavetable you made from this recording on its oscillator (and its air). Off: it uses its own wavetable");
         keepTable.onClick = [this] { proc.setKeepWavetable (keepTable.getToggleState());  shownNow = -2;  tick(); };
+        // AIR and LOW AIR: the Volume and Low Air of the noise that plays the made air (parameters, so they are saved and undone)
+        for (auto* s : { &airVol, &airLow })
+        {
+            s->setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
+            s->setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+            s->setRotaryParameters (MathConstants<float>::pi * 1.2f, MathConstants<float>::pi * 2.8f, true);
+            s->setDoubleClickReturnValue (true, 0.0);
+            s->setMouseDragSensitivity (160);
+            s->textFromValueFunction = [] (double v) { return v <= -47.95 ? String ("off") : (v > 0.05 ? "+" : "") + String (v, 1) + " dB"; };
+            s->onDragStart = [this, s] { if (auto* q = airParam (s)) q->beginChangeGesture(); };
+            s->onDragEnd = [this, s] { if (auto* q = airParam (s)) q->endChangeGesture(); };
+            s->onValueChange = [this, s]
+            {
+                if (auto* q = airParam (s))
+                {
+                    const bool drag = s->isMouseButtonDown();
+                    if (! drag) q->beginChangeGesture();
+                    q->setValueNotifyingHost (q->convertTo0to1 ((float) s->getValue()));
+                    if (! drag) q->endChangeGesture();
+                }
+                repaint();
+            };
+        }
+        airVol.setRange (-48.0, 12.0, 0.1);
+        airLow.setRange (-24.0, 12.0, 0.1);
+        airVol.setTooltip ("AIR: how loud the made air is (the Volume of the noise that plays it). 0 dB: as loud as in the recording");
+        airLow.setTooltip ("LOW AIR: the made air under the lowest notes (up to twice the recording's pitch), down or up. 0 dB: as in the recording. "
+                           "Only for the recording's own air (a noise of the type Recorded)");
         setupPanelSlider (imagine, 0.0, "Match: as close to the recording as it can get. Imagine: freer, with more variation on top");
         setupPanelSlider (diversity, 0.5, "How different the four sounds are from each other");
         for (auto* s : { &imagine, &diversity }) { s->onValueChange = [this] { repaint(); };  addAndMakeVisible (s); }
@@ -693,7 +721,8 @@ public:
             addAndMakeVisible (b);
         }
         for (Component* c : { (Component*) &load, (Component*) &close, (Component*) &wave, (Component*) &make, (Component*) &play, (Component*) &stop, (Component*) &level,
-                              (Component*) &use, (Component*) &oscPick, (Component*) &detailPick, (Component*) &makeTable, (Component*) &keepTable })
+                              (Component*) &use, (Component*) &oscPick, (Component*) &detailPick, (Component*) &makeTable, (Component*) &keepTable,
+                              (Component*) &airVol, (Component*) &airLow })
             addAndMakeVisible (c);
         tick();
     }
@@ -805,7 +834,23 @@ public:
             const auto tableText = tableBusy ? String ("MAKING WAVETABLE...") : String ("MAKE WAVETABLE");
             if (makeTable.getButtonText() != tableText) makeTable.setButtonText (tableText);
         }
-        auto nowShown = std::make_tuple (message, caption + "|" + tableSaid, roundToInt (progress * 1000.0f), making, wave.isLoaded());   // drawn again only when it changed
+        {   // AIR and LOW AIR follow the noise that plays the made air
+            airNoise = proc.getMadeAirNoise();
+            const auto air = airNoise >= 0 ? proc.getUserAir (airNoise) : nullptr;
+            const auto* type = airNoise >= 0 ? proc.apvts.getRawParameterValue (pid::noise (airNoise, "type")) : nullptr;
+            const bool recorded = type != nullptr && roundToInt (type->load()) == ntRecorded && air != nullptr && air->hasLow();
+            airVol.setEnabled (airNoise >= 0);
+            airLow.setEnabled (recorded);
+            for (auto* s : { &airVol, &airLow })
+                if (! s->isMouseButtonDown())
+                {
+                    const auto* v = airNoise >= 0 ? proc.apvts.getRawParameterValue (pid::noise (airNoise, s == &airVol ? "vol" : "low")) : nullptr;
+                    const double now = v != nullptr ? (double) v->load() : 0.0;
+                    if (std::abs (s->getValue() - now) > 1.0e-6) s->setValue (now, dontSendNotification);
+                }
+        }
+        auto nowShown = std::make_tuple (message, caption + "|" + tableSaid + "|" + String (airNoise) + String (airVol.getValue()) + String (airLow.getValue()),
+                                         roundToInt (progress * 1000.0f), making, wave.isLoaded());   // drawn again only when it changed
         if (nowShown != lastShown) { lastShown = std::move (nowShown);  repaint(); }
     }
 
@@ -817,6 +862,12 @@ public:
     juce::ComboBox use, oscPick;                           // Use: Whole / Tone / Hits; the oscillator a wavetable goes into
     juce::ComboBox detailPick;                             // MAKE WAVETABLE's Detail: Full (the default) or Clean
     juce::ToggleButton keepTable { "Keep my wavetable" };  // the made sounds keep the wavetable made from this recording (on by default)
+    juce::Slider airVol, airLow;                           // AIR and LOW AIR: the made air's noise's Volume and Low Air (dB)
+    int airNoise = -1;                                     // the noise they turn, or -1
+    juce::RangedAudioParameter* airParam (juce::Slider* s) const
+    {
+        return airNoise >= 0 ? proc.apvts.getParameter (pid::noise (airNoise, s == &airVol ? "vol" : "low")) : nullptr;
+    }
     juce::Slider imagine, diversity;
     OwnedArray<VariantButton> variant;
     String message, caption;                               // what the last job said; what the sound that plays is
@@ -842,11 +893,13 @@ public:
         diversity.setBounds (x, 280, w, 22);
         make.setBounds (x + 26, 324, w - 52, 28);
         const int cell = (w - 3 * 8) / 4;
-        for (int k = 0; k < variant.size(); ++k) variant[k]->setBounds (x + k * (cell + 8), 422, cell, cell);
-        keepTable.setBounds (x - 2, 519, w + 2, 20);
-        oscPick.setBounds (x, 550, 66, 26);
-        detailPick.setBounds (x + 70, 550, 66, 26);
-        makeTable.setBounds (x + 140, 550, w - 140, 26);
+        for (int k = 0; k < variant.size(); ++k) variant[k]->setBounds (x + k * (cell + 8), 404, cell, cell);
+        keepTable.setBounds (x - 2, 501, w + 2, 20);
+        oscPick.setBounds (x, 530, 66, 26);
+        detailPick.setBounds (x + 70, 530, 66, 26);
+        makeTable.setBounds (x + 140, 530, w - 140, 26);
+        airVol.setBounds (x + 30, 560, 26, 26);
+        airLow.setBounds (x + w / 2 + 50, 560, 26, 26);
     }
     void paint (Graphics& g) override
     {
@@ -908,20 +961,27 @@ public:
         g.setFont (thin (12.5f));
         const auto said = proc.isMakingFromAudio() ? "Making sounds: " + side::percent (progress) : message;
         g.drawFittedText (said, Rectangle<int> (x, 368, w, 34), Justification::topLeft, 2, 0.85f);
-        g.setColour (pal.label.withMultipliedAlpha (0.75f));
-        g.setFont (thin (12.0f).italicised());
-        g.drawText ("Load a sound, then play", Rectangle<int> (x, 402, w, 18), Justification::centred);
         g.setColour (pal.label);
         g.setFont (thin (12.5f));
         const int below = variant.isEmpty() ? 484 : variant[0]->getBottom() + 6;
         g.drawFittedText (caption, Rectangle<int> (x, below, w, 34), Justification::topLeft, 2, 0.8f);
         // the wavetable: a line over it, and what the last one said
         g.setColour (Colours::white.withAlpha (0.08f));
-        g.drawHorizontalLine (543, (float) x, (float) (x + w));
+        g.drawHorizontalLine (525, (float) x, (float) (x + w));
+        // AIR and LOW AIR: their names and values
+        g.setFont (thin (11.5f));
+        for (auto* s : { &airVol, &airLow })
+        {
+            const auto b = s->getBounds();
+            g.setColour (pal.label.withMultipliedAlpha (s->isEnabled() ? 1.0f : 0.45f));
+            g.drawText (s == &airVol ? "AIR" : "LOW AIR", Rectangle<int> (b.getX() - (s == &airVol ? 30 : 50), b.getY(), s == &airVol ? 28 : 48, b.getHeight()), Justification::centredRight);
+            g.setColour (Colours::white.withAlpha (s->isEnabled() ? 0.9f : 0.35f));
+            g.drawText (s->isEnabled() ? s->getTextFromValue (s->getValue()) : String ("-"), Rectangle<int> (b.getRight() + 4, b.getY(), 64, b.getHeight()), Justification::centredLeft);
+        }
         g.setColour (pal.label);
         g.setFont (thin (11.5f));
         g.drawFittedText (tableSaid.isNotEmpty() ? tableSaid : String ("A wavetable from the chosen part goes into the oscillator you choose. Full builds a whole sound around it; Clean is the table alone."),
-                          Rectangle<int> (x, 580, w, 38), Justification::topLeft, 3, 0.8f);
+                          Rectangle<int> (x, 590, w, 28), Justification::topLeft, 2, 0.8f);
     }
 
 private:

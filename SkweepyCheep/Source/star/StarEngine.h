@@ -612,6 +612,7 @@ private:
         double airPosB[numNoise] = {}, airFade[numNoise] = {}, airNext[numNoise] = {}; // the next stretch, how far into the crossfade to it, where the next one starts
         std::uint32_t airRnd[numNoise] = { 0x9E3779B9u, 0x7F4A7C15u };                // where the next stretch is taken from
         float airLp[numNoise] = {};
+        float noiseVol[numNoise] = {}, airLowK[numNoise] = {};                          // the volume (a gain); a Recorded air's low part, added on top (gain - 1)
         int pmShape[numPm] = {};
         dsp::Insert ins[numIns][2];
         int insType[numIns] = {}, insMode[numIns] = {}, insAuxSrc = 0;
@@ -1048,6 +1049,8 @@ private:
             const float semis = detail::clampf (np.pitch + d[k == 0 ? dNoise1Pitch : dNoise2Pitch] + (np.track ? notePitch - 60.0f : 0.0f), -48.0f, 36.0f);
             v.noisePitched[k] = std::abs (semis) >= 1.0e-4f;
             v.noiseStep[k] = v.noisePitched[k] ? std::exp2 (semis * (1.0f / 12.0f)) : 1.0f;
+            v.noiseVol[k] = np.vol == 0.0f ? 1.0f : np.vol <= -48.0f ? 0.0f : std::pow (10.0f, np.vol * 0.05f);
+            v.airLowK[k] = np.low == 0.0f ? 0.0f : std::pow (10.0f, np.low * 0.05f) - 1.0f;
         }
 
         // inserts and the filter
@@ -1175,14 +1178,19 @@ private:
                         if (const auto* a = air[k])
                         {
                             const int size = (int) a->data.size();
-                            const auto read = [a, size] (double at)                    // 4-point Hermite: flat to the top of the air's band
+                            const float lowK = a->hasLow() ? v.airLowK[k] : 0.0f;      // the part under the lowest notes: up or down
+                            const auto read = [a, size, lowK] (double at)              // 4-point Hermite: flat to the top of the air's band
                             {
                                 const int i0 = std::clamp ((int) at, 0, size - 1);
                                 const float t = (float) (at - i0);
-                                const float ym = a->data[(size_t) std::max (0, i0 - 1)], y0 = a->data[(size_t) i0];
-                                const float y1 = a->data[(size_t) std::min (size - 1, i0 + 1)], y2 = a->data[(size_t) std::min (size - 1, i0 + 2)];
-                                const float c1 = 0.5f * (y1 - ym), c2 = ym - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym) + 1.5f * (y0 - y1);
-                                return ((c3 * t + c2) * t + c1) * t + y0;
+                                const auto one = [&] (const std::vector<float>& d)
+                                {
+                                    const float ym = d[(size_t) std::max (0, i0 - 1)], y0 = d[(size_t) i0];
+                                    const float y1 = d[(size_t) std::min (size - 1, i0 + 1)], y2 = d[(size_t) std::min (size - 1, i0 + 2)];
+                                    const float c1 = 0.5f * (y1 - ym), c2 = ym - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym) + 1.5f * (y0 - y1);
+                                    return ((c3 * t + c2) * t + c1) * t + y0;
+                                };
+                                return lowK != 0.0f ? one (a->data) + lowK * one (a->low) : one (a->data);
                             };
                             const double step = a->rate / os * v.noiseStep[k];
                             const bool looped = a->loopTo > a->loopFrom && a->loopTo <= size;
@@ -1239,7 +1247,7 @@ private:
                         while (v.noiseAt[k] >= 1.0f) { v.noiseAt[k] -= 1.0f;  v.noisePrev[k] = v.noiseCur[k];  v.noiseCur[k] = v.noise[k].tick (v.noiseType[k], v.noiseColor[k], os); }
                         y = v.noisePrev[k] + (v.noiseCur[k] - v.noisePrev[k]) * v.noiseAt[k];
                     }
-                    nz[k] = y * v.noiseLevel[k];
+                    nz[k] = y * v.noiseLevel[k] * v.noiseVol[k];
                 }
             v.aux[auxNoise1] = nz[0];  v.aux[auxNoise2] = nz[1];
             v.modAud[0] += v.modAudInc[0];  v.modAud[1] += v.modAudInc[1];

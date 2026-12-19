@@ -40,6 +40,63 @@ namespace h1
         for (size_t k = 0; k < n; ++k) { const double d = a[k] - b[k] - mean;  e += d * d; }
         return std::sqrt (e / (double) n);
     }
+    // third-octave band powers (200 Hz to 12 kHz) from an averaged 8192-point Blackman-Harris spectrum: fine enough that a quiet
+    // band is not swamped by a loud one beside it
+    inline std::vector<std::pair<double, double>> fineBands (const AudioBuffer<float>& b, int from, int to)
+    {
+        const int N = 8192;
+        to = std::min (to, b.getNumSamples());
+        std::vector<double> psd ((size_t) N / 2 + 1, 0.0), w ((size_t) N);
+        for (int i = 0; i < N; ++i)
+        {
+            const double t = 6.283185307179586 * i / N;
+            w[(size_t) i] = 0.35875 - 0.48829 * std::cos (t) + 0.14128 * std::cos (2.0 * t) - 0.01168 * std::cos (3.0 * t);
+        }
+        std::vector<std::complex<double>> buf ((size_t) N);
+        for (int s = from; s + N <= to; s += N / 4)
+        {
+            for (int i = 0; i < N; ++i) buf[(size_t) i] = w[(size_t) i] * b.getSample (0, s + i);
+            skweepy::wt::fft (buf.data(), N, false);
+            for (int k = 0; k <= N / 2; ++k) psd[(size_t) k] += std::norm (buf[(size_t) k]);
+        }
+        std::vector<std::pair<double, double>> bands;
+        for (double c = 200.0; c <= 12000.0; c *= std::pow (2.0, 1.0 / 3.0))
+        {
+            const double lo = c / std::pow (2.0, 1.0 / 6.0), hi = c * std::pow (2.0, 1.0 / 6.0);
+            double e = 0.0;
+            for (int k = (int) std::ceil (lo * N / sr); k < (int) std::ceil (hi * N / sr) && k <= N / 2; ++k) e += psd[(size_t) k];
+            bands.push_back ({ c, e });
+        }
+        return bands;
+    }
+    // per band (200 Hz to 12 kHz): the band's centre and how much louder `a` is than `b` there, in dB
+    inline std::vector<std::pair<double, double>> bandDiffs (const AudioBuffer<float>& a, const AudioBuffer<float>& b, int from, int to)
+    {
+        const auto pa = fineBands (a, from, to), pb = fineBands (b, from, to);
+        std::vector<std::pair<double, double>> d;
+        for (size_t k = 0; k < std::min (pa.size(), pb.size()); ++k)
+            d.push_back ({ pa[k].first, 10.0 * std::log10 (std::max (1.0e-30, pa[k].second) / std::max (1.0e-30, pb[k].second)) });
+        return d;
+    }
+    // how far off the bands under `top` Hz are, once the overall level difference (the median over all bands) is taken out
+    inline double lowBandError (const std::vector<std::pair<double, double>>& d, double top)
+    {
+        std::vector<double> all;
+        for (auto& [c, v] : d) all.push_back (v);
+        if (all.empty()) return 100.0;
+        std::nth_element (all.begin(), all.begin() + (long) all.size() / 2, all.end());
+        const double offset = all[all.size() / 2];
+        double e = 0.0;  int m = 0;
+        for (auto& [c, v] : d) if (c < top) { e += std::abs (v - offset);  ++m; }
+        return m > 0 ? e / m : 100.0;
+    }
+    // the mean dB change of the bands from lo to hi Hz
+    inline double bandChange (const std::vector<std::pair<double, double>>& d, double lo, double hi)
+    {
+        double e = 0.0;  int m = 0;
+        for (auto& [c, v] : d) if (c >= lo && c < hi) { e += v;  ++m; }
+        return m > 0 ? e / m : 0.0;
+    }
     // the pitch (semitones from hz) heard in channel 0 around `at` seconds
     inline double semisAt (const AudioBuffer<float>& b, double at, double hz)
     {
@@ -150,21 +207,37 @@ inline void fullLimitsChecks()
             continue;
         }
         check (placed && ownErr <= 2.0, "H1: a breathy flute's own air (smooth, so a noise kind is near it too) comes out within 2 dB of the recording's spectrum");
+        {   // the air under the lowest notes (below twice the fundamental), where the tone is loudest
+            const double lowErr = h1::lowBandError (h1::bandDiffs (own, rec.air, from, to), 2.0 * rec.spec.hz);
+            say ("the air under the lowest notes (below " + String (2.0 * rec.spec.hz, 0) + " Hz): " + String (lowErr, 2) + " dB off the recording's on average");
+            check (placed && lowErr <= 1.5, "H1: the air under the lowest notes, beside the loudest harmonics, comes out within 1.5 dB of the recording's (on average)");
+        }
 
         // held three times as long as the recording: the air carries on, as loud late as early, and stays clean
-        if (nz >= 0) setParam (p, pid::noise (nz, "type"), (float) ntRecorded);
+        if (nz >= 0)                                                  // back to the recording's own air, as Full set it
+        {
+            setParam (p, pid::noise (nz, "type"), (float) ntRecorded);
+            setParam (p, pid::noise (nz, "color"), 1.0f);
+            setParam (p, pid::noise (nz, "pitch"), 0.0f);
+        }
         const auto longNote = g1::playNote (p, flute.note, 3.0 * hold);
         const auto rmsOf = [&longNote] (double a, double b) { return longNote.getRMSLevel (0, (int) (a * sr), (int) ((b - a) * sr)); };
         const double early = rmsOf (0.4, 1.2), late = rmsOf (3.0 * hold - 0.8, 3.0 * hold);
+        // a click is a step far bigger than the noise's own steps: the largest against the 99th percentile while the note is held
         float jump = 0.0f;  bool finite = true;
+        std::vector<float> steps;
         for (int i = 1; i < longNote.getNumSamples(); ++i)
         {
             finite = finite && std::isfinite (longNote.getSample (0, i));
-            if (i > (int) (0.05 * sr)) jump = std::max (jump, std::abs (longNote.getSample (0, i) - longNote.getSample (0, i - 1)));
+            if (i > (int) (0.3 * sr) && i < (int) (3.0 * hold * sr)) steps.push_back (std::abs (longNote.getSample (0, i) - longNote.getSample (0, i - 1)));
         }
+        for (auto st : steps) jump = std::max (jump, st);
+        std::nth_element (steps.begin(), steps.begin() + (long) (0.99 * (double) steps.size()), steps.end());
+        const float typical = steps.empty() ? 1.0f : steps[(size_t) (0.99 * (double) steps.size())];
         const double ratioDb = 20.0 * std::log10 (std::max (1.0e-9, late) / std::max (1.0e-9, early));
-        say ("air held " + String (3.0 * hold, 1) + " s: late against early " + String (ratioDb, 1) + " dB, largest step " + String (jump, 3) + " (peak " + String (longNote.getMagnitude (0, 0, longNote.getNumSamples()), 3) + ")");
-        check (finite && std::abs (ratioDb) <= 3.0 && jump < 0.5f * longNote.getMagnitude (0, 0, longNote.getNumSamples()),
+        say ("air held " + String (3.0 * hold, 1) + " s: late against early " + String (ratioDb, 1) + " dB, largest step " + String (jump, 3) + " (the noise's own steps reach "
+             + String (typical, 3) + " 99 % of the time)");
+        check (finite && std::abs (ratioDb) <= 3.0 && jump < 3.0f * typical,
                "H1: the recording's air carries on (looped) for a note held three times as long, as loud late as early (within 3 dB) and without a jump");
 
         // blown for 40 seconds, the air alone: it never runs out, stays as loud, and never repeats (no copy of itself one loop later)
@@ -174,7 +247,6 @@ inline void fullLimitsChecks()
             for (int k = 0; k < numWt; ++k) { oscWas[(size_t) k] = getParam (p, pid::osc (k, "on"));  setParam (p, pid::osc (k, "on"), 0.0f); }
             const double secs = 40.0;
             const auto airOnly = g1::playNote (p, flute.note, secs);
-            for (int k = 0; k < numWt; ++k) setParam (p, pid::osc (k, "on"), oscWas[(size_t) k]);
             const auto air = p.getUserAir (nz);
             const float* x = airOnly.getReadPointer (0);
             double lo = 1.0e9, hi = 0.0;
@@ -205,6 +277,29 @@ inline void fullLimitsChecks()
                  + String (period / sr, 2) + " s) later " + String (repeat, 3) + " (a plain loop gives about 1)");
             check (period > 0 && lo > 1.0e-4 && spreadDb <= 3.0 && repeat < 0.15,
                    "H1: blown for 40 seconds the recording's air never runs out, keeps its level (every second within 3 dB of the others) and never repeats itself");
+
+            // Low Air and Volume, on the air alone
+            const double hz0 = flute.spec.hz;
+            const auto plain = g1::playNote (p, flute.note, 2.0);
+            setParam (p, pid::noise (nz, "low"), -12.0f);
+            const auto lowered = g1::playNote (p, flute.note, 2.0);
+            setParam (p, pid::noise (nz, "low"), 6.0f);
+            const auto raised = g1::playNote (p, flute.note, 2.0);
+            setParam (p, pid::noise (nz, "low"), 0.0f);
+            setParam (p, pid::noise (nz, "vol"), -6.0f);
+            const auto quieter = g1::playNote (p, flute.note, 2.0);
+            setParam (p, pid::noise (nz, "vol"), 0.0f);
+            for (int k = 0; k < numWt; ++k) setParam (p, pid::osc (k, "on"), oscWas[(size_t) k]);
+            const int a0 = (int) (0.3 * sr), a1 = (int) (1.9 * sr);
+            const auto dLow = h1::bandDiffs (lowered, plain, a0, a1), dHigh = h1::bandDiffs (raised, plain, a0, a1);
+            const double lowDown = h1::bandChange (dLow, 0.0, 1.4 * hz0), restDown = h1::bandChange (dLow, 5.0 * hz0, 20000.0);
+            const double lowUp = h1::bandChange (dHigh, 0.0, 1.4 * hz0), restUp = h1::bandChange (dHigh, 5.0 * hz0, 20000.0);
+            const double volDb = 20.0 * std::log10 (std::max (1.0e-9, (double) quieter.getRMSLevel (0, a0, a1 - a0)) / std::max (1.0e-9, (double) plain.getRMSLevel (0, a0, a1 - a0)));
+            say ("Low Air -12 dB: under the lowest notes " + String (lowDown, 1) + " dB, above " + String (5.0 * hz0, 0) + " Hz " + String (restDown, 2) + " dB; +6 dB: "
+                 + String (lowUp, 1) + " and " + String (restUp, 2) + " dB; Volume -6 dB: " + String (volDb, 2) + " dB");
+            check (air != nullptr && air->hasLow() && lowDown <= -9.0 && lowDown >= -14.0 && std::abs (restDown) <= 0.5 && lowUp >= 4.5 && lowUp <= 7.0 && std::abs (restUp) <= 0.5
+                       && std::abs (volDb + 6.0) <= 0.3,
+                   "H1: Low Air turns the air under the lowest notes down and up by about its amount and leaves the rest alone, and the noise's Volume turns the air down by its amount");
         }
     }
     {

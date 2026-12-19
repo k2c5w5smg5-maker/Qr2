@@ -292,6 +292,8 @@ int main (int argc, char** argv)
     oscSectionChecks();                                     // B4: the oscillator section in full
     macroStripChecks();                                     // B5: the macro strip in full
     browserChecks();                                        // B6: the browse view and the preset list
+    playViewChecks();                                       // B7: the play view: the pad, the animator, the big macros
+    headerExtrasChecks();                                   // B10: zoom, help labels, the undo list and the main menu
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

@@ -4,7 +4,8 @@
 // StarTopRow.h (the seven sections), StarNav.h (the strip), StarEditorHost.h (the lower editor), StarModCard.h (the modulator
 // and tracker cards in it), StarMacroStrip.h (the macros and the pattern keys), StarMore.h (the MORE panel), StarKnob.h (the knobs
 // with their modulation arcs: the frame keeps the routes they draw, the source that is armed, and is where a tab is dragged from),
-// StarBrowser.h (the browse view: categories, the list of presets, stars, and your own presets).
+// StarBrowser.h (the browse view: categories, the list of presets, stars, and your own presets), StarHeaderExtras.h (the header's
+// menu, zoom, help labels and undo list).
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
@@ -20,6 +21,8 @@
 #include "StarMacroStrip.h"
 #include "StarMore.h"
 #include "StarBrowser.h"
+#include "StarHeaderExtras.h"
+#include "StarPlayView.h"                                 // the play view: the pad, the animator, the big macros
 
 using namespace juce;
 
@@ -128,6 +131,7 @@ public:
         if (name == "pattern keys") return { 8, 790, 1264, 24 };
         if (name == "keyboard")     return { 8, 818, 1264, 78 };
         if (name == "browse")       return { 8, 48, 1264, 676 };   // the browse view, over the top row, the strip and the lower editor
+        if (name == "play")         return { 8, 48, 1264, 676 };   // the play view, in the same place
         return {};
     }
 
@@ -186,6 +190,7 @@ public:
         setup (initButton, "INIT", "Start from a plain saw", [this] { proc.initPatch(); });
         setup (undoButton, "UNDO", "Take back the last change", [this] { proc.undoManager.undo(); });
         setup (redoButton, "REDO", "Put back what UNDO took back", [this] { proc.undoManager.redo(); });
+        setupExtras();
         master.setTooltip ("Output level");
         keyboard.accent = palOf (ed).accent;
         keyboard.setAvailableRange (24, 96);
@@ -198,6 +203,10 @@ public:
         addChildComponent (assignBar);
         browser = std::make_unique<PresetBrowser> (p);
         addChildComponent (*browser);
+        play = std::make_unique<PlayView> (p, browser->catalog);   // the play view shares the browser's presets and stars
+        addChildComponent (*play);
+        setup (playButton, "PLAY", "Play: the pad, the animator and the big macros (click again to go back)",
+               [this] { setView (view == viewPlay ? viewEdit : viewPlay); });
         addChildComponent (overlay);
         buildMore();
         overlay.toFront (false);
@@ -257,18 +266,22 @@ public:
         showTab (tab);
         current = pageOfTab (tab);
     }
-    // the views: EDIT (the top row, the strip and the lower editor) or BROWSE (the browse view in their place). The macros,
-    // the pattern keys and the keyboard stay under both. There is no play view yet: asking for it gives EDIT.
+    // the views: EDIT (the top row, the strip and the lower editor), BROWSE (the browse view in their place) or PLAY (the play
+    // view in their place). The macros, the pattern keys and the keyboard stay under all three.
     enum { viewPlay = StarEditor::viewPlay, viewEdit = StarEditor::viewEdit, viewBrowse = StarEditor::viewBrowse };
     void setView (int v)
     {
-        v = v == viewBrowse ? viewBrowse : viewEdit;
-        if (v == viewBrowse) overlay.hide();
+        v = (v == viewBrowse || v == viewPlay) ? v : viewEdit;
+        if (v != viewEdit) overlay.hide();
+        const bool opening = v != view;
         view = v;
         for (Component* c : { (Component*) &top, (Component*) &nav, (Component*) host.get() }) c->setVisible (v == viewEdit);
         browser->setVisible (v == viewBrowse);
+        play->setVisible (v == viewPlay);
         browseButton.setToggleState (v == viewBrowse, dontSendNotification);
+        playButton.setToggleState (v == viewPlay, dontSendNotification);
         if (v == viewBrowse) browser->refreshAll();
+        if (v == viewPlay && opening) play->opened();
     }
     int currentView() const                                { return view; }
     void selectModulator (int k)                           { motion().select (k);  selectTab (NavStrip::tabMod1 + jlimit (0, numMod - 1, k)); }
@@ -333,6 +346,7 @@ public:
             addAndMakeVisible (*moreButton, getIndexOfChildComponent (&redoButton) + 1);   // beside REDO, and under the card
             placeMoreButton();
         }
+        placeExtras();                                     // the zoom and help buttons sit after MORE when it is there
     }
     StringArray moreIds() const
     {
@@ -351,6 +365,7 @@ public:
         s.addArray (host->ids());
         s.addArray (macros.ids);
         s.addArray (patterns.ids);
+        s.addArray (play->ids);                            // the pad, the animator and the big macros
         for (size_t i = 0; i < (size_t) numPops; ++i) s.addArray (pops[i]->ids);
         s.add ("master");
         for (const char* id : { "lufs_auto", "lufs_target", "lufs_speed", "lufs_boost", "lufs_trim", "lufs_limit", "lufs_ceiling" }) s.add (id);   // behind the LUFS pill
@@ -369,7 +384,9 @@ public:
     {
         const auto name = proc.getCurrentPresetName() + (proc.isModified() ? " *" : "");
         if (preset.getText() != name) preset.setText (name);
-        if (! ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.undoManager.beginNewTransaction();   // one drag, one undo
+        namer.nameNewest (proc.getCurrentPresetName());   // the newest step gets a name for the undo list
+        if (! ModifierKeys::currentModifiers.isAnyMouseButtonDown()) { proc.undoManager.beginNewTransaction();  namer.startStep(); }   // one drag, one undo
+        tickExtras();
         undoButton.setEnabled (proc.undoManager.canUndo());
         redoButton.setEnabled (proc.undoManager.canRedo());
         top.tick();
@@ -381,6 +398,7 @@ public:
         if (assignBar.isVisible() && armed <= 0 && Time::getMillisecondCounter() - saidAt > 5000) assignBar.show ({}, hue::plain(), false);
         if (current >= 0 && overlay.isVisible()) pops[(size_t) current]->tick();
         if (view == viewBrowse) browser->tick();
+        if (view == viewPlay) play->tick();
         const auto st = proc.getStatus();
         glow = glow * 0.8f + 0.2f * jlimit (0.0f, 1.0f, st.level * 3.0f);
         voices = st.voices;
@@ -401,16 +419,18 @@ public:
     void resized() override
     {
         // the chrome band
-        scope.setBounds (166, 8, 88, 26);
-        browseButton.setBounds (262, 10, 72, 22);
-        preset.setBounds (340, 9, 244, 24);
+        scope.setBounds (166, 8, 52, 26);
+        playButton.setBounds (222, 10, 52, 22);
+        browseButton.setBounds (278, 10, 68, 22);
+        preset.setBounds (350, 9, 236, 24);
         int x = 594;
-        for (auto [b, w] : { std::pair<TextButton*, int> { &saveButton, 58 }, { &initButton, 52 }, { &undoButton, 60 }, { &redoButton, 60 } })
+        for (auto [b, w] : { std::pair<Component*, int> { &saveButton, 50 }, { &initButton, 44 }, { &undoButton, 48 }, { &undoListButton, 15 }, { &redoButton, 50 } })
         {
             b->setBounds (x, 10, w, 22);
-            x += w + 5;
+            x += w + (b == &undoButton ? 0 : 4);                                   // the undo list's arrow is joined to UNDO
         }
         placeMoreButton();
+        placeExtras();
         loudness.setBounds (1066, 10, 98, 22);
         mapButton.setBounds (1170, 10, 54, 22);                                   // the MAP pill, right beside the loudness pill
         master.setBounds (1228, 0, 46, 48);                                      // its name is left off: it would hang below the band
@@ -422,6 +442,7 @@ public:
         patterns.setBounds (area ("pattern keys"));
         keyboard.setBounds (area ("keyboard"));
         browser->setBounds (area ("browse"));
+        play->setBounds (area ("play"));
         keyboard.setKeyWidth ((float) area ("keyboard").getWidth() / 43.0f);       // notes 24 to 96: 43 white keys
         assignBar.setBounds (area ("pattern keys").reduced (2, 0));
         overlay.setBounds (getLocalBounds());
@@ -466,6 +487,187 @@ public:
     }
     void showMatrix() override                             { selectTab (NavStrip::tabMatrix); }
 
+    // ---- the header's extras (StarHeaderExtras.h): the menu, the zoom, the help labels and the undo list ----------------------------
+    void setupExtras()
+    {
+        menuButton.setTooltip ("Menu: Init, your presets, zoom, help, MAP, the error log, about");
+        menuButton.setTitle ("Menu");
+        menuButton.onClick = [this] { mainMenu().showMenuAsync (PopupMenu::Options().withTargetComponent (&menuButton)); };
+        undoButton.setConnectedEdges (Button::ConnectedOnRight);
+        undoListButton.setConnectedEdges (Button::ConnectedOnLeft);
+        undoListButton.setTooltip ("The recent steps: choose one to take it back, with every step after it");
+        undoListButton.setTitle ("Undo list");
+        undoListButton.onClick = [this] { undoMenu().showMenuAsync (PopupMenu::Options().withTargetComponent (&undoButton)); };
+        zoomButton.setButtonText (zoom::text (100));
+        zoomButton.setTooltip ("Window size: 60 to 200 % (the corner drag works too)");
+        zoomButton.onClick = [this] { zoomMenu().showMenuAsync (PopupMenu::Options().withTargetComponent (&zoomButton)); };
+        helpButton.setButtonText ("?");
+        helpButton.setTooltip ("Labels that say what each part of the screen does (click again, or anywhere, to close them)");
+        helpButton.onClick = [this] { showHelp (! help.isVisible()); };
+        for (Component* c : { (Component*) &menuButton, (Component*) &undoListButton, (Component*) &zoomButton, (Component*) &helpButton }) addAndMakeVisible (c);
+        help.onClose = [this] { showHelp (false); };
+        addChildComponent (help);
+    }
+    void placeExtras()
+    {
+        menuButton.setBounds (142, 11, 20, 22);                                   // right after the name
+        const int x = (moreButton != nullptr ? moreButton->getRight() : redoButton.getRight()) + 4;
+        zoomButton.setBounds (x, 10, 52, 22);
+        helpButton.setBounds (x + 56, 10, 22, 22);
+        help.setBounds (getLocalBounds());
+        if (help.isVisible()) help.setTags (helpTags());
+    }
+    void tickExtras()
+    {
+        const auto z = zoom::text (editor.zoomPercent());
+        if (zoomButton.getButtonText() != z) zoomButton.setButtonText (z);
+        helpButton.setToggleState (help.isVisible(), dontSendNotification);
+        undoListButton.setEnabled (proc.undoManager.canUndo() || proc.undoManager.canRedo());
+    }
+
+    void showHelp (bool shown)
+    {
+        if (shown)
+        {
+            help.setBounds (getLocalBounds());
+            help.setTags (helpTags());
+            help.setVisible (true);
+            help.toFront (true);
+        }
+        else help.setVisible (false);
+        helpButton.setToggleState (shown, dontSendNotification);
+    }
+    bool helpShown() const                                 { return help.isVisible(); }
+    StringArray helpTexts() const                          { StringArray s;  for (const auto& t : help.getTags()) s.add (t.text);  return s; }
+    // what the help layer says, and where: the header's items just under the bar, the parts of the screen in their middle
+    std::vector<HelpLayer::Tag> helpTags()
+    {
+        std::vector<HelpLayer::Tag> t;
+        const auto item = [&t] (Component& c, const char* text) { if (c.isVisible()) t.push_back ({ c.getBounds(), text, true }); };
+        const auto part = [&t] (Rectangle<int> r, const char* text) { t.push_back ({ r, text, false }); };
+        item (menuButton, "Menu");
+        item (browseButton, "Browse");
+        item (preset, "Presets: arrows step, the name opens the list");
+        item (saveButton, "Save yours");
+        t.push_back ({ undoButton.getBounds().getUnion (undoListButton.getBounds()), "Undo, and the list of steps", true });
+        item (zoomButton, "Window size");
+        item (loudness, "Loudness");
+        item (mapButton, "MAP: connect a controller");
+        item (master, "Output");
+        if (view == viewBrowse) part (area ("browse"), "Find, star and load presets; save, rename and delete yours");
+        else if (view == viewEdit)
+        {
+            for (auto* sec : top.sections())
+            {
+                const char* text = "";
+                if (sec->name == "PITCH")            text = "Tune";
+                else if (sec->name == "OSCILLATORS") text = "Eight wavetable oscillators. The dots open every control";
+                else if (sec->name == "NOISE")       text = "Noise";
+                else if (sec->name == "FILTER")      text = "The filter";
+                else if (sec->name == "INSERTS")     text = "Shape the tone";
+                else if (sec->name == "AMP")         text = "Volume";
+                else if (sec->name == "EFFECTS")     text = "Effects";
+                if (*text != 0) part (sec->getBounds() + top.getPosition(), text);
+            }
+            part (area ("strip"), "Tabs: choose what the editor below shows. Drag a tab onto a knob to make it move that knob");
+            part (area ("lower editor"), "The chosen tab's controls");
+        }
+        else part (area ("browse"), "Play: the pad, the animator and the big macros");     // the play view lies where the browse view does
+        part (area ("macros"), "Sixteen macros. Double-click a name to rename it");
+        part (area ("pattern keys"), "Pattern keys: choose the pattern the performers play");
+        part (area ("keyboard"), "Play notes here, or from a MIDI keyboard");
+        return t;
+    }
+
+    // the undo list: the steps' names (the namer gives each a name), and stepping back or forward through them
+    StringArray undoNames()
+    {
+        namer.nameNewest (proc.getCurrentPresetName());
+        auto s = proc.undoManager.getUndoDescriptions();
+        for (auto& n : s) if (n.isEmpty()) n = "A change";
+        return s;
+    }
+    StringArray redoNames()
+    {
+        auto s = proc.undoManager.getRedoDescriptions();
+        for (auto& n : s) if (n.isEmpty()) n = "A change";
+        return s;
+    }
+    void stepBack (int entry)
+    {
+        namer.nameNewest (proc.getCurrentPresetName());
+        for (int i = 0; i <= entry && proc.undoManager.canUndo(); ++i) proc.undoManager.undo();
+        namer.startStep();
+    }
+    void stepForward (int entry)
+    {
+        for (int i = 0; i <= entry && proc.undoManager.canRedo(); ++i) proc.undoManager.redo();
+        namer.startStep();
+    }
+
+    // the menus. Each item's action checks that the screen is still there when it runs.
+    std::function<void()> later (std::function<void (Content&)> f)
+    {
+        return [safe = Component::SafePointer<Content> (this), f] { if (safe != nullptr) f (*safe); };
+    }
+    PopupMenu undoMenu()
+    {
+        static constexpr int listed = 16;
+        PopupMenu m;
+        const auto back = undoNames(), ahead = redoNames();
+        if (back.isEmpty()) m.addItem ("Nothing to take back yet", false, false, nullptr);
+        else
+        {
+            m.addSectionHeader ("Take back (newest first)");
+            for (int i = 0; i < jmin (listed, back.size()); ++i) m.addItem (back[i], later ([i] (Content& c) { c.stepBack (i); }));
+        }
+        if (! ahead.isEmpty())
+        {
+            m.addSectionHeader ("Put back");
+            for (int i = 0; i < jmin (listed, ahead.size()); ++i) m.addItem (ahead[i], later ([i] (Content& c) { c.stepForward (i); }));
+        }
+        return m;
+    }
+    PopupMenu zoomMenu()
+    {
+        PopupMenu m;
+        const int now = editor.zoomPercent();
+        for (int z : zoom::steps()) m.addItem (zoom::text (z), true, z == now, later ([z] (Content& c) { c.editor.setZoom (z); }));
+        return m;
+    }
+    PopupMenu mainMenu()
+    {
+        PopupMenu m;
+        m.addItem ("Init: start from a plain saw", later ([] (Content& c) { c.proc.initPatch(); }));
+        m.addItem ("Save as one of your presets...", later ([] (Content& c) { c.askToSave(); }));
+        m.addItem ("Browse presets", later ([] (Content& c) { c.setView (viewBrowse); }));
+        m.addItem ("Open the folder of your presets", later ([] (Content& c)
+        {
+            const auto folder = c.proc.getUserPresetFolder();
+            if (folder.createDirectory()) folder.startAsProcess();
+        }));
+        m.addSeparator();
+        m.addSubMenu ("Zoom", zoomMenu());
+        m.addItem ("Reset the zoom to 100 %", editor.zoomPercent() != 100, false, later ([] (Content& c) { c.editor.setZoom (100); }));
+        m.addItem ("Show the help labels", true, help.isVisible(), later ([] (Content& c) { c.showHelp (! c.help.isVisible()); }));
+        m.addSeparator();
+        m.addItem ("MAP: connect a controller or a modulator", later ([] (Content& c) { c.mapButton.open();  c.raiseMap(); }));
+        m.addItem ("Open the error log", proc.loudness.log.getFile().existsAsFile(), false, later ([] (Content& c) { c.proc.loudness.log.getFile().startAsProcess(); }));
+        m.addItem ("About Magpipes", later ([] (Content& c) { c.showAbout(); }));
+        return m;
+    }
+    void showAbout()
+    {
+        String version;
+       #ifdef JucePlugin_VersionString
+        version = String (" ") + JucePlugin_VersionString;
+       #endif
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::NoIcon, "About Magpipes",
+                                          "Magpipes" + version + ": a wavetable synth with eight oscillators, made for bass house.\n\n"
+                                          "Your presets are kept in:\n" + proc.getUserPresetFolder().getFullPathName()
+                                          + "\n\nThe error log is:\n" + proc.loudness.log.getFile().getFullPathName(), "OK", this);
+    }
+
 private:
     static void collectArcs (Component& in, std::vector<ArcControl*>& out)
     {
@@ -502,7 +704,7 @@ private:
         tabTouched = false;
         current = -1;
     }
-    void placeMoreButton()                                 { if (moreButton != nullptr) moreButton->setBounds (redoButton.getRight() + 5, 10, 60, 22); }
+    void placeMoreButton()                                 { if (moreButton != nullptr) moreButton->setBounds (redoButton.getRight() + 4, 10, 54, 22); }
 
     void makeStars()
     {
@@ -599,6 +801,8 @@ private:
     Stepper preset;
     TextButton browseButton, saveButton, initButton, undoButton, redoButton;
     std::unique_ptr<PresetBrowser> browser;                // the browse view: hidden until BROWSE or the preset's name is clicked
+    std::unique_ptr<PlayView> play;                        // the play view: hidden until PLAY is clicked (made after the browser, whose presets it shows)
+    TextButton playButton;
     int view = viewEdit;
     std::unique_ptr<TextButton> moreButton;                // only there when a MORE sheet is
     sleek::Keyboard keyboard;
@@ -609,6 +813,11 @@ private:
     int voices = 0, current = -1;
     bool tabTouched = false;                               // a tab has been chosen since the lower editor was last put back as it opens
     int64 frame = 0;
+    // the header's extras (StarHeaderExtras.h)
+    GlyphButton menuButton { GlyphButton::dots }, undoListButton { GlyphButton::down };
+    TextButton zoomButton, helpButton;
+    HelpLayer help;                                        // over everything while it is shown
+    UndoNamer namer { proc.apvts, proc.undoManager };
 };
 
 // =====================================================================================================================================
@@ -626,6 +835,8 @@ const StringArray& StarEditor::pageNames()
 
 StarEditor::StarEditor (StarProcessor& p) : AudioProcessorEditor (p), proc (p)
 {
+    // the zoom kept with the project, read first: setting the size limits below resizes the empty editor to the smallest size
+    const double z = jlimit (zoom::smallest / 100.0, zoom::largest / 100.0, (double) proc.apvts.state.getProperty (zoom::property, 1.0));
     setLookAndFeel (&look);
     content = std::make_unique<Content> (*this, p);
     addAndMakeVisible (*content);
@@ -633,7 +844,7 @@ StarEditor::StarEditor (StarProcessor& p) : AudioProcessorEditor (p), proc (p)
     setResizable (true, true);
     setResizeLimits (baseWidth * 6 / 10, baseHeight * 6 / 10, baseWidth * 2, baseHeight * 2);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseWidth / baseHeight);
-    setSize (baseWidth, baseHeight);
+    setSize (roundToInt (baseWidth * z), roundToInt (baseHeight * z));
     proc.getPresetBroadcaster().addChangeListener (this);
     proc.getWavetableBroadcaster().addChangeListener (this);
     startTimerHz (30);
@@ -657,10 +868,21 @@ void StarEditor::resized()
     const float s = (float) getHeight() / (float) baseHeight;
     content->setTransform (AffineTransform::scale (s));
     content->setBounds (0, 0, baseWidth, baseHeight);
+    content->tickExtras();
+    keepZoom();
+}
+
+// the zoom is a plain property on the plug-in's state (saved with the project), left out at 100 %
+void StarEditor::keepZoom()
+{
+    if (getHeight() <= 0) return;
+    const double z = (double) getHeight() / baseHeight;
+    if (std::abs (z - 1.0) < 0.004) proc.apvts.state.removeProperty (zoom::property, nullptr);
+    else                            proc.apvts.state.setProperty (zoom::property, z, nullptr);
 }
 
 void StarEditor::timerCallback()                      { content->tick(); }
-void StarEditor::changeListenerCallback (ChangeBroadcaster*)   { content->tick();  content->repaint(); }
+void StarEditor::changeListenerCallback (ChangeBroadcaster*)   { content->tick();  content->repaint();  keepZoom(); }   // a user preset replaces the state: the zoom stays
 
 void StarEditor::showPage (int page)                  { content->open (page); }
 int StarEditor::currentPage() const                   { return content->page(); }
@@ -735,6 +957,23 @@ String StarEditor::assignMessage() const              { return content->message(
 Component* StarEditor::controlFor (const String& paramId) const   { return content->controlFor (paramId); }
 void StarEditor::setView (int view)                   { content->setView (view); }
 int StarEditor::currentView() const                   { return content->currentView(); }
+
+void StarEditor::setZoom (int percent)
+{
+    const double z = jlimit (zoom::smallest, zoom::largest, percent) / 100.0;
+    setSize (roundToInt (content->getWidth() * z), roundToInt (baseHeight * z));
+}
+int StarEditor::zoomPercent() const                   { return getHeight() > 0 ? roundToInt (getHeight() * 100.0 / baseHeight) : 100; }
+void StarEditor::showHelp (bool shown)                { content->showHelp (shown); }
+bool StarEditor::isHelpShown() const                  { return content->helpShown(); }
+StringArray StarEditor::helpLabels() const            { return content->helpTexts(); }
+StringArray StarEditor::undoHistory() const           { return content->undoNames(); }
+StringArray StarEditor::redoHistory() const           { return content->redoNames(); }
+void StarEditor::stepBack (int entry)                 { content->stepBack (entry); }
+void StarEditor::stepForward (int entry)              { content->stepForward (entry); }
+PopupMenu StarEditor::mainMenu()                      { return content->mainMenu(); }
+PopupMenu StarEditor::zoomMenu()                      { return content->zoomMenu(); }
+PopupMenu StarEditor::undoMenu()                      { return content->undoMenu(); }
 
 std::vector<float> StarEditor::modTrace (int slot) const
 {

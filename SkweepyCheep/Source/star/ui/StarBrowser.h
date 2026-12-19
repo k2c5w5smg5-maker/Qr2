@@ -434,6 +434,9 @@ public:
         if (onLoaded) onLoaded();
     }
     std::function<void()> onLoaded, onStarsChanged;
+    // narrow: the list in the play view (300 wide) leaves out the category column and draws its filters smaller
+    void setCompact (bool narrow)                          { compact = narrow;  resized();  repaint(); }
+    bool isCompact() const                                 { return compact; }
 
     TextEditor search;
     std::array<TextButton, 3> sourceButtons;
@@ -444,12 +447,13 @@ public:
     {
         auto r = getLocalBounds().reduced (10, 0).withTrimmedTop (headH + 2);
         auto line = r.removeFromTop (28);
-        search.setBounds (line.withTrimmedRight (110));
+        search.setBounds (line.withTrimmedRight (compact ? 44 : 110));
         r.removeFromTop (8);
         line = r.removeFromTop (22);
-        for (auto& b : sourceButtons) b.setBounds (line.removeFromLeft (78));
-        line.removeFromLeft (12);
-        starredButton.setBounds (line.removeFromLeft (100));
+        const int sourceW = compact ? jmax (40, (line.getWidth() - 96) / 3) : 78;
+        for (auto& b : sourceButtons) b.setBounds (line.removeFromLeft (sourceW));
+        line.removeFromLeft (compact ? 6 : 12);
+        starredButton.setBounds (line.removeFromLeft (compact ? jmin (70, line.getWidth() - 20) : 100));
         r.removeFromTop (6);
         header = r.removeFromTop (18);
         list.setBounds (r.withTrimmedBottom (8));
@@ -460,14 +464,14 @@ public:
         const auto& pal = palOf (*this);
         drawScreen (g, pal, list.getBounds().expanded (2).toFloat(), 6.0f);
         // the count, right of the search box
-        word (g, pal, String (rows()) + (rows() == 1 ? " PRESET" : " PRESETS"), search.getBounds().withX (search.getRight() + 8).withWidth (getWidth() - search.getRight() - 18),
+        word (g, pal, String (rows()) + (compact ? String() : rows() == 1 ? " PRESET" : " PRESETS"), search.getBounds().withX (search.getRight() + 8).withWidth (getWidth() - search.getRight() - 18),
               Justification::centredRight, 0.85f);
         // a small star on the STARRED button
         const auto sb = starredButton.getBounds().toFloat();
         drawStar (g, Rectangle<float> (11.0f, 11.0f).withCentre ({ sb.getRight() + 12.0f, sb.getCentreY() }), catalog.starredOnly, runningLight(), pal.label.withAlpha (0.6f));
         // the heads of the columns
         word (g, pal, "NAME", header.withTrimmedLeft (starW + 4));
-        word (g, pal, "CATEGORY", header.withTrimmedLeft (list.getVisibleRowWidth() - categoryW - 70).withWidth (categoryW));
+        if (! compact) word (g, pal, "CATEGORY", header.withTrimmedLeft (list.getVisibleRowWidth() - categoryW - 70).withWidth (categoryW));
     }
     void paintOverChildren (Graphics& g) override
     {
@@ -502,14 +506,14 @@ private:
         }
         drawStar (g, Rectangle<float> (13.0f, 13.0f).withCentre ({ (float) starW * 0.5f + 2.0f, (float) h * 0.5f }), catalog.starred (e), runningLight(), pal.label.withAlpha (0.3f));
         r.removeFromLeft (starW + 4);
-        auto tag = r.removeFromRight (70);
-        auto cat = r.removeFromRight (categoryW);
+        auto tag = r.removeFromRight (compact ? 58 : 70);
+        auto cat = r.removeFromRight (compact ? 0 : categoryW);
         g.setColour (selected ? Colours::white : pal.line.withAlpha (0.92f));
         g.setFont (thin (14.0f));
         g.drawFittedText (e.name, r.withTrimmedRight (8), Justification::centredLeft, 1, 0.8f);
         g.setColour (pal.label.withMultipliedAlpha (0.6f));
         g.setFont (thin (12.0f));
-        g.drawFittedText (e.isUser() ? String ("Your preset") : dotted (e.family(), e.kind()), cat, Justification::centredLeft, 1, 0.8f);
+        if (! compact) g.drawFittedText (e.isUser() ? String ("Your preset") : dotted (e.family(), e.kind()), cat, Justification::centredLeft, 1, 0.8f);
         if (e.isUser())
         {
             const auto pill = tag.reduced (8, 5).toFloat();
@@ -527,6 +531,7 @@ private:
     PresetCatalog& catalog;
     std::vector<int> shownRows;
     Rectangle<int> header;
+    bool compact = false;
     int shownCurrent = -2;
 };
 

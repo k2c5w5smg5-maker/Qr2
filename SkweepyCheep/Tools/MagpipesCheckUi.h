@@ -12,6 +12,8 @@
 #include "star/ui/StarTopRow.h"
 #include "star/ui/StarMacroStrip.h"
 #include "star/ui/StarBrowser.h"
+#include "star/ui/StarPlayView.h"
+#include "star/ui/StarHeaderExtras.h"
 
 #include <set>
 
@@ -382,6 +384,8 @@ inline void mapScreenChecks()
                     for (int page = 8; page <= 10; ++page)   { ed->showPage (page);  visit (StarEditor::pageNames()[page].toLowerCase()); }
                     for (int page = StarEditor::pageNames().size(); page < ed->pageCount(); ++page)      // the MORE sheets: none today
                         { ed->showPage (page);  visit ("MORE sheet " + String (page - StarEditor::pageNames().size() + 1)); }
+                    ed->setView (StarEditor::viewPlay);      visit ("the play view (the pad, the animator, the big macros)");
+                    ed->setView (StarEditor::viewEdit);
                     ed->showPage (-1);
                     skweepy::ui::LoudnessButton::openAllIn (*ed);
                     visit ("the main screen with the loudness panel open");
@@ -614,6 +618,9 @@ inline void frameChecks()
             for (int k = 0; k < numWt; ++k) { ed->selectOscillator (k);  dropOnAll(); }
             for (int page : { 1, 2, 3, 4, 9 }) { ed->showPage (page);  dropOnAll(); }
             for (int page = StarEditor::pageNames().size(); page < ed->pageCount(); ++page) { ed->showPage (page);  dropOnAll(); }   // the MORE sheets, if any
+            ed->setView (StarEditor::viewPlay);                                     // the play view: the pad, the animator, the big macros
+            dropOnAll();
+            ed->setView (StarEditor::viewEdit);
             ed->showPage (-1);
             skweepy::ui::LoudnessButton::openAllIn (*ed);                          // the loudness controls are behind the LUFS pill
             dropOnAll();
@@ -623,12 +630,12 @@ inline void frameChecks()
             StringArray none;
             for (int i = 0; i < m.numParams(); ++i) if (! reached[(size_t) i]) none.add (m.paramId (i));
             say (String (onStart) + " parameters take a drop on the screen as it opens, " + String (onFrame) + " on the frame with its twenty tabs, "
-                 + String (count()) + " of " + String (m.numParams()) + " with the cards that open from the sections' \"...\" buttons, the MORE sheets and the loudness panel");
+                 + String (count()) + " of " + String (m.numParams()) + " with the cards that open from the sections' \"...\" buttons, the MORE sheets, the play view and the loudness panel");
             if (! none.isEmpty()) say ("^ no control takes a drop for: " + none.joinIntoString (" "));
             int off = 0;
             for (int i = 0; i < m.numParams(); ++i) if (std::abs (m.param (i)->getValue() - was[(size_t) i]) > 1.0e-6f) ++off;
             check (none.isEmpty() && onFrame > onStart && m.numRoutes() == 0 && off == 0,
-                   "every parameter has a control that a MAP drop reaches on the frame, on a section's card, on a MORE sheet or behind the LUFS pill, and every parameter is where it was afterwards");
+                   "every parameter has a control that a MAP drop reaches on the frame, on a section's card, on a MORE sheet, in the play view or behind the LUFS pill, and every parameter is where it was afterwards");
             pill->close();
         }
         m.clear();
@@ -2591,6 +2598,649 @@ inline void macroStripChecks()
         ed->armSource (0);
         say ("pictures of the strip in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
     }
+}
+
+// ---- B10: the header's extras ----------------------------------------------------------------------------------------------------------
+// The zoom menu (the window at a percentage of 1280 x 900, kept with the project), the help layer (labels over the main parts), the
+// undo list (the recent steps by name; choosing one takes it back with every step after it) and the main menu.
+// SKWEEPY_B10_SHOTS=folder writes pictures of the header, the help layer and the zoomed window into that folder.
+namespace b10
+{
+    struct Entry { String text;  bool enabled = true, ticked = false, header = false, sub = false;  std::function<void()> action;  bool found = true; };
+    // a menu's items, separators left out (deep: the items of its submenus too, after their own entry)
+    inline std::vector<Entry> items (const PopupMenu& m, bool deep = false)
+    {
+        std::vector<Entry> v;
+        for (PopupMenu::MenuItemIterator it (m, deep); it.next();)
+        {
+            const auto& i = it.getItem();
+            if (i.isSeparator) continue;
+            v.push_back ({ i.text, i.isEnabled, i.isTicked, i.isSectionHeader, i.subMenu != nullptr, i.action });
+        }
+        return v;
+    }
+    inline Entry find (const std::vector<Entry>& v, const String& text)        // a copy (found false: there is none)
+    {
+        for (const auto& e : v) if (e.text == text) return e;
+        Entry none;
+        none.found = false;
+        return none;
+    }
+    // runs the item with this text, as a click on it would; false when there is none, or it is off
+    inline bool run (const PopupMenu& m, const String& text)
+    {
+        const auto v = items (m, true);
+        const auto e = find (v, text);
+        if (! e.found || ! e.enabled || ! e.action) return false;
+        e.action();
+        return true;
+    }
+    inline StringArray choices (const PopupMenu& m)        // the items one can choose, in order
+    {
+        StringArray s;
+        for (const auto& e : items (m)) if (! e.header && e.action) s.add (e.text);
+        return s;
+    }
+}
+
+inline void headerExtrasChecks()
+{
+    std::cout << "---- B10: the header's extras" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_b10_" + String (Time::getMillisecondCounter()));
+    temp.deleteRecursively();
+    temp.createDirectory();
+    StarProcessor p;
+    p.setUserPresetFolder (temp);                          // never the real user's folder
+    p.loadFactoryPreset (3);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    check (ed != nullptr, "B10: Magpipes' editor opens");
+    if (ed == nullptr) { temp.deleteRecursively();  return; }
+    ed->refreshForTests();
+    const auto reopen = [&]
+    {
+        base.reset();
+        base.reset (p.createEditor());
+        ed = dynamic_cast<StarEditor*> (base.get());
+        ed->refreshForTests();
+    };
+    const auto zoomKept = [&p] { return (double) p.apvts.state.getProperty (gui::zoom::property, 1.0); };
+
+    // ---- zoom
+    {
+        const auto menu = ed->zoomMenu();
+        const auto steps = b10::choices (menu);
+        const auto ticked = b10::find (b10::items (menu), "100 %");
+        check (steps == StringArray { "60 %", "75 %", "100 %", "125 %", "150 %", "200 %" } && ticked.found && ticked.ticked && ed->zoomPercent() == 100
+                   && ed->getWidth() == 1280 && ed->getHeight() == 900 && ! p.apvts.state.hasProperty (gui::zoom::property),
+               "zoom: the menu offers 60, 75, 100, 125, 150 and 200 %, with 100 % ticked as the editor opens at 1280 x 900 (and nothing is kept for 100 %)");
+        const bool ran = b10::run (menu, "150 %");
+        ed->refreshForTests();
+        const auto* panel = ed->shownTabPanel();
+        const auto at = panel != nullptr ? ed->getLocalArea (panel, panel->getLocalBounds()) : Rectangle<int>();
+        const auto want = ed->frameArea ("lower editor").toFloat() * 1.5f;
+        const bool scaled = std::abs ((float) at.getY() - want.getY()) <= 1.5f && std::abs ((float) at.getWidth() - want.getWidth()) <= 1.5f && std::abs ((float) at.getHeight() - want.getHeight()) <= 1.5f;
+        say ("at 150 %: " + String (ed->getWidth()) + " x " + String (ed->getHeight()) + ", the lower editor at " + at.toString());
+        check (ran && ed->getWidth() == 1920 && ed->getHeight() == 1350 && ed->zoomPercent() == 150 && scaled,
+               "zoom 150 % gives a 1920 x 1350 window, and the whole frame is drawn at 1.5 times its size");
+        const auto now = b10::find (b10::items (ed->zoomMenu()), "150 %");
+        check (now.found && now.ticked && std::abs (zoomKept() - 1.5) < 1.0e-6, "the menu then ticks 150 %, and 1.5 is kept in the plug-in's state");
+        reopen();
+        check (ed->getWidth() == 1920 && ed->getHeight() == 1350, "the editor opens again at the kept zoom (1920 x 1350)");
+        MemoryBlock saved;
+        p.getStateInformation (saved);
+        StarProcessor q;
+        q.setUserPresetFolder (temp);
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        std::unique_ptr<AudioProcessorEditor> other (q.createEditor());
+        check (other != nullptr && other->getWidth() == 1920 && other->getHeight() == 1350, "the zoom is saved with the project: a project saved at 150 % opens at 150 %");
+        other.reset();
+
+        bool every = true;
+        for (int z : { 60, 75, 100, 125, 150, 200 })
+        {
+            ed->setZoom (z);
+            every = every && ed->getWidth() == roundToInt (1280 * z / 100.0) && ed->getHeight() == roundToInt (900 * z / 100.0) && ed->zoomPercent() == z;
+        }
+        ed->setZoom (20);
+        const bool low = ed->zoomPercent() == 60;
+        ed->setZoom (500);
+        const bool high = ed->zoomPercent() == 200;
+        check (every && low && high, "each zoom step gives its size (60 % is 768 x 540, 200 % is 2560 x 1800); below 60 % gives 60 %, above 200 % gives 200 %");
+
+        ed->setSize (1600, 1125);                          // as a corner drag would
+        reopen();
+        const bool dragKept = ed->getWidth() == 1600 && ed->getHeight() == 1125 && ed->zoomPercent() == 125;
+        // a user preset replaces the whole state: the open window keeps its zoom, and the zoom is kept again
+        const bool savedOk = p.saveUserPreset ("B10 Zoom").wasOk();
+        ed->setZoom (75);
+        p.loadUserPreset ("B10 Zoom");
+        p.getPresetBroadcaster().dispatchPendingMessages();
+        const bool presetKeeps = savedOk && ed->getWidth() == 960 && ed->getHeight() == 675 && std::abs (zoomKept() - 0.75) < 1.0e-6;
+        check (dragKept && presetKeeps, "a size from the corner drag is kept the same way (1600 x 1125 opens again as 125 %); loading a user preset keeps the window's zoom");
+        const bool reset = b10::run (ed->mainMenu(), "Reset the zoom to 100 %");
+        const bool back = ed->getWidth() == 1280 && ed->getHeight() == 900 && ! p.apvts.state.hasProperty (gui::zoom::property);
+        reopen();
+        const auto off = b10::find (b10::items (ed->mainMenu()), "Reset the zoom to 100 %");
+        check (reset && back && ed->getWidth() == 1280 && ed->getHeight() == 900 && off.found && ! off.enabled,
+               "the main menu's \"Reset the zoom to 100 %\" gives 1280 x 900 again, the kept zoom is gone, and the item is off at 100 %");
+    }
+
+    // ---- the help layer
+    {
+        std::vector<gui::HelpLayer*> layers;
+        mapcheck::screen::collect (*ed, layers, nullptr);
+        auto* layer = layers.size() == 1 ? layers[0] : nullptr;
+        check (layer != nullptr && ! layer->isVisible() && ! ed->isHelpShown(), "help: the editor holds one help layer, hidden as it opens");
+        if (layer != nullptr)
+        {
+            ed->showHelp (true);
+            const auto labels = ed->helpLabels();
+            say ("help labels: " + labels.joinIntoString (" | "));
+            auto* parent = layer->getParentComponent();
+            const bool onTop = layer->isVisible() && parent != nullptr && parent->getIndexOfChildComponent (layer) == parent->getNumChildComponents() - 1
+                               && ed->getLocalArea (layer, layer->getLocalBounds()) == ed->getLocalBounds();
+            bool shortAndInside = labels.size() >= 18;
+            for (const auto& t : layer->getTags())
+                shortAndInside = shortAndInside && t.text.isNotEmpty() && t.text.length() <= 90 && Rectangle<int> (1280, 900).contains (t.area);
+            for (const char* want : { "Menu", "Window size", "Undo, and the list of steps", "Tune", "Eight wavetable oscillators. The dots open every control", "Noise",
+                                      "The filter", "Shape the tone", "Volume", "Effects", "The chosen tab's controls", "Sixteen macros. Double-click a name to rename it",
+                                      "Pattern keys: choose the pattern the performers play", "Play notes here, or from a MIDI keyboard" })
+                shortAndInside = shortAndInside && labels.contains (want);
+            check (onTop && shortAndInside,
+                   "the \"?\" button's layer lies over the whole window, on top, with " + String (labels.size()) + " short labels: the header's items, the seven sections, the strip, the lower editor, the macros, the pattern keys and the keyboard");
+            ed->showHelp (false);
+            ed->showPage (0);                              // a card is open: the labels still lie over everything
+            ed->showHelp (true);
+            const bool overCard = layer->isVisible() && parent->getIndexOfChildComponent (layer) == parent->getNumChildComponents() - 1;
+            layer->keyPressed (KeyPress (KeyPress::escapeKey));
+            const bool escCloses = ! layer->isVisible() && ! ed->isHelpShown();
+            ed->showPage (-1);
+            ed->setView (StarEditor::viewBrowse);
+            ed->showHelp (true);
+            const auto browseLabels = ed->helpLabels();
+            const bool browseOk = browseLabels.contains ("Find, star and load presets; save, rename and delete yours") && ! browseLabels.contains ("The chosen tab's controls");
+            ed->showHelp (false);
+            ed->setView (StarEditor::viewEdit);
+            const auto item = b10::find (b10::items (ed->mainMenu()), "Show the help labels");
+            const bool menuOn = b10::run (ed->mainMenu(), "Show the help labels") && ed->isHelpShown();
+            const auto tickedNow = b10::find (b10::items (ed->mainMenu()), "Show the help labels");
+            const bool menuTicks = item.found && ! item.ticked && tickedNow.found && tickedNow.ticked;
+            const bool menuOff = b10::run (ed->mainMenu(), "Show the help labels") && ! ed->isHelpShown();
+            check (overCard && escCloses && browseOk && menuOn && menuTicks && menuOff,
+                   "the labels lie over an open card too; Esc closes them; the browse view gets its own label; the main menu shows and hides them, ticked while shown");
+        }
+    }
+
+    // ---- the undo list
+    {
+        auto& um = p.undoManager;
+        const auto step = [&] { p.apvts.copyState();  ed->refreshForTests(); };   // the change reaches the state tree, and the frame ends
+        const auto nameOf = [&p] (const String& id) { return p.apvts.getParameter (id)->getName (48); };
+        step();
+        um.clearUndoHistory();
+        const String a = pid::fil ("cutoff"), b = "master", c = pid::osc (0, "pos");
+        const float a0 = getParam (p, a), b0 = getParam (p, b), c0 = getParam (p, c);
+        const auto empty = b10::items (ed->undoMenu());
+        const bool emptyOk = ed->undoHistory().isEmpty() && empty.size() == 1 && ! empty[0].enabled;
+        setParam (p, a, a0 > 1000.0f ? 400.0f : 2400.0f);  step();
+        setParam (p, b, -6.0f);  step();
+        setParam (p, c, c0 > 0.5f ? 0.1f : 0.9f);  step();
+        const float a1 = getParam (p, a), b1 = getParam (p, b), c1 = getParam (p, c);
+        const auto history = ed->undoHistory();
+        say ("the undo list: " + history.joinIntoString (" | "));
+        const StringArray want { nameOf (c), nameOf (b), nameOf (a) };
+        const auto menu = ed->undoMenu();
+        const auto entries = b10::items (menu);
+        check (emptyOk && history == want && b10::choices (menu) == want && ! entries.empty() && entries[0].header,
+               "undo list: empty at first (\"Nothing to take back yet\", off); after three changes it lists them by name, newest first (" + want.joinIntoString (", ") + ")");
+
+        const auto near = [] (float x, float y) { return std::abs (x - y) <= 1.0e-3f * (1.0f + std::abs (y)); };
+        int k = 0;
+        for (const auto& e : entries) if (! e.header && e.action) { if (k == 1) e.action();  ++k; }
+        const bool backTo = near (getParam (p, a), a1) && near (getParam (p, b), b0) && near (getParam (p, c), c0);
+        const auto afterBack = ed->undoHistory(), ahead = ed->redoHistory();
+        const auto redoMenu = b10::choices (ed->undoMenu());
+        check (backTo && afterBack == StringArray { nameOf (a) } && ahead == StringArray { nameOf (b), nameOf (c) } && redoMenu == StringArray { nameOf (a), nameOf (b), nameOf (c) },
+               "choosing the second step takes it back with the newer one (" + nameOf (b) + " and " + nameOf (c) + " back, " + nameOf (a) + " kept); the list then offers them under \"Put back\"");
+        ed->stepForward (1);
+        const bool forward = near (getParam (p, a), a1) && near (getParam (p, b), b1) && near (getParam (p, c), c1) && ed->redoHistory().isEmpty();
+        ed->stepBack (2);
+        const bool allBack = near (getParam (p, a), a0) && near (getParam (p, b), b0) && near (getParam (p, c), c0) && ! um.canUndo();
+        check (forward && allBack, "putting back the second gives both again; taking back the oldest takes all three back, and UNDO has nothing left");
+
+        // a step that changes two parameters is one entry; a step an action named keeps its name; a preset load is named after the preset
+        step();
+        setParam (p, a, a1);  setParam (p, b, b1);  step();
+        const String two = ed->undoHistory()[0];
+        um.beginNewTransaction ("Connect LFO 5");
+        setParam (p, c, c1);  step();
+        const String named = ed->undoHistory()[0];
+        p.loadFactoryPreset (7);
+        step();
+        const String loaded = ed->undoHistory()[0];
+        say ("then: " + ed->undoHistory().joinIntoString (" | "));
+        check (two == nameOf (a) + " and 1 more" && named == "Connect LFO 5" && loaded == "Load " + String (p.getFactoryPresets()[7].name) && ed->undoHistory().size() == 3,
+               "two changes in one step are one entry (\"" + two + "\"); a step named by its action keeps the name; a preset load is listed as \"" + loaded + "\"");
+        ed->stepBack (0);
+        ed->refreshForTests();
+        check (near (getParam (p, c), c1) && ed->undoHistory().size() == 2, "taking back the preset load from the list brings the sound before it back");
+    }
+
+    // ---- the main menu
+    {
+        const auto all = b10::items (ed->mainMenu(), true);
+        StringArray texts;
+        for (const auto& e : all) texts.add (e.text);
+        say ("the main menu: " + texts.joinIntoString (" | "));
+        bool has = true;
+        for (const char* want : { "Init: start from a plain saw", "Save as one of your presets...", "Browse presets", "Open the folder of your presets", "Zoom",
+                                  "Reset the zoom to 100 %", "Show the help labels", "MAP: connect a controller or a modulator", "Open the error log", "About Magpipes",
+                                  "60 %", "150 %", "200 %" })
+            has = has && texts.contains (want);
+        const auto zoomSub = b10::find (all, "Zoom");
+        check (has && zoomSub.found && zoomSub.sub, "main menu: Init, save, browse, the presets' folder, a Zoom submenu with the six steps, reset zoom, help labels, MAP, the error log and about");
+        const bool browsed = b10::run (ed->mainMenu(), "Browse presets") && ed->currentView() == StarEditor::viewBrowse;
+        ed->setView (StarEditor::viewEdit);
+        const bool zoomed = b10::run (ed->mainMenu(), "125 %") && ed->getHeight() == 1125;
+        ed->setZoom (100);
+        const bool inited = b10::run (ed->mainMenu(), "Init: start from a plain saw");
+        ed->refreshForTests();
+        const bool isInit = inited && p.getCurrentPresetName() == "Init" && ed->shownPresetName() == "Init";
+        const bool mapped = b10::run (ed->mainMenu(), "MAP: connect a controller or a modulator");
+        auto* pill = skweepy::ui::MapButton::findIn (*ed);
+        const bool mapOpen = mapped && pill != nullptr && pill->isOpen();
+        if (pill != nullptr) pill->close();
+        check (browsed && zoomed && isInit && mapOpen, "its items work: Browse presets opens the browse view, Zoom 125 % sizes the window, Init loads Init, MAP opens the MAP panel");
+    }
+
+    // ---- pictures
+    if (const char* env = std::getenv ("SKWEEPY_B10_SHOTS"))
+    {
+        const File folder (String { env });
+        folder.createDirectory();
+        const auto write = [&] (const String& name, Rectangle<int> area, float scale)
+        {
+            auto image = ed->createComponentSnapshot (area, true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        p.loadFactoryPreset (3);
+        ed->setZoom (100);
+        ed->refreshForTests();
+        bool ok = write ("b10_header_2x.png", { 0, 0, 1280, 48 }, 2.0f);
+        ok = write ("b10_frame.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->showHelp (true);
+        ok = write ("b10_help.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->setView (StarEditor::viewBrowse);
+        ed->showHelp (true);
+        ok = write ("b10_help_browse.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->showHelp (false);
+        ed->setView (StarEditor::viewEdit);
+        ed->setZoom (150);
+        ed->refreshForTests();
+        ok = write ("b10_zoom_150.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->setZoom (60);
+        ed->refreshForTests();
+        ok = write ("b10_zoom_60.png", ed->getLocalBounds(), 1.0f) && ok;
+        ed->setZoom (100);
+        say ("pictures of the header extras in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+    base.reset();
+    temp.deleteRecursively();
+}
+
+// ---- B7: the play view ---------------------------------------------------------------------------------------------------------------
+// PLAY on the header: the presets, the pad (drag the point; store and die at each corner; a trail where the point went), the animator
+// (twelve shapes, sync, direction, mode, speed, on and lock) and eight big macros with their link dots.
+// SKWEEPY_B7_SHOTS=folder writes pictures of the play view into that folder.
+inline void playViewChecks()
+{
+    std::cout << "---- B7: the play view" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    using mapcheck::screen::mouse;
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_play_" + String (Time::getMillisecondCounter()));
+    temp.deleteRecursively();
+    temp.createDirectory();
+    StarProcessor p;
+    p.setUserPresetFolder (temp);
+    p.loadFactoryPreset (3);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    std::vector<gui::PlayView*> views;
+    if (ed != nullptr) mapcheck::screen::collect (*ed, views, nullptr);
+    check (ed != nullptr && views.size() == 1, "B7: the editor holds one play view");
+    if (ed == nullptr || views.size() != 1) { temp.deleteRecursively();  return; }
+    ed->setSize (StarEditor::baseWidth, StarEditor::baseHeight);
+    auto& pv = *views[0];
+    auto& pad = pv.pad;
+    const auto shown = [ed] (Component& c)
+    {
+        for (auto* q = &c; q != nullptr && q != ed; q = q->getParentComponent()) if (! q->isVisible()) return false;
+        return true;
+    };
+    const auto refresh = [&] { ed->refreshForTests();  ed->refreshForTests(); };
+    const auto is = [] (float a, float b, float tol = 1.0e-4f) { return std::abs (a - b) <= tol; };
+    const StringArray padIds { "xy_x", "xy_y", "anim_on", "anim_shape", "anim_speed", "anim_sync", "anim_dir", "anim_mode", "anim_lock" };
+    refresh();
+
+    // ---- PLAY on the header opens the play view where the top row, the strip and the lower editor are; a second click goes back
+    {
+        TextButton* play = nullptr;
+        std::vector<TextButton*> buttons;
+        mapcheck::screen::collect (*ed, buttons, &pv);
+        for (auto* b : buttons) if (b->getButtonText() == "PLAY") play = b;
+        std::vector<gui::TopRow*> rows;
+        mapcheck::screen::collect (*ed, rows, nullptr);
+        const bool startsOnEdit = ed->currentView() == StarEditor::viewEdit && ! shown (pv) && rows.size() == 1 && shown (*rows[0]);
+        const bool onHeader = play != nullptr && shown (*play) && ed->frameArea ("header").contains (ed->getLocalArea (play, play->getLocalBounds()));
+        mapcheck::screen::Witness witness;
+        for (auto* q : p.getParameters()) q->addListener (&witness);
+        if (play != nullptr) play->onClick();
+        refresh();
+        for (auto* q : p.getParameters()) q->removeListener (&witness);
+        const auto area = ed->getLocalArea (&pv, pv.getLocalBounds());
+        const bool opened = ed->currentView() == StarEditor::viewPlay && shown (pv) && area == Rectangle<int> (8, 48, 1264, 676) && area == ed->frameArea ("play")
+                            && ! shown (*rows[0]) && (ed->shownTabPanel() == nullptr || ! shown (*ed->shownTabPanel())) && play->getToggleState();
+        std::vector<gui::MacroStrip*> strips;
+        mapcheck::screen::collect (*ed, strips, nullptr);
+        const bool stripStays = strips.size() == 1 && shown (*strips[0]);
+        say ("the play view lies at " + area.toString() + "; presets " + ed->getLocalArea (&pv.list, pv.list.getLocalBounds()).toString() + ", pad "
+             + ed->getLocalArea (&pad, pad.getLocalBounds()).toString() + ", animator " + ed->getLocalArea (&pv.animator, pv.animator.getLocalBounds()).toString());
+        check (startsOnEdit && onHeader && opened && stripStays && witness.changed.empty() && witness.begins == 0,
+               "a PLAY button lies on the header; it opens the play view at 8, 48, 1264, 676 in place of the top row, strip and lower editor, the macro strip stays, and nothing is written");
+        // every control of the play view lies inside what holds it, and inside the view
+        std::vector<Component*> all;
+        mapcheck::screen::collect (pv, all, nullptr);
+        int controls = 0, outside = 0;
+        StringArray where;
+        for (auto* c : all)
+        {
+            const bool control = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr || dynamic_cast<gui::ArcControl*> (c) != nullptr;
+            if (! control || ! shown (*c) || dynamic_cast<Slider*> (c->getParentComponent()) != nullptr || dynamic_cast<gui::ArcControl*> (c->getParentComponent()) != nullptr) continue;
+            ++controls;
+            const bool inParent = c->getParentComponent()->getLocalBounds().contains (c->getBounds());
+            const bool inView = pv.getLocalBounds().contains (pv.getLocalArea (c, c->getLocalBounds()));
+            if (! inParent || ! inView) { ++outside;  where.add (c->getName() + " " + c->getBounds().toString()); }
+        }
+        if (outside > 0) say ("^ outside: " + where.joinIntoString ("; "));
+        check (controls >= 30 && outside == 0, "every control of the play view lies inside what holds it and inside the view (" + String (controls) + " controls)");
+        if (play != nullptr) play->onClick();
+        refresh();
+        const bool back = ed->currentView() == StarEditor::viewEdit && ! shown (pv) && shown (*rows[0]) && ! play->getToggleState();
+        ed->setView (StarEditor::viewPlay);
+        ed->setView (StarEditor::viewBrowse);
+        const bool browseHides = ! shown (pv) && ed->currentView() == StarEditor::viewBrowse;
+        ed->setView (StarEditor::viewPlay);
+        ed->showPage (3);                                                         // a card (the filter's) goes back to EDIT
+        const bool cardEdits = ed->currentView() == StarEditor::viewEdit && ! shown (pv);
+        ed->showPage (-1);
+        check (back && browseHides && cardEdits, "PLAY again goes back to EDIT; BROWSE takes the play view's place; opening a card goes back to EDIT");
+    }
+
+    // ---- the pad's and the animator's parameters have their place in the play view, so they leave the MORE sheets
+    {
+        const auto more = ed->moreParameters(), pages = ed->pageParameters();
+        StringArray onMore, missing, notHere;
+        for (const auto& id : padIds)
+        {
+            if (more.contains (id)) onMore.add (id);
+            if (! pages.contains (id)) missing.add (id);
+            if (! pv.ids.contains (id)) notHere.add (id);
+        }
+        bool macrosHere = true;
+        for (int k = 0; k < gui::PlayView::numBig; ++k) macrosHere = macrosHere && pv.macroKnob (k) != nullptr && pv.macroKnob (k)->paramId() == pid::macro (k);
+        say ("on the MORE sheets now: " + (more.isEmpty() ? String ("nothing (there is no MORE sheet)") : more.joinIntoString (" ")));
+        check (onMore.isEmpty() && missing.isEmpty() && notHere.isEmpty() && macrosHere,
+               "xy_x, xy_y and the seven anim_ parameters have their controls in the play view, and none of them is on a MORE sheet; the eight big knobs are Macro 1 to 8");
+    }
+
+    ed->setView (StarEditor::viewPlay);
+    refresh();
+
+    // ---- moving the pad sets xy_x and xy_y: the hook, and a drag of the mouse
+    {
+        mapcheck::screen::Witness witness;
+        for (auto* q : p.getParameters()) q->addListener (&witness);
+        pad.moveTo (0.25f, 0.7f);
+        const bool hook = is (getParam (p, "xy_x"), 0.25f) && is (getParam (p, "xy_y"), 0.7f) && witness.begins == 2 && witness.ends == 2 && witness.changed.size() == 2;
+        witness.reset();
+        const auto from = pad.toScreen ({ 0.5f, 0.5f }), to = pad.toScreen ({ 0.9f, 0.15f });
+        pad.mouseDown (mouse (pad, from, from, false));
+        const bool heldOpen = witness.begins == 2 && witness.ends == 0 && is (getParam (p, "xy_x"), 0.5f, 0.01f) && is (getParam (p, "xy_y"), 0.5f, 0.01f);
+        pad.mouseDrag (mouse (pad, to, from, true));
+        pad.mouseUp (mouse (pad, to, from, true));
+        const bool dragged = is (getParam (p, "xy_x"), 0.9f, 0.01f) && is (getParam (p, "xy_y"), 0.15f, 0.01f) && witness.begins == 2 && witness.ends == 2;
+        // pressed outside the square (in the margin round it), nothing moves
+        witness.reset();
+        const Point<float> margin (6.0f, 6.0f);
+        pad.mouseDown (mouse (pad, margin, margin, false));
+        pad.mouseUp (mouse (pad, margin, margin, false));
+        const bool marginQuiet = witness.changed.empty() && witness.begins == 0;
+        for (auto* q : p.getParameters()) q->removeListener (&witness);
+        refresh();
+        const auto kp = pad.knobPoint();
+        say ("the pad moved by the hook to (0.25, 0.70), then dragged to (" + String (getParam (p, "xy_x"), 2) + ", " + String (getParam (p, "xy_y"), 2) + ")");
+        check (hook && heldOpen && dragged && marginQuiet && is (kp.x, getParam (p, "xy_x")) && is (kp.y, getParam (p, "xy_y")),
+               "moving the pad sets xy_x and xy_y: the hook in one gesture each, a mouse drag in one gesture each held while the button is down; a press beside the square moves nothing");
+        // the two faders at the pad's edge move the same parameters
+        pv.padX->slider.setValue (0.3, sendNotificationSync);
+        pv.padY->slider.setValue (0.6, sendNotificationSync);
+        refresh();
+        check (is (getParam (p, "xy_x"), 0.3f) && is (getParam (p, "xy_y"), 0.6f) && is (pad.knobPoint().x, 0.3f) && is (pad.knobPoint().y, 0.6f),
+               "the X and Y faders at the pad's edge move xy_x and xy_y, and the pad's ring follows them");
+    }
+
+    // ---- the trail follows Status::padX / padY: with the animator on a circle the heard point runs round it and the trail holds where it was
+    {
+        Player t (p);
+        setParam (p, "anim_on", 1.0f);
+        setParam (p, "anim_shape", (float) anim::shCircle);
+        setParam (p, "anim_sync", 0.0f);
+        setParam (p, "anim_speed", anim::speedKnobFor (1.0f));                        // one lap a second
+        bool follows = true;
+        for (int f = 0; f < gui::XYPad::trailLength + 5; ++f)
+        {
+            t.run (1.0 / 30.0);
+            ed->refreshForTests();                                                  // one frame of the screen for each thirtieth of a second
+            const auto at = p.getPadPosition();
+            follows = follows && pad.heardPoint() == Point<float> (at.x, at.y);
+        }
+        const auto trail = pad.trailPoints();
+        const auto at = p.getPadPosition();
+        int distinct = 0;
+        float farthest = 0.0f;
+        for (size_t i = 0; i < trail.size(); ++i)
+        {
+            if (i > 0 && trail[i] != trail[i - 1]) ++distinct;
+            float best = 10.0f;
+            for (int k = 0; k < 720; ++k) { const auto c = anim::curvePoint (anim::shCircle, k / 720.0);  best = jmin (best, trail[i].getDistanceFrom ({ c.x, c.y })); }
+            farthest = jmax (farthest, best);
+        }
+        say ("after " + String (gui::XYPad::trailLength + 5) + " frames on the circle: the point at (" + String (at.x, 3) + ", " + String (at.y, 3) + "), "
+             + String (distinct) + " steps on the trail, each at most " + String (farthest, 4) + " from the circle");
+        check (follows && p.getStatus().animating && trail.back() == Point<float> (at.x, at.y) && distinct >= gui::XYPad::trailLength - 2 && farthest < 0.01f,
+               "the trail follows Status: each frame the pad's point is the processor's padX / padY, the newest trail point is it, and the trail lies on the animator's circle");
+        // with the animator off the point goes back to xy_x / xy_y and the trail draws in to it
+        setParam (p, "anim_on", 0.0f);
+        for (int f = 0; f < gui::XYPad::trailLength + 2; ++f) { t.run (1.0 / 30.0);  refresh(); }
+        const auto still = pad.trailPoints();
+        bool allThere = true;
+        for (const auto& q : still) allThere = allThere && is (q.x, getParam (p, "xy_x")) && is (q.y, getParam (p, "xy_y"));
+        check (allThere && ! p.getStatus().animating, "with the animator off the point stands at xy_x, xy_y and the trail draws in to it");
+    }
+
+    // ---- the animator: each of the twelve shapes selects anim_shape; mode, direction, sync, speed, on and lock
+    {
+        auto* shapes = pv.shapes;
+        bool picks = shapes != nullptr && shapes->count() == anim::numShapes;
+        StringArray drawn;
+        for (int i = 0; picks && i < anim::numShapes; ++i)
+        {
+            const auto c = shapes->cellArea (i).getCentre();
+            shapes->mouseUp (mouse (*shapes, c, c, false));
+            picks = picks && (int) std::lround (getParam (p, "anim_shape")) == i && shapes->index() == i;
+            drawn.add (String (anim::shapeNames()[(size_t) i]));
+        }
+        say ("the twelve shapes: " + drawn.joinIntoString (", "));
+        check (picks, "a click on each of the twelve shape icons selects it: anim_shape follows, 0 to 11");
+        setParam (p, "anim_shape", 4.0f);
+        check (shapes != nullptr && shapes->index() == 4, "the shapes show anim_shape when the host changes it");
+        const auto clickCell = [&] (gui::PickSlider& s, int i) { const auto c = s.cellArea (i).getCentre();  s.mouseUp (mouse (s, c, c, false)); };
+        clickCell (*pv.mode, anim::modeFreeze);
+        const bool freeze = (int) std::lround (getParam (p, "anim_mode")) == anim::modeFreeze;
+        clickCell (*pv.mode, anim::modeRetrigger);
+        const bool retrig = (int) std::lround (getParam (p, "anim_mode")) == anim::modeRetrigger;
+        clickCell (*pv.direction, anim::dirBackAndForth);
+        const bool both = (int) std::lround (getParam (p, "anim_dir")) == anim::dirBackAndForth;
+        pv.sync->step (3);
+        const bool synced = (int) std::lround (getParam (p, "anim_sync")) == 3;
+        refresh();
+        const auto lap = pv.animator.lapText();
+        pv.sync->choose (0);
+        pv.speed->slider.setValue (0.75, sendNotificationSync);
+        refresh();
+        const auto freeLap = pv.animator.lapText();
+        pv.animOn->setToggleState (true, sendNotificationSync);
+        const bool on = getParam (p, "anim_on") > 0.5f;
+        pv.animOn->setToggleState (false, sendNotificationSync);
+        pv.animLock->setToggleState (true, sendNotificationSync);
+        const bool locked = getParam (p, "anim_lock") > 0.5f;
+        pv.animLock->setToggleState (false, sendNotificationSync);
+        say ("the animator says: \"" + lap + "\"; free at speed 0.75: \"" + freeLap + "\"");
+        check (freeze && retrig && both && synced && is (getParam (p, "anim_speed"), 0.75f) && on && locked && getParam (p, "anim_on") < 0.5f && getParam (p, "anim_lock") < 0.5f
+                   && lap.contains ("1 bar") && lap.contains ("back") && freeLap.contains (" s"),
+               "the animator's controls set their parameters: Freeze and Retrigger (anim_mode), back and forth (anim_dir), sync 1 bar, speed, on and lock");
+        setParam (p, "anim_mode", 0.0f);
+        setParam (p, "anim_dir", 0.0f);
+    }
+
+    // ---- store, die and link at the corners
+    {
+        Player t (p);
+        const auto oneBlock = (double) block / sr;
+        p.clearPad();
+        for (int m = 0; m < numMacro; ++m) setParam (p, pid::macro (m), 0.05f + 0.05f * (float) m);
+        pad.storeButton (1)->onClick();                                             // corner 2
+        bool stored = true;
+        for (int m = 0; m < numMacro; ++m) stored = stored && is (p.getPadCorner (1, m), 0.05f + 0.05f * (float) m) && is (p.getPadCorner (0, m), 0.0f);
+        check (stored, "the store frame at corner 2 puts the sixteen macro knobs as they stand into corner 2, and leaves the other corners");
+
+        // linking a macro does not make the sound jump: the corners are first set to its knob
+        for (int c = 0; c < anim::numCorners; ++c) p.setPadCorner (c, 2, 0.9f);       // something else in the corners
+        setParam (p, pid::macro (2), 0.4f);
+        pad.moveTo (0.3f, 0.8f);
+        t.run (oneBlock);
+        const float before = p.getMacroHeard (2);
+        auto* dot = pv.linkDot (2);
+        if (dot != nullptr) dot->onClick();
+        t.run (oneBlock);
+        const float after = p.getMacroHeard (2);
+        refresh();
+        bool corners = true;
+        for (int c = 0; c < anim::numCorners; ++c) corners = corners && is (p.getPadCorner (c, 2), 0.4f);
+        say ("Macro 3 heard at " + String (before, 4) + " before its link and " + String (after, 4) + " after (its corners held 0.9 before)");
+        check (dot != nullptr && p.isPadLinked (2) && dot->getToggleState() && corners && is (before, 0.4f) && is (after, before),
+               "a click on Macro 3's dot links it to the pad and lights the dot; its four corners take its knob's value first, so the sound does not jump");
+        pad.moveTo (1.0f, 0.0f);
+        t.run (oneBlock);
+        const bool stillNoJump = is (p.getMacroHeard (2), 0.4f);
+
+        // the die: random values in one corner for the linked macros only
+        const float otherWas = p.getPadCorner (2, 5);                                 // Macro 6: not linked
+        pad.diceButton (2)->onClick();                                              // corner 3
+        const float rolled = p.getPadCorner (2, 2);
+        pad.moveTo (0.0f, 1.0f);                                                    // corner 3 is the top left
+        t.run (oneBlock);
+        const bool heardAtCorner = is (p.getMacroHeard (2), rolled);
+        say ("the die at corner 3 gave Macro 3 " + String (rolled, 3) + "; the pad at corner 3 makes it heard at " + String (p.getMacroHeard (2), 3));
+        check (stillNoJump && ! is (rolled, 0.4f, 1.0e-6f) && is (p.getPadCorner (2, 5), otherWas) && is (p.getPadCorner (1, 2), 0.4f) && heardAtCorner,
+               "the die at corner 3 rolls the linked Macro 3 in that corner only (Macro 6, unlinked, keeps its value); with the point at corner 3 Macro 3 is heard at what was rolled");
+
+        // store with a link on: the corner takes the knob, and the point there makes the macro heard at it
+        setParam (p, pid::macro (2), 0.65f);
+        pad.storeButton (2)->onClick();
+        t.run (oneBlock);
+        const bool storedHeard = is (p.getMacroHeard (2), 0.65f);
+        // unlinking: the macro is heard at its knob again, and the dot goes out
+        if (dot != nullptr) dot->onClick();
+        setParam (p, pid::macro (2), 0.2f);
+        t.run (oneBlock);
+        refresh();
+        check (storedHeard && ! p.isPadLinked (2) && dot != nullptr && ! dot->getToggleState() && is (p.getMacroHeard (2), 0.2f),
+               "store at corner 3 with the point there makes Macro 3 heard at its knob's value; a second click on the dot unlinks it and it is heard at its knob");
+        // the links show when the processor changes them (a preset's own links)
+        p.setPadLinked (6, true);
+        refresh();
+        const bool shows = pv.linkDot (6)->getToggleState();
+        p.setPadLinked (6, false);
+        refresh();
+        check (shows && ! pv.linkDot (6)->getToggleState(), "a link made elsewhere (by a preset) lights its dot, and goes out with it");
+        // the store, the die and the dots are not switches: a MAP drop never flips them
+        bool notSwitches = true;
+        for (int c = 0; c < anim::numCorners; ++c) notSwitches = notSwitches && ! pad.storeButton (c)->getClickingTogglesState() && ! pad.diceButton (c)->getClickingTogglesState();
+        for (int k = 0; k < gui::PlayView::numBig; ++k) notSwitches = notSwitches && ! pv.linkDot (k)->getClickingTogglesState();
+        check (notSwitches, "the store frames, the dice and the link dots are buttons that do not toggle, so the MAP leaves them alone");
+    }
+
+    // ---- the preset list in the play view: the browser's list, narrow; a click on a row loads that preset
+    {
+        auto& l = pv.list;
+        pv.opened();
+        const int rowsShown = l.rows();
+        int row = -1;
+        for (int r = 0; r < l.rows() && row < 0; ++r) if (l.entry (r).factory == 9) row = r;
+        if (row >= 0) l.rowClicked (row, false);
+        refresh();
+        check (l.isCompact() && rowsShown >= (int) p.getFactoryPresets().size() && row >= 0 && p.getCurrentPresetName() == String (p.getFactoryPresets()[9].name)
+                   && ed->shownPresetName().startsWith (p.getFactoryPresets()[9].name) && ed->currentView() == StarEditor::viewPlay,
+               "the play view's narrow preset list shows the presets (" + String (rowsShown) + "); a click on a row loads it and the header follows, and the view stays");
+    }
+
+    // ---- pictures, to look at
+    if (const char* env = std::getenv ("SKWEEPY_B7_SHOTS"))
+    {
+        const File folder { String (env) };
+        folder.createDirectory();
+        const auto write = [&folder, ed] (const String& name, Rectangle<int> area, float scale)
+        {
+            ed->refreshForTests();
+            auto image = ed->createComponentSnapshot (area, true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            FileOutputStream out (file);
+            PNGImageFormat png;
+            return out.openedOk() && png.writeImageToStream (image, out);
+        };
+        p.loadFactoryPreset (3);
+        ed->setView (StarEditor::viewPlay);
+        {
+            Player t (p);                                                           // a few frames of sound, so the pad shows where the preset puts it
+            for (int f = 0; f < gui::XYPad::trailLength; ++f) { t.run (1.0 / 30.0);  ed->refreshForTests(); }
+        }
+        bool ok = write ("b7_play_start.png", ed->getLocalBounds(), 1.0f);
+        // three macros linked, the corners rolled, the animator on four petals, a note playing
+        juce::Random r (7);
+        for (int k : { 0, 1, 3 }) pv.linkDot (k)->onClick();
+        for (int c = 0; c < anim::numCorners; ++c) p.randomPadCorner (c, r);
+        pv.shapes->choose (anim::shFourPetals);
+        setParam (p, "anim_speed", anim::speedKnobFor (0.5f));
+        pv.animOn->setToggleState (true, sendNotificationSync);
+        Player t (p);
+        t.on (48, 100);
+        for (int f = 0; f < 40; ++f) { t.run (1.0 / 30.0);  ed->refreshForTests(); }
+        ok = write ("b7_play_running.png", ed->getLocalBounds(), 1.0f) && ok;
+        ok = write ("b7_pad_2x.png", ed->getLocalArea (&pad, pad.getLocalBounds()).expanded (16), 2.0f) && ok;
+        ok = write ("b7_animator_2x.png", ed->getLocalArea (&pv.animator, pv.animator.getLocalBounds()).getUnion (ed->getLocalArea (&pv.corners, pv.corners.getLocalBounds())), 2.0f) && ok;
+        ok = write ("b7_play_half.png", ed->getLocalBounds(), 0.5f) && ok;
+        say ("pictures of the play view in " + folder.getFullPathName() + (ok ? "" : " (some failed)"));
+    }
+    base.reset();
+    temp.deleteRecursively();
 }
 
 } // namespace magcheck

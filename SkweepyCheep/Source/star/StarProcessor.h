@@ -12,6 +12,7 @@
 #include "../LoudnessControl.h"
 #include "../ModMap.h"
 #include "../midi/PolyMidi.h"
+#include "StarAnimator.h"
 #include "StarEngine.h"
 #include "StarParameters.h"
 #include "StarPresets.h"
@@ -69,10 +70,34 @@ public:
         // engine adds them in: destScale() says which. All zero when nothing sounds.
         std::array<float, numDests> dest {};
         std::array<float, numMacro> macroHeard {};         // each macro as the last block used it: its own value with the MAP added
+                                                           // (and, for a macro linked to the pad, the pad's blend in place of the knob)
+        // The pad as the last block used it: where it stood (the animator's point while it runs, else xy_x and xy_y).
+        float padX = 0.0f, padY = 0.0f;
+        bool animating = false;                            // the animator was on
     };
     Status getStatus() const;
     float getDestNow (int dest) const;                 // one entry of Status::dest, without reading the rest
     float getMacroHeard (int macro) const;             // one entry of Status::macroHeard
+
+    // ---- the pad and the animator (StarAnimator.h) ----
+    // Four corners, each a snapshot of the sixteen macros, and a link per macro. A linked macro is heard at the blend of its
+    // corner values for the pad's position (plus whatever the MAP adds to it); an unlinked macro is heard at its knob. The macro
+    // parameters are never written. Corners and links belong to the sound: saved with user presets and the project, cleared by
+    // a factory preset and Init. They are not in the undo history (like the performers' patterns). Message thread; the audio
+    // thread only reads them.
+    // Corner c is 0..3 (corner 1 is at (0, 0), 2 at (1, 0), 3 at (0, 1), 4 at (1, 1)); macro m is 0..15.
+    float getPadCorner (int corner, int macro) const;
+    void setPadCorner (int corner, int macro, float value);
+    void storePadCorner (int corner);                  // the "store" button: the sixteen macro knobs as they stand go into that corner
+    void randomPadCorner (int corner, juce::Random&);  // the die: random values for the LINKED macros in that corner (the rest stay)
+    bool isPadLinked (int macro) const;
+    void setPadLinked (int macro, bool linked);
+    juce::uint32 getPadLinks() const                          { return padLinks.load(); }   // bit m: macro m is linked
+    void clearPad();                                   // no links, every corner at 0 (what a factory preset gets)
+    int getPadRevision() const                                { return padRevision.load(); }   // goes up whenever a corner or a link changes
+    anim::Point getPadPosition() const                 // Status::padX / padY without the rest
+        { return { statusPadX.load (std::memory_order_relaxed), statusPadY.load (std::memory_order_relaxed) }; }
+    static bool isAnimatorId (const juce::String& id)        { return id.startsWith ("anim_"); }   // what the Lock keeps
 
     // presets
     const std::vector<StarPreset>& getFactoryPresets() const  { return factory; }
@@ -167,6 +192,27 @@ private:
     std::array<std::atomic<float>, numDests> statusDest {};
     std::array<std::atomic<float>, numMacro> statusMacro {};
     void publishMacros (const Params&);                 // the macros as the engine has them, for the screen
+
+    // the pad: corners and links written on the message thread, read on the audio thread (each value is its own atomic)
+    std::array<std::atomic<float>, anim::numCorners * numMacro> padCorner {};
+    std::atomic<juce::uint32> padLinks { 0 };
+    std::atomic<int> padRevision { 0 };
+    std::array<std::atomic<float>*, numMacro> macroKnob {};       // each macro's own value (the knob, without the MAP)
+    anim::Animator animator;                            // audio thread only
+    std::atomic<float> statusPadX { 0.0f }, statusPadY { 0.0f };
+    std::atomic<bool> statusAnimating { false };
+    // where the pad is for this block, and the blend into the linked macros. Audio thread (and prepareToPlay).
+    void applyPad (Params&, int samples, double bpm, double ppq, int firstNote, int lastNote);
+    void padChanged()                                   { padRevision.fetch_add (1);  if (! loading.load()) modified.store (true); }
+    // Lock: while anim_lock is on, loading a preset leaves the animator's settings as they were
+    class KeepAnimator
+    {
+    public:
+        explicit KeepAnimator (StarProcessor&);
+        ~KeepAnimator();
+    private:
+        std::vector<std::pair<juce::AudioProcessorParameter*, float>> saved;
+    };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarProcessor)
 };

@@ -208,6 +208,31 @@ Each macro and the mod wheel has a name. A factory preset names them after what 
 effect on FX X or "FX Mix"); a macro that moves nothing is "Macro N". Your names (one line, up to 16 characters) are saved with
 your presets and with the project.
 
+## The pad and the animator
+
+The pad blends four snapshots of the macros. Each corner holds a value for all sixteen macros. Corner 1 is at the bottom left
+(0, 0), corner 2 at the bottom right, corner 3 at the top left and corner 4 at the top right.
+
+- Link a macro to the pad and it is heard at the blend of its four corner values for where the pad stands. In the middle you
+  hear the mean of the four. A macro that is not linked is heard at its knob, as before.
+- The pad never turns the macro knobs. It moves the values the sound hears, like a MAP route, so the host records no
+  automation and UNDO is not filled up. A MAP route onto a linked macro adds its swing on top of the blend.
+- Store puts the sixteen macro knobs, as they stand, into a corner. The die gives random values to the linked macros in that
+  corner.
+- The corners and the links belong to the sound: they are saved in your presets and in the project. A factory preset and Init
+  have none. UNDO does not bring them back.
+- The pad's position is two parameters, Pad X and Pad Y, so a host or a controller can move it.
+
+The animator moves the pad round one of twelve closed paths: Square, Circle, Triangle, Line, S, Zigzag, Figure Eight, Weave,
+Four Petals, Two Rings, Six Petals and Eight Petals. While it runs, Pad X and Pad Y are not used.
+- Speed: one lap in 50 seconds up to four laps a second. Sync sets one lap to a number of bars instead (1/4 bar to 32 bars);
+  while the host plays, a synced lap keeps to the song's bars.
+- Direction: Forward, Backward, or Back and Forth (one lap forward, the next one back).
+- Mode: Follow runs on; Retrigger starts the path again at each new note; Freeze stops the pad where it is.
+- Lock keeps the animator's settings when you load another preset. The corners and links still come from the preset.
+
+With the animator off and no macro linked, a sound is exactly as it was.
+
 ## MAP routes from Magpipes' own sources
 
 In the MAP panel every matrix source can be dragged onto a control: the amp envelope, the modulators, performers, trackers,

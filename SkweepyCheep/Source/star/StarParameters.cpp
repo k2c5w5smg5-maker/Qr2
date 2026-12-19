@@ -1,6 +1,7 @@
 #include "StarParameters.h"
 #include "../LoudnessControl.h"
 
+#include "StarAnimator.h"
 #include "StarTables.h"
 
 using namespace juce;
@@ -23,6 +24,7 @@ namespace
     String cents (float v, int)          { return String (roundToInt (v)) + " ct"; }
     String decibels (float v, int)       { return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; }
     String ratio (float v, int)          { return String (v, 2) + " x"; }
+    String animSpeed (float v, int)      { const float l = anim::lapsPerSecond (v);  return l < 1.0f ? String (1.0f / l, l < 0.1f ? 0 : 1) + " s a lap" : String (l, 2) + " laps/s"; }
 
     StringArray list (const StrList& s)  { StringArray a;  for (auto& x : s) a.add (x);  return a; }
 
@@ -314,6 +316,16 @@ namespace
             B.f (pid::fx (k, "p4"), n + "Control 4", unit, 0.5f, percent, [z] (Params& p, float x) { p.fx[z].p4 = x; });
             B.f (pid::fx (k, "p5"), n + "Control 5", unit, 0.0f, percent, [z] (Params& p, float x) { p.fx[z].p5 = x; });
         }
+        // added later again (the pad and the animator, StarAnimator.h). With the animator off and no macro linked to the pad nothing changes.
+        B.f ("xy_x", "Pad X", unit, 0.0f, percent, [] (Params& p, float x) { p.pad.x = x; });
+        B.f ("xy_y", "Pad Y", unit, 0.0f, percent, [] (Params& p, float x) { p.pad.y = x; });
+        B.b ("anim_on", "Animator On", false, [] (Params& p, float x) { p.pad.on = yes (x); });
+        B.c ("anim_shape", "Animator Shape", list (anim::shapeNames()), anim::shSquare, [] (Params& p, float x) { p.pad.shape = whole (x); });
+        B.f ("anim_speed", "Animator Speed", unit, 0.5f, animSpeed, [] (Params& p, float x) { p.pad.speed = anim::lapsPerSecond (x); });
+        B.c ("anim_sync", "Animator Sync", list (anim::syncNames()), 0, [] (Params& p, float x) { p.pad.sync = whole (x); });
+        B.c ("anim_dir", "Animator Direction", list (anim::directionNames()), anim::dirForward, [] (Params& p, float x) { p.pad.direction = whole (x); });
+        B.c ("anim_mode", "Animator Mode", list (anim::modeNames()), anim::modeFollow, [] (Params& p, float x) { p.pad.mode = whole (x); });
+        B.b ("anim_lock", "Animator Lock", false, [] (Params& p, float x) { p.pad.lock = yes (x); });
         return std::move (B.v);
     }
 }

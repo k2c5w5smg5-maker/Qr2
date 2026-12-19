@@ -2300,4 +2300,302 @@ inline void insertFxChecks()
     }
 }
 
+// ---- A7: the pad and the animator ----------------------------------------------------------------------------------------------------
+namespace a7
+{
+    // counts every time the host is told a parameter changed, by index
+    struct Watch : AudioProcessorListener
+    {
+        std::vector<int> changed;
+        void audioProcessorParameterChanged (AudioProcessor*, int index, float) override   { changed.push_back (index); }
+        void audioProcessorChanged (AudioProcessor*, const ChangeDetails&) override {}
+    };
+    inline bool is (float a, float b)   { return ! (a < b) && ! (b < a); }       // the very same number
+    inline float dist (anim::Point a, anim::Point b)   { return std::hypot (a.x - b.x, a.y - b.y); }
+    // the pad's position after each block of `seconds`
+    inline std::vector<anim::Point> track (StarProcessor& p, Player& t, double seconds)
+    {
+        std::vector<anim::Point> v;
+        for (int b = 0; b < roundToInt (seconds * sr) / block; ++b) { t.run ((double) block / sr);  v.push_back (p.getPadPosition()); }
+        return v;
+    }
+    // four corners with distinct values for macros 1 and 2
+    inline void fillCorners (StarProcessor& p)
+    {
+        const float m1[4] = { 0.10f, 0.90f, 0.30f, 0.70f }, m2[4] = { 0.80f, 0.20f, 0.60f, 0.40f };
+        for (int c = 0; c < 4; ++c) { p.setPadCorner (c, 0, m1[c]);  p.setPadCorner (c, 1, m2[c]); }
+    }
+}
+
+inline void padChecks()
+{
+    std::cout << "---- A7: the pad and the animator" << std::endl;
+    using namespace a7;
+    const double oneBlock = (double) block / sr;
+
+    {   // the twelve curves
+        bool inside = true, closed = true, smooth = true, distinct = true;
+        String lengths;
+        constexpr int n = 4000;
+        std::vector<std::vector<anim::Point>> all;
+        for (int sh = 0; sh < anim::numShapes; ++sh)
+        {
+            std::vector<anim::Point> pts;
+            double length = 0.0;
+            float biggest = 0.0f;
+            for (int i = 0; i <= n; ++i)
+            {
+                const auto q = anim::curvePoint (sh, (double) i / n);
+                inside = inside && q.x >= 0.0f && q.x <= 1.0f && q.y >= 0.0f && q.y <= 1.0f && std::isfinite (q.x) && std::isfinite (q.y);
+                if (i > 0) { const float d = dist (q, pts.back());  length += d;  biggest = jmax (biggest, d); }
+                pts.push_back (q);
+            }
+            closed = closed && dist (pts.front(), pts.back()) < 1.0e-5f;
+            smooth = smooth && biggest < 0.01f;                         // no jumps: each step of 1/4000 of a lap is short
+            for (const auto& other : all)
+            {
+                float most = 0.0f;
+                for (size_t i = 0; i < pts.size(); ++i) most = jmax (most, dist (pts[i], other[i]));
+                distinct = distinct && most > 0.05f;
+            }
+            all.push_back (pts);
+            lengths << (lengths.isEmpty() ? "" : ", ") << String (anim::shapeNames()[(size_t) sh]) << " " << String (length, 2);
+        }
+        std::cout << "      path lengths on the pad (its side is 1): " << lengths << std::endl;
+        check (inside && closed && smooth && distinct && (int) anim::shapeNames().size() == anim::numShapes,
+               "each of the 12 curves stays on the pad, closes (the end of a lap is its start), has no jumps, and no two are the same");
+        const auto sq = anim::curvePoint (anim::shSquare, 0.0), sq2 = anim::curvePoint (anim::shSquare, 0.25), sq3 = anim::curvePoint (anim::shSquare, 0.5);
+        check (dist (sq, { 0.0f, 0.0f }) < 1.0e-6f && dist (sq2, { 1.0f, 0.0f }) < 1.0e-6f && dist (sq3, { 1.0f, 1.0f }) < 1.0e-6f,
+               "the square runs round the edge of the pad from corner 1, through corner 2 and corner 4");
+    }
+
+    {   // the parameters and their defaults
+        StarProcessor p;
+        bool all = true;
+        for (auto* id : { "xy_x", "xy_y", "anim_on", "anim_shape", "anim_speed", "anim_sync", "anim_dir", "anim_mode", "anim_lock" }) all = all && p.apvts.getParameter (id) != nullptr;
+        const auto& defs = paramDefs();
+        int at = -1;
+        for (size_t i = 0; i < defs.size(); ++i) if (defs[i].id == "fxZ_p5") at = (int) i;
+        const bool appended = at >= 0 && at + 9 < (int) defs.size() && defs[(size_t) at + 1].id == "xy_x" && defs[(size_t) at + 9].id == "anim_lock";
+        Player t (p);  t.run (0.05);
+        const auto st = p.getStatus();
+        check (all && appended && getParam (p, "anim_on") < 0.5f && p.getPadLinks() == 0 && ! st.animating && is (st.padX, 0.0f) && is (st.padY, 0.0f)
+                   && (int) std::lround (getParam (p, "anim_shape")) == 0 && (int) std::lround (getParam (p, "anim_mode")) == anim::modeFollow,
+               "xy_x, xy_y and the seven anim_ parameters follow fxZ_p5; by default the animator is off, no macro is linked and the pad is at corner 1");
+    }
+
+    {   // the blend: each corner at its place, the centre the mean, an unlinked macro at its knob
+        StarProcessor p;
+        fillCorners (p);
+        setParam (p, "macro2", 0.37f);
+        p.setPadLinked (0, true);
+        Player t (p);
+        const auto heardAt = [&] (float x, float y) { setParam (p, "xy_x", x);  setParam (p, "xy_y", y);  t.run (oneBlock);  return std::pair<float, float> { p.getMacroHeard (0), p.getMacroHeard (1) }; };
+        const auto c1 = heardAt (0.0f, 0.0f), c2 = heardAt (1.0f, 0.0f), c3 = heardAt (0.0f, 1.0f), c4 = heardAt (1.0f, 1.0f), mid = heardAt (0.5f, 0.5f);
+        const auto some = heardAt (0.25f, 0.75f);
+        std::cout << "      macro 1 linked (corners 0.1, 0.9, 0.3, 0.7): heard " << String (c1.first, 4) << ", " << String (c2.first, 4) << ", " << String (c3.first, 4) << ", " << String (c4.first, 4)
+                  << " at the corners, " << String (mid.first, 4) << " at the centre, " << String (some.first, 4) << " at (0.25, 0.75); macro 2 (not linked, knob 0.37) " << String (mid.second, 4) << std::endl;
+        check (std::abs (c1.first - 0.1f) < 1.0e-6f, "corner 1 is at (0, 0): there a linked macro is heard at corner 1's value");
+        check (std::abs (c2.first - 0.9f) < 1.0e-6f && std::abs (c3.first - 0.3f) < 1.0e-6f && std::abs (c4.first - 0.7f) < 1.0e-6f,
+               "corner 2 is at (1, 0), corner 3 at (0, 1) and corner 4 at (1, 1)");
+        const float expect = anim::blend (0.1f, 0.9f, 0.3f, 0.7f, 0.25f, 0.75f);
+        check (std::abs (mid.first - 0.5f) < 1.0e-6f && std::abs (some.first - expect) < 1.0e-6f && std::abs (expect - (0.1f * 0.1875f + 0.9f * 0.0625f + 0.3f * 0.5625f + 0.7f * 0.1875f)) < 1.0e-6f,
+               "the centre gives the mean of the four corners, and (0.25, 0.75) the weighted blend");
+        bool untouched = true;
+        for (const auto& h : { c1, c2, c3, c4, mid, some }) untouched = untouched && is (h.second, 0.37f);
+        check (untouched && is (p.getStatus().macro[1], 0.37f), "an unlinked macro is heard at its knob, untouched, wherever the pad is (its corners are not used)");
+        p.setPadLinked (0, false);
+        t.run (oneBlock);
+        check (is (p.getMacroHeard (0), 0.0f), "unlinking the macro gives it back its knob");
+    }
+
+    {   // the sound: a pad with all corners at the knob's value sounds exactly as no pad; other corners change it
+        const auto take = [] (int how)
+        {
+            StarProcessor p;
+            setParam (p, "m01_src", (float) sMacro1);  setParam (p, "m01_dst", (float) dCutoff);  setParam (p, "m01_amt", 0.8f);
+            setParam (p, "fil_cutoff", 300.0f);  setParam (p, "macro1", 0.3f);
+            if (how > 0)
+            {
+                for (int c = 0; c < 4; ++c) p.setPadCorner (c, 0, how == 1 ? 0.3f : (c == 3 ? 1.0f : 0.3f));
+                p.setPadLinked (0, true);
+                setParam (p, "xy_x", 1.0f);  setParam (p, "xy_y", 1.0f);
+            }
+            Player t (p);  t.on (40, 100);  t.run (0.5);
+            return t.out;
+        };
+        const auto plain = take (0), same = take (1), other = take (2);
+        check (sameSamples (plain, same) && ! sameSamples (plain, other),
+               "linked with every corner at the knob's value the sound is bit for bit the same; a corner at another value changes it (Macro 1 onto the cutoff)");
+    }
+
+    {   // the macro parameters are never written, and the MAP still adds to a linked macro
+        StarProcessor p;
+        fillCorners (p);
+        p.setPadLinked (0, true);  p.setPadLinked (1, true);
+        setParam (p, "macro1", 0.2f);  setParam (p, "macro2", 0.6f);
+        setParam (p, "anim_on", 1.0f);  setParam (p, "anim_shape", (float) anim::shCircle);  setParam (p, "anim_speed", anim::speedKnobFor (2.0f));
+        Watch w;
+        p.addListener (&w);
+        Player t (p);  t.on (48);
+        float lo = 1.0f, hi = 0.0f;
+        for (int b = 0; b < roundToInt (sr) / block; ++b) { t.run (oneBlock);  lo = jmin (lo, p.getMacroHeard (0));  hi = jmax (hi, p.getMacroHeard (0)); }
+        p.removeListener (&w);
+        int macroWrites = 0;
+        for (int i : w.changed)
+            if (auto* prm = dynamic_cast<AudioProcessorParameterWithID*> (p.getParameters()[i]); prm != nullptr && prm->paramID.startsWith ("macro")) ++macroWrites;
+        std::cout << "      animator on (Circle, 2 laps a second), macros 1 and 2 linked: macro 1 heard " << String (lo, 3) << " to " << String (hi, 3)
+                  << "; parameter changes told to the host " << (int) w.changed.size() << ", of them macros " << macroWrites << std::endl;
+        check (hi - lo > 0.3f && w.changed.empty() && is (getParam (p, "macro1"), 0.2f) && is (getParam (p, "macro2"), 0.6f) && t.finite(),
+               "the animator moves the linked macros as heard while the macro parameters are never written (nothing is told to the host)");
+
+        StarProcessor q;
+        for (int c = 0; c < 4; ++c) q.setPadCorner (c, 0, 0.5f);
+        q.setPadLinked (0, true);
+        setParam (q, "macro1", 0.3f);
+        const int r = q.modMap.addModRoute (q.modMap.numOwnSources(), q.modMap.indexOf ("macro1"), 0.25f);   // LFO A onto Macro 1
+        Player u (q);
+        float mlo = 1.0f, mhi = 0.0f;
+        for (int b = 0; b < roundToInt (2.0 * sr) / block; ++b) { u.run (oneBlock);  mlo = jmin (mlo, q.getMacroHeard (0));  mhi = jmax (mhi, q.getMacroHeard (0)); }
+        std::cout << "      linked macro 1 (corners 0.5, knob 0.3) with LFO A x 0.25 from the MAP: heard " << String (mlo, 3) << " to " << String (mhi, 3) << std::endl;
+        check (r >= 0 && mlo < 0.4f && mhi > 0.6f && mlo > 0.2f && mhi < 0.8f && is (getParam (q, "macro1"), 0.3f),
+               "the MAP adds its swing on top of the pad's blend for a linked macro (around 0.5, not around the knob's 0.3)");
+    }
+
+    {   // sync, free speed and Follow with the song
+        StarProcessor p;
+        setParam (p, "anim_on", 1.0f);  setParam (p, "anim_shape", (float) anim::shCircle);  setParam (p, "anim_sync", 3.0f);     // 1 bar
+        Player t (p);
+        const auto v = track (p, t, 4.5);                     // no host: 120 bpm, so one bar is 2 s = 375 blocks
+        const int lap = roundToInt (2.0 * sr) / block, half = lap / 2;
+        float same = 0.0f, far = 10.0f;
+        for (int b = 0; b + lap < (int) v.size(); b += 37) { same = jmax (same, dist (v[(size_t) b], v[(size_t) (b + lap)]));  far = jmin (far, dist (v[(size_t) b], v[(size_t) (b + half)])); }
+        std::cout << "      Circle synced to 1 bar at 120 bpm: after 2 s the pad is " << String (same, 6) << " from where it was; after 1 s at least " << String (far, 3) << " away" << std::endl;
+        check (same < 1.0e-3f && far > 0.9f, "Sync 1 bar at 120 bpm gives a lap of 2 seconds");
+
+        anim::Animator a;
+        anim::Settings s;
+        s.on = true;  s.shape = anim::shCircle;  s.sync = 5;                       // 4 bars
+        const int n = 441;                                                          // 10 ms at 44.1 kHz
+        for (int i = 0; i < 320; ++i) a.step (s, 44100.0, n, 150.0, -1.0, -1, -1);   // 3.2 s
+        const double halfLap = a.phaseNow();                                        // 4 bars at 150 bpm: 6.4 s a lap, so half of one
+        anim::Animator f;
+        anim::Settings fs = s;
+        fs.sync = 0;  fs.speed = 0.5f;
+        for (int i = 0; i < 100; ++i) f.step (fs, 44100.0, n, 150.0, -1.0, -1, -1);  // 1 s at half a lap a second
+        anim::Animator song;
+        anim::Settings ss = s;
+        ss.sync = 4;                                                                // 2 bars = 8 beats
+        const auto atBeat6 = song.step (ss, 44100.0, n, 150.0, 6.0, -1, -1);
+        const double songPhase = song.phaseNow();
+        std::cout << "      4 bars at 150 bpm: " << String (halfLap, 6) << " of a lap after 3.2 s; free at 0.5 laps a second: " << String (f.phaseNow(), 4)
+                  << " of a lap after 1 s; synced to 2 bars with the song at beat 6: phase " << String (songPhase, 4) << std::endl;
+        check (std::abs (halfLap - 0.5) < 1.0e-6 && std::abs (f.phaseNow() - 0.5) < 1.0e-6 && dist (atBeat6, anim::curvePoint (anim::shCircle, 0.75)) < 1.0e-5f,
+               "the lap follows the tempo (4 bars at 150 bpm: 6.4 s), the free speed is laps per second, and Follow keeps to the song's bars while the host plays");
+
+        anim::Animator bf, bk;
+        anim::Settings bs = s;
+        bs.sync = 0;  bs.speed = 1.0f;  bs.direction = anim::dirBackAndForth;
+        anim::Settings ks = bs;
+        ks.direction = anim::dirBackward;
+        float worst = 0.0f;
+        for (int i = 0; i < 200; ++i)
+        {
+            const auto there = bf.step (bs, 44100.0, n, 120.0, -1.0, -1, -1), back = bk.step (ks, 44100.0, n, 120.0, -1.0, -1, -1);
+            if (i > 100) worst = jmax (worst, dist (there, back));                 // the second lap of Back and Forth is the backward lap
+        }
+        check (worst < 1.0e-5f, "Back and Forth goes forward one lap and back the next; Backward runs the other way");
+    }
+
+    {   // Freeze stops; Retrigger restarts at a note; Follow does not
+        StarProcessor p;
+        setParam (p, "anim_on", 1.0f);  setParam (p, "anim_shape", (float) anim::shEight);  setParam (p, "anim_speed", anim::speedKnobFor (1.0f));
+        Player t (p);
+        const auto moving = track (p, t, 0.4);
+        setParam (p, "anim_mode", (float) anim::modeFreeze);
+        const auto frozen = track (p, t, 1.0);
+        float drift = 0.0f;
+        for (const auto& q : frozen) drift = jmax (drift, dist (q, frozen.front()));
+        check (dist (moving.front(), moving.back()) > 0.1f && is (drift, 0.0f) && dist (frozen.front(), moving.back()) < 0.02f,
+               "Freeze stops the pad where it is, and it stays there");
+
+        setParam (p, "anim_mode", (float) anim::modeRetrigger);
+        track (p, t, 0.3);
+        const auto before = p.getPadPosition();
+        t.on (50);  t.run (oneBlock);
+        const auto atNote = p.getPadPosition();
+        const auto start = anim::curvePoint (anim::shEight, 0.0);
+        const auto after = track (p, t, 0.2);
+        std::cout << "      Retrigger: before the note the pad was " << String (dist (before, start), 3) << " from the curve's start; in the note's block " << String (dist (atNote, start), 6) << std::endl;
+        check (dist (before, start) > 0.05f && dist (atNote, start) < 1.0e-6f && dist (after.back(), start) > 0.05f, "Retrigger restarts the curve at a note, and it runs on from there");
+
+        setParam (p, "anim_mode", (float) anim::modeFollow);
+        track (p, t, 0.37);
+        const auto followBefore = p.getPadPosition();
+        t.on (52);  t.run (oneBlock);
+        check (dist (p.getPadPosition(), start) > 0.05f && dist (p.getPadPosition(), followBefore) < 0.05f, "Follow runs on through a note (one block's step from where it was)");
+        setParam (p, "anim_on", 0.0f);  setParam (p, "xy_x", 0.25f);  setParam (p, "xy_y", 0.6f);
+        t.run (oneBlock);
+        const auto st = p.getStatus();
+        check (! st.animating && is (st.padX, 0.25f) && is (st.padY, 0.6f), "with the animator off the pad stands at xy_x and xy_y (Status shows where it is)");
+    }
+
+    {   // store, die, save and load, presets, lock
+        const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_a7_" + String (Time::getMillisecondCounter()));
+        temp.createDirectory();
+        StarProcessor p;
+        p.setUserPresetFolder (temp);
+        for (int m = 0; m < numMacro; ++m) setParam (p, pid::macro (m), 0.05f * (float) m);
+        p.storePadCorner (2);
+        bool stored = true;
+        for (int m = 0; m < numMacro; ++m) stored = stored && std::abs (p.getPadCorner (2, m) - 0.05f * (float) m) < 1.0e-6f && is (p.getPadCorner (1, m), 0.0f);
+        p.setPadLinked (3, true);  p.setPadLinked (9, true);
+        Random rnd (7);
+        p.randomPadCorner (1, rnd);
+        int changed = 0;
+        for (int m = 0; m < numMacro; ++m) if (! is (p.getPadCorner (1, m), 0.0f)) ++changed;
+        check (stored && changed == 2 && p.getPadCorner (1, 3) > 0.0f && p.getPadCorner (1, 9) > 0.0f,
+               "store puts the sixteen macro knobs into a corner; the die gives random values to the linked macros only");
+        p.setPadCorner (0, 3, 0.125f);  p.setPadCorner (3, 15, 0.875f);
+
+        const auto same = [] (StarProcessor& a, StarProcessor& b)
+        {
+            bool ok = a.getPadLinks() == b.getPadLinks();
+            for (int c = 0; c < 4; ++c) for (int m = 0; m < numMacro; ++m) ok = ok && is (a.getPadCorner (c, m), b.getPadCorner (c, m));
+            return ok;
+        };
+        MemoryBlock state;
+        p.getStateInformation (state);
+        StarProcessor b;  b.setStateInformation (state.getData(), (int) state.getSize());
+        check (same (p, b) && b.getPadLinks() == ((1u << 3) | (1u << 9)), "the corners and the links survive a project save and load");
+        check (p.saveUserPreset ("A7 Pad").wasOk(), "a user preset with corners and links saves");
+        StarProcessor c;  c.setUserPresetFolder (temp);
+        const bool loaded = c.loadUserPreset ("A7 Pad");
+        check (loaded && same (p, c), "the corners and the links survive a user preset save and load");
+        c.loadFactoryPreset (5);
+        bool cleared = c.getPadLinks() == 0;
+        for (int k = 0; k < 4; ++k) for (int m = 0; m < numMacro; ++m) cleared = cleared && is (c.getPadCorner (k, m), 0.0f);
+        check (cleared, "a factory preset brings no corners and no links of its own");
+        MemoryBlock plain;
+        StarProcessor fresh;  fresh.getStateInformation (plain);
+        const auto xml = AudioProcessor::getXmlFromBinary (plain.getData(), (int) plain.getSize());
+        check (xml != nullptr && xml->getChildByName ("Pad") == nullptr, "a sound that does not use the pad saves no pad at all (what it saved before)");
+
+        // Lock: the animator's settings stay through a preset load; the pad's position and the corners do not
+        StarProcessor l;  l.setUserPresetFolder (temp);
+        setParam (l, "anim_on", 1.0f);  setParam (l, "anim_shape", 7.0f);  setParam (l, "anim_sync", 4.0f);  setParam (l, "anim_lock", 1.0f);  setParam (l, "xy_x", 0.5f);
+        l.loadFactoryPreset (5);
+        const bool kept = getParam (l, "anim_on") > 0.5f && (int) std::lround (getParam (l, "anim_shape")) == 7 && (int) std::lround (getParam (l, "anim_sync")) == 4 && getParam (l, "anim_lock") > 0.5f;
+        const bool padReset = is (getParam (l, "xy_x"), 0.0f);
+        l.loadUserPreset ("A7 Pad");
+        const bool keptUser = getParam (l, "anim_on") > 0.5f && (int) std::lround (getParam (l, "anim_shape")) == 7 && same (p, l);
+        setParam (l, "anim_lock", 0.0f);
+        l.loadFactoryPreset (5);
+        const bool notKept = getParam (l, "anim_on") < 0.5f && (int) std::lround (getParam (l, "anim_shape")) == 0;
+        check (kept && padReset && keptUser && notKept && ! l.isModified(),
+               "Lock keeps the animator's settings through a factory or user preset load (the corners still come from the preset); without Lock they reset");
+        temp.deleteRecursively();
+    }
+}
+
 } // namespace magcheck

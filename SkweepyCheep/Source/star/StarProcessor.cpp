@@ -116,7 +116,11 @@ StarProcessor::StarProcessor()
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
     for (int i = 0; i < numMacro; ++i)                      // nothing has played yet: the macros as heard are the macros as set
-        statusMacro[(size_t) i].store (apvts.getRawParameterValue (pid::macro (i))->load());
+    {
+        macroKnob[(size_t) i] = apvts.getRawParameterValue (pid::macro (i));
+        statusMacro[(size_t) i].store (macroKnob[(size_t) i]->load());
+    }
+    for (auto& c : padCorner) c.store (0.0f);
     applyNames (nullptr);                                   // the names of the sound as it starts: "Macro 1".. and "Mod Wheel"
 }
 
@@ -136,6 +140,8 @@ void StarProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     polyMidi.prepare (sampleRate);
     binding.read (engine->params);
+    animator.reset();
+    applyPad (engine->params, 0, 120.0, -1.0, -1, -1);
     publishMacros (engine->params);
     engine->prepare (sampleRate);
     monoScratch.assign ((size_t) std::max (samplesPerBlock, 512), 0.0f);
@@ -144,6 +150,7 @@ void StarProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 void StarProcessor::reset()
 {
+    animator.reset();
     engine->reset();
     polyMidi.reset();
 }
@@ -240,8 +247,8 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             }
     polyMidi.begin (P.bendRange, P.wind != 1, *engine);     // Wind Controller = Off: breath is not looked for
     updateWind();
+    double bpm = 120.0, ppq = -1.0;
     {
-        double bpm = 120.0, ppq = -1.0;
         if (auto* head = getPlayHead())
             if (const auto pos = head->getPosition())
             {
@@ -250,6 +257,16 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
                     if (const auto q = pos->getPpqPosition()) ppq = *q;
             }
         engine->setTempo (bpm, ppq);
+    }
+    {   // the pad: where it is for this block (a new note restarts the animator in Retrigger), and the linked macros as heard
+        int firstNote = -1, lastNote = -1;
+        for (const auto meta : midi)
+            if (meta.numBytes >= 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0)
+            {
+                if (firstNote < 0) firstNote = meta.samplePosition;
+                lastNote = meta.samplePosition;
+            }
+        applyPad (P, numSamples, bpm, ppq, firstNote, lastNote);
     }
 
     if ((int) monoScratch.size() < numSamples) monoScratch.resize ((size_t) numSamples);
@@ -290,6 +307,91 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     loudness.process (buffer);
 }
 
+// ---- the pad and the animator ------------------------------------------------------------------------------------------------------------
+// Audio thread: reads the corners and links (atomics), writes only the engine's Params and the status. With no macro linked
+// the macros are left exactly as the binding read them.
+void StarProcessor::applyPad (Params& P, int samples, double bpm, double ppq, int firstNote, int lastNote)
+{
+    anim::Settings s;
+    s.on = P.pad.on;  s.shape = P.pad.shape;  s.speed = P.pad.speed;  s.sync = P.pad.sync;  s.direction = P.pad.direction;  s.mode = P.pad.mode;
+    const auto moved = animator.step (s, getSampleRate() > 0.0 ? getSampleRate() : 44100.0, samples, bpm, ppq, firstNote, lastNote);
+    const float x = s.on ? moved.x : jlimit (0.0f, 1.0f, P.pad.x);
+    const float y = s.on ? moved.y : jlimit (0.0f, 1.0f, P.pad.y);
+    statusPadX.store (x, std::memory_order_relaxed);
+    statusPadY.store (y, std::memory_order_relaxed);
+    statusAnimating.store (s.on, std::memory_order_relaxed);
+    const auto links = padLinks.load (std::memory_order_relaxed);
+    if (links == 0) return;
+    for (int m = 0; m < numMacro; ++m)
+    {
+        if ((links & (1u << m)) == 0) continue;
+        const auto corner = [this, m] (int c) { return padCorner[(size_t) (c * numMacro + m)].load (std::memory_order_relaxed); };
+        const float mapAdds = P.macro[(size_t) m] - macroKnob[(size_t) m]->load (std::memory_order_relaxed);   // what the MAP adds to the knob
+        P.macro[(size_t) m] = jlimit (0.0f, 1.0f, anim::blend (corner (0), corner (1), corner (2), corner (3), x, y) + mapAdds);
+    }
+}
+
+float StarProcessor::getPadCorner (int corner, int macro) const
+{
+    return isPositiveAndBelow (corner, anim::numCorners) && isPositiveAndBelow (macro, numMacro) ? padCorner[(size_t) (corner * numMacro + macro)].load() : 0.0f;
+}
+
+void StarProcessor::setPadCorner (int corner, int macro, float value)
+{
+    if (! (isPositiveAndBelow (corner, anim::numCorners) && isPositiveAndBelow (macro, numMacro)) || ! std::isfinite (value)) return;
+    padCorner[(size_t) (corner * numMacro + macro)].store (jlimit (0.0f, 1.0f, value));
+    padChanged();
+}
+
+void StarProcessor::storePadCorner (int corner)
+{
+    if (! isPositiveAndBelow (corner, anim::numCorners)) return;
+    for (int m = 0; m < numMacro; ++m) padCorner[(size_t) (corner * numMacro + m)].store (jlimit (0.0f, 1.0f, macroKnob[(size_t) m]->load()));
+    padChanged();
+}
+
+void StarProcessor::randomPadCorner (int corner, Random& random)
+{
+    if (! isPositiveAndBelow (corner, anim::numCorners)) return;
+    const auto links = padLinks.load();
+    for (int m = 0; m < numMacro; ++m)
+        if ((links & (1u << m)) != 0) padCorner[(size_t) (corner * numMacro + m)].store (random.nextFloat());
+    padChanged();
+}
+
+bool StarProcessor::isPadLinked (int macro) const     { return isPositiveAndBelow (macro, numMacro) && (padLinks.load() & (1u << macro)) != 0; }
+
+void StarProcessor::setPadLinked (int macro, bool linked)
+{
+    if (! isPositiveAndBelow (macro, numMacro)) return;
+    const uint32 bit = 1u << macro;
+    if (linked) padLinks.fetch_or (bit);
+    else        padLinks.fetch_and (~bit);
+    padChanged();
+}
+
+void StarProcessor::clearPad()
+{
+    padLinks.store (0);
+    for (auto& c : padCorner) c.store (0.0f);
+    padChanged();
+}
+
+StarProcessor::KeepAnimator::KeepAnimator (StarProcessor& p)
+{
+    auto* lock = p.apvts.getRawParameterValue ("anim_lock");
+    if (lock == nullptr || lock->load() < 0.5f) return;
+    for (auto* prm : p.getParameters())
+        if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (prm); w != nullptr && isAnimatorId (w->paramID))
+            saved.push_back ({ prm, prm->getValue() });
+}
+
+StarProcessor::KeepAnimator::~KeepAnimator()
+{
+    for (auto& [prm, v] : saved)
+        if (! exactlyEqual (prm->getValue(), v)) prm->setValueNotifyingHost (v);
+}
+
 void StarProcessor::publishMacros (const Params& params)
 {
     for (int i = 0; i < numMacro; ++i) statusMacro[(size_t) i].store (params.macro[(size_t) i], std::memory_order_relaxed);
@@ -308,6 +410,8 @@ StarProcessor::Status StarProcessor::getStatus() const
     s.velocity = statusVelocity.load (std::memory_order_relaxed);  s.key = statusKey.load (std::memory_order_relaxed);
     for (int d = 0; d < numDests; ++d) s.dest[(size_t) d] = statusDest[(size_t) d].load (std::memory_order_relaxed);
     for (int i = 0; i < numMacro; ++i) s.macroHeard[(size_t) i] = statusMacro[(size_t) i].load (std::memory_order_relaxed);
+    s.padX = statusPadX.load (std::memory_order_relaxed);  s.padY = statusPadY.load (std::memory_order_relaxed);
+    s.animating = statusAnimating.load (std::memory_order_relaxed);
     return s;
 }
 
@@ -321,12 +425,16 @@ void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& va
 {
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
-    removeSoundRoutes();                                    // a factory preset brings no modulator routes of its own in the MAP
-    for (auto* p : getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
-    for (const auto& [id, value] : values)
-        if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (value));
-    resetPerformerPatterns();
-    applyNames (nullptr);
+    {
+        const KeepAnimator keepAnimator (*this);            // Lock on: the animator's settings stay
+        removeSoundRoutes();                                // a factory preset brings no modulator routes of its own in the MAP
+        for (auto* p : getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
+        for (const auto& [id, value] : values)
+            if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (value));
+        resetPerformerPatterns();
+        clearPad();                                         // no corners and no links of its own
+        applyNames (nullptr);
+    }
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
@@ -374,10 +482,13 @@ bool StarProcessor::loadUserPreset (const String& name)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
     const auto extras = readExtras (*xml);
     loading.store (true);
-    removeSoundRoutes();                                    // the sound's modulator routes are the preset's; the controller and LFO A / B routes stay
-    apvts.replaceState (ValueTree::fromXml (*xml));
-    addSoundRoutes (extras.routes);
-    applyNames (&extras);
+    {
+        const KeepAnimator keepAnimator (*this);            // Lock on: the animator's settings stay
+        removeSoundRoutes();                                // the sound's modulator routes are the preset's; the controller and LFO A / B routes stay
+        apvts.replaceState (ValueTree::fromXml (*xml));
+        addSoundRoutes (extras.routes);
+        applyNames (&extras);
+    }
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
@@ -513,6 +624,23 @@ void StarProcessor::writeExtras (XmlElement& xml) const
     auto* e = xml.createNewChildElement ("Names");
     e->setAttribute ("wheel", n.wheel);
     for (int i = 0; i < numMacro; ++i) e->setAttribute ("macro" + String (i + 1), n.macro[(size_t) i]);
+
+    // the pad's four corners (sixteen macro values each, as raw floats) and which macros are linked ("1" per linked macro).
+    // Written only when there is something: a sound that does not use the pad saves what it did before.
+    const auto links = padLinks.load();
+    bool any = links != 0;
+    for (const auto& c : padCorner) any = any || c.load() > 0.0f;      // corners hold 0..1
+    if (any)
+    {
+        MemoryBlock corners ((size_t) padCorner.size() * sizeof (float), true);
+        auto* cf = static_cast<float*> (corners.getData());
+        for (size_t i = 0; i < padCorner.size(); ++i) cf[i] = padCorner[i].load();
+        String linked;
+        for (int m = 0; m < numMacro; ++m) linked << ((links & (1u << m)) != 0 ? "1" : "0");
+        auto* pad = xml.createNewChildElement ("Pad");
+        pad->setAttribute ("links", linked);
+        pad->addTextElement (corners.toBase64Encoding());
+    }
 }
 
 StarProcessor::SoundExtras StarProcessor::readExtras (XmlElement& xml)
@@ -548,7 +676,26 @@ StarProcessor::SoundExtras StarProcessor::readExtras (XmlElement& xml)
         for (int i = 0; i < numMacro; ++i)
             if ((x.hasMacro[(size_t) i] = e->hasAttribute ("macro" + String (i + 1)))) x.names.macro[(size_t) i] = cleanName (e->getStringAttribute ("macro" + String (i + 1)));
     }
-    for (auto* tag : { "UserWavetable", "Performers", "Assign", "Names" })
+    // the pad: none saved, none used
+    {
+        uint32 links = 0;
+        std::array<float, anim::numCorners * numMacro> corners {};
+        if (auto* e = xml.getChildByName ("Pad"))
+        {
+            const auto linked = e->getStringAttribute ("links");
+            for (int m = 0; m < numMacro && m < linked.length(); ++m) if (linked[m] == '1') links |= 1u << m;
+            MemoryBlock data;
+            if (data.fromBase64Encoding (e->getAllSubText().trim()) && data.getSize() == corners.size() * sizeof (float))
+            {
+                const auto* f = static_cast<const float*> (data.getData());
+                for (size_t i = 0; i < corners.size(); ++i) corners[i] = std::isfinite (f[i]) ? jlimit (0.0f, 1.0f, f[i]) : 0.0f;
+            }
+        }
+        for (size_t i = 0; i < corners.size(); ++i) padCorner[i].store (corners[i]);
+        padLinks.store (links);
+        padRevision.fetch_add (1);
+    }
+    for (auto* tag : { "UserWavetable", "Performers", "Assign", "Names", "Pad" })
         while (auto* e = xml.getChildByName (tag)) xml.removeChildElement (e, true);
     return x;
 }

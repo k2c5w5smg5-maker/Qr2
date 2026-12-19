@@ -276,6 +276,7 @@ int main (int argc, char** argv)
     envelopeChecks();                                       // A4: the envelopes
     lfoChecks();                                            // A5: the LFOs
     insertFxChecks();                                       // A6: insert and effect modes, reverb decay, free delay time
+    padChecks();                                            // A7: the pad and the animator
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

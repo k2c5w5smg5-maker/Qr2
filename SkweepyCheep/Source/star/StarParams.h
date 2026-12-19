@@ -157,6 +157,18 @@ struct FxParams
     float p5 = 0.0f;                 // Reverb: Early (reflections). Delay: Spread (the right side's echo is later, up to half as long again)
 };
 
+struct PadParams                     // the pad and the animator (StarAnimator.h). The engine does not read these: the processor does
+{
+    float x = 0.0f, y = 0.0f;        // the pad's position, 0..1 (0, 0 is corner 1)
+    bool on = false;                 // the animator moves the position (the two above are then not used)
+    int shape = 0;                   // anim::shapeNames()
+    float speed = 0.283f;            // laps per second, when Sync is Free (the anim_speed knob through anim::lapsPerSecond)
+    int sync = 0;                    // anim::syncNames()
+    int direction = 0;               // anim::directionNames()
+    int mode = 0;                    // anim::modeNames()
+    bool lock = false;               // loading a preset keeps the animator's settings
+};
+
 struct Params
 {
     std::array<OscParams, numWt> osc;
@@ -207,6 +219,7 @@ struct Params
     int fxRoute = 0;                 // fxRouteNames()
     float master = 0.0f;             // dB
     double bpm = 120.0;
+    PadParams pad;                   // added later: read by the processor only
 };
 
 } // namespace skweepy::star

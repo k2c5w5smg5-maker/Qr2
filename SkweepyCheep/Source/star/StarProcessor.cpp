@@ -23,20 +23,68 @@ namespace
        #endif
     }
 
-    // Magpipes' own modulators as the MAP panel lists them: the amp envelope, the eight modulators, the three performers and the
-    // four trackers of the newest sounding voice, under the names the matrix gives them and in the engine's own order
-    constexpr int numMapSources = 1 + numMod + numPerf + numTrack;
-    static_assert (sAmpEnv + numMapSources == sMacro1 && numMapSources <= skweepy::map::maxOwnSources, "the sources handed to the MAP are the ones from Amp Env up to the last tracker");
+    // Magpipes' own modulators as the MAP panel lists them: every matrix source after "None", under the matrix's names and in
+    // the matrix's order, so own source i of the map is matrix source i + 1. The map saves a route by its source's NAME, so a
+    // project saved when the list was shorter (Amp Env up to Tracker 4) finds its routes on the same sources.
+    // A per-note source (an envelope, the velocity) is the newest sounding note's; the map hears it one block late, as it hears
+    // everything it adds: a whole-synth route runs one block behind the sound.
+    constexpr int numMapSources = numSources - 1;
+    static_assert (numMapSources <= skweepy::map::maxOwnSources, "the map takes every matrix source after None");
+    constexpr bool swingsBothWays (int src)                  // an LFO, a performer set to bipolar, the key, the pitch wheel, the random values
+    {
+        return (src >= sMod1 && src < sTrack1) || src == sKey || src == sBend || src == sRandom1 || src == sRandom2;
+    }
     std::vector<skweepy::map::Source> mapSources()
     {
         std::vector<skweepy::map::Source> s;
         for (int i = 0; i < numMapSources; ++i)
-        {
-            const int src = sAmpEnv + i;
-            // the amp envelope and the trackers stay in 0..1; a modulator set to an LFO, or a performer set to bipolar, swings both ways
-            s.push_back ({ String (sourceNames()[(size_t) src]), src >= sMod1 && src < sTrack1 });
-        }
+            s.push_back ({ String (sourceNames()[(size_t) (i + 1)]), swingsBothWays (i + 1) });
         return s;
+    }
+
+    // a short name for what a matrix row moves, for the default names of the macros and the mod wheel
+    String shortDestName (int d, AudioProcessorValueTreeState& s)
+    {
+        const auto whole = [&s] (const String& id) { auto* v = s.getRawParameterValue (id);  return v != nullptr ? (int) std::lround (v->load()) : 0; };
+        if (d == dPitch) return "Pitch";
+        if ((d >= dOsc0 && d < dPm1Pitch) || (d >= dOscMore0 && d < dUniPos))
+        {
+            const int k = d < dPm1Pitch ? d - dOsc0 : d - dOscMore0;
+            const int osc = (d < dPm1Pitch ? 0 : numWtFirst) + k / numOscDests;
+            static const char* what[numOscDests] = { "Pitch", "Fine", "Position", "Shape", "Shape B", "Level", "Pan", "PM 1", "PM 2", "Aux" };
+            return (osc == 0 ? String() : "Osc " + String (osc + 1) + " ") + what[k % numOscDests];
+        }
+        if (d >= dPm1Pitch && d <= dPm2Level) return "PM " + String ((d - dPm1Pitch) / 2 + 1) + ((d - dPm1Pitch) % 2 == 0 ? " Pitch" : " Level");
+        if (d >= dNoise1Level && d <= dNoise2Color) return "Noise " + String ((d - dNoise1Level) / 2 + 1) + ((d - dNoise1Level) % 2 == 0 ? "" : " Colour");
+        if (d >= dIns0 && d < dCutoff)
+        {
+            const int slot = (d - dIns0) / 3, w = (d - dIns0) % 3, type = whole (pid::ins (slot, "type"));
+            if (w < 2 && type > itOff && type < numInsTypes) return insLabel (type, w);
+            return "Insert " + String::charToString ((juce_wchar) ('A' + slot)) + (w == 2 ? " Mix" : " " + String (w + 1));
+        }
+        switch (d)
+        {
+            case dCutoff:     return "Cutoff";
+            case dRes:        return "Resonance";
+            case dFilThird:   return filThirdLabel (whole (pid::fil ("type")));
+            case dFilMix:     return "Filter Mix";
+            case dAmp:        return "Level";
+            case dPan:        return "Pan";
+            case dFeedback:   return "Feedback";
+            case dUniDetune:  return "Detune";
+            case dUniSpread:  return "Spread";
+            case dUniPos:     return "Unison Pos";
+            case dFilFm:      return "Filter FM";
+            default:          break;
+        }
+        if (d >= dFx0 && d < dModRate0)
+        {
+            const int slot = (d - dFx0) / 3, w = (d - dFx0) % 3, type = whole (pid::fx (slot, "type"));
+            if (type > fxOff && type < numFxTypes) return w == 2 ? String (fxNames()[(size_t) type]) : String (fxLabel (type, w));
+            return w == 2 ? String ("FX Mix") : "FX " + String::charToString ((juce_wchar) ('X' + slot)) + " " + String (w + 1);
+        }
+        if (d >= dModRate0 && d < dOscMore0) return "Mod " + String (d - dModRate0 + 1) + " Rate";
+        return {};
     }
 }
 
@@ -64,6 +112,7 @@ StarProcessor::StarProcessor()
             if (! skweepy::LoudnessControl::isOwnId (r->getParameterID())) apvts.addParameterListener (r->getParameterID(), this);
     for (int i = 0; i < numMacro; ++i)                      // nothing has played yet: the macros as heard are the macros as set
         statusMacro[(size_t) i].store (apvts.getRawParameterValue (pid::macro (i))->load());
+    applyNames (nullptr);                                   // the names of the sound as it starts: "Macro 1".. and "Mod Wheel"
 }
 
 StarProcessor::~StarProcessor()
@@ -213,7 +262,7 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     playWindLine();
     if (position < numSamples) engine->render (left + position, right + position, numSamples - position);
     midi.clear();
-    for (int i = 0; i < numMapSources; ++i) modMap.setSource (i, engine->sourceNow (sAmpEnv + i));    // MAP: the newest voice's modulators, for the next block
+    for (int i = 0; i < numMapSources; ++i) modMap.setSource (i, engine->sourceNow (i + 1));    // MAP: the newest voice's sources, for the next block
 
     statusLevel.store (engine->currentLevel(), std::memory_order_relaxed);
     statusBreath.store (engine->breathNow(), std::memory_order_relaxed);
@@ -267,10 +316,12 @@ void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& va
 {
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
+    removeSoundRoutes();                                    // a factory preset brings no modulator routes of its own in the MAP
     for (auto* p : getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
     for (const auto& [id, value] : values)
         if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (value));
     resetPerformerPatterns();
+    applyNames (nullptr);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
@@ -316,9 +367,12 @@ bool StarProcessor::loadUserPreset (const String& name)
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
-    readExtras (*xml);
+    const auto extras = readExtras (*xml);
     loading.store (true);
+    removeSoundRoutes();                                    // the sound's modulator routes are the preset's; the controller and LFO A / B routes stay
     apvts.replaceState (ValueTree::fromXml (*xml));
+    addSoundRoutes (extras.routes);
+    applyNames (&extras);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = name; }
     modified.store (false);
@@ -438,10 +492,27 @@ void StarProcessor::writeExtras (XmlElement& xml) const
     auto* f = static_cast<float*> (pat.getData());
     for (size_t i = 0; i < (size_t) perfCells; ++i) { f[i] = perfValue[i].load();  f[(size_t) perfCells + i] = perfSlope[i].load(); }
     xml.createNewChildElement ("Performers")->addTextElement (pat.toBase64Encoding());
+
+    // The sound's modulator routes in the MAP (from Magpipes' own sources: they belong to the sound, like the matrix). The
+    // controller routes and the routes from LFO A and LFO B stay with the project, in the map's own MODMAP tree.
+    for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+    {
+        const auto v = modMap.route (r);
+        if (v.kind != skweepy::map::mod || v.source < 0 || v.source >= modMap.numOwnSources() || modMap.paramId (v.param).isEmpty()) continue;
+        auto* e = xml.createNewChildElement ("Assign");
+        e->setAttribute ("from", modMap.source (v.source).name);  e->setAttribute ("to", modMap.paramId (v.param));  e->setAttribute ("amount", (double) v.amount);
+    }
+    // the names under the macros and the mod wheel (the XML writer escapes quotes, angle brackets and ampersands)
+    Names n;
+    { const ScopedLock sl (lock);  n = soundNames; }
+    auto* e = xml.createNewChildElement ("Names");
+    e->setAttribute ("wheel", n.wheel);
+    for (int i = 0; i < numMacro; ++i) e->setAttribute ("macro" + String (i + 1), n.macro[(size_t) i]);
 }
 
-void StarProcessor::readExtras (XmlElement& xml)
+StarProcessor::SoundExtras StarProcessor::readExtras (XmlElement& xml)
 {
+    SoundExtras x;
     for (int k = 0; k < numWt; ++k)
     {
         MemoryBlock data;  String name;  int frames = 0;
@@ -463,14 +534,152 @@ void StarProcessor::readExtras (XmlElement& xml)
             for (size_t i = 0; i < (size_t) perfCells; ++i) { perfValue[i].store (jlimit (0.0f, 1.0f, f[i]));  perfSlope[i].store (jlimit (0.0f, 1.0f, f[(size_t) perfCells + i])); }
         }
     }
-    while (auto* e = xml.getChildByName ("UserWavetable")) xml.removeChildElement (e, true);
-    while (auto* e = xml.getChildByName ("Performers")) xml.removeChildElement (e, true);
+    for (auto* e : xml.getChildWithTagNameIterator ("Assign"))
+        if (const auto amount = (float) e->getDoubleAttribute ("amount"); std::isfinite (amount))
+            x.routes.push_back ({ e->getStringAttribute ("from"), e->getStringAttribute ("to"), jlimit (-1.0f, 1.0f, amount) });
+    if (auto* e = xml.getChildByName ("Names"))
+    {
+        if ((x.hasWheel = e->hasAttribute ("wheel"))) x.names.wheel = cleanName (e->getStringAttribute ("wheel"));
+        for (int i = 0; i < numMacro; ++i)
+            if ((x.hasMacro[(size_t) i] = e->hasAttribute ("macro" + String (i + 1)))) x.names.macro[(size_t) i] = cleanName (e->getStringAttribute ("macro" + String (i + 1)));
+    }
+    for (auto* tag : { "UserWavetable", "Performers", "Assign", "Names" })
+        while (auto* e = xml.getChildByName (tag)) xml.removeChildElement (e, true);
+    return x;
+}
+
+// ---- the sound's modulator routes in the MAP -------------------------------------------------------------------------------------------
+// Only the map's public calls are used: a route is found by route(), taken out by removeRoute() and made by addModRoute().
+// Undo does not bring these routes back after a preset load: UNDO follows the parameters only (like the performers' patterns and
+// the user's wavetables), and a user preset or a project load clears the undo history in any case.
+void StarProcessor::removeSoundRoutes()
+{
+    for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+        if (const auto v = modMap.route (r); v.kind == skweepy::map::mod && v.source >= 0 && v.source < modMap.numOwnSources())
+            modMap.removeRoute (r);
+}
+
+void StarProcessor::addSoundRoutes (const std::vector<SoundRoute>& routes)
+{
+    for (const auto& a : routes)
+    {
+        int source = -1;
+        for (int i = 0; i < modMap.numOwnSources() && source < 0; ++i)
+            if (modMap.source (i).name == a.from) source = i;
+        const int param = modMap.indexOf (a.to);
+        if (source < 0 || param < 0) continue;                  // a source or a parameter this version does not have
+        const int r = modMap.addModRoute (source, param, a.amount);
+        if (r >= 0) modMap.setAmount (r, a.amount);             // the pair was there already (an older project's MODMAP): the preset's amount
+    }
+}
+
+// ---- names -----------------------------------------------------------------------------------------------------------------------------
+String StarProcessor::cleanName (const String& s)
+{
+    String out;
+    for (auto c : s) out += (c < 32 || c == 127) ? (juce_wchar) ' ' : c;      // one line of plain text
+    return out.trim().substring (0, maxNameLength).trim();
+}
+
+// A macro is named after what the matrix rows it feeds move ("Cutoff", "Position", "Reverb"); two or more different things: the first
+// and a "+". A macro that only feeds a MAP route is named after that parameter. Nothing at all: "Macro N". The wheel likewise.
+StarProcessor::Names StarProcessor::namesFromSound() const
+{
+    auto& s = const_cast<AudioProcessorValueTreeState&> (apvts);
+    const auto value = [&s] (const String& id) { auto* v = s.getRawParameterValue (id);  return v != nullptr ? v->load() : 0.0f; };
+    std::array<StringArray, numMacro + 1> moves;                // the last one: the mod wheel
+    for (int k = 0; k < numSlots; ++k)
+    {
+        const int src = (int) std::lround (value (pid::slot (k, "src"))), dst = (int) std::lround (value (pid::slot (k, "dst")));
+        const float amt = value (pid::slot (k, "amt"));
+        if (dst <= dNone || dst >= numDests || ! (amt < 0.0f || amt > 0.0f)) continue;
+        const int which = src >= sMacro1 && src < sMacro1 + numMacro ? src - sMacro1 : src == sModWheel ? numMacro : -1;
+        if (which >= 0) moves[(size_t) which].addIfNotAlreadyThere (shortDestName (dst, s));
+    }
+    for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+        if (const auto v = modMap.route (r); v.kind == skweepy::map::mod && std::abs (v.amount) > 0.0f)
+        {
+            const int src = v.source + 1;                           // own source i is matrix source i + 1
+            const int which = src >= sMacro1 && src < sMacro1 + numMacro ? src - sMacro1 : src == sModWheel ? numMacro : -1;
+            if (which >= 0 && moves[(size_t) which].isEmpty()) moves[(size_t) which].add (modMap.paramName (v.param));
+        }
+    const auto nameOf = [] (const StringArray& m, const String& otherwise)
+    {
+        if (m.isEmpty() || m[0].isEmpty()) return otherwise;
+        return m.size() == 1 ? cleanName (m[0]) : cleanName (m[0].substring (0, maxNameLength - 2) + " +");
+    };
+    Names n;
+    for (int i = 0; i < numMacro; ++i) n.macro[(size_t) i] = nameOf (moves[(size_t) i], defaultMacroName (i));
+    n.wheel = nameOf (moves[(size_t) numMacro], defaultWheelName());
+    return n;
+}
+
+void StarProcessor::applyNames (const SoundExtras* x)
+{
+    auto n = namesFromSound();
+    if (x != nullptr)
+    {
+        for (int i = 0; i < numMacro; ++i)
+            if (x->hasMacro[(size_t) i]) n.macro[(size_t) i] = x->names.macro[(size_t) i].isNotEmpty() ? x->names.macro[(size_t) i] : defaultMacroName (i);
+        if (x->hasWheel) n.wheel = x->names.wheel.isNotEmpty() ? x->names.wheel : defaultWheelName();
+    }
+    { const ScopedLock sl (lock);  soundNames = n; }
+    namesRevision.fetch_add (1);
+}
+
+String StarProcessor::getMacroName (int macro) const
+{
+    if (! isPositiveAndBelow (macro, numMacro)) return {};
+    const ScopedLock sl (lock);
+    return soundNames.macro[(size_t) macro];
+}
+
+void StarProcessor::setMacroName (int macro, const String& name)
+{
+    if (! isPositiveAndBelow (macro, numMacro)) return;
+    auto n = cleanName (name);
+    if (n.isEmpty()) n = defaultMacroName (macro);
+    { const ScopedLock sl (lock);  if (soundNames.macro[(size_t) macro] == n) return;  soundNames.macro[(size_t) macro] = n; }
+    namesRevision.fetch_add (1);
+    modified.store (true);
+}
+
+String StarProcessor::getWheelName() const
+{
+    const ScopedLock sl (lock);
+    return soundNames.wheel;
+}
+
+void StarProcessor::setWheelName (const String& name)
+{
+    auto n = cleanName (name);
+    if (n.isEmpty()) n = defaultWheelName();
+    { const ScopedLock sl (lock);  if (soundNames.wheel == n) return;  soundNames.wheel = n; }
+    namesRevision.fetch_add (1);
+    modified.store (true);
 }
 
 void StarProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
-    modMap.save (state);                                    // the MAP routes are saved with the project, not with presets
+    modMap.save (state);                                    // the MAP's controller routes and LFO A / B are saved with the project
+    if (auto saved = state.getChildWithName (skweepy::map::ModMap::treeType()); saved.isValid())
+    {
+        // the routes from Magpipes' own sources belong to the sound: writeExtras puts them in the Assign list, as in a user preset
+        bool any = false;
+        for (int i = saved.getNumChildren(); --i >= 0;)
+        {
+            const auto c = saved.getChild (i);
+            if (! c.hasType ("ROUTE")) continue;
+            bool own = false;
+            for (int k = 0; k < modMap.numOwnSources() && ! own; ++k) own = c.hasProperty ("from") && c.getProperty ("from").toString() == modMap.source (k).name;
+            if (own) saved.removeChild (i, nullptr);
+            else any = true;
+        }
+        const bool lfosAsNew = std::abs (modMap.lfoRate (0) - 1.0f) < 1.0e-6f && std::abs (modMap.lfoRate (1) - 0.25f) < 1.0e-6f
+                            && modMap.lfoShape (0) == 0 && modMap.lfoShape (1) == 0 && modMap.lfoSync (0) == 0 && modMap.lfoSync (1) == 0;
+        if (! any && lfosAsNew) state.removeChild (saved, nullptr);      // nothing left for the map: saved as before it had anything
+    }
     auto xml = state.createXml();
     if (xml == nullptr) return;
     xml->setAttribute ("presetName", getCurrentPresetName());
@@ -484,11 +693,13 @@ void StarProcessor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
-    readExtras (*xml);
+    const auto extras = readExtras (*xml);
     const auto state = ValueTree::fromXml (*xml);
-    modMap.load (state);                                    // the MAP routes of the project (none saved: none)
+    modMap.load (state);                                    // the MAP routes of the project (none saved: none); an older project has its own-source routes here too
     loading.store (true);
     apvts.replaceState (state);
+    addSoundRoutes (extras.routes);                         // the sound's modulator routes (Assign)
+    applyNames (&extras);
     loading.store (false);
     { const ScopedLock sl (lock); presetName = xml->getStringAttribute ("presetName", "Init"); }
     modified.store (xml->getIntAttribute ("modified", 0) != 0);

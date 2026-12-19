@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <vector>
 
 #include "../LoudnessControl.h"
 #include "../ModMap.h"
@@ -88,6 +89,19 @@ public:
     void setUserPresetFolder (const juce::File& f)           { userFolder = f; }
     juce::ChangeBroadcaster& getPresetBroadcaster()           { return presetBroadcaster; }
 
+    // The names the screen shows under the sixteen macros and the mod wheel. They belong to the sound: saved with user presets and
+    // the project, and a factory preset (or a preset saved without names) gets names from what its macros and wheel move.
+    // Plain text, one line, at most maxNameLength characters; an empty name gives the default ("Macro 5", "Mod Wheel").
+    // Message thread.
+    static constexpr int maxNameLength = 16;
+    juce::String getMacroName (int macro) const;
+    void setMacroName (int macro, const juce::String& name);
+    juce::String getWheelName() const;
+    void setWheelName (const juce::String& name);
+    int getNamesRevision() const                              { return namesRevision.load(); }   // goes up whenever a name changes
+    static juce::String defaultMacroName (int macro)          { return "Macro " + juce::String (macro + 1); }
+    static juce::String defaultWheelName()                    { return "Mod Wheel"; }
+
     // the performers' drawn patterns
     float getPerfValue (int perf, int pattern, int step) const;
     float getPerfSlope (int perf, int pattern, int step) const;
@@ -107,8 +121,20 @@ private:
     void handleMidi (const juce::MidiMessage&);
     void updateWind();                                  // is a wind controller's line playing, and its bite and lip
     void playWindLine();                                // the line's notes, to the engine
+    // What a preset or a project carries besides its parameters: the user's wavetables and the performers' patterns (applied
+    // while reading), and the sound's modulator routes and names (handed back, applied once the parameters are in place).
+    struct SoundRoute { juce::String from, to;  float amount = 0.0f; };
+    struct Names { std::array<juce::String, numMacro> macro;  juce::String wheel; };
+    struct SoundExtras { std::vector<SoundRoute> routes;  Names names;  std::array<bool, numMacro> hasMacro {};  bool hasWheel = false; };
     void writeExtras (juce::XmlElement&) const;
-    void readExtras (juce::XmlElement&);
+    SoundExtras readExtras (juce::XmlElement&);
+    // the map's routes from Magpipes' own modulators (not the controller routes, not LFO A and LFO B)
+    void removeSoundRoutes();
+    void addSoundRoutes (const std::vector<SoundRoute>&);
+    // names: the ones a file carries, the rest from what the sound's macros and wheel move
+    void applyNames (const SoundExtras*);
+    Names namesFromSound() const;
+    static juce::String cleanName (const juce::String&);
 
     std::unique_ptr<Engine> engine;                     // large: on the heap
     Binding binding;
@@ -118,6 +144,8 @@ private:
     std::atomic<bool> modified { false }, loading { false };
     juce::ChangeBroadcaster presetBroadcaster;
     juce::File userFolder;
+    Names soundNames;                                   // guarded by lock (the host may save from another thread)
+    std::atomic<int> namesRevision { 0 };
 
     std::array<std::atomic<float>, perfCells> perfValue, perfSlope;
 

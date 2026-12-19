@@ -160,6 +160,20 @@ In every factory preset:
 - macro 4 moves FX X's mix;
 - aftertouch and breath open the filter.
 
+Each macro and the mod wheel has a name. A factory preset names them after what they move (Cutoff, Position, Shape, and the
+effect on FX X or "FX Mix"); a macro that moves nothing is "Macro N". Your names (one line, up to 16 characters) are saved with
+your presets and with the project.
+
+## MAP routes from Magpipes' own sources
+
+In the MAP panel every matrix source can be dragged onto a control: the amp envelope, the modulators, performers, trackers,
+macros, velocity, key, wheels, aftertouch, breath and the two random values. Such a route moves the value the sound hears, not
+the knob, and it runs one block behind the sound. A per-note source is taken from the newest note.
+
+These routes belong to the sound, like the matrix: they are saved in your presets and in the project, and loading any preset
+replaces them with that preset's own (a factory preset has none). Controller routes (MIDI learn) and routes from LFO A and
+LFO B belong to the project: a preset load leaves them alone. UNDO does not bring back the routes a preset load replaced.
+
 ## Wind controllers, the NuRAD and MPE
 
 Plug in a factory-default NuRAD (or an EWI), load any preset and play. There is nothing to set up on either side.

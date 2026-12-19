@@ -7,6 +7,8 @@
 #include <chrono>
 #include <complex>
 #include <cstring>
+#include <limits>
+#include <map>
 
 #include "MagpipesCheckBase.h"
 #include "LoudnessCheck.h"
@@ -272,17 +274,35 @@ inline void loudnessAndMapChecks()
     {   // MAP: controllers and modulators onto any parameter (the filter's cutoff is the one listened to)
         mapcheck::Options o;
         o.param = pid::fil ("cutoff");
-        o.loadPreset = [] (AudioProcessor& p) { static_cast<StarProcessor&> (p).loadFactoryPreset (1); };
+        // A2: in Magpipes the routes from its own modulators belong to the sound, so loading a preset replaces them with the
+        // preset's. The preset loaded here is therefore the same sound saved as a user preset: the step then shows that the
+        // controller and LFO routes are left alone and the sound's routes come back with the sound. The A2 section checks that a
+        // factory preset takes the sound's routes away and leaves the others.
+        o.loadPreset = [] (AudioProcessor& ap)
+        {
+            auto& p = static_cast<StarProcessor&> (ap);
+            const auto folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_mapcheck_" + String (Time::getMillisecondCounter()));
+            p.setUserPresetFolder (folder);
+            const bool ok = p.saveUserPreset ("Same Sound").wasOk() && p.loadUserPreset ("Same Sound");
+            std::cout << "      (Magpipes: the preset loaded is the same sound saved as a user preset" << (ok ? "" : ", WHICH FAILED") << ")" << std::endl;
+            folder.deleteRecursively();
+        };
         mapcheck::checkMap<StarProcessor> (check, o);
     }
     {   // MAP, Magpipes' own modulators: the amp envelope, the eight modulators, the performers and the trackers, as the matrix sees them
         StarProcessor p;
         auto& m = p.modMap;
         const int first = 1 + numMod, firstTrack = first + numPerf, n = firstTrack + numTrack;
-        bool named = m.numOwnSources() == n;
-        for (int i = 0; i < n && named; ++i)
-            named = m.source (i).name == String (sourceNames()[(size_t) (sAmpEnv + i)]) && m.source (i).bipolar == (i >= 1 && i < firstTrack);
-        check (named, "the map lists Amp Env, Mod 1-8, Performer 1-3 and Tracker 1-4 under the matrix's names (" + String (m.numOwnSources()) + " sources; the modulators and performers swing both ways)");
+        // A2: the map has every matrix source after None (own source i is matrix source i + 1); Amp Env up to Tracker 4 come first, as before
+        bool named = m.numOwnSources() == numSources - 1;
+        for (int i = 0; i < numSources - 1 && named; ++i)
+        {
+            const int src = i + 1;
+            const bool both = (src >= sMod1 && src < sTrack1) || src == sKey || src == sBend || src == sRandom1 || src == sRandom2;
+            named = m.source (i).name == String (sourceNames()[(size_t) src]) && m.source (i).bipolar == both;
+        }
+        check (named && n == 16, "the map lists every matrix source after None under the matrix's names, Amp Env, Mod 1-8, Performer 1-3 and Tracker 1-4 first ("
+                                     + String (m.numOwnSources()) + " sources; the modulators, performers, key, pitch wheel and random values swing both ways)");
 
         for (int k = 0; k < numPerf; ++k) setParam (p, pid::perf (k, "on"), 1.0f);
         setParam (p, pid::perf (1, "bipolar"), 1.0f);  setParam (p, pid::perf (1, "pattern"), 7.0f);  setParam (p, pid::perf (2, "pattern"), 4.0f);
@@ -1092,6 +1112,245 @@ inline void statusChecks()
         check (rest < 1.0e-6f && apart < 1.0e-4f, "the other macros are untouched, and the matrix works from the macro as heard");
         check (about (back, 0.5f, 1.0e-6f) && t.finite(), "with the route removed the macro as heard is the macro as set again");
     }
+}
+
+
+// ---- A2: whole-synth routes and names --------------------------------------------------------------------------------------------------
+// The MAP's routes from Magpipes' own sources belong to the sound (saved with presets and the project's sound, replaced by a preset
+// load); controller routes and LFO A / LFO B routes belong to the project. Sixteen macro names and the mod wheel's name travel with
+// the sound too, and a factory preset gets names from what its macros move.
+namespace a2
+{
+    // the amount of the route from that source to that parameter, or NaN when there is none
+    inline float routeAmount (skweepy::map::ModMap& m, const String& from, const String& to)
+    {
+        for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+        {
+            const auto v = m.route (r);
+            if (v.kind == skweepy::map::mod && m.source (v.source).name == from && m.paramId (v.param) == to) return v.amount;
+        }
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    inline bool hasCcRoute (skweepy::map::ModMap& m, int cc, const String& to)
+    {
+        for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+            if (const auto v = m.route (r); v.kind == skweepy::map::midi && v.cc == cc && m.paramId (v.param) == to) return true;
+        return false;
+    }
+    inline bool near (float a, float b)   { return std::isfinite (a) && std::abs (a - b) < 1.0e-5f; }
+    inline bool nearMs (float a, float b) { return std::isfinite (a) && std::abs (a - b) < 1.0e-3f; }     // a skewed knob read back in ms
+    inline MemoryBlock saved (StarProcessor& p)   { MemoryBlock b;  p.getStateInformation (b);  return b; }
+    inline void restore (StarProcessor& p, const MemoryBlock& b)   { p.setStateInformation (b.getData(), (int) b.getSize()); }
+}
+
+inline void routesAndNamesChecks()
+{
+    std::cout << "---- A2: whole-synth routes and names" << std::endl;
+    using namespace a2;
+    const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_a2_" + String (Time::getMillisecondCounter()));
+    temp.createDirectory();
+    const int mod5 = sMod1 + 4 - 1;                                  // own source i is matrix source i + 1
+
+    {   // the forty sources
+        StarProcessor p;
+        auto& m = p.modMap;
+        bool same = m.numOwnSources() == numSources - 1 && m.numSources() == numSources + 1 && m.source (numSources - 1).name == "LFO A";
+        for (int s = 1; s < numSources && same; ++s) same = m.source (s - 1).name == String (sourceNames()[(size_t) s]);
+        check (same && m.source (mod5).name == "Mod 5", "own source i of the map is matrix source i + 1, with the same name (" + String (m.numOwnSources()) + " own sources, then LFO A and LFO B)");
+
+        // a per-note source the old list did not have: the velocity of the newest note, onto the resonance
+        setParam (p, "fil_res", 0.2f);
+        const int res = m.indexOf ("fil_res");
+        m.addModRoute (sVelocity - 1, res, 0.5f);
+        Player t (p);  t.on (48, 127);  t.run (0.2);
+        const float loud = m.heardValue (res);
+        t.off (48);  t.run (2.0);  t.on (50, 32);  t.run (0.2);
+        const float soft = m.heardValue (res);
+        std::cout << "      Velocity x 0.5 onto the resonance (knob 0.2): heard " << String (loud, 3) << " at velocity 127, " << String (soft, 3) << " at 32" << std::endl;
+        check (std::abs (loud - 0.7f) < 0.01f && std::abs (soft - (0.2f + 0.5f * 32.0f / 127.0f)) < 0.01f && near (getParam (p, "fil_res"), 0.2f),
+               "a new source (Velocity) feeds a whole-synth route from the newest note, a block behind, and the knob stays");
+    }
+
+    StarProcessor a;
+    auto& ma = a.modMap;
+    const int attack = ma.indexOf ("amp_attack");
+    {   // Mod 5 -> amp_attack
+        setParam (a, "amp_attack", 100.0f);
+        setParam (a, "mod5_type", (float) mtLfo);  setParam (a, "mod5_rate", 4.0f);
+        const int r = ma.addModRoute (mod5, attack, 0.25f);
+        Player t (a);  t.on (48);
+        float lo = 1.0e9f, hi = -1.0e9f, knob = 0.0f;
+        for (int b = 0; b < roundToInt (sr) / block; ++b)
+        {
+            t.run ((double) block / sr);
+            lo = jmin (lo, ma.heardValue (attack));  hi = jmax (hi, ma.heardValue (attack));
+            knob = jmax (knob, std::abs (getParam (a, "amp_attack") - 100.0f));
+        }
+        std::cout << "      Mod 5 (an LFO) x 0.25 onto Amp Attack at 100 ms: heard " << String (lo, 1) << " to " << String (hi, 1) << " ms; the knob moved " << String (knob, 4) << " ms" << std::endl;
+        check (r >= 0 && lo < 60.0f && hi > 200.0f && knob < 1.0e-3f && t.finite(), "a route Mod 5 -> amp_attack changes the heard value while the knob stays put");
+    }
+
+    const auto state = saved (a);
+    {   // where it is saved: the Assign list, not the MODMAP tree
+        const auto xml = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        int assigns = 0, ownInMap = 0;
+        if (xml != nullptr)
+        {
+            for (auto* e : xml->getChildWithTagNameIterator ("Assign"))
+                if (e->getStringAttribute ("from") == "Mod 5" && e->getStringAttribute ("to") == "amp_attack" && near ((float) e->getDoubleAttribute ("amount"), 0.25f)) ++assigns;
+            if (auto* mm = xml->getChildByName ("MODMAP"))
+                for (auto* e : mm->getChildWithTagNameIterator ("ROUTE")) if (e->hasAttribute ("from")) ++ownInMap;
+        }
+        check (xml != nullptr && assigns == 1 && ownInMap == 0, "the project saves it in the sound's Assign list (from, to, amount), not in the map's own tree");
+        StarProcessor b;  restore (b, state);
+        check (near (routeAmount (b.modMap, "Mod 5", "amp_attack"), 0.25f) && b.modMap.numRoutes() == 1, "it survives a project save and load");
+    }
+
+    {   // a user preset
+        a.setUserPresetFolder (temp);
+        check (a.saveUserPreset ("A2 Route").wasOk(), "a user preset with the route saves");
+        StarProcessor c;  c.setUserPresetFolder (temp);
+        auto& mc = c.modMap;
+        mc.addMidiRoute (20, mc.indexOf ("fil_cutoff"), 1.0f);
+        mc.addModRoute (mc.numOwnSources(), mc.indexOf ("fil_res"), 0.3f);           // LFO A
+        mc.addModRoute (sMod1 + 1 - 1, mc.indexOf ("o1_level"), 0.4f);              // Mod 2: the sound's, so the preset replaces it
+        const bool loaded = c.loadUserPreset ("A2 Route");
+        check (loaded && near (routeAmount (mc, "Mod 5", "amp_attack"), 0.25f) && nearMs (getParam (c, "amp_attack"), 100.0f),
+               "it survives a user preset save and load");
+        check (std::isnan (routeAmount (mc, "Mod 2", "o1_level")) && hasCcRoute (mc, 20, "fil_cutoff") && near (routeAmount (mc, "LFO A", "fil_res"), 0.3f) && mc.numRoutes() == 3,
+               "loading that user preset replaces the sound's routes and keeps the controller route and the LFO A route");
+    }
+
+    {   // another preset takes it away; the controller route and the LFO A route stay
+        StarProcessor b;  restore (b, state);
+        auto& mb = b.modMap;
+        mb.addMidiRoute (21, mb.indexOf ("fil_cutoff"), 1.0f);
+        mb.addModRoute (mb.numOwnSources(), mb.indexOf ("fil_res"), -0.3f);
+        b.loadFactoryPreset (3);
+        check (std::isnan (routeAmount (mb, "Mod 5", "amp_attack")) && hasCcRoute (mb, 21, "fil_cutoff") && near (routeAmount (mb, "LFO A", "fil_res"), -0.3f) && mb.numRoutes() == 2,
+               "loading a factory preset removes it and keeps a controller route and an LFO A route");
+        const auto after = saved (b);
+        StarProcessor d;  restore (d, after);
+        check (hasCcRoute (d.modMap, 21, "fil_cutoff") && near (routeAmount (d.modMap, "LFO A", "fil_res"), -0.3f) && d.modMap.numRoutes() == 2,
+               "and the project keeps those two through a save and load");
+        mb.addModRoute (mod5, attack, 0.5f);
+        b.initPatch();
+        check (std::isnan (routeAmount (mb, "Mod 5", "amp_attack")) && mb.numRoutes() == 2, "Init takes the sound's routes away too");
+    }
+
+    {   // a project saved before this change: sixteen own sources, every route in the MODMAP tree, no Assign list and no names
+        StarProcessor fresh;
+        setParam (fresh, "amp_attack", 80.0f);
+        setParam (fresh, "m01_src", (float) (sMacro1 + 1));  setParam (fresh, "m01_dst", (float) dCutoff);  setParam (fresh, "m01_amt", 0.3f);
+        auto tree = fresh.apvts.copyState();
+        ValueTree mm ("MODMAP");
+        for (int l = 0; l < 2; ++l) { ValueTree c ("LFO");  c.setProperty ("rate", l == 0 ? 2.5 : 0.25, nullptr);  c.setProperty ("shape", 0, nullptr);  c.setProperty ("sync", 0, nullptr);  mm.appendChild (c, nullptr); }
+        const auto route = [&mm] (const String& from, const String& to, double amount, int cc)
+        {
+            ValueTree c ("ROUTE");
+            c.setProperty ("to", to, nullptr);  c.setProperty ("amount", amount, nullptr);
+            if (cc >= 0) c.setProperty ("cc", cc, nullptr); else c.setProperty ("from", from, nullptr);
+            mm.appendChild (c, nullptr);
+        };
+        route ("Mod 5", "amp_attack", 0.25, -1);  route ("Tracker 2", "fil_res", -0.4, -1);  route ({}, "fil_cutoff", 1.0, 22);  route ("LFO B", "amp_pan", 0.2, -1);
+        tree.appendChild (mm, nullptr);
+        auto xml = tree.createXml();
+        xml->setAttribute ("presetName", "Old Project");
+        MemoryBlock old;  AudioProcessor::copyXmlToBinary (*xml, old);
+
+        StarProcessor q;  restore (q, old);
+        auto& m = q.modMap;
+        bool onSources = false;
+        for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+            if (const auto v = m.route (r); v.kind == skweepy::map::mod && m.paramId (v.param) == "fil_res") onSources = v.source == sTrack1 + 1 - 1;
+        std::cout << "      the old project's routes:";
+        for (int r = 0; r < skweepy::map::maxRoutes; ++r)
+            if (const auto v = m.route (r); v.kind != skweepy::map::none)
+                std::cout << " [" << (v.kind == skweepy::map::midi ? skweepy::map::ccName (v.cc) : m.source (v.source).name + " (own " + String (v.source) + ")") << " -> " << m.paramId (v.param) << " x " << String (v.amount, 2) << "]";
+        std::cout << "; LFO A " << String (m.lfoRate (0), 2) << " Hz; attack " << String (getParam (q, "amp_attack"), 4) << " ms" << std::endl;
+        check (near (routeAmount (m, "Mod 5", "amp_attack"), 0.25f) && near (routeAmount (m, "Tracker 2", "fil_res"), -0.4f) && hasCcRoute (m, 22, "fil_cutoff")
+                   && near (routeAmount (m, "LFO B", "amp_pan"), 0.2f) && m.numRoutes() == 4 && onSources && std::abs (m.lfoRate (0) - 2.5f) < 1.0e-6f && nearMs (getParam (q, "amp_attack"), 80.0f),
+               "a project saved before this change (16 sources, routes in MODMAP) loads with its routes, on the right sources");
+        check (q.getMacroName (1) == "Cutoff" && q.getMacroName (0) == "Macro 1" && q.getWheelName() == "Mod Wheel", "with no names saved, its names come from what its macros move");
+        StarProcessor r2;  restore (r2, saved (q));
+        check (near (routeAmount (r2.modMap, "Mod 5", "amp_attack"), 0.25f) && near (routeAmount (r2.modMap, "Tracker 2", "fil_res"), -0.4f) && r2.modMap.numRoutes() == 4,
+               "saved again (now in the Assign list), its routes are all still there");
+    }
+
+    {   // names
+        StarProcessor p;
+        bool plain = p.getWheelName() == "Mod Wheel";
+        for (int i = 0; i < numMacro; ++i) plain = plain && p.getMacroName (i) == "Macro " + String (i + 1);
+        check (plain, "a new instance names its macros Macro 1 .. Macro 16 and the wheel Mod Wheel");
+
+        const String odd = "Say \"Hi\" <b>&'x'";                                                      // 16 characters
+        const int rev = p.getNamesRevision();
+        p.setMacroName (0, "Wobble");  p.setMacroName (4, odd);  p.setMacroName (7, "A very long name that goes on and on");
+        p.setMacroName (9, "two\nlines\tand tab");  p.setMacroName (11, "   ");  p.setWheelName ("Vibrato");
+        const String longCut = String ("A very long name that goes on and on").substring (0, StarProcessor::maxNameLength).trim();
+        std::cout << "      names set: [" << p.getMacroName (0) << "] [" << p.getMacroName (4) << "] [" << p.getMacroName (7) << "] [" << p.getMacroName (9) << "] ["
+                  << p.getMacroName (11) << "] wheel [" << p.getWheelName() << "]" << std::endl;
+        check (p.getMacroName (4) == odd && p.getMacroName (7) == longCut && p.getMacroName (7).length() <= StarProcessor::maxNameLength && p.getMacroName (9) == "two lines and ta"
+                   && p.getMacroName (11) == "Macro 12" && p.getNamesRevision() > rev && p.isModified(),
+               "names are one line of at most 16 characters; an empty one gives the default; setting one counts as a change");
+
+        const auto same = [&p] (StarProcessor& o)
+        {
+            bool eq = o.getWheelName() == p.getWheelName();
+            for (int i = 0; i < numMacro; ++i) eq = eq && o.getMacroName (i) == p.getMacroName (i);
+            return eq;
+        };
+        StarProcessor q;  restore (q, saved (p));
+        check (same (q), "the names round-trip through the project, quotes, angle brackets and the ampersand included");
+        p.setUserPresetFolder (temp);
+        check (p.saveUserPreset ("A2 Names").wasOk(), "a user preset with odd names saves");
+        const auto file = temp.getChildFile ("A2 Names.skmp");
+        const auto parsed = parseXML (file);
+        const auto text = file.loadFileAsString();
+        StarProcessor u;  u.setUserPresetFolder (temp);
+        check (parsed != nullptr && text.contains ("&quot;Hi&quot; &lt;b&gt;&amp;") && u.loadUserPreset ("A2 Names") && same (u),
+               "the preset file stays well-formed (the odd characters are escaped) and the names round-trip through it");
+        u.loadFactoryPreset (0);
+        check (u.getMacroName (0) == "Cutoff" && u.getMacroName (4) == "Macro 5" && u.getWheelName() != "Vibrato", "a factory preset brings its own names");
+    }
+
+    {   // every factory preset has its used macros named, and the macros nothing uses are "Macro N"
+        StarProcessor p;
+        const auto& bank = p.getFactoryPresets();
+        int presets = 0, used = 0, named = 0, wheelUsed = 0, wheelNamed = 0;
+        StringArray problems;
+        std::map<String, int> counts;
+        for (int k = 0; k < (int) bank.size(); ++k)
+        {
+            p.loadFactoryPreset (k);
+            ++presets;
+            std::array<bool, numMacro> feeds {};  bool wheel = false;
+            for (int s = 0; s < numSlots; ++s)
+            {
+                const int src = roundToInt (getParam (p, pid::slot (s, "src"))), dst = roundToInt (getParam (p, pid::slot (s, "dst")));
+                if (dst == dNone || std::abs (getParam (p, pid::slot (s, "amt"))) <= 0.0f) continue;
+                if (src >= sMacro1 && src < sMacro1 + numMacro) feeds[(size_t) (src - sMacro1)] = true;
+                if (src == sModWheel) wheel = true;
+            }
+            for (int i = 0; i < numMacro; ++i)
+            {
+                const auto n = p.getMacroName (i);
+                const bool ok = n.isNotEmpty() && n.length() <= StarProcessor::maxNameLength && (feeds[(size_t) i] ? n != "Macro " + String (i + 1) : n == "Macro " + String (i + 1));
+                if (feeds[(size_t) i]) { ++used;  if (ok) ++named;  ++counts[n]; }
+                if (! ok && problems.size() < 8) problems.add (String (bank[(size_t) k].name) + " macro " + String (i + 1) + " [" + n + "]");
+            }
+            const auto w = p.getWheelName();
+            if (wheel) { ++wheelUsed;  if (w != "Mod Wheel" && w.isNotEmpty() && w.length() <= StarProcessor::maxNameLength) ++wheelNamed; }
+            else if (w != "Mod Wheel" && problems.size() < 8) problems.add (String (bank[(size_t) k].name) + " wheel [" + w + "]");
+        }
+        String seen;
+        for (const auto& [n, c] : counts) seen << n << " " << c << ", ";
+        std::cout << "      names of the used macros across the bank: " << seen.dropLastCharacters (2) << std::endl;
+        if (! problems.isEmpty()) std::cout << "      problems: " << problems.joinIntoString (", ") << std::endl;
+        check (presets == (int) bank.size() && used > 0 && named == used && wheelNamed == wheelUsed && problems.isEmpty(),
+               "every factory preset has its used macros (" + String (used) + ") and its mod wheel named, and the unused ones are Macro N (" + String (presets) + " presets)");
+    }
+    temp.deleteRecursively();
 }
 
 } // namespace magcheck

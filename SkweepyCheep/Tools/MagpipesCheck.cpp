@@ -271,6 +271,7 @@ int main (int argc, char** argv)
     temp.deleteRecursively();
     loudnessAndMapChecks();
     statusChecks();                                         // A1: what the engine shows the screen
+    routesAndNamesChecks();                                 // A2: whole-synth routes and names
     mapScreenChecks();
     presetRefChecks();
     moreChecks();

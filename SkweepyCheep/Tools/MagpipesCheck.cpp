@@ -10,6 +10,8 @@
 //       (out.f32 in place of out.wav: the samples as raw 32-bit floats, to compare two builds bit for bit)
 //   skweepy_magpipes_check --levels [first] [count]                         every factory preset: a bass-house riff, its level and peak
 //   skweepy_magpipes_check --z1                                             only package Z1's checks (a quick run while changing the bank)
+//   skweepy_magpipes_check --f1                                             only package F1's checks (From Audio's wavetable, Tone / Hits and the preview)
+//   skweepy_magpipes_check --f2                                             only package F2's checks (send and return, sixteen link dots, the kept view)
 //   skweepy_magpipes_check --fingerprint out.txt [first] [count]            every factory preset's riff hashed bit for bit (compare two banks)
 //   skweepy_magpipes_check --preset-ref out.h                               measure the thirty reference presets and write MagpipesPresetRef.h
 //   skweepy_magpipes_check --features out.h                                 measure every factory preset for "sounds from audio": StarPresetFeatures.h
@@ -23,6 +25,8 @@
 #include "MagpipesCheckEngine.h"
 #include "MagpipesCheckUi.h"
 #include "MagpipesCheckZ1.h"
+#include "MagpipesCheckF2.h"
+#include "MagpipesCheckF1.h"
 
 using namespace juce;
 using namespace skweepy::star;
@@ -293,6 +297,20 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    if (argc == 2 && String (argv[1]) == "--f1")                         // only package F1's checks
+    {
+        fromAudioToolChecks();
+        std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+
+    if (argc == 2 && String (argv[1]) == "--f2")                         // only package F2's checks
+    {
+        sendLinksViewChecks();
+        std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+
     if (argc == 2 && String (argv[1]) == "--z1")                         // only package Z1's checks (the presets' macros, Stereo Ring, the pitch read)
     {
         finishChecks();
@@ -333,6 +351,8 @@ int main (int argc, char** argv)
     fromAudioScreenChecks();                                // B9: the side panel's From Audio tab
     headerExtrasChecks();                                   // B10: zoom, help labels, the undo list and the main menu
     finishChecks();                                         // Z1: the presets' macros and pads, Stereo Ring, the pitch From Audio reads
+    sendLinksViewChecks();                                  // F2: send and return, link dots for all sixteen macros, the open view kept
+    fromAudioToolChecks();                                  // F1: From Audio's wavetable, the Tone / Hits split, the preview in the plug-in
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

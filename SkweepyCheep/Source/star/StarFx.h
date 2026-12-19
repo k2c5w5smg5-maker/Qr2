@@ -1,4 +1,5 @@
 // Magpipes: the three stereo effects after the voices (X, Y, Z). Ten kinds, each with up to five controls, a mode and a mix.
+// The reverb and the delay also have a send: how much of the sound goes in. Their mix is the return (dry + wet x mix).
 // Plain C++, nothing allocated while playing.
 #pragma once
 
@@ -56,6 +57,7 @@ public:
         if (p.type != lastType) { if (lastType != fxOff) clearState(); lastType = p.type; }
         type = p.type;  p1 = dsp::clamp01 (p.p1);  p2 = dsp::clamp01 (p.p2);  p3 = dsp::clamp01 (p.p3);  mix = dsp::clamp01 (p.mix);
         p4 = dsp::clamp01 (p.p4);  p5 = dsp::clamp01 (p.p5);  mode = p.mode > 0 && p.mode < fxModeCount (type) ? p.mode : 0;
+        send = dsp::clamp01 (p.send);
         const float beat = (float) (60.0 / (bpm > 1.0 ? bpm : 120.0));
         switch (type)
         {
@@ -111,6 +113,7 @@ public:
         {
             const float xl = l[i], xr = r[i];
             float yl = xl, yr = xr;
+            const float inL = xl * send, inR = xr * send;                    // what goes into a reverb or a delay (at a send of 1, exactly the sound)
             switch (type)
             {
                 case fxDimension:                                                  // two short delays swept against each other, each sent to the other side
@@ -188,7 +191,7 @@ public:
                 }
                 case fxReverb:
                 {
-                    dl[w] = 0.5f * (xl + xr);
+                    dl[w] = 0.5f * (inL + inR);
                     float in = tap (dl, k3 * rate + 1.0f, mask) * 0.03f;
                     const auto& ch = character (mode);
                     for (int k = 0; k < ch.diffusers; ++k)                         // the other characters smear the sound before it rings
@@ -238,8 +241,8 @@ public:
                     delaySm += (k1 * rate - delaySm) * 0.0006f;  delaySmR += (k4 * rate - delaySmR) * 0.0006f;
                     const float a = tap (dl, delaySm, mask), b = tap (dr, delaySmR, mask);
                     st[0][0] += (a - st[0][0]) * k3;  st[1][0] += (b - st[1][0]) * k3;
-                    if (mode < 2) { dl[w] = 0.5f * (xl + xr) + k2 * st[1][0];  dr[w] = k2 * st[0][0]; }
-                    else          { dl[w] = xl + k2 * st[0][0];  dr[w] = xr + k2 * st[1][0]; }    // Straight: each side echoes itself
+                    if (mode < 2) { dl[w] = 0.5f * (inL + inR) + k2 * st[1][0];  dr[w] = k2 * st[0][0]; }
+                    else          { dl[w] = inL + k2 * st[0][0];  dr[w] = inR + k2 * st[1][0]; }    // Straight: each side echoes itself
                     yl = st[0][0];  yr = st[1][0];
                     break;
                 }
@@ -270,7 +273,7 @@ public:
                 default: break;
             }
             w = (w + 1) & mask;
-            const bool wetOnly = type == fxReverb || type == fxDelay;
+            const bool wetOnly = type == fxReverb || type == fxDelay;   // Send puts the sound in, Mix (the return) adds what comes back
             if (wetOnly) { l[i] = xl + yl * mix * (type == fxReverb ? 1.6f : 1.0f);  r[i] = xr + yr * mix * (type == fxReverb ? 1.6f : 1.0f); }
             else         { l[i] = xl + (yl - xl) * mix;  r[i] = xr + (yr - xr) * mix; }
         }
@@ -324,6 +327,7 @@ private:
     int type = fxOff, lastType = fxOff, lineSize = 1, w = 0, mode = 0;
     float p1 = 0.5f, p2 = 0.5f, p3 = 0.5f, mix = 0.0f, k1 = 0.0f, k2 = 0.0f, k3 = 0.0f, c1 = 0.0f, c2 = 0.0f, g1 = 0.0f, lfo = 0.0f, lfoInc = 0.0f, fbL = 0.0f, fbR = 0.0f, delaySm = 0.0f;
     float p4 = 0.5f, p5 = 0.0f, k4 = 0.0f, delaySmR = 0.0f;
+    float send = 1.0f;                            // Reverb and Delay: how much of the sound goes in (the dry sound stays as it is)
     float ringPhase[2] = { 0.0f, 0.25f }, ringInc[2] = { -1.0f, -1.0f }, ringTarget[2] = {};    // Stereo Ring: the two carriers (cycles, per sample)
     std::vector<float> line[2], comb[2][8], ap[2][4], diff[4];
     int combPos[2][8] = {}, apPos[2][4] = {}, combSize[2][8] = {}, combLen[2][8] = {}, diffPos[4] = {}, diffLen[4] = { 1, 1, 1, 1 };

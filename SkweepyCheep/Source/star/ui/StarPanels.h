@@ -847,6 +847,7 @@ public:
             F.p[3] = &knob (*F.box, pid::fx (k, "p4"), "control 4");
             F.p[4] = &knob (*F.box, pid::fx (k, "p5"), "control 5");
             F.mix = &knob (*F.box, pid::fx (k, "mix"), "mix");
+            F.send = &knob (*F.box, pid::fx (k, "send"), "send", "How much of the sound goes into the reverb or the delay (the return sets how much comes back)");
             F.mode = &tied (*F.box, new ModeStepper (state, pid::fx (k, "mode")), pid::fx (k, "mode"));
             F.mode->count = [this, k] { return fxModeCount (whole (state, pid::fx (k, "type"))); };
             F.mode->nameOf = [this, k] (int m) { return String (fxModeName (whole (state, pid::fx (k, "type")), m)); };
@@ -867,7 +868,7 @@ public:
             auto b = F.box->body();
             lay (b.removeFromTop (54), { { F.type, 0 }, { F.mode, 120 } });
             F.mode->setBounds (F.mode->getBounds().withSizeKeepingCentre (120, 24).translated (0, -4));
-            lay (b, { { F.p[0], 0 }, { F.p[1], 0 }, { F.p[2], 0 }, { F.p[3], 0 }, { F.p[4], 0 }, { F.mix, 0 } }, 2);
+            lay (b, { { F.p[0], 0 }, { F.p[1], 0 }, { F.p[2], 0 }, { F.p[3], 0 }, { F.p[4], 0 }, { F.send, 0 }, { F.mix, 0 } }, 2);
         }
     }
     void tick() override
@@ -880,11 +881,14 @@ public:
                 const String name (fxLabel (t, j));
                 fx[(size_t) k].p[(size_t) j]->setLabel (t == fxOff ? "control " + String (j + 1) : name == "-" ? String ("not used") : name.toLowerCase());
             }
+            fx[(size_t) k].mix->setLabel (String (fxMixLabel (t)).toLowerCase());
+            fx[(size_t) k].send->setLabel (t == fxOff || fxHasSend (t) ? String ("send") : String ("not used"));
+            fx[(size_t) k].send->setAlpha (t == fxOff || fxHasSend (t) ? 1.0f : 0.45f);   // greyed out: only the reverb and the delay use it
             fx[(size_t) k].mode->refresh();
         }
     }
 private:
-    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  ModeStepper* mode = nullptr;  std::array<ArcKnob*, 5> p {};  ArcKnob* mix = nullptr; };
+    struct Fx { Group* box = nullptr;  Choice* type = nullptr;  ModeStepper* mode = nullptr;  std::array<ArcKnob*, 5> p {};  ArcKnob* mix = nullptr;  ArcKnob* send = nullptr; };
     std::array<Fx, numFx> fx;
     Choice* fxRoute = nullptr;
 };

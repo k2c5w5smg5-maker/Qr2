@@ -7,8 +7,9 @@
 // - FROM AUDIO: four sounds made from a recording. Load a file (or drop one on the tab), choose up to 4 seconds of it on the
 //   waveform, set Match to Imagine and Diversity, and MAKE SOUNDS. The work runs on the plug-in's own worker; the tab only
 //   asks how far it is. Each variant button loads one of the four (one step of UNDO).
-//   The play button previews the chosen part, in the standalone app only: there it has a small player of its own on the
-//   default audio output. A plug-in has no clean way to play a file past the host, so in a plug-in there is no play button.
+//   Use chooses what all of it works from: the whole part, its tone or its hits (StarHpss.h splits them). MAKE WAVETABLE
+//   makes a wavetable from it (StarFromAudioTools.h) for the oscillator chosen beside it. The play button previews it
+//   through the plug-in's own output (the processor adds it after the master), in every wrapper; the square stops it.
 // - CHARACTER: Complexity, Bloom, Wobble, Thin, Brightness and Haze, -100 to +100 % (StarMutate.h says what each one moves).
 //   A double-click puts one back to the middle. RESET puts all six back and the sound with them; KEEP puts the knobs back
 //   to the middle and keeps the sound as it is.
@@ -615,66 +616,20 @@ private:
     Grab grab = grabNone;
 };
 
-// ---- the preview of the chosen part: only in the standalone app, with a small player of its own on the default output -----------------
-class Preview final
+// ---- a small button with a square on it: stops the preview ---------------------------------------------------------------------------
+class StopButton final : public Button
 {
 public:
-    ~Preview()
+    StopButton() : Button ("Stop")                         {}
+    void paintButton (Graphics& g, bool highlighted, bool down) override
     {
-        player.setSource (nullptr);
-        if (devices != nullptr) { devices->removeAudioCallback (&player);  devices->closeAudioDevice(); }
-        transport.setSource (nullptr);
+        getLookAndFeel().drawButtonBackground (g, *this, Colour(), highlighted, down);
+        const auto& pal = palOf (*this);
+        const auto r = getLocalBounds().toFloat();
+        const float u = jmin (r.getWidth(), r.getHeight()) * 0.34f;
+        g.setColour (pal.ink.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+        g.fillRoundedRectangle (Rectangle<float> (u, u).withCentre (r.getCentre().translated (0.0f, -1.0f)), 1.5f);
     }
-    // the chosen part of the file, read into memory (false when it cannot be read)
-    bool prepare (const File& f, match::Range r)
-    {
-        stop();
-        transport.setSource (nullptr);
-        source.reset();
-        AudioFormatManager fm;
-        fm.registerBasicFormats();
-        std::unique_ptr<AudioFormatReader> reader (fm.createReaderFor (f));
-        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->numChannels == 0) return false;
-        rate = reader->sampleRate;
-        const auto first = (int64) (r.start * rate);
-        const int n = (int) jlimit ((int64) 0, reader->lengthInSamples - first, (int64) (r.length() * rate));
-        if (n <= 0) return false;
-        buffer.setSize (2, n);
-        buffer.clear();
-        reader->read (&buffer, 0, n, first, true, reader->numChannels > 1);
-        return true;
-    }
-    // plays what prepare() read; false and a reason when no output could be opened
-    bool play (String& why)
-    {
-        if (buffer.getNumSamples() == 0) { why = "Nothing to play.";  return false; }
-        if (devices == nullptr)                            // the output is opened the first time something plays, not before
-        {
-            auto d = std::make_unique<AudioDeviceManager>();
-            const auto e = d->initialiseWithDefaultDevices (0, 2);
-            if (e.isNotEmpty() || d->getCurrentAudioDevice() == nullptr) { why = "The preview could not open an audio output. " + e;  return false; }
-            player.setSource (&transport);
-            d->addAudioCallback (&player);
-            devices = std::move (d);
-        }
-        transport.stop();
-        transport.setSource (nullptr);
-        source = std::make_unique<MemoryAudioSource> (buffer, true, false);
-        transport.setSource (source.get(), 0, nullptr, rate, 2);
-        transport.setPosition (0.0);
-        transport.start();
-        return true;
-    }
-    void stop()                                            { transport.stop(); }
-    bool isPlaying() const                                 { return transport.isPlaying(); }
-    double position() const                                { return transport.getCurrentPosition(); }
-    AudioBuffer<float> buffer;
-    double rate = 0.0;
-private:
-    std::unique_ptr<AudioDeviceManager> devices;
-    AudioSourcePlayer player;
-    AudioTransportSource transport;
-    std::unique_ptr<MemoryAudioSource> source;
 };
 
 class FromAudioTab final : public Component, public FileDragAndDropTarget
@@ -689,8 +644,20 @@ public:
         close.setTooltip ("Close the file");
         close.onClick = [this] { unload(); };
         wave.onChange = [this] { stopPreview();  repaint(); };
-        play.setTooltip ("Play the chosen part");
+        play.setTooltip ("Play the chosen part (or its tone or hits, as Use says) through the plug-in's output");
         play.onClick = [this] { togglePreview(); };
+        stop.setTooltip ("Stop the preview");
+        stop.onClick = [this] { stopPreview(); };
+        for (int i = 0; i < match::numParts; ++i) use.addItem (match::partName (i), i + 1);
+        use.setSelectedId (1, dontSendNotification);
+        use.setTooltip ("What MAKE SOUNDS, MAKE WAVETABLE and the play button work from: the whole part, only its tone (the steady harmonics), or only its hits (clicks, plucks, the attack's noise)");
+        use.onChange = [this] { stopPreview();  repaint(); };
+        for (int o = 0; o < numWt; ++o) oscPick.addItem ("Osc " + String (o + 1), o + 1);
+        oscPick.setSelectedId (1, dontSendNotification);
+        oscPick.setTooltip ("The oscillator the wavetable goes into (its Wavetable is set to User Wavetable)");
+        makeTable.setButtonText ("MAKE WAVETABLE");
+        makeTable.setTooltip ("Make a wavetable from the chosen part: one cycle at a time at the pitch it hears, spread over the part, so Position moves through the recording");
+        makeTable.onClick = [this] { makeWavetable(); };
         setupPanelSlider (imagine, 0.0, "Match: as close to the recording as it can get. Imagine: freer, with more variation on top");
         setupPanelSlider (diversity, 0.5, "How different the four sounds are from each other");
         for (auto* s : { &imagine, &diversity }) { s->onValueChange = [this] { repaint(); };  addAndMakeVisible (s); }
@@ -703,11 +670,12 @@ public:
             b->onClick = [this, k] { proc.auditionFromAudio (k); };
             addAndMakeVisible (b);
         }
-        for (Component* c : { (Component*) &load, (Component*) &close, (Component*) &wave, (Component*) &make }) addAndMakeVisible (c);
-        addChildComponent (play);
-        play.setVisible (canPreview());
+        for (Component* c : { (Component*) &load, (Component*) &close, (Component*) &wave, (Component*) &make, (Component*) &play, (Component*) &stop,
+                              (Component*) &use, (Component*) &oscPick, (Component*) &makeTable })
+            addAndMakeVisible (c);
         tick();
     }
+    ~FromAudioTab() override                               { proc.stopPreview(); }
 
     // ---- the file ----
     bool loadFile (const File& f)
@@ -744,12 +712,23 @@ public:
         const auto seed = seedForTests != 0 ? seedForTests : (uint32) Random::getSystemRandom().nextInt() | 1u;
         seedForTests = 0;
         cancelAsked = false;
-        proc.makeFromAudio (wave.file, wave.range().start, wave.range().end, { (float) imagine.getValue(), (float) diversity.getValue(), seed });
+        proc.makeFromAudio (wave.file, wave.range().start, wave.range().end, { (float) imagine.getValue(), (float) diversity.getValue(), seed, usedPart() });
         tick();
     }
 
+    // ---- the wavetable ----
+    void makeWavetable()
+    {
+        if (! wave.isLoaded() || wave.range().length() < match::minSeconds || proc.isMakingWavetable()) return;
+        proc.makeWavetableFromAudio (wave.file, wave.range().start, wave.range().end, oscPick.getSelectedId() - 1, usedPart());
+        tableSaid = "Making a wavetable...";
+        tick();
+    }
+    int usedPart() const                                   { return jlimit (0, (int) match::numParts - 1, use.getSelectedId() - 1); }
+
     void tick()
     {
+        proc.collectFromAudioTools();                      // a finished wavetable or preview is taken in here
         const bool making = proc.isMakingFromAudio();
         const int rev = proc.getFromAudioRevision();
         if (rev != shownRevision)
@@ -776,27 +755,41 @@ public:
             variant[k]->setToggleState (result.ok && now == k, dontSendNotification);
         }
         if (now != shownNow) { shownNow = now;  caption = captionFor (now); }
-        if (preview != nullptr)
-        {
-            const bool on = preview->isPlaying();
+        {   // the preview
+            const bool playing = proc.isPreviewPlaying(), on = playing || proc.isPreviewPending();
             play.setToggleState (on, dontSendNotification);
-            wave.setPlayhead (on ? wave.range().start + preview->position() : -1.0);
+            play.setEnabled (wave.isLoaded());
+            stop.setEnabled (on);
+            wave.setPlayhead (playing && wave.isLoaded() ? wave.range().start + proc.getPreviewSeconds() : -1.0);
+            if (const auto why = proc.getPreviewMessage(); why != previewSaid) { previewSaid = why;  if (why.isNotEmpty()) message = why; }
         }
-        auto nowShown = std::make_tuple (message, caption, roundToInt (progress * 1000.0f), making, wave.isLoaded());   // drawn again only when it changed
+        {   // the wavetable
+            const bool tableBusy = proc.isMakingWavetable();
+            if (proc.getWavetableFromAudioRevision() != shownTableRevision)
+            {
+                shownTableRevision = proc.getWavetableFromAudioRevision();
+                tableSaid = proc.getWavetableFromAudioMessage();
+            }
+            makeTable.setEnabled (! tableBusy && wave.isLoaded() && wave.range().length() >= match::minSeconds);
+            const auto tableText = tableBusy ? String ("MAKING WAVETABLE...") : String ("MAKE WAVETABLE");
+            if (makeTable.getButtonText() != tableText) makeTable.setButtonText (tableText);
+        }
+        auto nowShown = std::make_tuple (message, caption + "|" + tableSaid, roundToInt (progress * 1000.0f), making, wave.isLoaded());   // drawn again only when it changed
         if (nowShown != lastShown) { lastShown = std::move (nowShown);  repaint(); }
     }
 
     WaveRange wave;
-    TextButton load, close, make;
+    TextButton load, close, make, makeTable;
     SignButton play { SignButton::right };
+    StopButton stop;
+    juce::ComboBox use, oscPick;                           // Use: Whole / Tone / Hits; the oscillator a wavetable goes into
     juce::Slider imagine, diversity;
     OwnedArray<VariantButton> variant;
     String message, caption;                               // what the last job said; what the sound that plays is
+    String tableSaid;                                      // what the last wavetable job said
     float progress = 0.0f;
     match::Result result;                                  // the last job's outcome, as shown
     uint32 seedForTests = 0;
-    std::unique_ptr<Preview> preview;                      // made the first time the play button is pressed (standalone only)
-    bool canPreview() const                                { return proc.wrapperType == AudioProcessor::wrapperType_Standalone; }
 
     void resized() override
     {
@@ -806,13 +799,17 @@ public:
         close.setVisible (loaded);
         load.setBounds (x, 8, 124, 26);
         close.setBounds (x + w - 26, 10, 24, 22);
-        wave.setBounds (x - 4, 42, w + 8, 150);
-        play.setBounds (x, 200, 26, 22);
-        imagine.setBounds (x, 240, w, 22);
-        diversity.setBounds (x, 288, w, 22);
-        make.setBounds (x + 26, 336, w - 52, 30);
+        wave.setBounds (x - 4, 42, w + 8, 130);
+        play.setBounds (x, 180, 26, 22);
+        stop.setBounds (x + 30, 180, 26, 22);
+        use.setBounds (x + 40, 208, w - 40, 22);
+        imagine.setBounds (x, 238, w, 22);
+        diversity.setBounds (x, 280, w, 22);
+        make.setBounds (x + 26, 324, w - 52, 28);
         const int cell = (w - 3 * 8) / 4;
-        for (int k = 0; k < variant.size(); ++k) variant[k]->setBounds (x + k * (cell + 8), 438, cell, cell);
+        for (int k = 0; k < variant.size(); ++k) variant[k]->setBounds (x + k * (cell + 8), 422, cell, cell);
+        oscPick.setBounds (x, 550, 78, 26);
+        makeTable.setBounds (x + 84, 550, w - 84, 26);
     }
     void paint (Graphics& g) override
     {
@@ -837,10 +834,10 @@ public:
         }
         // start, end and the longest part
         const auto r = wave.range();
-        const int tx = play.isVisible() ? x + 34 : x;
+        const int tx = x + 64;
         g.setColour (pal.label.withMultipliedAlpha (0.65f));
         g.setFont (thin (11.5f));
-        auto row = Rectangle<int> (tx, 200, x + w - tx, 22);
+        auto row = Rectangle<int> (tx, 180, x + w - tx, 22);
         const auto pair = [&] (const String& name, const String& value, int width)
         {
             auto cell = row.removeFromLeft (width);
@@ -849,17 +846,18 @@ public:
             g.setColour (Colours::white.withAlpha (wave.isLoaded() ? 0.95f : 0.4f));
             g.drawText (value, cell, Justification::centredLeft);
         };
-        pair ("Start", wave.isLoaded() ? side::seconds (r.start) : String ("-"), 74);
-        pair ("End", wave.isLoaded() ? side::seconds (r.end) : String ("-"), 68);
-        pair ("Max", side::seconds (match::maxSeconds), 80);
-        // the two sliders' words
+        pair ("Start", wave.isLoaded() ? side::seconds (r.start) : String ("-"), 64);
+        pair ("End", wave.isLoaded() ? side::seconds (r.end) : String ("-"), 60);
+        pair ("Max", side::seconds (match::maxSeconds), row.getWidth());
+        // Use, and the two sliders' words
         g.setColour (pal.label);
         g.setFont (thin (12.5f));
-        g.drawText ("Match", Rectangle<int> (x, 262, 80, 16), Justification::centredLeft);
-        g.drawText ("Imagine", Rectangle<int> (x + w - 80, 262, 80, 16), Justification::centredRight);
-        g.drawText ("Variant diversity", Rectangle<int> (x, 310, w, 16), Justification::centred);
+        g.drawText ("Use", Rectangle<int> (x, 208, 38, 22), Justification::centredLeft);
+        g.drawText ("Match", Rectangle<int> (x, 260, 80, 16), Justification::centredLeft);
+        g.drawText ("Imagine", Rectangle<int> (x + w - 80, 260, 80, 16), Justification::centredRight);
+        g.drawText ("Variant diversity", Rectangle<int> (x, 302, w, 16), Justification::centred);
         // the work's progress, and what it said
-        const auto bar = Rectangle<float> ((float) x, 374.0f, (float) w, 5.0f);
+        const auto bar = Rectangle<float> ((float) x, 360.0f, (float) w, 5.0f);
         g.setColour (Colours::white.withAlpha (0.1f));
         g.fillRoundedRectangle (bar, 2.5f);
         if (progress > 0.0f)
@@ -870,14 +868,21 @@ public:
         g.setColour (pal.label);
         g.setFont (thin (12.5f));
         const auto said = proc.isMakingFromAudio() ? "Making sounds: " + side::percent (progress) : message;
-        g.drawFittedText (said, Rectangle<int> (x, 384, w, 34), Justification::topLeft, 2, 0.85f);
+        g.drawFittedText (said, Rectangle<int> (x, 368, w, 34), Justification::topLeft, 2, 0.85f);
         g.setColour (pal.label.withMultipliedAlpha (0.75f));
         g.setFont (thin (12.0f).italicised());
-        g.drawText ("Load a sound, then play", Rectangle<int> (x, 418, w, 18), Justification::centred);
+        g.drawText ("Load a sound, then play", Rectangle<int> (x, 402, w, 18), Justification::centred);
         g.setColour (pal.label);
         g.setFont (thin (12.5f));
-        const int below = variant.isEmpty() ? 500 : variant[0]->getBottom() + 8;
+        const int below = variant.isEmpty() ? 484 : variant[0]->getBottom() + 6;
         g.drawFittedText (caption, Rectangle<int> (x, below, w, 50), Justification::topLeft, 3, 0.85f);
+        // the wavetable: a line over it, and what the last one said
+        g.setColour (Colours::white.withAlpha (0.08f));
+        g.drawHorizontalLine (543, (float) x, (float) (x + w));
+        g.setColour (pal.label);
+        g.setFont (thin (12.0f));
+        g.drawFittedText (tableSaid.isNotEmpty() ? tableSaid : String ("A wavetable from the chosen part goes into the oscillator you choose."),
+                          Rectangle<int> (x, 580, w, 34), Justification::topLeft, 2, 0.85f);
     }
 
 private:
@@ -892,23 +897,24 @@ private:
                                   if (safe != nullptr && fc.getResult().existsAsFile()) safe->loadFile (fc.getResult());
                               });
     }
+public:
+    // the play button: the chosen part (or its tone or hits) is read in the background and then plays through the plug-in's
+    // own output, in the standalone app and in a host alike; pressed again (or the stop button), it stops
     void togglePreview()
     {
-        if (! canPreview() || ! wave.isLoaded()) return;
-        if (preview != nullptr && preview->isPlaying()) { stopPreview();  return; }
-        if (preview == nullptr) preview = std::make_unique<Preview>();
-        String why;
-        if (! preview->prepare (wave.file, wave.range())) why = "The chosen part could not be read.";
-        else preview->play (why);
-        if (why.isNotEmpty()) message = why;
+        if (! wave.isLoaded()) return;
+        if (proc.isPreviewPlaying() || proc.isPreviewPending()) { stopPreview();  return; }
+        proc.previewFromAudio (wave.file, wave.range().start, wave.range().end, usedPart());
         tick();
     }
     void stopPreview()
     {
-        if (preview != nullptr) preview->stop();
+        proc.stopPreview();
         play.setToggleState (false, dontSendNotification);
+        stop.setEnabled (false);
         wave.setPlayhead (-1.0);
     }
+private:
     void describe()
     {
         if (! result.ok) { message = result.message;  caption.clear();  shownNow = -2;  return; }
@@ -934,7 +940,8 @@ private:
 
     StarProcessor& proc;
     std::unique_ptr<FileChooser> chooser;
-    int shownRevision = -1, shownNow = -2;
+    int shownRevision = -1, shownNow = -2, shownTableRevision = -1;
+    String previewSaid;
     bool wasMaking = false, cancelAsked = false;
     std::tuple<String, String, int, bool, bool> lastShown;
 };

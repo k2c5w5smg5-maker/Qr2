@@ -133,6 +133,8 @@ StarProcessor::StarProcessor()
 StarProcessor::~StarProcessor()
 {
     fromAudio.reset();                                      // the worker stops before anything it reads goes
+    toolTimer.stopTimer();
+    previewLive.store (nullptr);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<RangedAudioParameter*> (p))
             apvts.removeParameterListener (r->getParameterID(), this);
@@ -255,11 +257,13 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     polyMidi.begin (P.bendRange, P.wind != 1, *engine);     // Wind Controller = Off: breath is not looked for
     updateWind();
     double bpm = 120.0, ppq = -1.0;
+    int hostPlaying = -1;                                   // the transport, for the preview (-1: no play head)
     {
         if (auto* head = getPlayHead())
             if (const auto pos = head->getPosition())
             {
                 if (const auto b = pos->getBpm()) bpm = *b;
+                hostPlaying = pos->getIsPlaying() ? 1 : 0;
                 if (pos->getIsPlaying())
                     if (const auto q = pos->getPpqPosition()) ppq = *q;
             }
@@ -312,6 +316,12 @@ void StarProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     publishMacros (P);
     loudness.process (buffer);
+
+    // From Audio's preview: added after everything (the master and the loudness stage); it stops when the transport starts or stops
+    const bool transportMoved = hostPlaying >= 0 && hostWasPlaying >= 0 && hostPlaying != hostWasPlaying;
+    if (hostPlaying >= 0) hostWasPlaying = hostPlaying;
+    mixPreview (buffer, transportMoved);
+    audioBlocks.fetch_add (1, std::memory_order_acq_rel);   // anything retired before this block can go now
 }
 
 // ---- the pad and the animator ------------------------------------------------------------------------------------------------------------
@@ -591,10 +601,152 @@ int StarProcessor::getFromAudioAuditioned() const
     return -1;
 }
 
+// ---- From Audio: a wavetable from the recording, and the preview (StarFromAudioTools.h) ---------------------------------------------
+void StarProcessor::makeWavetableFromAudio (const File& file, double start, double end, int osc, int part)
+{
+    match::ToolWorker::Job job;
+    job.kind = match::ToolWorker::wavetable;
+    job.file = file;  job.start = start;  job.end = end;
+    job.osc = jlimit (0, numWt - 1, osc);
+    job.part = jlimit (0, (int) match::numParts - 1, part);
+    { const ScopedLock sl (lock);  tableMessage.clear(); }
+    tableWorker.start (job);
+    toolTimer.startTimer (40);
+}
+
+bool StarProcessor::isMakingWavetable() const              { return tableWorker.isBusy(); }
+String StarProcessor::getWavetableFromAudioMessage() const  { const ScopedLock sl (lock);  return tableMessage; }
+
+void StarProcessor::previewFromAudio (const File& file, double start, double end, int part)
+{
+    stopPreview();
+    match::ToolWorker::Job job;
+    job.kind = match::ToolWorker::preview;
+    job.file = file;  job.start = start;  job.end = end;
+    job.part = jlimit (0, (int) match::numParts - 1, part);
+    job.hostRate = getSampleRate();
+    { const ScopedLock sl (lock);  previewMessage.clear(); }
+    previewWorker.start (job);
+    toolTimer.startTimer (40);
+}
+
+bool StarProcessor::isPreviewPending() const               { return previewWorker.isBusy(); }
+String StarProcessor::getPreviewMessage() const             { const ScopedLock sl (lock);  return previewMessage; }
+
+// Any thread: only atomics (and a pending read is cancelled, so it does not start after this)
+void StarProcessor::stopPreview()
+{
+    previewWorker.cancel();
+    if (auto* live = previewLive.load()) previewStopFor.store (live);
+}
+
+bool StarProcessor::isPreviewPlaying() const
+{
+    const auto* live = previewLive.load();
+    return live != nullptr && previewEnded.load() != live;
+}
+
+double StarProcessor::getPreviewSeconds() const
+{
+    const auto* held = previewHeld.get();
+    return held != nullptr && held->rate > 0.0 ? previewPos.load() / held->rate : 0.0;
+}
+
+// Message thread. The old buffer is not freed here: the audio thread may be inside a block that read it. It is retired with
+// the block count, and freed once a block has ended after that (dropRetired).
+void StarProcessor::playPreviewBuffer (std::unique_ptr<match::PreviewAudio> audio)
+{
+    previewLive.store (nullptr, std::memory_order_release);
+    std::atomic_thread_fence (std::memory_order_seq_cst);  // the audio thread sees no buffer before the block count is read
+    if (previewHeld != nullptr) retiredPreviews.push_back ({ std::move (previewHeld), audioBlocks.load (std::memory_order_acquire) });
+    dropRetired();
+    if (audio == nullptr || audio->audio.getNumSamples() == 0 || audio->rate <= 0.0) return;
+    previewHeld = std::move (audio);
+    previewPos.store (0.0);
+    previewEnded.store (nullptr);
+    previewStopFor.store (nullptr);
+    previewLive.store (previewHeld.get(), std::memory_order_release);
+}
+
+void StarProcessor::dropRetired()
+{
+    const auto now = audioBlocks.load (std::memory_order_acquire);
+    retiredPreviews.erase (std::remove_if (retiredPreviews.begin(), retiredPreviews.end(), [now] (const auto& r) { return r.second != now; }), retiredPreviews.end());
+    retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [now] (const auto& r) { return r.second != now; }), retiredTables.end());
+}
+
+void StarProcessor::collectFromAudioTools()
+{
+    match::ToolWorker::Result r;
+    if (tableWorker.take (r))
+    {
+        if (r.ok && r.table.ok && r.table.frames > 0)
+        {
+            const int osc = jlimit (0, numWt - 1, r.osc);
+            MemoryBlock data (r.table.data.data(), r.table.data.size() * sizeof (float));
+            setUserTableFrames (osc, r.table.name, data, r.table.frames);
+            if (auto* p = apvts.getParameter (pid::osc (osc, "table")))
+                p->setValueNotifyingHost (p->convertTo0to1 ((float) Tables::userIndex()));
+            String said = r.message.dropLastCharacters (1) + " in Osc " + String (osc + 1) + ".";
+            if (auto* on = apvts.getRawParameterValue (pid::osc (osc, "on")); on != nullptr && on->load() < 0.5f)
+                said << " Osc " << String (osc + 1) << " is off: turn it on to hear it.";
+            { const ScopedLock sl (lock);  tableMessage = said; }
+            tableMade.store (true);
+        }
+        else
+        {
+            { const ScopedLock sl (lock);  tableMessage = r.message; }
+            tableMade.store (false);
+        }
+        tableRevision.fetch_add (1);
+    }
+    if (previewWorker.take (r))
+    {
+        if (r.ok && r.preview != nullptr) playPreviewBuffer (std::move (r.preview));
+        else { const ScopedLock sl (lock);  previewMessage = r.message; }
+    }
+    dropRetired();
+    if (! tableWorker.isBusy() && ! previewWorker.isBusy() && retiredPreviews.empty() && retiredTables.empty()) toolTimer.stopTimer();
+}
+
+// Audio thread: reads the buffer handed over (no allocation, no lock), adds it to the output, and moves the position on.
+// At a rate other than the buffer's (the host's rate changed since it was made) it is read at that ratio. A new buffer is
+// known by its pointer, and starts at 0. (An old buffer's address cannot come back as a new one's while this thread still
+// remembers it: a retired buffer is freed only after a block that saw its replacement.)
+void StarProcessor::mixPreview (AudioBuffer<float>& buffer, bool stopNow)
+{
+    auto* clip = previewLive.load (std::memory_order_acquire);
+    if (clip != audioPreview) { audioPreview = clip;  audioPreviewPos = 0.0; }
+    if (clip == nullptr || previewEnded.load() == clip) return;
+    const int n = buffer.getNumSamples(), len = clip->audio.getNumSamples();
+    const double rate = getSampleRate();
+    const double step = rate > 0.0 ? clip->rate / rate : 1.0;
+    const bool stopping = stopNow || previewStopFor.load() == clip;
+    double pos = audioPreviewPos;
+    const float* in[2] = { clip->audio.getReadPointer (0), clip->audio.getReadPointer (clip->audio.getNumChannels() > 1 ? 1 : 0) };
+    const int outs = jmin (2, buffer.getNumChannels());
+    const int fade = stopping ? jmax (1, jmin (n, (int) (rate * 0.005))) : 0;   // a stop fades out over 5 ms (or this block)
+    int i = 0;
+    for (; i < n; ++i)
+    {
+        const int at = (int) pos;
+        if (at + 1 >= len || (stopping && i >= fade)) break;
+        const float frac = (float) (pos - at);
+        const float g = stopping ? 1.0f - (float) i / (float) fade : 1.0f;
+        for (int c = 0; c < outs; ++c)
+            buffer.addSample (c, i, g * (in[c][at] + (in[c][at + 1] - in[c][at]) * frac));
+        pos += step;
+    }
+    audioPreviewPos = pos;
+    previewPos.store (pos, std::memory_order_relaxed);
+    if (i < n) previewEnded.store (clip);                   // the end, or the stop's fade is done
+}
+
 // ---- presets ---------------------------------------------------------------------------------------------------------------------------
 void StarProcessor::applyValues (const std::vector<std::pair<String, float>>& values, const String& name, const StarPreset* from)
 {
     static_assert (StarPreset::macros == numMacro && StarPreset::corners == anim::numCorners, "the bank's extras match the processor");
+    stopPreview();                                          // From Audio's preview stops when another sound comes in
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     loading.store (true);
     {
@@ -667,6 +819,7 @@ void StarProcessor::loadAdjacentPreset (int delta)
 
 bool StarProcessor::loadUserPreset (const String& name)
 {
+    stopPreview();                                          // From Audio's preview stops when another sound comes in
     const skweepy::LoudnessControl::Keep keepLoudness (apvts);     // the loudness settings are the player's, not the preset's
     auto xml = parseXML (getUserPresetFolder().getChildFile (name + presetExtension));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
@@ -760,11 +913,13 @@ void StarProcessor::setUserTableFrames (int osc, const String& name, const Memor
         table->build (name.toStdString(), f);
     }
     auto& u = userTables[(size_t) osc];
-    const auto now = Time::getMillisecondCounter();
-    retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [now] (const auto& r) { return now - r.second > 5000; }), retiredTables.end());
-    if (u.table != nullptr) retiredTables.push_back ({ u.table, now });
-    u.table = table;  u.name = frameCount > 0 ? name : String();  u.data = frameCount > 0 ? frames : MemoryBlock();
+    // the engine is pointed at the new table first; the old one is kept until the audio thread has ended a block after that
+    // (it may be inside one that read the old pointer), then dropRetired() lets it go
     engine->setUserTable (osc, table.get());
+    std::atomic_thread_fence (std::memory_order_seq_cst);  // the new pointer is seen before the block count is read
+    if (u.table != nullptr) retiredTables.push_back ({ u.table, audioBlocks.load (std::memory_order_acquire) });
+    dropRetired();
+    u.table = table;  u.name = frameCount > 0 ? name : String();  u.data = frameCount > 0 ? frames : MemoryBlock();
     wavetableBroadcaster.sendChangeMessage();
 }
 
@@ -887,7 +1042,7 @@ StarProcessor::SoundExtras StarProcessor::readExtras (XmlElement& xml)
         padLinks.store (links);
         padRevision.fetch_add (1);
     }
-    for (auto* tag : { "UserWavetable", "Performers", "Assign", "Names", "Pad" })
+    for (auto* tag : { "UserWavetable", "Performers", "Assign", "Names", "Pad", "View" })        // View: the screen's, never the sound's
         while (auto* e = xml.getChildByName (tag)) xml.removeChildElement (e, true);
     return x;
 }
@@ -1006,6 +1161,36 @@ void StarProcessor::setWheelName (const String& name)
     modified.store (true);
 }
 
+// ---- what the screen showed (the project's, not the sound's) -----------------------------------------------------------------------------
+int StarProcessor::getViewSetting (const String& key, int fallback) const
+{
+    const ScopedLock sl (lock);
+    const auto* v = key.isNotEmpty() ? viewSettings.getVarPointer (Identifier (key)) : nullptr;
+    return v != nullptr ? (int) *v : fallback;
+}
+
+void StarProcessor::setViewSetting (const String& key, int value)
+{
+    if (key.isEmpty() || ! XmlElement::isValidXmlName (key)) return;
+    const ScopedLock sl (lock);
+    viewSettings.set (Identifier (key), value);
+}
+
+void StarProcessor::removeViewSetting (const String& key)
+{
+    if (key.isEmpty()) return;
+    const ScopedLock sl (lock);
+    viewSettings.remove (Identifier (key));
+}
+
+StringArray StarProcessor::getViewSettingNames() const
+{
+    const ScopedLock sl (lock);
+    StringArray names;
+    for (int i = 0; i < viewSettings.size(); ++i) names.add (viewSettings.getName (i).toString());
+    return names;
+}
+
 void StarProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
@@ -1032,14 +1217,31 @@ void StarProcessor::getStateInformation (MemoryBlock& dest)
     xml->setAttribute ("presetName", getCurrentPresetName());
     xml->setAttribute ("modified", modified.load() ? 1 : 0);
     writeExtras (*xml);
+    {   // what the screen showed, for the project only (left out when there is nothing to say)
+        const ScopedLock sl (lock);
+        if (! viewSettings.isEmpty())
+        {
+            auto* v = xml->createNewChildElement ("View");
+            viewSettings.copyToXmlAttributes (*v);
+        }
+    }
     copyXmlToBinary (*xml, dest);
 }
 
 void StarProcessor::setStateInformation (const void* data, int size)
 {
+    stopPreview();                                          // From Audio's preview stops when a project comes in (it is never saved)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         { loudness.log.error ("could not read the saved project state (" + juce::String (size) + " bytes): not this plug-in's data, or damaged; the settings were left as they were");  return; }
+    {   // what the screen showed (readExtras takes the element out, so it never reaches the parameters)
+        NamedValueSet view;
+        if (auto* v = xml->getChildByName ("View"))
+            for (int i = 0; i < v->getNumAttributes(); ++i) view.set (v->getAttributeName (i), v->getAttributeValue (i).getIntValue());
+        const ScopedLock sl (lock);
+        viewSettings = std::move (view);
+        viewRevision.fetch_add (1);
+    }
     const auto extras = readExtras (*xml);
     const auto state = ValueTree::fromXml (*xml);
     modMap.load (state);                                    // the MAP routes of the project (none saved: none); an older project has its own-source routes here too

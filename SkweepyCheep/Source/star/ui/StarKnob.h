@@ -638,6 +638,7 @@ public:
     }
     void setTooltip (const String& t)                      { slider.setTooltip (t); }
     void setLabel (const String& t)                        { label = t;  repaint(); }
+    const String& getLabel() const                         { return label; }
     std::function<String()> valueText;                     // when the plain parameter text is not what should show
     std::function<void()> onGesture;
     // a picture drawn in the dial's cap, over the knob (the oscillator's wave in its Position knob): given the cap's circle and

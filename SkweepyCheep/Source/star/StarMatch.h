@@ -20,9 +20,12 @@
 //    all four start from the nearest; at 1 from the 1st, 3rd, 5th and 7th) and how different A8's variations are.
 // 6. Each of the four is rendered once more: one that does not sound falls back to its starting preset.
 //
+// Settings::part chooses what is measured: the whole part, or only its tone or its hits (StarHpss.h splits them). From the
+// hits, the distance weighs the attack, the loudness shape and the noise more and the pitch and the harmonics less (Lean).
+//
 // What it does not do: separate stems (there is no trained model here), several notes at once (one pitch is assumed),
-// rebuild the recording's own effects, or copy its tone sample for sample (no wavetable is made from it). The four sounds
-// are factory presets moved towards the recording, not the recording itself.
+// rebuild the recording's own effects, or copy its tone sample for sample. The four sounds are factory presets moved
+// towards the recording, not the recording itself. (StarFromAudioTools.h makes a wavetable from it; that is separate.)
 //
 // All of it runs on a worker thread (Worker below), never on the audio thread: it has its own Engine, and only reads the
 // factory preset list. The message thread only starts, cancels and reads it, and never waits for it.
@@ -40,6 +43,7 @@
 
 #include "../wt/Fft.h"
 #include "StarEngine.h"
+#include "StarHpss.h"
 #include "StarMutate.h"
 #include "StarParameters.h"
 #include "StarPresetFeatures.h"
@@ -86,6 +90,27 @@ struct Clip
     int size() const                                { return (int) left.size(); }
     double seconds() const                          { return rate > 0.0 ? (double) left.size() / rate : 0.0; }
 };
+
+// ---- what of the chosen part is used: all of it, its tone or its hits (StarHpss.h) ----------------------------------------------
+enum Part { partWhole = 0, partTone, partHits, numParts };
+inline const char* partName (int part)             { static const char* n[] = { "Whole", "Tone", "Hits" };  return n[juce::jlimit (0, (int) numParts - 1, part)]; }
+
+// The clip itself (partWhole), or its tone or its hits. Not on the audio thread (it allocates). With `cancel` set midway the
+// result is incomplete: check it before use.
+inline Clip partOf (const Clip& c, int part, const std::atomic<bool>* cancel = nullptr)
+{
+    if (part != partTone && part != partHits) return c;
+    if (! c.ok() || c.size() == 0) return c;
+    Clip out = c;
+    std::vector<float> toneL ((size_t) c.size()), toneR ((size_t) c.size()), hitsL ((size_t) c.size()), hitsR ((size_t) c.size());
+    const float* in[] = { c.left.data(), c.right.data() };
+    float* tone[] = { toneL.data(), toneR.data() };
+    float* hits[] = { hitsL.data(), hitsR.data() };
+    hpss::split (in, 2, c.size(), c.rate, tone, hits, cancel);
+    out.left = part == partTone ? std::move (toneL) : std::move (hitsL);
+    out.right = part == partTone ? std::move (toneR) : std::move (hitsR);
+    return out;
+}
 
 inline juce::StringArray fileExtensions()          { return { "wav", "aif", "aiff", "flac", "mp3", "ogg" }; }
 
@@ -484,26 +509,32 @@ inline Features atTestNote (Features f)
     return f;
 }
 
+// How much each group of measurements counts in the distance. All 1 for the whole part and the tone (the distance is then
+// exactly what it always was). From the hits the attack, the loudness shape and the noise count more and the pitch and
+// harmonics less: a hit is about how it starts and fades and how noisy it is.
+struct Lean { float pitch = 1.0f, envelope = 1.0f, noise = 1.0f, tone = 1.0f; };
+inline Lean leanFor (int part)                     { return part == partHits ? Lean { 0.3f, 2.0f, 2.0f, 0.6f } : Lean {}; }
+
 // A weighted distance (0: the same). Loudness points one of them lacks are left out.
-inline float distance (const Features& a, const Features& b)
+inline float distance (const Features& a, const Features& b, const Lean& lean = {})
 {
     double d = 0;
     const auto add = [&d] (float x, float y, float scale, float weight) { const float t = (x - y) / scale;  d += (double) weight * t * t; };
-    add (std::min (1.0f, a[fPitched]), std::min (1.0f, b[fPitched]), 0.5f, 1.0f);
-    if (a[fPitched] > 0.5f && b[fPitched] > 0.5f) add (a[fSteady], b[fSteady], 0.5f, 0.3f);
-    add (a[fAttack], b[fAttack], 1.5f, 1.0f);
+    add (std::min (1.0f, a[fPitched]), std::min (1.0f, b[fPitched]), 0.5f, 1.0f * lean.pitch);
+    if (a[fPitched] > 0.5f && b[fPitched] > 0.5f) add (a[fSteady], b[fSteady], 0.5f, 0.3f * lean.pitch);
+    add (a[fAttack], b[fAttack], 1.5f, 1.0f * lean.envelope);
     for (int i = 0; i < numLoudPoints; ++i)
-        if (a[(size_t) (fLoud0 + i)] > missing + 0.5f && b[(size_t) (fLoud0 + i)] > missing + 0.5f) add (a[(size_t) (fLoud0 + i)], b[(size_t) (fLoud0 + i)], 0.15f, 1.0f);
-    for (int k = 0; k < numBands; ++k) add (a[(size_t) (fBand0 + k)], b[(size_t) (fBand0 + k)], 0.2f, 0.5f);
-    add (a[fCentroid], b[fCentroid], 0.5f, 2.0f);
-    add (a[fSweep], b[fSweep], 1.5f, 1.0f);
-    add (a[fNoise], b[fNoise], 0.15f, 1.0f);
-    add (a[fOddEven], b[fOddEven], 0.5f, 0.5f);
-    add (a[fLoudWobble], b[fLoudWobble], 0.3f, 0.5f);
-    add (a[fBrightWobble], b[fBrightWobble], 0.3f, 0.5f);
-    if (a[fLoudWobble] > 0.2f && b[fLoudWobble] > 0.2f) add (a[fLoudRate], b[fLoudRate], 1.0f, 0.25f);
-    if (a[fBrightWobble] > 0.2f && b[fBrightWobble] > 0.2f) add (a[fBrightRate], b[fBrightRate], 1.0f, 0.25f);
-    add (a[fWidth], b[fWidth], 0.25f, 0.5f);
+        if (a[(size_t) (fLoud0 + i)] > missing + 0.5f && b[(size_t) (fLoud0 + i)] > missing + 0.5f) add (a[(size_t) (fLoud0 + i)], b[(size_t) (fLoud0 + i)], 0.15f, 1.0f * lean.envelope);
+    for (int k = 0; k < numBands; ++k) add (a[(size_t) (fBand0 + k)], b[(size_t) (fBand0 + k)], 0.2f, 0.5f * lean.tone);
+    add (a[fCentroid], b[fCentroid], 0.5f, 2.0f * lean.tone);
+    add (a[fSweep], b[fSweep], 1.5f, 1.0f * lean.tone);
+    add (a[fNoise], b[fNoise], 0.15f, 1.0f * lean.noise);
+    add (a[fOddEven], b[fOddEven], 0.5f, 0.5f * lean.pitch);
+    add (a[fLoudWobble], b[fLoudWobble], 0.3f, 0.5f * lean.tone);
+    add (a[fBrightWobble], b[fBrightWobble], 0.3f, 0.5f * lean.tone);
+    if (a[fLoudWobble] > 0.2f && b[fLoudWobble] > 0.2f) add (a[fLoudRate], b[fLoudRate], 1.0f, 0.25f * lean.tone);
+    if (a[fBrightWobble] > 0.2f && b[fBrightWobble] > 0.2f) add (a[fBrightRate], b[fBrightRate], 1.0f, 0.25f * lean.tone);
+    add (a[fWidth], b[fWidth], 0.25f, 0.5f * lean.tone);
     return (float) std::sqrt (d);
 }
 
@@ -524,12 +555,12 @@ inline Features storedFeatures (int preset)
 
 struct Neighbour { int preset = -1;  float distance = 0.0f; };
 // the `count` stored presets nearest to `target`, nearest first
-inline std::vector<Neighbour> nearest (const Features& target, int count)
+inline std::vector<Neighbour> nearest (const Features& target, int count, const Lean& lean = {})
 {
     std::vector<Neighbour> all;
     if (stored::width != numFeatures) return all;
     const auto t = atTestNote (target);
-    for (int i = 0; i < stored::count; ++i) all.push_back ({ i, distance (t, atTestNote (storedFeatures (i))) });
+    for (int i = 0; i < stored::count; ++i) all.push_back ({ i, distance (t, atTestNote (storedFeatures (i)), lean) });
     std::stable_sort (all.begin(), all.end(), [] (const Neighbour& a, const Neighbour& b) { return a.distance < b.distance; });
     if ((int) all.size() > count) all.resize ((size_t) std::max (0, count));
     return all;
@@ -603,6 +634,7 @@ struct Settings
     float imagine = 0.0f;                           // Match to Imagine, 0..1: 0 keeps all of the fit and adds no variation
     float diversity = 0.5f;                         // 0..1: how far apart the four starting points and variations are
     juce::uint32 seed = 1;                          // the same file, range, settings and seed give the same four sounds
+    int part = partWhole;                           // what of the chosen part is measured: Part (whole, tone or hits)
 };
 
 struct Variant
@@ -644,6 +676,7 @@ namespace detail
         Engine& engine;
         int& renders;
         std::vector<float> l, r;
+        Lean lean {};
 
         // the distance from the recording to `s` played at `note`; -1 when cancelled or silent
         float measure (const mutate::Sound& s, bool* sounds = nullptr)
@@ -660,7 +693,7 @@ namespace detail
             }
             fine = fine && peak > 1.0e-4f && peak < 1.0f;
             if (sounds != nullptr) *sounds = fine;
-            return fine ? distance (target, a.f) : 1.0e6f;
+            return fine ? distance (target, a.f, lean) : 1.0e6f;
         }
     };
 
@@ -714,7 +747,8 @@ inline Result make (const Analysis& target, const std::vector<StarPreset>& facto
     if (! target.ok()) return finish (target.message);
     if (! tableIsCurrent (factory)) return finish ("The stored preset measurements are out of date (run the check tool with --features).");
     res.note = target.note();
-    res.nearest = nearest (target.f, 8);
+    const auto lean = leanFor (settings.part);
+    res.nearest = nearest (target.f, 8, lean);
     if (res.nearest.empty()) return finish ("No presets to compare with.");
     setProgress (0.1f);
 
@@ -747,7 +781,7 @@ inline Result make (const Analysis& target, const std::vector<StarPreset>& facto
                 const int offset = pf[fPitched] > 0.5f ? juce::roundToInt (pf[fNote]) - testNote : 0;
                 key = juce::jlimit (12, 115, target.note() - offset);
             }
-            detail::Fitter fit { target.f, key, hold, length, cancel, *engine, res.renders, {}, {} };
+            detail::Fitter fit { target.f, key, hold, length, cancel, *engine, res.renders, {}, {}, lean };
             const mutate::Sound start (factory[(size_t) preset].values);
             const float d0 = fit.measure (start);
             if (d0 < 0.0f) return finish ("Cancelled.");
@@ -803,7 +837,7 @@ inline Result make (const Analysis& target, const std::vector<StarPreset>& facto
     {
         if (cancelled()) return finish ("Cancelled.");
         auto& v = res.variant[(size_t) k];
-        detail::Fitter fit { target.f, v.playNote, hold, length, cancel, *engine, res.renders, {}, {} };
+        detail::Fitter fit { target.f, v.playNote, hold, length, cancel, *engine, res.renders, {}, {}, lean };
         bool sounds = false;
         const float d = fit.measure (v.sound, &sounds);
         if (d < 0.0f) return finish ("Cancelled.");
@@ -824,7 +858,12 @@ inline Result make (const juce::File& file, double start, double end, const std:
     Result res;
     if (! clip.ok()) res.message = clip.error;
     else if (cancel != nullptr && cancel->load()) res.message = "Cancelled.";
-    else res = make (analyse (clip), factory, settings, progress, cancel);
+    else
+    {
+        const auto used = partOf (clip, settings.part, cancel);       // the whole part, or its tone or its hits
+        if (cancel != nullptr && cancel->load()) res.message = "Cancelled.";
+        else res = make (analyse (used), factory, settings, progress, cancel);
+    }
     res.fileName = clip.name;
     res.range = clip.range;
     res.fileSeconds = clip.fileSeconds;

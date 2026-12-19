@@ -1303,6 +1303,8 @@ private:
 
 // ---- the effects: three slots, one shown at a time, and the order they run in -------------------------------------------------------------
 // Each slot has its type, its mode and five controls and a mix. A control the type has no use for (its name is "-") is hidden.
+// The reverb and the delay also show a send (how much goes in), and their mix is labelled "return": they then need seven knobs,
+// so their slot lays them out smaller, in three rows. The other types have no send: it is hidden.
 class FxSection final : public SectionCard
 {
 public:
@@ -1326,6 +1328,7 @@ public:
             for (int j = 0; j < numControls; ++j)
                 F.p[(size_t) j] = &knob (*this, pid::fx (k, ("p" + String (j + 1)).toRawUTF8()), "control " + String (j + 1));
             F.mix = &knob (*this, pid::fx (k, "mix"), "mix");
+            F.send = &knob (*this, pid::fx (k, "send"), "send", slot + ": how much of the sound goes into the reverb or the delay (the return sets how much comes back)");
         }
         order = &tied (*this, new ParamMenu (state, "fxroute"), "fxroute");
         order->setTooltip ("The order the three effects run in: one after another, or side by side");
@@ -1350,22 +1353,37 @@ public:
                 const String label (fxLabel (t, j));
                 F.p[(size_t) j]->setLabel (t == fxOff || label == "-" ? "control " + String (j + 1) : label.toLowerCase());
             }
+            F.mix->setLabel (String (fxMixLabel (t)).toLowerCase());
             F.mode->refresh();
-            if (t != F.typeWas) { F.typeWas = t;  if (k == shown) showControls(); }
+            if (t != F.typeWas) { F.typeWas = t;  place (k);  if (k == shown) showControls(); }
         }
     }
 protected:
     void layout() override
     {
         tabs->setBounds (4, 25, getWidth() - 8, 22);
-        for (auto& F : fx)
+        for (int k = 0; k < numFx; ++k) place (k);
+        order->setBounds (52, 272, 111, 22);
+    }
+    // a slot's knobs: three across and two down (five controls and the mix); a reverb or a delay, with its send, three rows of
+    // smaller knobs (the five controls, then the send and the return side by side)
+    void place (int k)
+    {
+        auto& F = fx[(size_t) k];
+        F.type->setBounds (5, 51, 158, 22);
+        F.mode->setBounds (5, 77, 158, 20);
+        if (fxHasSend (whole (state, pid::fx (k, "type"))))
         {
-            F.type->setBounds (5, 51, 158, 22);
-            F.mode->setBounds (5, 77, 158, 20);
+            for (int j = 0; j < numControls; ++j) F.p[(size_t) j]->setBounds (4 + (j % 3) * 53, 99 + (j / 3) * 57, 53, 56);
+            F.send->setBounds (30, 213, 53, 56);
+            F.mix->setBounds (84, 213, 53, 56);
+        }
+        else
+        {
             for (int j = 0; j < numControls; ++j) F.p[(size_t) j]->setBounds (4 + (j % 3) * 53, 100 + (j / 3) * 84, 53, 82);
             F.mix->setBounds (4 + 2 * 53, 184, 53, 82);
+            F.send->setBounds (F.mix->getBounds());                    // hidden: no send for this type
         }
-        order->setBounds (52, 272, 111, 22);
     }
     void decorate (Graphics& g, const Palette& pal) override   { word (g, pal, "ORDER", { 6, 272, 44, 22 }, Justification::centredLeft); }
 private:
@@ -1380,11 +1398,12 @@ private:
             F.type->setVisible (here);
             F.mode->setVisible (here);
             F.mix->setVisible (here);
+            F.send->setVisible (here && fxHasSend (t));
             for (int j = 0; j < numControls; ++j)
                 F.p[(size_t) j]->setVisible (here && (j < 3 || String (fxLabel (t, j)) != "-"));
         }
     }
-    struct Fx { ParamMenu* type = nullptr;  ModeStepper* mode = nullptr;  std::array<ArcKnob*, numControls> p {};  ArcKnob* mix = nullptr;  int typeWas = -1; };
+    struct Fx { ParamMenu* type = nullptr;  ModeStepper* mode = nullptr;  std::array<ArcKnob*, numControls> p {};  ArcKnob* mix = nullptr;  ArcKnob* send = nullptr;  int typeWas = -1; };
     SlotTabs* tabs = nullptr;
     std::array<Fx, numFx> fx;
     ParamMenu* order = nullptr;

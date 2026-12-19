@@ -214,6 +214,7 @@ public:
         buildMore();
         overlay.toFront (false);
         showStart();
+        restoreView();
         tick();
     }
 
@@ -285,6 +286,34 @@ public:
         playButton.setToggleState (v == viewPlay, dontSendNotification);
         if (v == viewBrowse) browser->refreshAll();
         if (v == viewPlay && opening) play->opened();
+        keepView();
+    }
+    // ---- what the screen shows, kept with the project (StarProcessor::getViewSetting): the view, the oscillators' view, the tab
+    // chosen in the strip and the play view's macro page. A setting at its default is taken out, so an untouched screen saves nothing.
+    void keepView()
+    {
+        if (viewSeen < 0) return;                          // not before the editor has read what the project holds
+        const auto keep = [this] (const char* key, int value, int byDefault)
+        {
+            if (value == byDefault) proc.removeViewSetting (key);
+            else if (proc.getViewSetting (key, byDefault) != value) proc.setViewSetting (key, value);
+        };
+        keep ("view", view, viewEdit);
+        keep ("oscView", top.osc.view(), OscSection::viewPair);
+        keep ("tab", tabTouched ? host->shownTab() : -1, -1);
+        keep ("playPage", play->macroPage(), 0);
+    }
+    // the editor opens (or a project comes in): the screen as the project left it
+    void restoreView()
+    {
+        viewSeen = -1;
+        const int tab = proc.getViewSetting ("tab", -1);
+        if (isPositiveAndBelow (tab, NavStrip::numTabs)) selectTab (tab);
+        else showStart();
+        top.osc.setView (proc.getViewSetting ("oscView", OscSection::viewPair));
+        play->showMacroPage (proc.getViewSetting ("playPage", 0));
+        setView (proc.getViewSetting ("view", viewEdit));
+        viewSeen = proc.getViewRevision();
     }
     int currentView() const                                { return view; }
     void selectModulator (int k)                           { motion().select (k);  selectTab (NavStrip::tabMod1 + jlimit (0, numMod - 1, k)); }
@@ -385,6 +414,8 @@ public:
 
     void tick()
     {
+        if (proc.getViewRevision() != viewSeen) restoreView();   // a project came in while the editor was open: its view
+        keepView();
         const auto name = proc.getCurrentPresetName() + (proc.isModified() ? " *" : "");
         if (preset.getText() != name) preset.setText (name);
         namer.nameNewest (proc.getCurrentPresetName());   // the newest step gets a name for the undo list
@@ -714,6 +745,7 @@ private:
         nav.select (tab);
         host->show (tab);
         tabTouched = true;
+        keepView();
     }
     // the lower editor as it opens
     void showStart()
@@ -722,6 +754,7 @@ private:
         host->show (startTab);
         tabTouched = false;
         current = -1;
+        keepView();
     }
     void placeMoreButton()                                 { if (moreButton != nullptr) moreButton->setBounds (redoButton.getRight() + 4, 10, 54, 22); }
 
@@ -831,6 +864,7 @@ private:
     float glow = 0.0f;
     int voices = 0, current = -1;
     bool tabTouched = false;                               // a tab has been chosen since the lower editor was last put back as it opens
+    int viewSeen = -1;                                     // the processor's view revision the screen was set from (-1: not yet)
     int64 frame = 0;
     // the header's extras (StarHeaderExtras.h)
     GlyphButton menuButton { GlyphButton::dots }, undoListButton { GlyphButton::down };

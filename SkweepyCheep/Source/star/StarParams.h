@@ -155,6 +155,7 @@ struct FxParams
     int mode = 0;                    // fxModeName()
     float p4 = 0.5f;                 // Reverb: Decay (50 % = the length Size gives). Delay: Free Time (10 ms .. 2 s, used by the Free modes)
     float p5 = 0.0f;                 // Reverb: Early (reflections). Delay: Spread (the right side's echo is later, up to half as long again)
+    float send = 1.0f;               // Reverb and Delay: how much of the sound goes into the effect (1: as it always was). Mix is then the return
 };
 
 struct PadParams                     // the pad and the animator (StarAnimator.h). The engine does not read these: the processor does

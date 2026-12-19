@@ -3674,7 +3674,7 @@ inline void fromAudioScreenChecks()
         bool allOff = true;
         for (auto* b : fa->variant) allOff = allOff && ! b->isEnabled();
         const bool empty = ! fa->wave.isLoaded() && ! fa->make.isEnabled() && allOff && b8::shownIn (fa->load, ed) && ! b8::shownIn (fa->close, ed)
-                           && b8::shownIn (*fa, ed) && ! fa->play.isVisible();
+                           && b8::shownIn (*fa, ed) && b8::shownIn (fa->play, ed);
         const bool wants = fa->isInterestedInFileDrag ({ wav.getFullPathName() }) && fa->isInterestedInFileDrag ({ "/x/a.txt", "/x/b.FLAC" })
                            && ! fa->isInterestedInFileDrag ({ "/x/notes.txt" });
         fa->filesDropped ({ "/x/notes.txt", wav.getFullPathName() }, 20, 20);
@@ -3682,7 +3682,7 @@ inline void fromAudioScreenChecks()
         const auto r = fa->wave.range();
         say ("dropped: " + fa->wave.file.getFileName() + ", " + String (fa->wave.seconds(), 3) + " s; the chosen part " + String (r.start, 3) + " to " + String (r.end, 3) + " s");
         check (empty && wants, "FROM AUDIO: before a file there is LOAD AUDIO, no sound to make, the variant buttons are off; a drag is taken for "
-                               + match::fileExtensions().joinIntoString (", ") + " files only; there is no play button outside the standalone app");
+                               + match::fileExtensions().joinIntoString (", ") + " files only; the play button is there outside the standalone app too");
         check (fa->wave.isLoaded() && fa->wave.file == wav && std::abs (fa->wave.seconds() - 6.0) < 0.01 && std::abs (r.start) < 1.0e-12 && std::abs (r.end - match::maxSeconds) < 1.0e-9
                    && fa->make.isEnabled() && b8::shownIn (fa->close, ed) && ! b8::shownIn (fa->load, ed),
                "a dropped file loads: its name and length (6 s) show, and the chosen part is its first 4 s (match::maxSeconds)");
@@ -3733,10 +3733,10 @@ inline void fromAudioScreenChecks()
         w.setRange (0.5, 9.0);
         check (is (w.range().start, 0.5) && is (w.range().end, 4.5), "a part asked for longer than the limit is cut to 4 s (match::limitRange)");
         w.setRange (0.0, 4.0);
-        // the preview's reading of the chosen part (the player itself only plays in the standalone app)
-        gui::Preview pv;
-        const bool read = pv.prepare (wav, { 1.0, 3.0 });
-        check (read && std::abs (pv.buffer.getNumSamples() - 96000) <= 1 && std::abs (pv.rate - sr) < 1.0e-6 && pv.buffer.getMagnitude (0, pv.buffer.getNumSamples()) > 0.01f,
+        // the preview's reading of the chosen part (the processor plays it: MagpipesCheckF1.h)
+        const auto pv = match::previewOf (match::readClip (wav, 1.0, 3.0), sr);
+        const bool read = pv != nullptr && pv->audio.getNumSamples() > 0;
+        check (read && std::abs (pv->audio.getNumSamples() - 96000) <= 1 && std::abs (pv->rate - sr) < 1.0e-6 && pv->audio.getMagnitude (0, pv->audio.getNumSamples()) > 0.01f,
                "the preview reads exactly the chosen part (1 to 3 s: 96000 samples at 48 kHz) for its player");
     }
 

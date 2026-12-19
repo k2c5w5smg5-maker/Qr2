@@ -326,6 +326,13 @@ namespace
         B.c ("anim_dir", "Animator Direction", list (anim::directionNames()), anim::dirForward, [] (Params& p, float x) { p.pad.direction = whole (x); });
         B.c ("anim_mode", "Animator Mode", list (anim::modeNames()), anim::modeFollow, [] (Params& p, float x) { p.pad.mode = whole (x); });
         B.b ("anim_lock", "Animator Lock", false, [] (Params& p, float x) { p.pad.lock = yes (x); });
+        // added later again (a send into each effect: how much goes into a reverb or a delay; Mix is then the return). 100 % leaves
+        // every older sound as it was; the other types do not use it.
+        for (int k = 0; k < numFx; ++k)
+        {
+            const size_t z = (size_t) k;
+            B.f (pid::fx (k, "send"), String ("FX ") + (char) ('X' + k) + " Send", unit, 1.0f, percent, [z] (Params& p, float x) { p.fx[z].send = x; });
+        }
         return std::move (B.v);
     }
 }

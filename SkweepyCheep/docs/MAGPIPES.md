@@ -49,6 +49,10 @@ Left to right:
 - **?**: the help labels.
 - **Three icons**: Vary (opens the side panel on its Vary tab), a die (makes four new variations and plays the first; UNDO takes it
   back), and the side panel switch.
+
+The project remembers how you left the screen. When you open the window again it shows the same view (edit, browse or play), the
+same oscillator view (PAIR, TABLE or ALL), the same tab, the same page of big macros on the play view, and the side panel open or
+closed. The zoom is kept too. None of this is part of the sound: presets do not save it, and loading a preset does not change it.
 - **The voice lamps**: how many voices play now.
 - **LUFS**: the loudness meter. See [Loudness](#loudness).
 - **MAP**: connect a controller or a modulator to any control. See [MAP](#map).
@@ -158,6 +162,13 @@ The **•••** opens the amp envelope on one large card. The **Amp Env** tab 
 Three slots, **X**, **Y** and **Z**, as tabs. Each holds one of: Dimension, Equalizer, Flanger, Nonlinear Lab, Phaser, Quad Chorus,
 Reverb, Stereo Delay, Stereo Expander or Stereo Ring. Each has three controls and a **mix**. **ORDER** runs them one after another or
 side by side.
+
+The reverb and the delay add their sound to the dry sound, which always passes at full level. For these two the mix is called
+**return**: how much of the effect comes back. They also have a **send**: how much of the sound goes into the effect. Send starts at
+100 %, which is how the effect always sounded. At 0 nothing new goes in, and a tail that is ringing dies away. Turn the send down to
+keep the attack of a note out of a long reverb, or move it with a macro or a modulator to throw single notes into the delay. The
+other types blend the dry and the effect sound with their mix, and have no send. The effects card (**•••**) shows the send of all
+three slots.
 
 Two types have modes and two more controls:
 
@@ -315,7 +326,8 @@ Twelve keys under the macro strip choose the pattern the performers play. The pa
 - **PRESETS**, at the left: the preset list, with its search and filters.
 - **THE PAD**, in the middle. Drag the point. The point leaves a trail. X and Y also have a fader each, which a modulator can be
   dragged onto.
-- **The macros under the pad**: the first eight, big. The dot over a macro links it to the pad.
+- **The macros under the pad**: eight at a time, big. The switch at their left shows **1-8** or **9-16**. The dot over a macro links it
+  to the pad, so all sixteen macros can be linked. A small light on the switch means a macro on that page is linked.
 - **ANIMATOR**, at the right.
 - **CORNERS**, under the animator: what each corner holds, and how much of each corner you hear now.
 
@@ -329,7 +341,7 @@ corner 2 at the bottom right, corner 3 at the top left and corner 4 at the top r
 - The pad never turns the macro knobs. It moves the values the sound hears, so the host records no automation and UNDO is not filled
   up. A MAP route onto a linked macro adds its swing on top.
 - The frame icon at a corner stores the sixteen macro knobs, as they stand, into that corner. The die gives the linked macros random
-  values in that corner.
+  values in that corner, on both pages.
 - The corners and links belong to the sound. They are saved with your presets and the project. Init has none. UNDO does not bring them
   back.
 - The pad's position is two parameters, **Pad X** and **Pad Y**, so a host or a controller can move it.
@@ -406,14 +418,21 @@ preset puts the knobs back to 0.
 
 ![The From Audio tab](screens/magpipes-from-audio.png)
 
-From Audio turns a short recording into four Magpipes sounds. Use one note: a bass hit, a stab, a pluck, a pad or a sung vowel. It
-reads WAV, AIFF, FLAC, MP3 and Ogg. Load a file, or drop one on the tab.
+From Audio turns a short recording into four Magpipes sounds, or into a wavetable. Use one note: a bass hit, a stab, a pluck, a pad
+or a sung vowel. It reads WAV, AIFF, FLAC, MP3 and Ogg. Load a file, or drop one on the tab.
 
 - Choose up to 4 seconds of the file on the waveform.
+- **Play** plays the chosen part through Magpipes' own output, in the standalone app and in a host alike. The square button stops it.
+  It is added after the master and the loudness stage, at the host's sample rate. It also stops at its end, when the host's transport
+  starts or stops, and when you load a preset or a project. It is never saved.
+- **Use** chooses what MAKE SOUNDS, MAKE WAVETABLE and Play work from: **Whole** (the part as it is), **Tone** (only its steady
+  harmonics) or **Hits** (only its clicks, plucks and the noise of its attack). Tone and Hits add up to the whole part.
 - **MAKE SOUNDS** measures the part you chose: its pitch, how fast it gets loud and how it fades, its spectrum, where its brightness
   sits and how it moves, how noisy it is, odd against even harmonics, how it wobbles, and how wide it is.
 - The same things were measured once for every factory preset. The presets nearest to your recording are the starting points. Then a
   few controls are fitted: the amp envelope, the brightness, the noise and the wobble.
+- From **Hits**, the search counts the attack, the loudness shape and the noise more, and the pitch and the harmonics less. It does
+  not add an exciter of its own.
 - **Match to Imagine**: at Match you get the fit and nothing else. Towards Imagine, more of Vary's variation is added on top.
 - **Variant diversity**: at 0 all four start from the nearest preset. Higher, they start further down the list and differ more.
 - The line under the button gives the pitch it heard and the nearest presets.
@@ -425,13 +444,26 @@ reads WAV, AIFF, FLAC, MP3 and Ogg. Load a file, or drop one on the tab.
 - If nothing can be made, it says why: the part is too short, there is nothing to hear, the file cannot be read, or the stored preset
   measurements are out of date.
 
+**MAKE WAVETABLE** makes a wavetable from the chosen part (or its tone or hits) and puts it into the oscillator chosen beside it (Osc 1
+at first). That oscillator's Wavetable is set to User Wavetable.
+
+- It finds the pitch, then takes up to 64 single cycles, spread from where the sound starts to where it has faded 30 dB. Playing
+  through Position goes through the recording: the first frame is its start, the last frame its end.
+- Each cycle is read at the pitch heard at that moment, drawn at the table's frame length, and turned so the frames line up. It has no
+  DC, and the table is brought up to full level.
+- It works in the background. The line under the button says what it made, and warns when the oscillator is off.
+- The table is saved with the project and with your presets, like a wavetable you load from a file.
+- A part with no steady pitch (a noise, a drum, a chord) or one that is too short gives a message, and the oscillator keeps what it had.
+- Loading one of the four made sounds afterwards sets the oscillator's Wavetable from that sound. Your table stays in the user slot.
+
 What it does not do:
 
-- It does not make a wavetable from the recording. The four sounds are factory presets moved towards it.
-- It does not separate a mix into parts, follow chords or several notes, or rebuild the recording's own effects.
-- They share its pitch, its loudness shape and its brightness, not its exact tone.
-- The play button that previews the chosen part is in the standalone app only. A plug-in has no clean way to play a file past the
-  host, so in a plug-in there is no play button.
+- The four sounds are factory presets moved towards the recording. They share its pitch, its loudness shape and its brightness, not
+  its exact tone. For its exact tone, make a wavetable.
+- A wavetable holds one cycle per frame. Noise, breath and the attack's click do not survive in it, and neither does vibrato faster
+  than the frames.
+- Tone and Hits split one recording by how steady it is. It does not separate a mix into instruments, follow chords or several notes,
+  or rebuild the recording's own effects.
 
 When the factory presets or the engine's sound change, measure the presets again:
 `skweepy_magpipes_check --features Source/star/StarPresetFeatures.h`. The check tool fails until you do.

@@ -4,7 +4,8 @@
 // inserts, amp, effects); a strip of tabs; the lower editor that shows the chosen tab; the macro strip, the pattern keys and a
 // keyboard. Each section's "..." button opens every control of that part on a card over the dimmed screen.
 // BROWSE on the band (or a click on the preset's name) puts the browse view (StarBrowser.h) where the top row, strip and lower editor are;
-// PLAY puts the play view (StarPlayView.h) there: the presets, the pad with its four corners, the animator and eight big macros.
+// PLAY puts the play view (StarPlayView.h) there: the presets, the pad with its four corners, the animator and the big macros
+// (eight at a time: 1-8 or 9-16).
 // A parameter that has no control on any of these gets one on a MORE sheet (StarMore.h). Today there is no such parameter.
 // The side panel (StarSidePanel.h) opens at the right: variations of the sound, sounds from a recording, six character knobs.
 // Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
@@ -107,6 +108,9 @@ public:
     // the views (for the check tool). BROWSE on the header, or a click on the preset's name, opens the browse view
     // (StarBrowser.h) in place of the top row, the strip and the lower editor; a second click goes back to EDIT. PLAY on the
     // header does the same with the play view (StarPlayView.h): frameArea ("play") is where it lies.
+    // The open view, the oscillators' view (PAIR, TABLE, ALL), the tab chosen in the strip and the play view's macro page are kept
+    // in the processor (StarProcessor::getViewSetting) as they change, saved with the project only, and shown again when the
+    // editor opens (or when a project is loaded while it is open). The zoom and the side panel are kept on the state as before.
     enum View { viewPlay = 0, viewEdit, viewBrowse };
     void setView (int view);
     int currentView() const;

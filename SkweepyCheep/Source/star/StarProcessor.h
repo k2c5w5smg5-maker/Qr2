@@ -14,6 +14,7 @@
 #include "../midi/PolyMidi.h"
 #include "StarAnimator.h"
 #include "StarEngine.h"
+#include "StarFromAudioTools.h"
 #include "StarMatch.h"
 #include "StarMutate.h"
 #include "StarParameters.h"
@@ -145,6 +146,32 @@ public:
     int getFromAudioAuditioned() const;                // which one the sound is now: 0..3, or -1
     juce::Thread::ThreadID getFromAudioThreadId() const;   // the worker's thread (nullptr before the first job), for the check tool
 
+    // ---- From Audio: a wavetable from the recording, and the preview (StarFromAudioTools.h) ----
+    // Message thread. Each job runs on a background worker of its own and returns at once; nothing waits for it. A finished
+    // job is taken in by collectFromAudioTools(), which the screen calls as it ticks and a timer of the processor's own calls
+    // too (so a table still arrives with the editor closed). `part` is match::Part: the whole chosen part, its tone or its hits.
+    // makeWavetableFromAudio: a wavetable from the chosen part goes into oscillator `osc` (0..numWt-1) as its user wavetable,
+    // and that oscillator's Wavetable is set to the user slot. It is saved with the project and with user presets like any
+    // user wavetable. Material without a steady pitch, or too short, gives a message and changes nothing.
+    void makeWavetableFromAudio (const juce::File& file, double start, double end, int osc, int part = match::partWhole);
+    bool isMakingWavetable() const;
+    int getWavetableFromAudioRevision() const                 { return tableRevision.load(); }   // goes up when a table job has been taken in
+    juce::String getWavetableFromAudioMessage() const;        // what the last table job said (made, or why not)
+    bool wasWavetableFromAudioMade() const                    { return tableMade.load(); }
+    // previewFromAudio: the chosen part (or its tone or hits) is read in the background, resampled to the host's rate, and
+    // then plays once through the plug-in's own output, added after the master (after the loudness stage). It stops at its
+    // end, at stopPreview(), when the host's transport starts or stops, and when a preset, Init or a project is loaded. It
+    // is never saved.
+    void previewFromAudio (const juce::File& file, double start, double end, int part = match::partWhole);
+    void stopPreview();
+    bool isPreviewPlaying() const;
+    bool isPreviewPending() const;                            // still being read
+    double getPreviewSeconds() const;                         // how far it has played, in seconds of the part
+    juce::String getPreviewMessage() const;                   // why the last preview could not play (empty when it could)
+    // hands a prepared buffer to the audio thread and plays it (message thread; previewFromAudio ends here)
+    void playPreviewBuffer (std::unique_ptr<match::PreviewAudio> audio);
+    void collectFromAudioTools();
+
     // presets
     const std::vector<StarPreset>& getFactoryPresets() const  { return factory; }
     void loadFactoryPreset (int index);
@@ -159,6 +186,17 @@ public:
     juce::File getUserPresetFolder() const;
     void setUserPresetFolder (const juce::File& f)           { userFolder = f; }
     juce::ChangeBroadcaster& getPresetBroadcaster()           { return presetBroadcaster; }
+
+    // ---- what the screen showed: the open view, the oscillators' view, the tab, the play view's macro page ----
+    // Kept with the project (a <View> element in the plug-in's state) and nowhere else: never in a preset, never in UNDO, never
+    // heard. Loading a preset or Init leaves it alone; loading a project brings the project's (none saved: none). The editor
+    // writes a setting when the player changes it (a setting at its default is taken out, so an editor nobody touched saves
+    // nothing) and reads them when it opens. Any thread (guarded by the lock). A setting that is not there reads as `fallback`.
+    int getViewSetting (const juce::String& key, int fallback) const;
+    void setViewSetting (const juce::String& key, int value);
+    void removeViewSetting (const juce::String& key);
+    juce::StringArray getViewSettingNames() const;         // the settings there are now (for the check tool)
+    int getViewRevision() const                               { return viewRevision.load(); }   // goes up when a project brings its settings
 
     // The names the screen shows under the sixteen macros and the mod wheel. They belong to the sound: saved with user presets and
     // the project. A factory preset brings the names written in the bank; a preset saved without names (and any macro the bank
@@ -218,13 +256,15 @@ private:
     juce::ChangeBroadcaster presetBroadcaster;
     juce::File userFolder;
     Names soundNames;                                   // guarded by lock (the host may save from another thread)
+    juce::NamedValueSet viewSettings;                   // what the screen showed (getViewSetting): guarded by lock
+    std::atomic<int> viewRevision { 0 };
     std::atomic<int> namesRevision { 0 };
 
     std::array<std::atomic<float>, perfCells> perfValue, perfSlope;
 
     struct UserTable { std::shared_ptr<Table> table; juce::String name; juce::MemoryBlock data; };
     std::array<UserTable, numWt> userTables;
-    std::vector<std::pair<std::shared_ptr<Table>, juce::uint32>> retiredTables;
+    std::vector<std::pair<std::shared_ptr<Table>, juce::uint32>> retiredTables;   // with the block count when retired: freed by dropRetired()
     juce::ChangeBroadcaster wavetableBroadcaster;
     void setUserTableFrames (int osc, const juce::String& name, const juce::MemoryBlock& frames, int frameCount);
 
@@ -285,6 +325,33 @@ private:
 
     // From Audio: the worker (made at the first job; destroyed first, as it reads `factory`)
     std::unique_ptr<match::Worker> fromAudio;
+
+    // From Audio's wavetable and preview: their workers (each thread starts at its first job), and what the screen reads back
+    match::ToolWorker tableWorker, previewWorker;
+    std::atomic<int> tableRevision { 0 };
+    std::atomic<bool> tableMade { false };
+    juce::String tableMessage, previewMessage;          // guarded by lock
+    struct ToolTimer final : juce::Timer
+    {
+        explicit ToolTimer (StarProcessor& p) : owner (p) {}
+        void timerCallback() override             { owner.collectFromAudioTools(); }
+        StarProcessor& owner;
+    } toolTimer { *this };
+    // the preview: the buffer the audio thread plays (handed over by pointer, kept alive here until the audio thread has
+    // finished a block after it was replaced). The audio thread only reads it. Each flag names the buffer it is about, so a
+    // late word about an old buffer never stops a new one.
+    std::unique_ptr<match::PreviewAudio> previewHeld;   // message thread
+    std::vector<std::pair<std::unique_ptr<match::PreviewAudio>, juce::uint32>> retiredPreviews;
+    std::atomic<match::PreviewAudio*> previewLive { nullptr };     // what to play (null: nothing)
+    std::atomic<match::PreviewAudio*> previewEnded { nullptr };    // set by the audio thread: this one has ended (or stopped)
+    std::atomic<match::PreviewAudio*> previewStopFor { nullptr };  // a stop asked for this one
+    std::atomic<double> previewPos { 0.0 };             // how far it has played, in the buffer's samples (for the screen)
+    const match::PreviewAudio* audioPreview = nullptr;  // audio thread: the buffer it plays, and where
+    double audioPreviewPos = 0.0;
+    int hostWasPlaying = -1;                            // audio thread: the transport as the last block saw it (-1: not yet)
+    std::atomic<juce::uint32> audioBlocks { 0 };        // goes up at the end of every processBlock: what was retired before can go
+    void mixPreview (juce::AudioBuffer<float>&, bool stopNow);    // audio thread
+    void dropRetired();                                 // message thread: frees retired tables and previews the audio thread is done with
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StarProcessor)
 };

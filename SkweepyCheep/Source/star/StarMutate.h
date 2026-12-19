@@ -399,6 +399,7 @@ namespace detail
                 s.set (pid::fx (g, "type"), (float) fxReverb);  s.set (pid::fx (g, "mode"), 1.0f);                 // Hall
                 s.set (pid::fx (g, "p1"), 0.55f);  s.set (pid::fx (g, "p2"), 0.5f);  s.set (pid::fx (g, "p3"), 0.1f);
                 s.set (pid::fx (g, "p4"), 0.55f);  s.set (pid::fx (g, "p5"), 0.0f);  s.set (pid::fx (g, "mix"), mix);
+                s.set (pid::fx (g, "send"), 1.0f);                                                                 // all of the sound goes in
                 added = true;
                 return g;
             }

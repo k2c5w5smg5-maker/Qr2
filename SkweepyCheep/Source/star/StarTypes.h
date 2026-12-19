@@ -139,6 +139,10 @@ inline const char* fxModeName (int type, int mode)
         default:       return "Normal";
     }
 }
+// a send and a return (added later): the reverb and the delay add their wet sound to the dry one, so Mix is their return, and
+// Send is how much of the sound goes into them (100 % is how they always sounded). The other types blend dry and wet and have no send.
+inline bool fxHasSend (int type)       { return type == fxReverb || type == fxDelay; }
+inline const char* fxMixLabel (int type)   { return fxHasSend (type) ? "Return" : "Mix"; }
 inline const StrList& fxRouteNames()   { static const StrList n { "X > Y > Z", "X | Y, > Z", "X | Y | Z" }; return n; }
 
 // ---- modulators ------------------------------------------------------------------------------------------------------------------

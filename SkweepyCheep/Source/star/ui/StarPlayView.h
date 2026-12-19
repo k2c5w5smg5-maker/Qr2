@@ -10,7 +10,8 @@
 //                forth; Follow runs on, Retrigger starts again at each note, Freeze stands still. The lock keeps the animator as
 //                it is when a preset loads.
 //   CORNERS      under the animator: what each corner holds, and how much of each corner is heard now.
-//   MACROS       under the pad: the first eight macros, big, with their names, and the link dot over each one.
+//   MACROS       under the pad: eight macros at a time, big, with their names, and the link dot over each one. The switch at
+//                their left shows Macro 1 to 8 or Macro 9 to 16; a small light on it says a macro on that page is linked.
 // The pad and the animator are worked out in the processor (StarAnimator.h): the macro parameters themselves are never written.
 // Corner 1 is the pad's bottom left (x 0, y 0), corner 2 the bottom right, corner 3 the top left and corner 4 the top right.
 #pragma once
@@ -253,6 +254,37 @@ public:
         g.drawEllipse (r.reduced (0.7f), 1.3f);
         if (on || over) g.setColour (on ? c : c.withAlpha (0.35f));
         if (on || over) g.fillEllipse (r.reduced (d * (down ? 0.36f : 0.3f)));
+    }
+};
+
+// ---- the switch beside the big macros: "1-8" or "9-16". Lit when its page shows; a small light when a macro on it is linked.
+// It only chooses what the screen shows, so it does not toggle by itself (the MAP leaves it alone) ---------------------------------------------
+class MacroPageButton final : public Button
+{
+public:
+    explicit MacroPageButton (int pageIndex, int perPage) : Button ("page"), page (pageIndex), first (pageIndex * perPage), count (perPage)
+    {
+        setTooltip ("Show Macro " + String (first + 1) + " to " + String (first + count) + " here, with their link dots");
+    }
+    const int page, first, count;
+    bool anyLinked = false;
+    void paintButton (Graphics& g, bool over, bool down) override
+    {
+        const auto& pal = palOf (*this);
+        const bool on = getToggleState();
+        const auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (on ? pal.accent.withAlpha (0.20f) : Colour (0xff050709).withAlpha (over ? 0.95f : 0.8f));
+        g.fillRoundedRectangle (r, 5.0f);
+        g.setColour (on ? pal.accent : Colours::white.withAlpha (over || down ? 0.30f : 0.12f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, on ? 1.3f : 1.0f);
+        g.setColour (on ? pal.accent : pal.label.withMultipliedAlpha (over ? 0.95f : 0.7f));
+        g.setFont (spaced (9.5f, 0.08f));
+        g.drawFittedText (String (first + 1) + "-" + String (first + count), r.toNearestInt().withTrimmedBottom (6), Justification::centred, 1, 0.7f);
+        if (anyLinked)
+        {
+            g.setColour (hue::macro());
+            g.fillEllipse (Rectangle<float> (5.0f, 5.0f).withCentre ({ r.getCentreX(), r.getBottom() - 6.0f }));
+        }
     }
 };
 
@@ -614,7 +646,8 @@ private:
 class PlayView final : public Page
 {
 public:
-    static constexpr int numBig = 8;                       // the big macros under the pad: Macro 1 to 8
+    static constexpr int numBig = 8;                       // the big macros under the pad, at a time: Macro 1 to 8, or 9 to 16
+    static constexpr int numPages = (int) numMacro / numBig;
 
     PlayView (StarProcessor& p, PresetCatalog& presets) : Page (p), catalog (presets), list (presets), pad (p), animator (p), corners (p)
     {
@@ -648,8 +681,15 @@ public:
         speed->labelWidth = 50;
         speed->setTooltip ("How fast the point goes round, from one lap in 50 s to four laps a second (when Sync is Free)");
 
-        // the eight big macros, each with its link dot
-        for (int k = 0; k < numBig; ++k)
+        // the sixteen big macros, each with its link dot, eight at a time; the switch at their left chooses which eight
+        for (int pg = 0; pg < numPages; ++pg)
+        {
+            auto* b = own (new MacroPageButton (pg, numBig));
+            b->onClick = [this, pg] { showMacroPage (pg); };
+            macroArea.addAndMakeVisible (b);
+            pageButtons.push_back (b);
+        }
+        for (int k = 0; k < (int) numMacro; ++k)
         {
             auto& kn = knob (macroArea, pid::macro (k), proc.getMacroName (k));
             kn.setTooltip ("Macro " + String (k + 1) + ". When its dot is lit it follows the pad, and the knob is where it stands when the dot is put out");
@@ -659,6 +699,7 @@ public:
             bigKnobs.push_back (&kn);
             dots.push_back (dot);
         }
+        showMacroPage (0);
         namesSeen = proc.getNamesRevision();
         tick();
     }
@@ -678,8 +719,25 @@ public:
     DirectionSwitch* direction = nullptr;
     ModeSwitch* mode = nullptr;
     ArcFader* speed = nullptr;
-    ArcKnob* macroKnob (int k) const                       { return isPositiveAndBelow (k, numBig) ? bigKnobs[(size_t) k] : nullptr; }
-    LinkDot* linkDot (int k) const                         { return isPositiveAndBelow (k, numBig) ? dots[(size_t) k] : nullptr; }
+    // macro k's big knob and its dot, 0..15 (only the shown page's eight are on the screen)
+    ArcKnob* macroKnob (int k) const                       { return isPositiveAndBelow (k, (int) numMacro) ? bigKnobs[(size_t) k] : nullptr; }
+    LinkDot* linkDot (int k) const                         { return isPositiveAndBelow (k, (int) numMacro) ? dots[(size_t) k] : nullptr; }
+    MacroPageButton* pageButton (int pg) const             { return isPositiveAndBelow (pg, numPages) ? pageButtons[(size_t) pg] : nullptr; }
+    // which eight big macros show: page 0 is Macro 1 to 8, page 1 Macro 9 to 16
+    int macroPage() const                                  { return page; }
+    void showMacroPage (int pg)
+    {
+        page = jlimit (0, numPages - 1, pg);
+        for (int k = 0; k < (int) numMacro; ++k)
+        {
+            const bool here = k / numBig == page;
+            bigKnobs[(size_t) k]->setVisible (here);
+            dots[(size_t) k]->setVisible (here);
+        }
+        for (auto* b : pageButtons) b->setToggleState (b->page == page, dontSendNotification);
+        if (macroArea.getWidth() > 0) resized();
+        repaint();
+    }
 
     // a click on a macro's dot. Linking it first sets all four corners to where its knob stands, so the sound does not jump;
     // the player then stores or rolls corners to make the pad move it.
@@ -718,11 +776,11 @@ public:
         if (proc.getNamesRevision() != namesSeen)
         {
             namesSeen = proc.getNamesRevision();
-            for (int k = 0; k < numBig; ++k) bigKnobs[(size_t) k]->setLabel (proc.getMacroName (k));
+            for (int k = 0; k < (int) numMacro; ++k) bigKnobs[(size_t) k]->setLabel (proc.getMacroName (k));
         }
         const auto st = proc.getStatus();
         bool changed = false;
-        for (int k = 0; k < numBig; ++k)
+        for (int k = 0; k < (int) numMacro; ++k)
             if (std::abs (st.macroHeard[(size_t) k] - heardNow[(size_t) k]) > 0.003f) { heardNow[(size_t) k] = st.macroHeard[(size_t) k];  changed = true; }
         if (changed) repaint (macroArea.getBounds());
         const bool free = whole (state, "anim_sync") == 0;
@@ -745,7 +803,7 @@ public:
         // under each big macro: the value it is heard at (its knob, the MAP, the pad)
         const auto area = macroArea.getBounds();
         sleek::card (g, area.toFloat().expanded (8.0f, 6.0f), 12.0f);
-        for (int k = 0; k < numBig; ++k)
+        for (int k = page * numBig; k < (page + 1) * numBig; ++k)
         {
             const auto kb = bigKnobs[(size_t) k]->getBounds().translated (area.getX(), area.getY());
             const auto slot = Rectangle<float> ((float) kb.getX() + 10.0f, (float) kb.getBottom() + 3.0f, (float) kb.getWidth() - 20.0f, 2.0f);
@@ -780,11 +838,14 @@ public:
         mode->setBounds (AnimatorPanel::modeArea());
         speed->setBounds (AnimatorPanel::speedArea());
 
-        const int cell = macroArea.getWidth() / numBig;
-        for (int k = 0; k < numBig; ++k)
+        // the page switch at the left, then the shown eight
+        const int switchW = 40, left = switchW + 6, cell = (macroArea.getWidth() - left) / numBig;
+        for (int pg = 0; pg < numPages; ++pg) pageButtons[(size_t) pg]->setBounds (0, 14 + pg * 42, switchW, 38);
+        for (int k = 0; k < (int) numMacro; ++k)
         {
-            dots[(size_t) k]->setBounds (k * cell + cell / 2 - 8, 0, 16, 16);
-            bigKnobs[(size_t) k]->setBounds (k * cell + 2, 18, cell - 4, 84);
+            const int i = k % numBig;
+            dots[(size_t) k]->setBounds (left + i * cell + cell / 2 - 8, 0, 16, 16);
+            bigKnobs[(size_t) k]->setBounds (left + i * cell + 2, 18, cell - 4, 84);
         }
     }
 
@@ -796,14 +857,21 @@ private:
             const bool on = proc.isPadLinked (d->macro);
             if (d->getToggleState() != on) { d->setToggleState (on, dontSendNotification);  repaint (padCard);  corners.repaint(); }
         }
+        for (auto* b : pageButtons)
+        {
+            bool any = false;
+            for (int k = b->first; k < b->first + b->count; ++k) any = any || proc.isPadLinked (k);
+            if (any != b->anyLinked) { b->anyLinked = any;  b->repaint(); }
+        }
     }
 
     Component macroArea;
     Rectangle<int> padCard;
     std::vector<ArcKnob*> bigKnobs;
     std::vector<LinkDot*> dots;
-    std::array<float, numBig> heardNow {};
-    int namesSeen = -1, frames = 0;
+    std::vector<MacroPageButton*> pageButtons;
+    std::array<float, numMacro> heardNow {};
+    int namesSeen = -1, frames = 0, page = 0;
 };
 
 } // namespace skweepy::star::gui

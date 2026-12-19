@@ -275,6 +275,7 @@ int main (int argc, char** argv)
     mapScreenChecks();
     presetRefChecks();
     moreChecks();
+    frameChecks();                                          // B1: the new frame
 
     std::cout << (failures == 0 ? "PASSED" : "FAILED (" + String (failures) + ")") << std::endl;
     return failures == 0 ? 0 : 1;

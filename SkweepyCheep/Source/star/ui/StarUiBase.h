@@ -1,7 +1,8 @@
 // Magpipes: what every part of the editor is built from. A sheet owns its controls and knows which parameter each one is tied
 // to; a page is a sheet of the synth itself. Then the small helpers and the pictures: the dome's scope, an oscillator's table and
 // its wave, a level bar, the envelope and modulator curves, a performer's steps, the count of matrix routes.
-// StarPanels.h (the pop-up panels), StarMain.h (the main screen), StarMore.h (the MORE panel) and StarEditor.cpp build on this.
+// StarPanels.h (the panels), StarTopRow.h, StarNav.h, StarEditorHost.h and StarMacroStrip.h (the frame), StarMore.h (the MORE
+// panel) and StarEditor.cpp build on this.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -87,6 +88,14 @@ public:
         parent.addAndMakeVisible (t);
         return *t;
     }
+    // a control of another kind that is tied to a parameter: the sheet owns it and remembers the parameter
+    template <class T> T& tied (Component& parent, T* control, const String& id)
+    {
+        own (control);
+        parent.addAndMakeVisible (control);
+        ids.add (id);
+        return *control;
+    }
     virtual void tick() {}
 };
 
@@ -100,6 +109,22 @@ public:
 
 // a phosphor trace with its glow
 inline void trace (Graphics& g, const Path& p, Colour c, float thickness, float alpha = 1.0f)   { sleek::glowStroke (g, p, c, thickness, alpha); }
+
+// a few lines of plain words on the window: what a part does, or what to do next
+class Note final : public Component
+{
+public:
+    explicit Note (const String& t = {}, float size = 11.5f, Justification j = Justification::topLeft) : text (t), height (size), just (j)   { setInterceptsMouseClicks (false, false); }
+    void setText (const String& t)                         { if (t != text) { text = t;  repaint(); } }
+    void paint (Graphics& g) override
+    {
+        g.setColour (palOf (*this).label.withMultipliedAlpha (0.75f));
+        g.setFont (thin (height));
+        g.drawFittedText (text, getLocalBounds(), just, jmax (1, (int) ((float) getHeight() / (height + 2.0f))), 0.85f);
+    }
+private:
+    String text;  float height;  Justification just;
+};
 
 // ---- the dome's screen: both oscillators' waves, as an old oscilloscope draws them --------------------------------------------------
 class DomeScope final : public Component
@@ -445,8 +470,45 @@ private:
     RangedAudioParameter* held = nullptr;                  // the pattern, held for MAP while the mouse is down
 };
 
-// ---- the small pictures on the main screen's tiles -------------------------------------------------------------------------------------
-// a small picture that opens a pop-up when clicked
+// ---- a tracker's curve: five points, the output for an input of 0, 25, 50, 75 and 100 % -------------------------------------------------
+class TrackPic final : public Component
+{
+public:
+    TrackPic (APVTS& s, int tracker) : state (s), k (tracker)  { setInterceptsMouseClicks (false, false); }
+    bool lit = false;                                      // the tracker whose tab is chosen
+    void paint (Graphics& g) override
+    {
+        const auto& pal = palOf (*this);
+        auto r = getLocalBounds().toFloat();
+        drawScreen (g, pal, r, 8.0f);
+        auto inner = r.reduced (12.0f, 10.0f);
+        g.setColour (pal.displayGrid);
+        for (int j = 0; j < trackPoints; ++j)
+        {
+            const float x = inner.getX() + inner.getWidth() * (float) j / (float) (trackPoints - 1);
+            g.drawVerticalLine (roundToInt (x), inner.getY(), inner.getBottom());
+        }
+        g.drawHorizontalLine (roundToInt (inner.getBottom()), inner.getX(), inner.getRight());
+        Path p;
+        std::array<Point<float>, trackPoints> at;
+        for (int j = 0; j < trackPoints; ++j)
+        {
+            const float v = real (state, pid::track (k, ("p" + String (j + 1)).toRawUTF8()));
+            at[(size_t) j] = { inner.getX() + inner.getWidth() * (float) j / (float) (trackPoints - 1), inner.getBottom() - v * inner.getHeight() };
+            if (j == 0) p.startNewSubPath (at[0]); else p.lineTo (at[(size_t) j]);
+        }
+        trace (g, p, pal.line, 1.6f, lit ? 1.0f : 0.7f);
+        g.setColour (lit ? runningLight() : pal.line);
+        for (const auto& q : at) g.fillEllipse (q.x - 3.0f, q.y - 3.0f, 6.0f, 6.0f);
+        sleek::screenEdge (g, r, 8.0f, lit ? runningLight() : pal.accent);
+    }
+private:
+    APVTS& state;
+    int k;
+};
+
+// ---- the small pictures ----------------------------------------------------------------------------------------------------------------
+// a small picture that does something when clicked
 class Clicky : public Component, public SettableTooltipClient
 {
 public:

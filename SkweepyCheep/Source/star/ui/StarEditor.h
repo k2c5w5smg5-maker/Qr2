@@ -1,8 +1,8 @@
-// Magpipes: the editor, dressed as a flying saucer from an old science-fiction film. Up top a chrome band with running lights that
-// glow with what is playing, a glass dome where the oscillators' waves are drawn in phosphor green, the preset browser, SAVE, INIT,
-// UNDO and REDO on the left and the output on the right. Everything else is on one screen: a tile for each part of the synth (the
-// eight oscillators, PM and noise, the inserts, filter, amp, routing, modulators, performers, matrix, effects and voices), each opening
-// a pop-up with every control of that part; then the sixteen macros and a keyboard.
+// Magpipes: the editor. A frame in the arrangement of a large wavetable synth: a slim chrome band on top with running lights
+// that glow with what is playing (the name, a small scope, the presets, SAVE, INIT, UNDO, REDO, the loudness and MAP pills and the
+// output); under it the top row of seven sections in the order the sound runs through them (pitch, oscillators, noise, filter,
+// inserts, amp, effects); a strip of tabs; the lower editor that shows the chosen tab; the macro strip, the pattern keys and a
+// keyboard. Each section's "..." button opens every control of that part on a card over the dimmed screen.
 // A parameter that has no control on any of these gets one on a MORE sheet (StarMore.h). Today there is no such parameter.
 // Night only: deep space with stars, chrome controls in a black trim, phosphor green light, amber running lights.
 #pragma once
@@ -44,10 +44,13 @@ public:
     void resized() override;
 
     // what the mouse does, without it (for the check tool)
-    void showPage (int page);                          // opens that pop-up (pageNames() order); -1 closes it
-    int currentPage() const;                           // the open pop-up, or -1 for the main screen
-    int pageCount() const;                             // the eleven pop-ups, and after them the MORE sheets (none when every parameter has its place)
-    juce::StringArray pageParameters() const;          // the parameters the main screen, the eleven pop-ups, the deck and the pills hold
+    // A "page" is what the lower editor or the card over the screen shows, in pageNames() order: 0 oscillators, 1 PM and noise,
+    // 2 inserts, 3 filter, 4 amp envelope and 9 effects open on the card; 5 routing, 6 modulators, 7 performers and trackers,
+    // 8 matrix and 10 voices are tabs of the lower editor. -1: the card is closed and the lower editor is as it opens.
+    void showPage (int page);                          // shows that page; -1 closes the card and puts the lower editor back as it opens
+    int currentPage() const;                           // the page shown last, or -1
+    int pageCount() const;                             // the eleven pages, and after them the MORE sheets (none when every parameter has its place)
+    juce::StringArray pageParameters() const;          // the parameters the frame, the eleven pages and the pills hold
     juce::StringArray moreParameters() const;          // the parameters that have their control on a MORE sheet
     void pretendUnclaimedForTests (const juce::StringArray& ids);   // makes the MORE sheets again, as if no page claimed these parameters
     static const juce::StringArray& pageNames();
@@ -60,6 +63,15 @@ public:
     juce::Rectangle<int> patchCell (int dst, int src) const;   // a cell of the routing pop-up's patch grid, in the editor's coordinates
     void drawStep (int step, float value);             // as if the step's bar were dragged to this height
     void refreshForTests();
+
+    // the frame (for the check tool)
+    juce::StringArray sectionNames() const;            // the top row's sections, left to right as they lie on the screen
+    int tabCount() const;                              // the tabs of the navigation strip
+    juce::String tabName (int tab) const;
+    void selectTab (int tab);                          // as if the tab were clicked
+    int shownTab() const;                              // the tab whose part the lower editor shows
+    juce::Component* shownTabPanel() const;            // what the lower editor shows for it
+    juce::Rectangle<int> frameArea (const juce::String& name) const;   // where a part of the frame lies: "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard"
 
     static constexpr int baseWidth = 1280, baseHeight = 900;
 

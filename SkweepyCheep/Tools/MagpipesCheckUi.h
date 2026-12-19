@@ -1,5 +1,5 @@
-// The Magpipes check tool: the checks of the editor. The saucer and its pop-ups, every parameter within reach, the MAP on the
-// screen, and the MORE panel. Track B (the screen) adds its checks here. The sound's checks are in MagpipesCheckEngine.h.
+// The Magpipes check tool: the checks of the editor. The frame and its cards, every parameter within reach, the MAP on the
+// screen, the MORE panel, and the frame's own checks (B1). Track B (the screen) adds its checks here. The sound's checks are in MagpipesCheckEngine.h.
 #pragma once
 
 #include "MagpipesCheckBase.h"
@@ -8,6 +8,8 @@
 #include "ui/MapPanel.h"
 #include "star/ui/StarEditor.h"
 #include "star/ui/StarMore.h"
+
+#include <set>
 
 namespace magcheck
 {
@@ -420,6 +422,266 @@ inline void mapScreenChecks()
             }
             m.clear();
         }
+    }
+}
+
+// ---- B1: the new frame ---------------------------------------------------------------------------------------------------------------
+// The chrome band, the top row of seven sections, the strip of twenty tabs, the lower editor, the macros, the pattern keys and the
+// keyboard. SKWEEPY_B1_SHOTS=folder writes a picture of every tab and of every card into that folder.
+inline void frameChecks()
+{
+    using mapcheck::screen::Witness;
+    std::cout << "---- B1: the new frame" << std::endl;
+    const auto say = [] (const String& s) { std::cout << "      " << s << std::endl; };
+    StarProcessor p;
+    p.loadFactoryPreset (3);
+
+    // ---- building the editor writes nothing
+    std::vector<float> before;
+    for (auto* q : p.getParameters()) before.push_back (q->getValue());
+    Witness witness;
+    for (auto* q : p.getParameters()) q->addListener (&witness);
+    std::unique_ptr<AudioProcessorEditor> base (p.createEditor());
+    auto* ed = dynamic_cast<StarEditor*> (base.get());
+    check (ed != nullptr, "the frame: Magpipes' editor opens");
+    if (ed == nullptr) return;
+    ed->refreshForTests();
+    int moved = 0;
+    StringArray movedIds;
+    for (int i = 0; i < p.getParameters().size(); ++i)
+        if (! mapcheck::screen::same (p.getParameters()[i]->getValue(), before[(size_t) i]))
+        {
+            ++moved;
+            if (auto* w = dynamic_cast<AudioProcessorParameterWithID*> (p.getParameters()[i])) movedIds.add (w->paramID);
+        }
+    if (moved > 0) say ("^ written: " + movedIds.joinIntoString (" "));
+    check (moved == 0 && witness.changed.empty() && witness.begins == 0 && witness.ends == 0,
+           "building the editor and its first refresh write nothing to any parameter (" + String (p.getParameters().size()) + " compared, " + String (moved) + " differ)");
+    for (auto* q : p.getParameters()) q->removeListener (&witness);
+
+    // ---- the parts of the frame: where they lie
+    const StringArray parts { "header", "top row", "strip", "lower editor", "macros", "pattern keys", "keyboard" };
+    bool apart = true;
+    for (int i = 0; i < parts.size(); ++i)
+    {
+        const auto a = ed->frameArea (parts[i]);
+        apart = apart && ! a.isEmpty() && Rectangle<int> (StarEditor::baseWidth, StarEditor::baseHeight).contains (a);
+        for (int j = 0; j < i; ++j) apart = apart && ! a.intersects (ed->frameArea (parts[j]));
+        if (i > 0) apart = apart && a.getY() >= ed->frameArea (parts[i - 1]).getBottom();          // top to bottom, in this order
+    }
+    check (apart, "the header, top row, strip, lower editor, macros, pattern keys and keyboard lie inside the window, top to bottom, none over another");
+
+    // ---- the top row: seven sections in the reference's order, and nothing sticks out of its section
+    const StringArray wanted { "PITCH", "OSCILLATORS", "NOISE", "FILTER", "INSERTS", "AMP", "EFFECTS" };
+    const auto names = ed->sectionNames();
+    say ("the top row, left to right: " + names.joinIntoString (", "));
+    check (names == wanted, "the top row holds seven sections in this order: " + wanted.joinIntoString (", "));
+    {
+        // every control on the screen as it opens lies inside the card that holds it, and inside the window
+        std::vector<Component*> all;
+        mapcheck::screen::collect (*ed, all, nullptr);
+        const auto shown = [&] (Component& c)
+        {
+            for (auto* q = &c; q != nullptr && q != ed; q = q->getParentComponent()) if (! q->isVisible()) return false;
+            return true;
+        };
+        int controls = 0, outside = 0;
+        StringArray where;
+        for (auto* c : all)
+        {
+            const bool control = dynamic_cast<Slider*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr
+                                 || dynamic_cast<skweepy::bass::ui::Knob*> (c) != nullptr;
+            if (! control || ! shown (*c) || c->getParentComponent() == nullptr) continue;
+            ++controls;
+            const auto inWindow = ed->getLocalArea (c, c->getLocalBounds());
+            if (! c->getParentComponent()->getLocalBounds().contains (c->getBounds()) || ! ed->getLocalBounds().contains (inWindow))
+            {
+                ++outside;
+                if (where.size() < 6) where.add (inWindow.toString());
+            }
+        }
+        if (outside > 0) say ("^ sticking out: " + where.joinIntoString ("; "));
+        check (controls > 150 && outside == 0, "every control on the screen as it opens lies inside the card that holds it and inside the window (" + String (controls) + " controls)");
+    }
+
+    // ---- the strip: twenty tabs, and each shows its part in the lower editor
+    StringArray tabNames;
+    for (int t = 0; t < ed->tabCount(); ++t) tabNames.add (ed->tabName (t));
+    say ("the strip: " + tabNames.joinIntoString (" | "));
+    check (ed->tabCount() == 20 && tabNames[0] == "Voice" && tabNames[1] == "Routing" && tabNames[2] == "Amp Env" && tabNames[3] == "Mod 1" && tabNames[10] == "Mod 8"
+               && tabNames[11] == "Perf 1" && tabNames[14] == "Track 1" && tabNames[18] == "Random" && tabNames[19] == "Matrix",
+           "the strip has twenty tabs: Voice, Routing, Amp Env, Mod 1 to 8, Perf 1 to 3, Track 1 to 4, Random, Matrix");
+    {
+        const auto lower = ed->frameArea ("lower editor");
+        const int pageOf[20] = { 10, 5, 4, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 6, 8 };
+        bool each = true;
+        StringArray bad;
+        std::set<Component*> panels;
+        for (int t = 0; t < ed->tabCount(); ++t)
+        {
+            ed->selectTab (t);
+            ed->refreshForTests();
+            auto* panel = ed->shownTabPanel();
+            bool ok = panel != nullptr && ed->shownTab() == t && ed->currentPage() == pageOf[t];
+            if (ok)
+            {
+                for (auto* q = panel; q != nullptr && q != ed; q = q->getParentComponent()) ok = ok && q->isVisible();
+                const auto at = ed->getLocalArea (panel, panel->getLocalBounds());
+                int visibleChildren = 0;
+                for (auto* c : panel->getChildren()) if (c->isVisible() && ! c->getBounds().isEmpty()) ++visibleChildren;
+                ok = ok && ! at.isEmpty() && lower.contains (at) && at.getWidth() >= lower.getWidth() - 30 && visibleChildren > 0;
+                panels.insert (panel);
+            }
+            if (! ok) { each = false;  bad.add (tabNames[t]); }
+        }
+        if (! bad.isEmpty()) say ("^ no panel shown for: " + bad.joinIntoString (", "));
+        say (String ((int) panels.size()) + " different panels behind the twenty tabs");
+        check (each && panels.size() == 7, "every tab shows its panel, filling the lower editor, and the page it stands for (voices, routing, amp envelope, modulators, performers, random values, matrix)");
+
+        // the modulator tabs choose the modulator, the performer and tracker tabs theirs
+        ed->selectTab (3 + 4);
+        const bool mod5 = ed->currentPage() == 6;
+        ed->selectModulator (6);
+        const bool mod7 = ed->shownTab() == 3 + 6 && ed->currentPage() == 6;
+        ed->selectPerformer (2);
+        const bool perf3 = ed->shownTab() == 11 + 2 && ed->currentPage() == 7;
+        ed->showPage (3);
+        const bool card = ed->currentPage() == 3;
+        ed->selectTab (1);
+        const bool cardGone = ed->currentPage() == 5;
+        ed->showPage (-1);
+        const bool start = ed->currentPage() == -1 && ed->shownTab() == 2;
+        ed->showPage (8);
+        const bool matrixTab = ed->shownTab() == 19 && ed->currentPage() == 8;
+        ed->showPage (-1);
+        check (mod5 && mod7 && perf3 && card && cardGone && start && matrixTab,
+               "the hooks keep their meaning: selectModulator (6) shows Mod 7, selectPerformer (2) Perf 3, showPage (8) the Matrix tab; a tab closes the card; showPage (-1) puts back the Amp Env tab");
+    }
+
+    // ---- every parameter has a control that a MAP drop reaches: on the frame itself, then with the six cards that open from "..."
+    {
+        using skweepy::ui::MapButton;
+        using skweepy::ui::mapParamProperty;
+        auto& m = p.modMap;
+        auto* pill = MapButton::findIn (*ed);
+        if (pill != nullptr) pill->mouseUp (mapcheck::screen::click (*pill));
+        auto* panel = pill != nullptr ? pill->getPanel() : nullptr;
+        check (panel != nullptr, "the frame has the MAP pill, and it opens the panel");
+        if (panel != nullptr)
+        {
+            auto* host = panel->getParentComponent();
+            const int lfoB = m.numOwnSources() + 1;
+            std::vector<float> was;
+            for (int i = 0; i < m.numParams(); ++i) was.push_back (m.param (i)->getValue());
+            std::vector<bool> reached ((size_t) m.numParams(), false);
+            const auto shown = [&] (Component& c)
+            {
+                for (auto* q = &c; q != nullptr && q != ed; q = q->getParentComponent()) if (! q->isVisible()) return false;
+                return true;
+            };
+            const auto dropOnAll = [&]
+            {
+                std::vector<Component*> all;
+                mapcheck::screen::collect (*ed, all, panel);
+                for (auto* c : all)
+                {
+                    const bool control = c->getProperties().contains (mapParamProperty) || dynamic_cast<Slider*> (c) != nullptr
+                                         || dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr;
+                    if (! control || ! shown (*c)) continue;
+                    const auto at = host->getLocalPoint (c, c->getLocalBounds().getCentre());
+                    if (! host->getLocalBounds().contains (at)) continue;
+                    if (panel->getBounds().contains (at))
+                        panel->moveTo ({ at.x > host->getWidth() / 2 ? 4 : host->getWidth(), at.y > host->getHeight() / 2 ? 4 : host->getHeight() });
+                    if (panel->controlAt (at) != c) continue;
+                    const int r = panel->dropAt (lfoB, at);
+                    if (r < 0) continue;
+                    reached[(size_t) m.route (r).param] = true;
+                    m.removeRoute (r);
+                }
+                if (panel->litSource() >= 0) panel->clickSource (panel->litSource());
+                panel->tick();
+            };
+            const auto count = [&] { return (int) std::count (reached.begin(), reached.end(), true); };
+            ed->showPage (-1);
+            dropOnAll();
+            const int onStart = count();
+            for (int t = 0; t < ed->tabCount(); ++t) { ed->selectTab (t);  dropOnAll(); }
+            const int onFrame = count();
+            for (int k = 0; k < numWt; ++k) { ed->selectOscillator (k);  dropOnAll(); }
+            for (int page : { 1, 2, 3, 4, 9 }) { ed->showPage (page);  dropOnAll(); }
+            ed->showPage (-1);
+            skweepy::ui::LoudnessButton::openAllIn (*ed);                          // the loudness controls are behind the LUFS pill
+            dropOnAll();
+            std::vector<skweepy::ui::LoudnessButton*> lufs;
+            mapcheck::screen::collect (*ed, lufs, nullptr);
+            for (auto* b : lufs) b->close();
+            StringArray none;
+            for (int i = 0; i < m.numParams(); ++i) if (! reached[(size_t) i]) none.add (m.paramId (i));
+            say (String (onStart) + " parameters take a drop on the screen as it opens, " + String (onFrame) + " on the frame with its twenty tabs, "
+                 + String (count()) + " of " + String (m.numParams()) + " with the cards that open from the sections' \"...\" buttons and the loudness panel");
+            if (! none.isEmpty()) say ("^ no control takes a drop for: " + none.joinIntoString (" "));
+            int off = 0;
+            for (int i = 0; i < m.numParams(); ++i) if (std::abs (m.param (i)->getValue() - was[(size_t) i]) > 1.0e-6f) ++off;
+            check (none.isEmpty() && onFrame > onStart && m.numRoutes() == 0 && off == 0,
+                   "every parameter has a control that a MAP drop reaches on the frame, on a section's card or behind the LUFS pill, and every parameter is where it was afterwards");
+            pill->close();
+        }
+        m.clear();
+    }
+
+    // ---- the window is scaled from its height, and pictures are written at 1x and 0.5x
+    {
+        ed->setSize (StarEditor::baseWidth * 3 / 4, StarEditor::baseHeight * 3 / 4);
+        auto* panel = ed->shownTabPanel();
+        const auto at = ed->getLocalArea (panel, panel->getLocalBounds());
+        const auto want = ed->frameArea ("lower editor").toFloat() * 0.75f;
+        check (std::abs ((float) at.getY() - want.getY()) <= 1.5f && std::abs ((float) at.getHeight() - want.getHeight()) <= 1.5f && std::abs ((float) at.getWidth() - want.getWidth()) <= 1.5f,
+               "at three quarters of the height the whole frame is drawn at three quarters of its size (the lower editor at " + at.toString() + ")");
+        ed->setSize (StarEditor::baseWidth, StarEditor::baseHeight);
+    }
+    {
+        const char* env = std::getenv ("SKWEEPY_B1_SHOTS");
+        const auto folder = env != nullptr ? File (String (env)) : File::getSpecialLocation (File::tempDirectory).getChildFile ("skweepy_magpipes_b1_" + String (Time::getMillisecondCounter()));
+        folder.createDirectory();
+        const auto write = [&folder] (Component& c, const String& name, float scale)
+        {
+            auto image = c.createComponentSnapshot (c.getLocalBounds(), true, scale);
+            const auto file = folder.getChildFile (name);
+            file.deleteFile();
+            bool ok = image.isValid();
+            {
+                FileOutputStream out (file);
+                PNGImageFormat png;
+                ok = ok && out.openedOk() && png.writeImageToStream (image, out);
+            }
+            ok = ok && file.getSize() > 1000;
+            if (ok)
+                if (auto back = ImageFileFormat::loadFrom (file); ! back.isValid() || back.getWidth() != image.getWidth() || back.getHeight() != image.getHeight()) ok = false;
+            return ok;
+        };
+        ed->showPage (-1);
+        ed->refreshForTests();
+        const bool full = write (*ed, "frame_1x.png", 1.0f), half = write (*ed, "frame_half.png", 0.5f);
+        check (full && half, "pictures of the frame are written at 1x (1280 x 900) and at 0.5x (640 x 450) without error");
+        if (env != nullptr)                                                        // every tab and every card, to look at
+        {
+            bool all = true;
+            for (int t = 0; t < ed->tabCount(); ++t)
+            {
+                ed->selectTab (t);
+                ed->refreshForTests();
+                all = write (*ed, "tab_" + String (t).paddedLeft ('0', 2) + "_" + tabNames[t].replaceCharacter (' ', '_') + ".png", 1.0f) && all;
+            }
+            for (int page : { 0, 1, 2, 3, 4, 9 })
+            {
+                ed->showPage (page);
+                ed->refreshForTests();
+                all = write (*ed, "card_" + String (page).paddedLeft ('0', 2) + ".png", 1.0f) && all;
+            }
+            ed->showPage (-1);
+            say ("pictures of every tab and card in " + folder.getFullPathName() + (all ? "" : " (some failed)"));
+        }
+        else folder.deleteRecursively();
     }
 }
 

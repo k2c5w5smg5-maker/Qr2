@@ -1,5 +1,7 @@
 // Magpipes: the main screen. A tile for each part of the synth, with the few controls played most and a way into that part's
 // pop-up panel; and the control deck with the sixteen macros.
+// Nothing uses this file since the new frame (StarTopRow.h, StarNav.h, StarEditorHost.h, StarMacroStrip.h) took its place. It is
+// left in the tree for now; the last package takes it out.
 #pragma once
 
 #include "StarUiBase.h"

@@ -1,6 +1,9 @@
-// Magpipes: the eleven pop-up panels. Each holds every control of one part of the synth: the oscillators, the phase modulators
+// Magpipes: the eleven panels. Each holds every control of one part of the synth: the oscillators, the phase modulators
 // and noise, the inserts, the filter, the amp envelope, the routing, the modulators, the performers and trackers, the matrix,
-// the effects and the voices. The editor (StarEditor.cpp) shows one at a time on a card over the dimmed main screen.
+// the effects and the voices.
+// Five of them have their home in the frame's lower editor (StarEditorHost.h) and are laid out for it, 1264 by 300: the
+// routing, the modulators, the performers and trackers, the matrix and the voices. The other six open from a section's
+// "..." button, on a card over the dimmed screen (StarEditor.cpp).
 #pragma once
 
 #include "StarUiBase.h"
@@ -37,7 +40,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        pic->setBounds (r.removeFromLeft (300));
+        pic->setBounds (r.removeFromLeft (jmin (300, getWidth() / 4)));
         r.removeFromLeft (12);
         const auto row = [] (Rectangle<int> a, const std::vector<Component*>& cs)
         {
@@ -84,7 +87,7 @@ public:
             b->setRadioGroupId (771);
             b->setClickingTogglesState (true);
             skweepy::ui::setMapParam (*b, {});                                     // MAP: it shows a modulator's panel, it is no parameter
-            b->onClick = [this, k] { select (k); };
+            b->onClick = [this, k] { select (k);  if (onPick) onPick (k); };
             listBox->addAndMakeVisible (b);
             pick.push_back (b);
             auto* bar = own (new Bar (runningLight()));
@@ -97,6 +100,7 @@ public:
         }
         select (0);
     }
+    std::function<void (int)> onPick;                      // one of the page's own switches chose a modulator
     void select (int k)
     {
         selected = jlimit (0, numMod - 1, k);
@@ -104,17 +108,18 @@ public:
         panelBox->title = "MODULATOR " + String (selected + 1) + String::fromUTF8 ("   \xc2\xb7   ROUTE IT ON THE MATRIX");
         panelBox->repaint();
     }
+    int selectedModulator() const                          { return selected; }
     void resized() override
     {
-        listBox->setBounds (0, 0, 200, getHeight());
-        panelBox->setBounds (208, 0, getWidth() - 208, getHeight());
+        listBox->setBounds (0, 0, 132, getHeight());
+        panelBox->setBounds (138, 0, getWidth() - 138, getHeight());
         auto lb = listBox->body();
         const int h = lb.getHeight() / numMod;
         for (int k = 0; k < numMod; ++k)
         {
-            auto cell = lb.removeFromTop (h).reduced (0, 3);
-            bars[(size_t) k]->setBounds (cell.removeFromRight (10));
-            cell.removeFromRight (6);
+            auto cell = lb.removeFromTop (h).reduced (0, 2);
+            bars[(size_t) k]->setBounds (cell.removeFromRight (9));
+            cell.removeFromRight (5);
             pick[(size_t) k]->setBounds (cell);
         }
         for (auto* pn : panels) pn->setBounds (panelBox->body());
@@ -157,12 +162,12 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        auto top = r.removeFromTop (30);
+        auto top = r.removeFromTop (26);
         patTitle->setBounds (top.removeFromLeft (70));
         const int bw = top.getWidth() / perfPatterns;
         for (auto* b : patterns) b->setBounds (top.removeFromLeft (bw).reduced (2, 1));
-        r.removeFromTop (6);
-        auto bottom = r.removeFromBottom (74);
+        r.removeFromTop (4);
+        auto bottom = r.removeFromBottom (68);
         steps->setBounds (r);
         lay (bottom, { { ctl[0], 56 }, { ctl[1], 110 }, { ctl[2], 110 }, { ctl[3], 0 }, { ctl[4], 0 }, { ctl[5], 0 }, { ctl[6], 96 } });
         for (auto* c : { ctl[0], ctl[6] }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
@@ -194,7 +199,7 @@ public:
             b->setRadioGroupId (772);
             b->setClickingTogglesState (true);
             skweepy::ui::setMapParam (*b, {});                                     // MAP: it shows a performer's panel, it is no parameter
-            b->onClick = [this, k] { select (k); };
+            b->onClick = [this, k] { select (k);  if (onPick) onPick (k); };
             perfBox->addAndMakeVisible (b);
             pick.push_back (b);
             auto* panel = own (new PerfPanel (p, k));
@@ -211,25 +216,67 @@ public:
             for (int j = 0; j < trackPoints; ++j)
                 T.points.push_back (&knob (*trackBox, pid::track (k, ("p" + String (j + 1)).toRawUTF8()), j == 0 ? "low" : j == trackPoints - 1 ? "high" : String (j + 1),
                                            "Tracker " + String (k + 1) + ": the output where the input is " + String (j * 25) + " %"));
+            T.pic = own (new TrackPic (state, k));
+            trackBox->addChildComponent (T.pic);
         }
         select (0);
     }
+    std::function<void (int)> onPick;                      // one of the page's own switches chose a performer
     void select (int k)
     {
         selected = jlimit (0, numPerf - 1, k);
         for (int i = 0; i < numPerf; ++i) { panels[(size_t) i]->setVisible (i == selected);  pick[(size_t) i]->setToggleState (i == selected, dontSendNotification); }
+        showTrackers (-1);
+    }
+    // The page has two faces. With a performer chosen: that performer large, the four trackers small beside it. With a
+    // tracker chosen (0 to 3; -1: none): the four trackers side by side over the whole page, each with its curve.
+    void showTrackers (int tracker)
+    {
+        const int was = wideTracker;
+        wideTracker = jlimit (-1, numTrack - 1, tracker);
+        perfBox->setVisible (wideTracker < 0);
+        trackBox->title = wideTracker < 0 ? String ("TRACKERS") : String::fromUTF8 ("TRACKERS   \xc2\xb7   EACH BENDS ITS INPUT THROUGH FIVE POINTS: THE OUTPUT AT 0, 25, 50, 75 AND 100 %");
+        for (int k = 0; k < numTrack; ++k)
+        {
+            track[(size_t) k].pic->setVisible (wideTracker >= 0);
+            track[(size_t) k].pic->lit = k == wideTracker;
+            track[(size_t) k].name->setText (wideTracker >= 0 ? "TRACKER " + String (k + 1) : "T" + String (k + 1));
+            track[(size_t) k].name->dim = wideTracker >= 0 && k != wideTracker;
+        }
+        if ((was < 0) != (wideTracker < 0)) resized();
+        repaint();
     }
     PerfPanel& panel (int k)                               { return *panels[(size_t) jlimit (0, numPerf - 1, k)]; }
     int selectedPerformer() const                          { return selected; }
+    int shownTracker() const                               { return wideTracker; }
     void resized() override
     {
+        if (wideTracker >= 0)                              // the trackers alone: four cards side by side
+        {
+            trackBox->setBounds (getLocalBounds());
+            auto t = trackBox->body();
+            const int gap = 14, w = (t.getWidth() - gap * (numTrack - 1)) / numTrack;
+            for (int k = 0; k < numTrack; ++k)
+            {
+                auto& T = track[(size_t) k];
+                auto cell = Rectangle<int> (t.getX() + k * (w + gap), t.getY(), w, t.getHeight());
+                auto top = cell.removeFromTop (54);
+                T.name->setBounds (top.removeFromLeft (96));
+                T.src->setBounds (top.removeFromRight (150).withSizeKeepingCentre (150, 52));
+                auto knobs = cell.removeFromBottom (86);
+                const int kw = knobs.getWidth() / trackPoints;
+                for (auto* kn : T.points) kn->setBounds (knobs.removeFromLeft (kw));
+                T.pic->setBounds (cell.reduced (kw / 2 - 12, 2));    // the curve's five points stand over the five knobs
+            }
+            return;
+        }
         perfBox->setBounds (0, 0, 820, getHeight());
-        trackBox->setBounds (828, 0, getWidth() - 828, getHeight());
+        trackBox->setBounds (826, 0, getWidth() - 826, getHeight());
         auto b = perfBox->body();
-        auto top = b.removeFromTop (50);
+        auto top = b.removeFromTop (44);
         remote->setBounds (top.removeFromRight (150));
-        for (auto* p : pick) p->setBounds (top.removeFromLeft (150).withSizeKeepingCentre (144, 30));
-        b.removeFromTop (6);
+        for (auto* p : pick) p->setBounds (top.removeFromLeft (150).withSizeKeepingCentre (144, 28));
+        b.removeFromTop (2);
         for (auto* pn : panels) pn->setBounds (b);
         auto t = trackBox->body();
         const int h = t.getHeight() / numTrack;
@@ -243,15 +290,19 @@ public:
             for (auto* kn : T.points) kn->setBounds (row.removeFromLeft (kw));
         }
     }
-    void tick() override                                   { panels[(size_t) selected]->tick(); }
+    void tick() override
+    {
+        if (wideTracker < 0) panels[(size_t) selected]->tick();
+        else for (auto& T : track) T.pic->repaint();
+    }
 private:
-    struct Track { Title* name = nullptr;  Choice* src = nullptr;  std::vector<Knob*> points; };
+    struct Track { Title* name = nullptr;  Choice* src = nullptr;  std::vector<Knob*> points;  TrackPic* pic = nullptr; };
     Group *perfBox = nullptr, *trackBox = nullptr;
     std::vector<TextButton*> pick;
     std::vector<PerfPanel*> panels;
     Choice* remote = nullptr;
     std::array<Track, numTrack> track;
-    int selected = 0;
+    int selected = 0, wideTracker = -1;
 };
 
 // the matrix: thirty-two rows of source, amount, destination and what scales it
@@ -261,6 +312,7 @@ public:
     explicit MatrixPage (StarProcessor& p) : Page (p)
     {
         box = &group (*this, String::fromUTF8 ("MODULATION MATRIX   \xc2\xb7   SOURCE  >  AMOUNT  >  DESTINATION,  SCALED BY"));
+        box->titleHeight = 24;  box->titleSize = 12.5f;
         for (int s = 0; s < numSlots; ++s)
         {
             Row r;
@@ -279,15 +331,16 @@ public:
     void resized() override
     {
         box->setBounds (getLocalBounds());
-        auto b = box->body();
-        const int colW = (b.getWidth() - 16) / 2;
-        const int rowsPerCol = numSlots / 2;
+        auto b = box->body().withTrimmedBottom (-4);
+        const int cols = 3, gap = 14;                                               // three columns of eleven rows
+        const int colW = (b.getWidth() - gap * (cols - 1)) / cols;
+        const int rowsPerCol = (numSlots + cols - 1) / cols;
         const int h = b.getHeight() / rowsPerCol;
         for (int s = 0; s < numSlots; ++s)
         {
             auto& r = rows[(size_t) s];
-            auto row = Rectangle<int> (b.getX() + (s / rowsPerCol) * (colW + 16), b.getY() + (s % rowsPerCol) * h, colW, h).reduced (0, 1);
-            lay (row, { { r.num, 24 }, { r.src, 150 }, { r.amt, 0 }, { r.dst, 190 }, { r.via, 120 } });
+            auto row = Rectangle<int> (b.getX() + (s / rowsPerCol) * (colW + gap), b.getY() + (s % rowsPerCol) * h, colW, h).reduced (0, 1);
+            lay (row, { { r.num, 18 }, { r.src, 98 }, { r.amt, 0 }, { r.dst, 126 }, { r.via, 92 } }, 3);
         }
     }
 private:
@@ -624,6 +677,8 @@ public:
         }
     }
     int mask (int d) const                                 { return whole (state, pid::routeIn (d)); }
+    // how much room the names take: at the left for the rows', on top for the columns'
+    void setNameRoom (int atLeft, int onTop)               { left = atLeft;  top = onTop;  resized();  repaint(); }
     // where a cell is: the wire from output `src` into input `d`
     Rectangle<int> cellBounds (int d, int src) const
     {
@@ -688,10 +743,10 @@ private:
     };
     Rectangle<int> cells() const
     {
-        const int left = 92, top = 86;
         const int cw = (getWidth() - left) / numRouteSrcs, ch = (getHeight() - top) / numRouteDsts;
         return { left, top, cw, ch };
     }
+    int left = 92, top = 86;                               // the room for the rows' names and for the columns' names
     APVTS& state;
     OwnedArray<ParameterAttachment> attach;
     std::vector<RangedAudioParameter*> params;
@@ -710,28 +765,39 @@ public:
         fbHp->setTooltip ("LOW CUT: the feedback loses its lows, so a bass does not swamp the loop");
         modA = &choice (*this, pid::modAudio (0), "mod audio 1");
         modB = &choice (*this, pid::modAudio (1), "mod audio 2");
-        note = &title (*this, "", 11.0f);
+        note = own (new Note());
+        addAndMakeVisible (note);
         grid = own (new PatchGrid (state));
+        grid->setNameRoom (84, 74);
         addAndMakeVisible (grid);
         for (int d = 0; d < numRouteDsts; ++d) ids.add (pid::routeIn (d));
     }
     void resized() override
     {
         auto r = getLocalBounds();
-        auto top = r.removeFromTop (92);
-        lay (top, { { route, 300 }, { feedback, 90 }, { fbTap, 150 }, { fbHp, 90 }, { modA, 150 }, { modB, 150 } }, 10);
-        fbHp->setBounds (fbHp->getBounds().withSizeKeepingCentre (90, 30));
-        for (auto* c : { (Component*) route, (Component*) fbTap, (Component*) modA, (Component*) modB }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 54));
-        note->setBounds (r.removeFromTop (20));
-        r.removeFromTop (4);
-        grid->setBounds (r);
+        auto col = r.removeFromLeft (264);                                         // the controls, in a column at the left
+        r.removeFromLeft (14);
+        grid->setBounds (r);                                                       // the grid has the rest
+        route->setBounds (col.removeFromTop (52));
+        col.removeFromTop (2);
+        auto fb = col.removeFromTop (78);
+        feedback->setBounds (fb.removeFromLeft (80));
+        fb.removeFromLeft (4);
+        fbTap->setBounds (fb.removeFromTop (50));
+        fbHp->setBounds (fb.withSizeKeepingCentre (fb.getWidth() - 8, 24));
+        col.removeFromTop (2);
+        auto mods = col.removeFromTop (52);
+        modA->setBounds (mods.removeFromLeft (mods.getWidth() / 2));
+        modB->setBounds (mods);
+        col.removeFromTop (4);
+        note->setBounds (col.reduced (4, 0));
     }
     void tick() override
     {
         const bool custom = whole (state, "route") == rCustom;
         grid->setAlpha (custom ? 1.0f : 0.45f);
-        note->setText (custom ? "CUSTOM: CLICK A CELL TO WIRE AN OUTPUT (ACROSS) INTO AN INPUT (DOWN). FEEDBACK HERE IS WHAT THE FEEDBACK ROW TAKES."
-                              : "THE GRID IS USED WHEN THE SIGNAL FLOW IS CUSTOM (IT STARTS AS A > B > FILTER > C). ODD OSCILLATORS TAKE THE FIRST PATH OF A SPLIT LAYOUT.");
+        note->setText (custom ? "Custom: click a cell to wire an output (across) into an input (down). Feedback here is what the feedback row takes."
+                              : "The grid is used when the signal flow is Custom (it starts as A > B > Filter > C). Odd oscillators take the first path of a split layout.");
         grid->repaint();
     }
     PatchGrid& patch()                                     { return *grid; }
@@ -739,7 +805,7 @@ private:
     Choice *route = nullptr, *fbTap = nullptr, *modA = nullptr, *modB = nullptr;
     Knob* feedback = nullptr;
     ParamButton* fbHp = nullptr;
-    Title* note = nullptr;
+    Note* note = nullptr;
     PatchGrid* grid = nullptr;
 };
 
@@ -828,14 +894,23 @@ public:
         auto vb = voiceBox->body();
         lay (vb.removeFromTop (58), { { vmode, 150 }, { harmony, 150 }, { nullptr, 0 }, { wide, 140 }, { glideAlways, 150 } });
         for (auto* c : { (Component*) glideAlways, (Component*) wide }) c->setBounds (c->getBounds().withSizeKeepingCentre (c->getWidth(), 30));
-        const int kw = vb.getWidth() / (int) voice.size();
-        for (auto* k : voice) k->setBounds (vb.removeFromLeft (kw));
+        const int perRow = vb.getHeight() >= 190 ? ((int) voice.size() + 1) / 2 : (int) voice.size();      // two rows when there is room for them
+        const int rows = ((int) voice.size() + perRow - 1) / perRow, kw = vb.getWidth() / perRow, kh = vb.getHeight() / rows;
+        for (int i = 0; i < (int) voice.size(); ++i)
+            voice[(size_t) i]->setBounds (Rectangle<int> (vb.getX() + (i % perRow) * kw, vb.getY() + (i / perRow) * kh, kw, kh).withSizeKeepingCentre (kw, jmin (kh, 112)));
         auto wb = windBox->body();
         wind->setBounds (wb.removeFromTop (58));
         breathBar->setBounds (wb.removeFromRight (12).reduced (0, 4));
         wb.removeFromRight (6);
         windLamp->setBounds (wb.removeFromBottom (16));
-        lay (wb, { { breathLevel, 0 }, { breathBright, 0 }, { lipVibrato, 0 }, { breathSmooth, 0 } });
+        if (wb.getHeight() >= 150)                                                  // two by two when there is room
+        {
+            const int cw = wb.getWidth() / 2, ch = wb.getHeight() / 2;
+            int i = 0;
+            for (auto* k : { breathLevel, breathBright, lipVibrato, breathSmooth }) { k->setBounds (wb.getX() + (i % 2) * cw, wb.getY() + (i / 2) * ch, cw, ch);  ++i; }
+        }
+        else lay (wb, { { breathLevel, 0 }, { breathBright, 0 }, { lipVibrato, 0 }, { breathSmooth, 0 } });
+        for (auto* k : { breathLevel, breathBright, lipVibrato, breathSmooth }) k->setBounds (k->getBounds().withSizeKeepingCentre (k->getWidth(), jmin (k->getHeight(), 112)));
     }
     void tick() override
     {

@@ -1,6 +1,8 @@
-// Magpipes: the editor itself. The saucer on top, the main screen, the card that holds one pop-up panel at a time, and what the
-// check tool asks of it. The parts are in headers beside this file: StarUiBase.h (the page, the helpers, the pictures),
-// StarPanels.h (the eleven pop-up panels), StarMain.h (the main screen's tiles and the macro deck), StarMore.h (the MORE panel).
+// Magpipes: the editor itself. The frame (the chrome band, the top row, the strip, the lower editor, the macros, the pattern keys
+// and the keyboard), the card that holds one panel at a time over the dimmed screen, and what the check tool asks of it. The
+// parts are in headers beside this file: StarUiBase.h (the page, the helpers, the pictures), StarPanels.h (the eleven panels),
+// StarTopRow.h (the seven sections), StarNav.h (the strip), StarEditorHost.h (the lower editor), StarMacroStrip.h (the macros
+// and the pattern keys), StarMore.h (the MORE panel).
 #include "StarEditor.h"
 
 #include "../StarProcessor.h"
@@ -9,7 +11,10 @@
 
 #include "StarUiBase.h"
 #include "StarPanels.h"
-#include "StarMain.h"
+#include "StarTopRow.h"
+#include "StarNav.h"
+#include "StarEditorHost.h"
+#include "StarMacroStrip.h"
 #include "StarMore.h"
 
 using namespace juce;
@@ -22,7 +27,7 @@ using namespace skweepy::star::gui;
 namespace
 {
 
-// ---- the pop-up: the window dims, and a card in the middle holds one part's controls; a click outside it or Esc closes it ---------
+// ---- the card: the window dims, and a card in the middle holds one part's controls; a click outside it or Esc closes it ---------
 class Overlay final : public Component
 {
 public:
@@ -77,32 +82,55 @@ private:
 } // namespace
 
 // =====================================================================================================================================
-// the saucer, the main screen and the pop-ups
+// the frame: the chrome band, the top row, the strip, the lower editor, the macros, the pattern keys and the keyboard
 // =====================================================================================================================================
 
 class StarEditor::Content final : public Component
 {
 public:
-    // the pop-ups, in the order the check tool and showPage() number them, with each card's size
+    // the pages, in the order the check tool and showPage() number them, with the size of the card each opens on
+    enum { popOsc = 0, popPmNoise, popInserts, popFilter, popAmp, popRouting, popMods, popPerform, popMatrix, popFx, popVoice, numPops };
     struct PopInfo { const char* name;  int w, h; };
     static const PopInfo& popInfo (int i)
     {
         static const PopInfo info[] = { { "OSCILLATORS", 1080, 350 }, { "PHASE MODULATORS AND NOISE", 1000, 320 }, { "INSERTS", 1000, 320 }, { "FILTER", 1000, 270 },
                                         { "AMP ENVELOPE", 900, 340 }, { "ROUTING", 1120, 580 }, { "MODULATORS", 1240, 560 }, { "PERFORMERS AND TRACKERS", 1240, 460 },
                                         { "MODULATION MATRIX", 1240, 580 }, { "EFFECTS", 1100, 340 }, { "VOICES, UNISON AND NURAD", 1240, 320 } };
-        return info[jlimit (0, MainScreen::numPops - 1, i)];
+        return info[jlimit (0, numPops - 1, i)];
+    }
+    // the five pages that are tabs of the lower editor
+    static bool inLowerEditor (int pop)                    { return pop == popRouting || pop == popMods || pop == popPerform || pop == popMatrix || pop == popVoice; }
+    // the page a tab stands for
+    static int pageOfTab (int tab)
+    {
+        if (tab == NavStrip::tabVoice) return popVoice;
+        if (tab == NavStrip::tabRouting) return popRouting;
+        if (tab == NavStrip::tabAmpEnv) return popAmp;
+        if (tab < NavStrip::tabPerf1) return popMods;
+        if (tab < NavStrip::tabRandom) return popPerform;
+        if (tab == NavStrip::tabRandom) return popMods;                    // the random values are modulation sources too
+        return popMatrix;
+    }
+    static constexpr int startTab = NavStrip::tabAmpEnv;  // the tab the lower editor shows as it opens
+
+    // where each part of the frame lies (at 1280 x 900)
+    static Rectangle<int> area (const String& name)
+    {
+        if (name == "header")       return { 0, 0, baseWidth, 44 };
+        if (name == "top row")      return { 8, 48, 1264, 300 };
+        if (name == "strip")        return { 8, 352, 1264, 68 };
+        if (name == "lower editor") return { 8, 424, 1264, 300 };
+        if (name == "macros")       return { 8, 728, 1264, 60 };
+        if (name == "pattern keys") return { 8, 790, 1264, 24 };
+        if (name == "keyboard")     return { 8, 818, 1264, 78 };
+        return {};
     }
 
     Content (StarEditor& ed, StarProcessor& p)
-        : editor (ed), proc (p), scope (p), screen (p), deck (p), master (p.apvts, "master", "master"),
+        : editor (ed), proc (p), scope (p), top (p), nav (p), macros (p), patterns (p), master (p.apvts, "master", ""),
           keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard), loudness (*this, p.loudness, ufoPalette().accent),
           mapButton (*this, p.modMap, ufoPalette().accent)
     {
-        addAndMakeVisible (loudness);
-        addAndMakeVisible (mapButton);
-        addAndMakeVisible (screen);
-        screen.open = [this] (int pop, int item) { open (pop, item); };
-
         pops.push_back (std::make_unique<OscPopup> (p));
         pops.push_back (std::make_unique<PmNoisePanel> (p));
         pops.push_back (std::make_unique<InsertsPanel> (p));
@@ -114,11 +142,27 @@ public:
         pops.push_back (std::make_unique<MatrixPage> (p));
         pops.push_back (std::make_unique<FxPanel> (p));
         pops.push_back (std::make_unique<VoicePanel> (p));
-        for (auto& pg : pops) overlay.addChildComponent (*pg);
-        overlay.onClose = [this] { close(); };
-        addChildComponent (overlay);
+        host = std::make_unique<EditorHost> (p, *pops[popVoice], *pops[popRouting], motion(), perform(), *pops[popMatrix]);
+        for (int i = 0; i < numPops; ++i)
+            if (! inLowerEditor (i)) overlay.addChildComponent (*pops[(size_t) i]);
+        overlay.onClose = [this] { closeCard(); };
 
-        preset.arrowWidth = 30;
+        // the frame
+        for (Component* c : { (Component*) &top, (Component*) &nav, (Component*) host.get(), (Component*) &macros, (Component*) &patterns, (Component*) &keyboard })
+            addAndMakeVisible (c);
+        top.osc.onOpenOsc = [this] (int osc) { open (popOsc, osc); };
+        top.pitch.onMore   = [this] { selectTab (NavStrip::tabVoice); };
+        top.noise.onMore   = [this] { open (popPmNoise); };
+        top.filter.onMore  = [this] { open (popFilter); };
+        top.inserts.onMore = [this] { open (popInserts); };
+        top.amp.onMore     = [this] { open (popAmp); };
+        top.fx.onMore      = [this] { open (popFx); };
+        nav.onPick = [this] (int tab) { selectTab (tab); };
+        motion().onPick  = [this] (int k) { selectTab (NavStrip::tabMod1 + k); };
+        perform().onPick = [this] (int k) { selectTab (NavStrip::tabPerf1 + k); };
+
+        // the chrome band
+        preset.arrowWidth = 26;
         preset.setTooltip ("Choose a preset: 300 for bass house, in twenty families");
         preset.prev.setTooltip ("Previous preset");
         preset.next.setTooltip ("Next preset");
@@ -137,19 +181,34 @@ public:
         keyboard.accent = palOf (ed).accent;
         keyboard.setAvailableRange (24, 96);
         keyboard.setScrollButtonsVisible (false);
-        for (Component* c : { (Component*) &scope, (Component*) &preset, (Component*) &master, (Component*) &deck, (Component*) &keyboard })
+        for (Component* c : { (Component*) &scope, (Component*) &preset, (Component*) &master })
             addAndMakeVisible (c);
+        addAndMakeVisible (loudness);
+        addAndMakeVisible (mapButton);
+        addChildComponent (overlay);
         buildMore();
         overlay.toFront (false);
+        showStart();
         tick();
     }
 
+    // ---- what is shown -------------------------------------------------------------------------------------------------------------
+    // a page: on the card over the screen, or as a tab of the lower editor
     void open (int pop, int item = 0)
     {
-        if (pop < 0 || pop >= (int) pops.size()) { close();  return; }
-        if (pop == MainScreen::popOsc)     dynamic_cast<OscPopup&> (*pops[(size_t) pop]).select (item);
-        if (pop == MainScreen::popMods)    dynamic_cast<MotionPage&> (*pops[(size_t) pop]).select (item);
-        if (pop == MainScreen::popPerform) dynamic_cast<PerformPage&> (*pops[(size_t) pop]).select (item);
+        if (pop < 0 || pop >= (int) pops.size()) { overlay.hide();  showStart();  return; }
+        if (inLowerEditor (pop))
+        {
+            int tab = NavStrip::tabVoice;
+            if (pop == popRouting) tab = NavStrip::tabRouting;
+            if (pop == popMatrix)  tab = NavStrip::tabMatrix;
+            if (pop == popMods)    tab = NavStrip::tabMod1 + motion().selectedModulator();
+            if (pop == popPerform) tab = perform().shownTracker() >= 0 ? NavStrip::tabTrack1 + perform().shownTracker() : NavStrip::tabPerf1 + perform().selectedPerformer();
+            showTab (tab);
+            current = pop;
+            return;
+        }
+        if (pop == popOsc) { dynamic_cast<OscPopup&> (*pops[(size_t) pop]).select (item);  top.osc.put (item); }
         current = pop;
         PopInfo in = popInfo (pop);
         String name (in.name);
@@ -165,9 +224,19 @@ public:
         raiseMap();
         pops[(size_t) pop]->tick();
     }
-    void close()                                           { overlay.hide();  current = -1; }
-    // MAP works with a pop-up open: the pill stays in reach above the dimmed screen, and the open MAP panel lies over the
-    // pop-up's card, so a modulator can be dragged onto a control inside the pop-up.
+    // a tab of the strip, as if it were clicked: the card closes and the lower editor shows that part
+    void selectTab (int tab)
+    {
+        tab = jlimit (0, NavStrip::numTabs - 1, tab);
+        showTab (tab);
+        current = pageOfTab (tab);
+    }
+    void selectModulator (int k)                           { motion().select (k);  selectTab (NavStrip::tabMod1 + jlimit (0, numMod - 1, k)); }
+    void selectPerformer (int k)                           { perform().select (k);  selectTab (NavStrip::tabPerf1 + jlimit (0, numPerf - 1, k)); }
+    // the card is closed (its close button, Esc, a click beside it): what the lower editor shows is the page now
+    void closeCard()                                       { overlay.hide();  current = tabTouched ? pageOfTab (host->shownTab()) : -1; }
+    // MAP works with a card open: the pill stays in reach above the dimmed screen, and the open MAP panel lies over the card, so a
+    // modulator can be dragged onto a control on it.
     void raiseMap()
     {
         mapButton.toFront (false);
@@ -176,20 +245,25 @@ public:
     // a cell of the patch grid, in the editor's coordinates (for the check tool)
     Rectangle<int> patchCell (int dst, int src)
     {
-        auto& grid = dynamic_cast<RoutingPanel&> (*pops[MainScreen::popRouting]).patch();
+        auto& grid = dynamic_cast<RoutingPanel&> (*pops[popRouting]).patch();
         return editor.getLocalArea (&grid, grid.cellBounds (dst, src));
     }
     int page() const                                       { return current; }
     int pageCount() const                                  { return (int) pops.size(); }
+    StringArray sectionNames()                             { return top.names(); }
+    int tabCount() const                                   { return nav.count(); }
+    String tabName (int tab) const                         { return nav.tabName (tab); }
+    int shownTab() const                                   { return host->shownTab(); }
+    Component* shownTabPanel() const                       { return host->shownPanel(); }
 
-    // MORE: a control for every parameter that the main screen, the eleven panels, the deck and the two pills do not claim.
-    // Each fifty make a sheet, shown as one more pop-up after the eleven, and a MORE button on the hull opens the first.
+    // MORE: a control for every parameter that the frame, the eleven pages and the two pills do not claim. Each fifty make a
+    // sheet, shown as one more page on the card after the eleven, and a MORE button on the chrome band opens the first.
     // Today every parameter has its place: no sheet is made, and there is no button.
     // `disowned` is for the check tool: parameters to treat as if no page claimed them.
     void buildMore (const StringArray& disowned = {})
     {
-        if (current >= MainScreen::numPops) close();
-        while ((int) pops.size() > MainScreen::numPops)
+        if (current >= numPops) { overlay.hide();  current = -1; }
+        while ((int) pops.size() > numPops)
         {
             overlay.removeChildComponent (pops.back().get());
             pops.pop_back();
@@ -202,7 +276,7 @@ public:
         for (int i = 0; i < sheets; ++i)
         {
             auto sheet = std::make_unique<MorePanel> (proc.apvts, table, i, sheets);
-            sheet->onTurn = [this] (int to) { open (MainScreen::numPops + to); };
+            sheet->onTurn = [this] (int to) { open (numPops + to); };
             overlay.addChildComponent (*sheet);
             pops.push_back (std::move (sheet));
         }
@@ -210,33 +284,35 @@ public:
         {
             moreButton = std::make_unique<TextButton> ("MORE");
             moreButton->setTooltip ("Controls that have no place of their own on the screen yet");
-            moreButton->onClick = [this] { open (MainScreen::numPops); };
-            addAndMakeVisible (*moreButton, getIndexOfChildComponent (&redoButton) + 1);   // beside REDO, and under the pop-up's card
+            moreButton->onClick = [this] { open (numPops); };
+            addAndMakeVisible (*moreButton, getIndexOfChildComponent (&redoButton) + 1);   // beside REDO, and under the card
             placeMoreButton();
         }
     }
     StringArray moreIds() const
     {
         StringArray s;
-        for (size_t i = (size_t) MainScreen::numPops; i < pops.size(); ++i) s.addArray (pops[i]->ids);
+        for (size_t i = (size_t) numPops; i < pops.size(); ++i) s.addArray (pops[i]->ids);
         return s;
     }
-    MotionPage& motion()                                   { return dynamic_cast<MotionPage&> (*pops[MainScreen::popMods]); }
-    PerformPage& perform()                                 { return dynamic_cast<PerformPage&> (*pops[MainScreen::popPerform]); }
+    MotionPage& motion()                                   { return dynamic_cast<MotionPage&> (*pops[popMods]); }
+    PerformPage& perform()                                 { return dynamic_cast<PerformPage&> (*pops[popPerform]); }
     String presetText() const                              { return preset.getText(); }
-    // what the main screen, the eleven panels, the deck and the pills hold
-    StringArray claimedIds() const
+    // what the frame, the eleven pages and the pills hold
+    StringArray claimedIds()
     {
         StringArray s;
-        s.addArray (screen.ids);
-        for (size_t i = 0; i < (size_t) MainScreen::numPops; ++i) s.addArray (pops[i]->ids);
-        s.addArray (deck.ids);
+        s.addArray (top.ids());
+        s.addArray (host->ids());
+        s.addArray (macros.ids);
+        s.addArray (patterns.ids);
+        for (size_t i = 0; i < (size_t) numPops; ++i) s.addArray (pops[i]->ids);
         s.add ("master");
         for (const char* id : { "lufs_auto", "lufs_target", "lufs_speed", "lufs_boost", "lufs_trim", "lufs_limit", "lufs_ceiling" }) s.add (id);   // behind the LUFS pill
         return s;
     }
     // every parameter with a control: those, and what is on the MORE sheets
-    StringArray allIds() const
+    StringArray allIds()
     {
         auto s = claimedIds();
         s.addArray (moreIds());
@@ -251,14 +327,18 @@ public:
         if (! ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.undoManager.beginNewTransaction();   // one drag, one undo
         undoButton.setEnabled (proc.undoManager.canUndo());
         redoButton.setEnabled (proc.undoManager.canRedo());
-        screen.tick();
-        if (current >= 0) pops[(size_t) current]->tick();
+        top.tick();
+        nav.tick();
+        host->tick();
+        macros.tick();
+        patterns.tick();
+        if (current >= 0 && overlay.isVisible()) pops[(size_t) current]->tick();
         const auto st = proc.getStatus();
         glow = glow * 0.8f + 0.2f * jlimit (0.0f, 1.0f, st.level * 3.0f);
         voices = st.voices;
         ++frame;
         scope.repaint();
-        repaint (Rectangle<int> (0, 0, getWidth(), 116));
+        repaint (area ("header"));
     }
 
     void paint (Graphics& g) override
@@ -267,28 +347,34 @@ public:
         g.fillAll (pal.bgBottom);
         if (stars.isNull() || stars.getWidth() != getWidth()) makeStars();
         g.drawImageAt (stars, 0, 0);
-        drawSaucer (g, pal);
+        drawBand (g, pal);
     }
 
     void resized() override
     {
-        const int w = getWidth(), cx = w / 2;
-        hull = { 16.0f, 46.0f, (float) w - 32.0f, 64.0f };
-        scope.setBounds (cx - 100, 8, 200, 36);
-        preset.setBounds (70, 52, 316, 26);
-        const int bw = 74;
-        for (auto [b, i] : { std::pair<TextButton*, int> { &saveButton, 0 }, { &initButton, 1 }, { &undoButton, 2 }, { &redoButton, 3 } })
-            b->setBounds (70 + i * (bw + 6), 82, bw, 22);
+        // the chrome band
+        scope.setBounds (166, 8, 88, 26);
+        preset.setBounds (264, 9, 320, 24);
+        int x = 594;
+        for (auto [b, w] : { std::pair<TextButton*, int> { &saveButton, 58 }, { &initButton, 52 }, { &undoButton, 60 }, { &redoButton, 60 } })
+        {
+            b->setBounds (x, 10, w, 22);
+            x += w + 5;
+        }
         placeMoreButton();
-        loudness.setBounds (w - 400, 82, 120, 22);
-        mapButton.setBounds (loudness.getRight() + 6, 82, 52, 22);              // the MAP pill, right beside the loudness pill
-        master.setBounds (w - 140, 42, 76, 70);
-        screen.setBounds (16, 120, w - 32, 548);
-        deck.setBounds (16, 674, w - 32, 108);
-        keyboard.setBounds (16, 788, w - 32, baseHeight - 788 - 10);
-        keyboard.setKeyWidth ((float) (w - 32) / 42.0f);
+        loudness.setBounds (1066, 10, 98, 22);
+        mapButton.setBounds (1170, 10, 54, 22);                                   // the MAP pill, right beside the loudness pill
+        master.setBounds (1228, 0, 46, 48);                                      // its name is left off: it would hang below the band
+        // the frame
+        top.setBounds (area ("top row"));
+        nav.setBounds (area ("strip"));
+        host->setBounds (area ("lower editor"));
+        macros.setBounds (area ("macros"));
+        patterns.setBounds (area ("pattern keys"));
+        keyboard.setBounds (area ("keyboard"));
+        keyboard.setKeyWidth ((float) area ("keyboard").getWidth() / 43.0f);       // notes 24 to 96: 43 white keys
         overlay.setBounds (getLocalBounds());
-        if (current >= 0) open (current);
+        if (current >= 0 && overlay.isVisible()) open (current);
     }
 
     void presetMenu()
@@ -339,7 +425,22 @@ public:
     }
 
 private:
-    void placeMoreButton()                                 { if (moreButton != nullptr) moreButton->setBounds (70 + 4 * (74 + 6), 82, 74, 22); }
+    void showTab (int tab)
+    {
+        overlay.hide();
+        nav.select (tab);
+        host->show (tab);
+        tabTouched = true;
+    }
+    // the lower editor as it opens
+    void showStart()
+    {
+        nav.select (startTab);
+        host->show (startTab);
+        tabTouched = false;
+        current = -1;
+    }
+    void placeMoreButton()                                 { if (moreButton != nullptr) moreButton->setBounds (redoButton.getRight() + 5, 10, 60, 22); }
 
     void makeStars()
     {
@@ -359,52 +460,31 @@ private:
         }
     }
 
-    // the saucer, seen from the side: a chrome band with running lights along its rim and a glass dome on top
-    void drawSaucer (Graphics& g, const Palette& pal)
+    // the chrome band across the top: bright along its upper edge, dark beneath, running lights along its rim
+    void drawBand (Graphics& g, const Palette& pal)
     {
-        const auto h = hull;
+        const auto h = Rectangle<float> (4.0f, 2.0f, (float) getWidth() - 8.0f, 40.0f);
         const float cx = h.getCentreX();
-
-        // the dome: dark green glass, lit from inside, sitting on a collar
-        const float domeBase = h.getY() + 10.0f, domeRx = 150.0f, domeRy = 52.0f;
-        Path dome;
-        dome.addCentredArc (cx, domeBase, domeRx, domeRy, 0.0f, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, true);
-        dome.closeSubPath();
-        g.setGradientFill (ColourGradient (Colour (0xff0d2a22).interpolatedWith (pal.accent, 0.12f * glow), cx, domeBase - domeRy, Colour (0xff020806), cx, domeBase, false));
-        g.fillPath (dome);
-        g.setColour (Colour (0xffcfe9e0).withAlpha (0.5f));
-        g.strokePath (dome, PathStrokeType (1.6f));
-        Path sheen;
-        sheen.addCentredArc (cx, domeBase, domeRx - 14.0f, domeRy - 12.0f, 0.0f, -1.25f, -0.6f, true);
-        g.setColour (Colours::white.withAlpha (0.16f));
-        g.strokePath (sheen, PathStrokeType (5.0f, PathStrokeType::curved, PathStrokeType::rounded));
-
-        // the band: chrome, bright along the top, dark beneath
         Path band;
         band.addRoundedRectangle (h, h.getHeight() * 0.5f);
         ColourGradient chrome (Colour (0xff2c333b), cx, h.getY(), Colour (0xff0b0e12), cx, h.getBottom(), false);
         chrome.addColour (0.10, Colour (0xff9aa6b2));
-        chrome.addColour (0.24, Colour (0xffdfe6ed));
-        chrome.addColour (0.42, Colour (0xff6c7783));
-        chrome.addColour (0.70, Colour (0xff2a3139));
-        chrome.addColour (0.86, Colour (0xff59636e));
+        chrome.addColour (0.26, Colour (0xffdfe6ed));
+        chrome.addColour (0.46, Colour (0xff6c7783));
+        chrome.addColour (0.72, Colour (0xff2a3139));
+        chrome.addColour (0.88, Colour (0xff59636e));
         g.setGradientFill (chrome);
         g.fillPath (band);
         g.setColour (Colours::black.withAlpha (0.85f));
         g.strokePath (band, PathStrokeType (1.4f));
-        // the collar under the dome
-        g.setGradientFill (ColourGradient (Colour (0xffe6ecf2), cx, domeBase - 4.0f, Colour (0xff59636e), cx, domeBase + 12.0f, false));
-        g.fillEllipse (cx - domeRx - 12.0f, domeBase - 6.0f, (domeRx + 12.0f) * 2.0f, 16.0f);
-        g.setColour (Colours::black.withAlpha (0.6f));
-        g.drawEllipse (cx - domeRx - 12.0f, domeBase - 6.0f, (domeRx + 12.0f) * 2.0f, 16.0f, 1.0f);
 
         // the running lights along the rim: they chase while notes play and glow with the level
-        const int lights = 44;
-        const float lit = (float) (frame % 60) / 60.0f, y = h.getBottom() - 5.0f;
+        const int lights = 64;
+        const float lit = (float) (frame % 60) / 60.0f, y = h.getBottom() - 4.0f;
         for (int i = 0; i < lights; ++i)
         {
             const float u = ((float) i + 0.5f) / (float) lights;
-            const float x = h.getX() + 30.0f + u * (h.getWidth() - 60.0f);
+            const float x = h.getX() + 26.0f + u * (h.getWidth() - 52.0f);
             float on = 0.25f;
             if (voices > 0)
             {
@@ -413,27 +493,24 @@ private:
             }
             const auto col = (i % 5 == 2) ? pal.accent : runningLight();
             g.setColour (col.withAlpha (0.25f * on));
-            g.fillEllipse (x - 6.0f, y - 3.5f, 12.0f, 7.0f);
+            g.fillEllipse (x - 5.0f, y - 2.5f, 10.0f, 5.0f);
             g.setColour (col.withAlpha (0.35f + 0.65f * on));
-            g.fillEllipse (x - 2.6f, y - 1.6f, 5.2f, 3.2f);
+            g.fillEllipse (x - 2.0f, y - 1.2f, 4.0f, 2.4f);
         }
 
-        // the name, under the dome
-        const auto nameBox = Rectangle<float> (cx - 180.0f, domeBase + 12.0f, 360.0f, 24.0f);
-        g.setFont (spaced (21.0f, 0.55f).boldened());
+        // the name, stamped into the chrome
+        const auto nameBox = Rectangle<float> (22.0f, 8.0f, 136.0f, 24.0f);
+        g.setFont (spaced (17.0f, 0.26f).boldened());
         g.setColour (Colours::black.withAlpha (0.55f));
-        g.drawText ("MAGPIPES", nameBox.translated (0.0f, 1.5f), Justification::centred);
+        g.drawText ("MAGPIPES", nameBox.translated (0.0f, 1.5f), Justification::centredLeft);
         g.setColour (Colour (0xfff3f7fb));
-        g.drawText ("MAGPIPES", nameBox, Justification::centred);
-        g.setFont (spaced (8.5f, 0.3f));
-        g.setColour (Colour (0xff0b1014).withAlpha (0.7f));
-        g.drawText (String::fromUTF8 ("8 WAVETABLE OSCILLATORS  \xc2\xb7  BASS HOUSE  \xc2\xb7  NURAD READY"), Rectangle<float> (cx - 220.0f, domeBase + 36.0f, 440.0f, 11.0f), Justification::centred);
+        g.drawText ("MAGPIPES", nameBox, Justification::centredLeft);
 
-        // the output lamps and voice count on the right
+        // the output lamps and the voice count, left of the pills
         for (int i = 0; i < 8; ++i)
         {
             const bool onLamp = glow * 8.0f > (float) i + 0.3f;
-            const float x = (float) getWidth() - 270.0f + (float) i * 12.0f, ly = 58.0f;
+            const float x = 960.0f + (float) i * 11.0f, ly = 11.0f;
             g.setColour (Colours::black);
             g.fillEllipse (x - 1.0f, ly - 1.0f, 9.0f, 9.0f);
             g.setColour ((i < 6 ? pal.accent : runningLight()).withAlpha (onLamp ? 1.0f : 0.18f));
@@ -441,16 +518,19 @@ private:
         }
         g.setColour (Colour (0xff0b1014).withAlpha (0.8f));
         g.setFont (spaced (9.5f, 0.2f));
-        g.drawText (String (voices) + (voices == 1 ? " VOICE" : " VOICES"), Rectangle<float> ((float) getWidth() - 270.0f, 68.0f, 100.0f, 12.0f), Justification::centredLeft);
+        g.drawText (String (voices) + (voices == 1 ? " VOICE" : " VOICES"), Rectangle<float> (960.0f, 21.0f, 90.0f, 12.0f), Justification::centredLeft);
     }
 
     StarEditor& editor;
     StarProcessor& proc;
     DomeScope scope;
-    MainScreen screen;
-    std::vector<std::unique_ptr<Sheet>> pops;             // the eleven panels, then the MORE sheets (none today)
+    TopRow top;
+    NavStrip nav;
+    std::vector<std::unique_ptr<Sheet>> pops;             // the eleven pages, then the MORE sheets (none today)
+    std::unique_ptr<EditorHost> host;                      // holds five of the pages (it is made after them, and goes first)
+    MacroStrip macros;
+    PatternRow patterns;
     Overlay overlay;
-    Deck deck;
     Knob master;
     Stepper preset;
     TextButton saveButton, initButton, undoButton, redoButton;
@@ -459,9 +539,9 @@ private:
     skweepy::ui::LoudnessButton loudness;
     skweepy::ui::MapButton mapButton;
     Image stars;
-    Rectangle<float> hull;
     float glow = 0.0f;
     int voices = 0, current = -1;
+    bool tabTouched = false;                               // a tab has been chosen since the lower editor was last put back as it opens
     int64 frame = 0;
 };
 
@@ -505,9 +585,10 @@ StarEditor::~StarEditor()
 
 void StarEditor::paint (Graphics& g)                  { g.fillAll (look.pal.bgBottom); }
 
+// the frame is drawn at 1280 x 900 and scaled to the window by its height
 void StarEditor::resized()
 {
-    const float s = (float) getWidth() / (float) baseWidth;
+    const float s = (float) getHeight() / (float) baseHeight;
     content->setTransform (AffineTransform::scale (s));
     content->setBounds (0, 0, baseWidth, baseHeight);
 }
@@ -524,9 +605,9 @@ void StarEditor::pretendUnclaimedForTests (const StringArray& ids)   { content->
 String StarEditor::shownPresetName() const            { return content->presetText(); }
 StringArray StarEditor::controlledParameters() const  { return content->allIds(); }
 int StarEditor::countControls() const                 { return content->allIds().size(); }
-void StarEditor::selectModulator (int slot)           { content->open (MainScreen::popMods, slot); }
-void StarEditor::selectPerformer (int perf)           { content->open (MainScreen::popPerform, perf); }
-void StarEditor::selectOscillator (int osc)           { content->open (MainScreen::popOsc, osc); }
+void StarEditor::selectModulator (int slot)           { content->selectModulator (slot); }
+void StarEditor::selectPerformer (int perf)           { content->selectPerformer (perf); }
+void StarEditor::selectOscillator (int osc)           { content->open (Content::popOsc, osc); }
 Rectangle<int> StarEditor::patchCell (int dst, int src) const   { return content->patchCell (dst, src); }
 void StarEditor::drawStep (int step, float value)
 {
@@ -534,5 +615,13 @@ void StarEditor::drawStep (int step, float value)
     if (auto* se = pp.panel (pp.selectedPerformer()).steps) se->setStep (step, value);
 }
 void StarEditor::refreshForTests()                    { content->tick(); }
+
+StringArray StarEditor::sectionNames() const          { return content->sectionNames(); }
+int StarEditor::tabCount() const                      { return content->tabCount(); }
+String StarEditor::tabName (int tab) const            { return content->tabName (tab); }
+void StarEditor::selectTab (int tab)                  { content->selectTab (tab); }
+int StarEditor::shownTab() const                      { return content->shownTab(); }
+Component* StarEditor::shownTabPanel() const          { return content->shownTabPanel(); }
+Rectangle<int> StarEditor::frameArea (const String& name) const   { return Content::area (name); }
 
 } // namespace skweepy::star
